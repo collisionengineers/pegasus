@@ -44,6 +44,28 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// The Glass's window may show Pegasus's own vehicle picker (round v65)
+    /// before any estimator: while it, or the waiting card the pick goes on
+    /// to, is in the window, the estimator's stall wait starts again, so a
+    /// Case page never presses Glass's again or reports a stall while the
+    /// Engineer chooses.
+    /// </summary>
+    [Fact]
+    public void TheEditorWatchWaitsWhileTheWindowShowsTheVehiclePicker()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        Assert.Contains(
+            "popup.document.querySelector('[data-glass-picker], [data-glass-wait]')", script, StringComparison.Ordinal);
+        var watch = script.IndexOf("function watchGlassEditor() {", StringComparison.Ordinal);
+        var picking = script.IndexOf(
+            "if (showsVehiclePicker(popup)) { since = Date.now(); loaded = false; return; }", watch, StringComparison.Ordinal);
+        var stall = script.IndexOf("if (frameDepth(popup, 4) >= 4) { loaded = true; return; }", watch, StringComparison.Ordinal);
+        Assert.True(watch > 0 && picking > watch && picking < stall, "The picker is checked before the estimator's frames.");
+    }
+
+    /// <summary>
     /// A guide card's hidden priced-at value says which ask gave its figures, so
     /// it is cleared by a person's own edit of the retail, the trade or the
     /// month (a script's fill is never trusted and keeps it), and once a commit

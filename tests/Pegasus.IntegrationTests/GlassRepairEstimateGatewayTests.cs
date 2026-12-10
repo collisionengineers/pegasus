@@ -1114,7 +1114,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(1, harness.Mva.Count("POST /ere/start-ere"));
 
         Assert.Contains(logger.Messages, message => message.Contains("stage Lookup outcome glass.lookup.notfound", StringComparison.Ordinal));
-        Assert.Contains(logger.Messages, message => message.Contains("launches on a placeholder vehicle after lookup stockcount=0 vrm_lookup=0 natcode=absent", StringComparison.Ordinal));
+        // A member of staff's launch waits for the vehicle first; the
+        // placeholder is their Open on a blank vehicle (round v65).
+        Assert.Contains(logger.Messages, message => message.Contains("waits for its vehicle to be chosen after lookup stockcount=0 vrm_lookup=0 natcode=absent", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.Contains("continues on the chosen vehicle blank", StringComparison.Ordinal));
         Assert.Contains(logger.Messages, message => message.Contains("stage InsertPlaceholder outcome Succeeded", StringComparison.Ordinal));
         Assert.Contains(logger.Messages, message => message.Contains("stage RequirePlaceholder outcome Succeeded", StringComparison.Ordinal));
         Assert.DoesNotContain(logger.Messages, message => message.Contains(Registration, StringComparison.Ordinal));
@@ -5412,6 +5415,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             string operationKey = "glass-launch-1",
             Guid? specificationId = null,
             bool newRepairSpec = false,
+            bool answerPickerBlank = true,
             CancellationToken cancellationToken = default)
         {
             var launcher = actor ?? Engineer;
@@ -5424,7 +5428,45 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 },
                 cancellationToken);
             var launched = await ContinueAsync(launcher, step, cancellationToken);
-            if (launched.State == GlassRepairEstimateSessionState.Active)
+            if (answerPickerBlank && GlassVehiclePick.AwaitsVehiclePick(launched))
+            {
+                // A plate Glass's does not know waits for the vehicle to be
+                // chosen (round v65); answering Open on a blank vehicle reaches
+                // the placeholder launch the checks before the picker were
+                // written for.
+                launched = await PickAsync(launched, natCode: null, cancellationToken: cancellationToken);
+            }
+            return await TokenAsync(launcher, launched);
+        }
+
+        /// <summary>
+        /// The Engineer's answer to the vehicle picker, its claim and then its
+        /// provider work inline: a row by its type number under
+        /// <paramref name="query"/>, or a blank vehicle.
+        /// </summary>
+        public async Task<GlassRepairEstimateSession> PickAsync(
+            GlassRepairEstimateSession waiting,
+            string? natCode,
+            GlassTreeQuery? query = null,
+            ActionActor? actor = null,
+            CancellationToken cancellationToken = default)
+        {
+            var picker = actor ?? Engineer;
+            var step = await Gateway.PrepareVehiclePickAsync(
+                new GlassVehiclePickRequest(
+                    picker,
+                    waiting.Id,
+                    waiting.Version,
+                    query ?? new GlassTreeQuery(null, null, null, null, null, null, null, null, null, null),
+                    natCode),
+                cancellationToken);
+            return await TokenAsync(picker, await ContinueAsync(picker, step, cancellationToken));
+        }
+
+        /// <summary>The one-use token of a session whose estimator is open, read out of its launch URL.</summary>
+        private async Task<GlassRepairEstimateSession> TokenAsync(ActionActor launcher, GlassRepairEstimateSession launched)
+        {
+            if (launched.State == GlassRepairEstimateSessionState.Active && !GlassVehiclePick.AwaitsVehiclePick(launched))
             {
                 // The one-use token the provider will hand back, read where the
                 // operator's browser would read it: out of the launch URL.

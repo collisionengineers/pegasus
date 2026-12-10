@@ -554,6 +554,104 @@ internal static class GlassProviderFixture
             new(HttpStatusCode.OK, UnknownPlate));
         mva.Set("GET /index/vehicle-details-value/", new(HttpStatusCode.OK, PlaceholderDetail()));
         LockProfileOnStart(mva, PlaceholderDetail(), PlaceholderDetail(locked: true));
+        // A member of staff's launch reads Glass's search tree before it
+        // makes anything (round v65).
+        ScriptTree(mva);
+    }
+
+    // ------------------------------------------------ Glass's search tree (round v65)
+    //
+    // Synthetic answers of the shape the fourth read recorded on 10 December
+    // 2026: byte-order marked JSON, filter options as key to words, rows with
+    // their type number and type id. No answer here is a copy of Glass's data.
+
+    /// <summary>The byte-order mark Glass's puts at both ends of its JSON.</summary>
+    public const string TreeMark = "\uFEFF";
+
+    public const string TreeMakeKey = "6001";
+    public const string TreeModelKey = "7002";
+    public const string TreeNatCode = "312007001";
+    public const string TreeTypeId = "typeId_10_6001_7002_312007001__2009_06";
+    public const string TreeOtherNatCode = "312007002";
+    public const string TreeOtherTypeId = "typeId_10_6001_7002_312007002__2009_06";
+    public const string TreeVehicleId = "44000001";
+    public const string TreeCondition = "2";
+    public const string TreeFill = "GET /etg/filter-fill-selectbox";
+    public const string TreeCount = "GET /etg/search-tree";
+    public const string TreeRowsRoute = "GET /etg/search-tree/tree_search_mileage/";
+    public const string TreeValuation = "GET /three-phase-vehicle/get-vehicles/source//value/";
+    public const string TreeValues = "GET /three-phase-vehicle/get-values/vehicle/1/source/searchtree";
+    public const string TreeCreate = "GET /index/create-new-vehicle/value/0/valuate/1/mileage/33000/condition/";
+
+    /// <summary>One filter's options, keyed as Glass's keys them.</summary>
+    public static string TreeOptions(string field) => TreeMark + (field switch
+    {
+        "make" => "{\"6001\":\"Peugeot\",\"6002\":\"Renault\"}",
+        "model" => "{\"7001\":\"207\",\"7002\":\"207 CC\",\"7003\":\"308\"}",
+        "bodytype" => "{\"00010003\":\"Convertible\",\"00010007\":\"Hatchback\"}",
+        "doors" => "{\"2\":\"2\",\"3\":\"3\"}",
+        "fuel" => "{\"00100001\":\"Petrol\",\"00100002\":\"Diesel\"}",
+        "transmission" => "{\"00180001\":\"Manual gearbox\",\"00180002\":\"Automatic transmission\"}",
+        "engine_size" => "{\"1.6\":\"1.6\"}",
+        _ => "{}",
+    }) + TreeMark;
+
+    /// <summary>A tree row as Glass's lists it.</summary>
+    public static string TreeRow(string natCode, string typeId, string derivative) =>
+        "{\"derivative\":\"" + derivative + "\",\"importbegin\":\"200703\",\"importend\":\"201006\","
+        + "\"bodytype\":\"00010003\",\"body_type\":\"Convertible\",\"transmission_type\":\"Manual gearbox\","
+        + "\"fuel_type\":\"Petrol\",\"engine_size\":\"1598\",\"engine_power\":\"118bhp / 88kw\",\"doors\":\"2\","
+        + "\"natcode\":\"" + natCode + "\",\"makeid\":\"6001\",\"modelid\":\"7002\",\"typeId\":\"" + typeId + "\"}";
+
+    /// <summary>The two rows the synthetic tree lists.</summary>
+    public static string TreeRows() =>
+        TreeMark + "[" + TreeRow(TreeNatCode, TreeTypeId, "207 CC 1.6 Sport")
+        + "," + TreeRow(TreeOtherNatCode, TreeOtherTypeId, "207 CC 1.6 GT") + "]" + TreeMark;
+
+    /// <summary>
+    /// The search tree: every filter's options, a count of
+    /// <paramref name="count"/>, and the two rows.
+    /// </summary>
+    public static void ScriptTree(ScriptedGlass mva, long count = 2)
+    {
+        ArgumentNullException.ThrowIfNull(mva);
+        mva.Respond(TreeFill, request => new(HttpStatusCode.OK, TreeOptions(QueryValue(request.Query, "field"))));
+        mva.Set(TreeCount, new(HttpStatusCode.OK, TreeMark + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + TreeMark));
+        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, TreeRows()));
+    }
+
+    /// <summary>
+    /// Making a vehicle from the tree: the row's valuation with its condition
+    /// checked, the values, the create's answer, and the vehicle's detail
+    /// form, which reads as a placeholder's with the row's type number.
+    /// </summary>
+    public static void ScriptTreeVehicle(ScriptedGlass mva)
+    {
+        ArgumentNullException.ThrowIfNull(mva);
+        mva.Set(TreeValuation, new(
+            HttpStatusCode.OK,
+            TreeMark + "{\"success\":true,\"html\":\"<input type=\\\"radio\\\" name=\\\"three_phase_vehicle_condition\\\" value=\\\"1\\\" />"
+            + "<input type=\\\"radio\\\" name=\\\"three_phase_vehicle_condition\\\" value=\\\"" + TreeCondition + "\\\" checked=\\\"checked\\\" />\"}" + TreeMark));
+        mva.Set(TreeValues, new(HttpStatusCode.OK, Values()));
+        mva.Set(TreeCreate, new(HttpStatusCode.OK, TreeMark + "{\"vrm\":\"Vehicle details\",\"id\":" + TreeVehicleId + "}" + TreeMark));
+        var detail = PlaceholderDetail(vehicleId: TreeVehicleId, natCode: TreeNatCode);
+        mva.Set("GET /index/vehicle-details-value/", new(HttpStatusCode.OK, detail));
+        LockProfileOnStart(mva, detail, PlaceholderDetail(vehicleId: TreeVehicleId, natCode: TreeNatCode, locked: true));
+    }
+
+    /// <summary>One query value of a recorded request, decoded; empty when absent.</summary>
+    public static string QueryValue(string query, string name)
+    {
+        foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = pair.IndexOf('=', StringComparison.Ordinal);
+            var key = Uri.UnescapeDataString(separator < 0 ? pair : pair[..separator]);
+            if (string.Equals(key, name, StringComparison.Ordinal))
+            {
+                return separator < 0 ? string.Empty : Uri.UnescapeDataString(pair[(separator + 1)..]);
+            }
+        }
+        return string.Empty;
     }
 
     /// <summary>The estimator's pages a calculation sheet is read through, and the file it names.</summary>

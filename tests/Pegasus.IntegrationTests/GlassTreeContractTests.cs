@@ -1,0 +1,125 @@
+using System.Text.Json;
+using Pegasus.Core.Assessment;
+using Pegasus.Infrastructure.Glass;
+
+namespace Pegasus.IntegrationTests;
+
+/// <summary>
+/// What Glass's search tree is sent and how its answers are read (round v65,
+/// fourth read, 10 December 2026). Glass's ignores <c>doors</c>, <c>fuel</c>
+/// and <c>transmission</c> without <c>_id</c> and lists everything, so the
+/// names are pinned here. The answers are synthetic, of the recorded shape.
+/// </summary>
+public sealed class GlassTreeContractTests
+{
+    private static readonly GlassTreeQuery Everything = new(
+        GlassVehiclePick.CarVehicleType, 2009, 6, "6001", "7002", "00010007", "3", "00100001", "00180001", "1.4");
+
+    private static readonly string[] IgnoredNames = ["doors", "fuel", "transmission", "bodytype"];
+
+    [Fact]
+    public void EveryNarrowingFilterIsSentByTheNameGlassNarrowsBy()
+    {
+        var sent = GlassMvaClient.TreeParameters(Everything).ToDictionary(pair => pair.Name, pair => pair.Value);
+
+        Assert.Equal("10", sent["vehicle_type_id"]);
+        Assert.Equal("2009", sent["tree_search_plate_year"]);
+        Assert.Equal("6", sent["tree_search_plate_month"]);
+        Assert.Equal("2009", sent["plate_year"]);
+        Assert.Equal("6", sent["plate_month"]);
+        Assert.Equal("6001", sent["make_id"]);
+        Assert.Equal("7002", sent["model_id"]);
+        Assert.Equal("00010007", sent["bodytype_id"]);
+        Assert.Equal("3", sent["doors_id"]);
+        Assert.Equal("00100001", sent["fuel_id"]);
+        Assert.Equal("00180001", sent["transmission_id"]);
+        Assert.Equal("1.4", sent["engine_size"]);
+        Assert.Equal("1", sent["nohtml"]);
+        foreach (var ignored in IgnoredNames)
+        {
+            Assert.False(sent.ContainsKey(ignored), $"Glass's ignores '{ignored}' without _id.");
+        }
+    }
+
+    [Fact]
+    public void AFilterLeftAtAnyIsNotSent()
+    {
+        var sent = GlassMvaClient.TreeParameters(Everything with { BodyType = null, Doors = null, EngineSize = null })
+            .Select(pair => pair.Name)
+            .ToList();
+
+        Assert.DoesNotContain("bodytype_id", sent);
+        Assert.DoesNotContain("doors_id", sent);
+        Assert.DoesNotContain("engine_size", sent);
+        Assert.Contains("fuel_id", sent);
+        Assert.Equal(sent.Count, sent.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void AFiltersOptionsAreGlassesKeysAndWordsInGlassesOrder()
+    {
+        using var answer = JsonDocument.Parse("{\"00180001\":\"Manual gearbox\",\"00180002\":\" Automatic transmission \"}");
+
+        var options = GlassMvaClient.TreeOptionsOf(answer.RootElement);
+
+        Assert.Equal(
+            new GlassTreeOption[] { new("00180001", "Manual gearbox"), new("00180002", "Automatic transmission") },
+            options);
+    }
+
+    [Theory]
+    [InlineData("[\"Petrol\"]")]
+    [InlineData("{\"1\":\"\"}")]
+    [InlineData("{\"1\":{\"name\":\"Petrol\"}}")]
+    public void AnOptionsAnswerOfAnotherShapeIsRefused(string body)
+    {
+        using var answer = JsonDocument.Parse(body);
+
+        var refused = Assert.Throws<GlassMvaStageException>(() => GlassMvaClient.TreeOptionsOf(answer.RootElement));
+        Assert.Equal(GlassFailure.TreeRequest, refused.FailureCode);
+    }
+
+    [Theory]
+    [InlineData("170", 170)]
+    [InlineData("﻿171﻿", 171)]
+    [InlineData("\"20\"", 20)]
+    public void TheCountIsAWholeNumber(string body, long expected) =>
+        Assert.Equal(expected, GlassMvaClient.TreeCountOf(body));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<html>sign in</html>")]
+    [InlineData("-1")]
+    public void ACountThatIsNotAWholeNumberIsRefused(string body)
+    {
+        var refused = Assert.Throws<GlassMvaStageException>(() => GlassMvaClient.TreeCountOf(body));
+        Assert.Equal(GlassFailure.TreeRequest, refused.FailureCode);
+    }
+
+    [Fact]
+    public void ARowCarriesItsTypeNumberTypeIdAndFacts()
+    {
+        using var answer = JsonDocument.Parse("[" + GlassProviderFixture.TreeRow(
+            GlassProviderFixture.TreeNatCode, GlassProviderFixture.TreeTypeId, "207 CC 1.6 Sport") + "]");
+
+        var row = Assert.Single(GlassMvaClient.TreeRowsOf(answer.RootElement));
+
+        Assert.Equal(
+            new GlassTreeRow(
+                GlassProviderFixture.TreeNatCode, GlassProviderFixture.TreeTypeId, "207 CC 1.6 Sport", "200703", "201006",
+                "Convertible", "2", "1598", "118bhp / 88kw", "Manual gearbox", "Petrol"),
+            row);
+    }
+
+    [Theory]
+    [InlineData("{\"rows\":[]}")]
+    [InlineData("[{\"natcode\":false,\"typeId\":\"typeId_1\"}]")]
+    [InlineData("[{\"natcode\":\"112007001\"}]")]
+    public void ARowWithoutItsTypeNumberOrTypeIdIsRefused(string body)
+    {
+        using var answer = JsonDocument.Parse(body);
+
+        var refused = Assert.Throws<GlassMvaStageException>(() => GlassMvaClient.TreeRowsOf(answer.RootElement));
+        Assert.Equal(GlassFailure.TreeRequest, refused.FailureCode);
+    }
+}

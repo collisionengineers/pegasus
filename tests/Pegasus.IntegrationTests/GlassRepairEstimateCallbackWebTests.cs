@@ -53,6 +53,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
     private const string PegasusOrigin = "https://localhost:7139/";
     internal const string CallbackRoute = "/Integrations/Glass/Callback/";
     internal const string OpeningRoute = "/Integrations/Glass/Opening/";
+    internal const string VehicleRoute = "/Integrations/Glass/Vehicle/";
     private const string FixtureAccount = "glass-fixture-account";
 
     /// <summary>The Glass's login of a colleague whose connector runs a session: a made-up username.</summary>
@@ -2320,8 +2321,30 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 Assert.Equal(HttpStatusCode.OK, page.StatusCode);
             }
 
-            return await FollowAsync(opening);
+            var went = await FollowAsync(opening);
+            if (!AnswerPickerBlank
+                || went.StatusCode != HttpStatusCode.Redirect
+                || went.Headers.Location?.OriginalString is not { } picker
+                || !picker.StartsWith(VehicleRoute, StringComparison.Ordinal))
+            {
+                return went;
+            }
+
+            // A plate Glass's does not know waits for the vehicle (round v65):
+            // Open on a blank vehicle reaches the placeholder these checks
+            // were written for.
+            went.Dispose();
+            using var page2 = await Client.GetAsync(picker);
+            Assert.Equal(HttpStatusCode.OK, page2.StatusCode);
+            var blank = FormFor(await page2.Content.ReadAsStringAsync(), "Blank");
+            return await SettleAsync(await Client.PostAsync(picker + "?handler=Blank", new FormUrlEncodedContent(blank)));
         }
+
+        /// <summary>
+        /// Whether a launch that meets the vehicle picker answers it with Open
+        /// on a blank vehicle; the picker's own checks turn this off.
+        /// </summary>
+        public bool AnswerPickerBlank { get; set; } = true;
 
         /// <summary>Whether the Glass's window still waits on background work, as its script asks.</summary>
         public async Task<bool> PendingAsync(string opening)
