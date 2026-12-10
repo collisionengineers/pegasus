@@ -240,6 +240,11 @@ and other Case work.
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
   returns Core's refusal when Core refuses.
+- `pegasus_case_get` returns the current saved Case-detail values accepted by
+  `pegasus_case_update_details` in its `details` object, including vehicle
+  year, mileage, inspection dates, and the Case-local contact and note values.
+  Recent history carries the changed Case-data summary; it does not list every
+  separately stored workflow value, such as the Sign-off Engineer pick.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
