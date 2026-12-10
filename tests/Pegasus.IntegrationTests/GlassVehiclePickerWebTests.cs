@@ -50,7 +50,7 @@ public sealed class GlassVehiclePickerWebTests
     public async Task ALaunchOnAPlateGlassDoesNotKnowOpensThePicker()
     {
         var (workspace, picker) = await WaitingOnThePickerAsync();
-        await using var _ = workspace;
+        await using var disposing = workspace;
 
         var waiting = Assert.Single(await workspace.SessionsAsync());
         Assert.Equal(GlassRepairEstimateSessionState.Active, waiting.State);
@@ -82,7 +82,7 @@ public sealed class GlassVehiclePickerWebTests
     public async Task UseThisVehicleOpensTheEstimatorOnTheChosenVehicle()
     {
         var (workspace, picker) = await WaitingOnThePickerAsync();
-        await using var _ = workspace;
+        await using var disposing = workspace;
         var form = FormFor(await PageAsync(workspace, picker + Listed), "Use");
         form["vehicle"] = GlassProviderFixture.TreeNatCode;
 
@@ -120,7 +120,7 @@ public sealed class GlassVehiclePickerWebTests
     public async Task UseWithoutAListedRowGoesBackToThePicker()
     {
         var (workspace, picker) = await WaitingOnThePickerAsync();
-        await using var _ = workspace;
+        await using var disposing = workspace;
         var form = FormFor(await PageAsync(workspace, picker + Listed), "Use");
 
         form.Remove("vehicle");
@@ -156,7 +156,7 @@ public sealed class GlassVehiclePickerWebTests
     public async Task APickAfterTheLeaseWasTakenOverHandsBackToTheCase(string handler)
     {
         var (workspace, picker) = await WaitingOnThePickerAsync();
-        await using var _ = workspace;
+        await using var disposing = workspace;
         var form = FormFor(await PageAsync(workspace, picker + Listed), handler);
         form["vehicle"] = GlassProviderFixture.TreeNatCode;
         await workspace.FinishEditingAsync();
@@ -177,7 +177,7 @@ public sealed class GlassVehiclePickerWebTests
     public async Task OpenOnABlankVehicleOpensTheEstimatorOnAPlaceholder()
     {
         var (workspace, picker) = await WaitingOnThePickerAsync();
-        await using var _ = workspace;
+        await using var disposing = workspace;
         var form = FormFor(await PageAsync(workspace, picker + Listed), "Blank");
 
         using var blank = await workspace.SettleAsync(
