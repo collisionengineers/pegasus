@@ -1166,19 +1166,54 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         // Every caller has already found the promotion target current inside
         // the same serializable confirmation, so it is not asked again here.
-        // The completion marker and the plan are read together.
-        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, associationVersion);
-        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, associationVersion);
+        // The completion marker and the plan are read together. A filing not
+        // bound to an association version completes the plan it was filed
+        // under on this Case, an earlier build's receipt-wide plan included,
+        // under that plan's own completion key (#2656).
+        var versionedPlanKey = associationVersion is { } planVersion
+            ? AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, planVersion)
+            : null;
+        var versionedCompletionKey = associationVersion is { } completionVersion
+            ? AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, completionVersion)
+            : null;
+        var ordinaryKeys = associationVersion is null
+            ? IntakePromotionTarget.OrdinaryPlanKeys(receiptId, caseId)
+            : [];
+        var ordinaryCompletionKeys = associationVersion is null
+            ? new[]
+            {
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId),
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, (long?)null)
+            }
+            : [];
         var history = await db.IntakeMutationHistory.AsNoTracking()
-            .Where(item => item.OperationKey == completionKey || item.OperationKey == planKey)
+            .Where(item => item.OperationKey == versionedPlanKey
+                || item.OperationKey == versionedCompletionKey
+                || ordinaryKeys.Contains(item.OperationKey)
+                || ordinaryCompletionKeys.Contains(item.OperationKey))
             .ToArrayAsync(cancellationToken);
-        if (history.Any(item => item.OperationKey == completionKey))
+        string completionKey;
+        IntakeMutationHistoryEntity? plan;
+        if (versionedPlanKey is not null)
+        {
+            completionKey = versionedCompletionKey!;
+            plan = history.SingleOrDefault(item => item.OperationKey == versionedPlanKey);
+        }
+        else
+        {
+            var ordinary = IntakePromotionTarget.SelectOrdinaryPlan(history, receiptId, caseId);
+            completionKey = ordinary.CompletionKey;
+            plan = ordinary.Plan;
+        }
+        // A completion counts only as this receipt's on this Case.
+        if (history.Any(item => item.OperationKey == completionKey
+                && item.IntakeReceiptId == receiptId && item.CaseId == caseId))
         {
             return true;
         }
 
-        var plan = history.SingleOrDefault(item => item.OperationKey == planKey);
-        if (plan?.CaseId != caseId || string.IsNullOrWhiteSpace(plan.AfterJson))
+        if (plan is null || plan.IntakeReceiptId != receiptId || plan.CaseId != caseId
+            || string.IsNullOrWhiteSpace(plan.AfterJson))
         {
             return false;
         }
@@ -2073,9 +2108,11 @@ public sealed partial class ReconcilePendingArtifactCustody
             return new(receiptId, 0, false, 0, null);
         }
         var currentPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, target.AssociationVersion);
-        var oldPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        // The ordinary plans are this Case's own and, from a build before
+        // #2656, the receipt's single plan when it was made on this Case.
+        var ordinaryPlanKeys = IntakePromotionTarget.OrdinaryPlanKeys(receiptId, caseId);
         var plans = await db.IntakeMutationHistory.AsNoTracking()
-            .Where(item => item.OperationKey == currentPlanKey || item.OperationKey == oldPlanKey)
+            .Where(item => item.OperationKey == currentPlanKey || ordinaryPlanKeys.Contains(item.OperationKey))
             .ToArrayAsync(cancellationToken);
         var plan = plans.SingleOrDefault(item => item.OperationKey == currentPlanKey && item.CaseId == caseId);
         if (plan is null)
@@ -2102,7 +2139,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 select association.IntakeReceiptId).AnyAsync(cancellationToken);
             if (!failedLinkedMail)
             {
-                plan = plans.SingleOrDefault(item => item.OperationKey == oldPlanKey && item.CaseId == caseId);
+                plan = IntakePromotionTarget.SelectOrdinaryPlan(plans, receiptId, caseId).Plan;
             }
         }
         if (plan?.CaseId != caseId)
