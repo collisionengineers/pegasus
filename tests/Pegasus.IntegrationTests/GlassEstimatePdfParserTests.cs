@@ -1592,6 +1592,22 @@ public sealed class GlassEstimateEmptySheetParserTests
     }
 
     [Fact]
+    public void ASundrySummaryRowInsideSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(
+            includeSelectedCriteria: true, summaryRowInCriteriaBlock: "Sundry items (2.00 %)",
+            criteriaRowHasMoney: false);
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ASectionLabelInsideSelectedCriteriaIsRefusedByBothEntryPoints()
     {
         var pdf = EmptySheetPdf(

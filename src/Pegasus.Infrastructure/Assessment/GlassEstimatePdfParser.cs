@@ -503,6 +503,7 @@ internal static class GlassEstimatePdfParser
             text == "Total" || text.StartsWith("Total ", StringComparison.Ordinal)
             || text == "VAT" || text.StartsWith("VAT ", StringComparison.Ordinal)
             || text == "Repair costs" || text.StartsWith("Repair costs ", StringComparison.Ordinal)
+            || text == "Sundry items" || text.StartsWith("Sundry items ", StringComparison.Ordinal)
             || text == "Part index" || text.StartsWith("Part index ", StringComparison.Ordinal)
             || text == "Additional Fields" || text.StartsWith("Additional Fields ", StringComparison.Ordinal)
             || SectionLabels.Any(entry => text == entry.Label

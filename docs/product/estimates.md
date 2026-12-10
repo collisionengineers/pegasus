@@ -285,9 +285,10 @@ Both routes land the same spec.
   at zero, is read as empty and refused by the session as carrying no estimate
   (`glass.export.empty`). Glass's `Selected criteria` heading may follow that
   zero total. Until `Additional Fields`, its rows may contain text only in the
-  label column, not a Total, VAT, repair-cost, section or `Part index` label;
-  no criteria rows is also valid. A non-zero `Total repair costs`, or that row beside
-  section rows, is still refused. `Additional Fields` and `Part index` are
+  label column, not a Total, VAT, repair-cost, `Sundry items`, section or
+  `Part index` label; no criteria rows is also valid. A non-zero
+  `Total repair costs`, or that row beside section rows, is still refused.
+  `Additional Fields` and `Part index` are
   accepted only in the empty layout.
 - Sheet labour hours are already net of overlap and are not reduced again by
   the XML's gross-time rule. The sheet's time unit (`1 Hour` or N work units
