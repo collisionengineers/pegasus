@@ -746,7 +746,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .auth-card .glass-case{margin:-24px 0 24px}
 /* The vehicle picker a plate Glass's does not know opens on (round v65). */
 .glass-picker{display:grid;gap:12px;min-width:0}
-.glass-picker .filter-bar.glass-picker-filters{margin:0}
+.glass-picker .filter-bar.glass-picker-filters{display:flex;gap:8px;margin:0}
 .glass-picker .glass-picker-filters .field{flex:1 1 145px}
 .glass-picker .glass-picker-filters .field>label{display:flex;align-items:center;gap:6px;min-height:18px}
 .glass-picker .glass-picker-count{margin:0;font-size:12px;color:var(--muted)}
