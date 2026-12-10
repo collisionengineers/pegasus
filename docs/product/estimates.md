@@ -611,11 +611,13 @@ not search the plate.
   launch stage does, and frees the account. The host log says the session
   waits for its vehicle.
 - The picker says "Glass's does not know <registration>. Choose the vehicle."
-  Its filters are Vehicle type (Car), Plate year, Plate month, Make, Model,
+  Its filters are Vehicle type (Car), Plate year (1999 to the current year,
+  where Glass's tree answers), Plate month, Make, Model,
   Body type, Doors, Fuel, Transmission and Engine. They start from what the
   Case records: plate year and month from the vehicle lookup's first-use
   date, tagged Lookup, or without one the Case's Year, with the month left to
-  the Engineer; make ignoring case; model as the longest Glass's model name
+  the Engineer, and a year outside the picker's range is left unset; make
+  ignoring case; model as the longest Glass's model name
   that starts the Case's model and ends at a word break ("207 CC" for
   "207 CC GT"), or Any when none does or two tie; fuel, body type and
   transmission only when the Case records them in Glass's own words. Engine is

@@ -15,10 +15,11 @@ namespace Pegasus.Infrastructure.Glass;
 public sealed partial class GlassRepairEstimateGateway
 {
     /// <summary>
-    /// The earliest plate year the picker offers.
-    /// Waiting for the live read of where Glass's own tree takes its years from.
+    /// The earliest plate year the picker offers; the latest is the current year.
+    /// Glass's year list starts at 1999 and its tree answers nothing earlier, while
+    /// it answers for the current year beyond its list (lead's live read, 10 December 2026).
     /// </summary>
-    private const int EarliestPlateYear = 1950;
+    private const int EarliestPlateYear = 1999;
 
     public async Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
         ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken)

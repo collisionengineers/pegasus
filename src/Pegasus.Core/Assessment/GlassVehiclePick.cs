@@ -321,8 +321,9 @@ public static class GlassVehiclePick
 
     /// <summary>
     /// What the picker shows for the count Glass's gave, or null when it gave
-    /// none: no month asks for one; no make or model is drawn as too many, as
-    /// the approved mockup draws Model at "Any"; no count or none says no
+    /// none: no month asks for one; no make or model chosen says to narrow the
+    /// choices ("Same line for both", operator, 10 December 2026), told apart
+    /// from no match by the filters, not by the count; no count or none says no
     /// vehicle matches; and more than Pegasus lists (Glass's has no cap) says
     /// to narrow the choices.
     /// </summary>

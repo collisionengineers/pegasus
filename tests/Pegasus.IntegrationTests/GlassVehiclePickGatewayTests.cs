@@ -158,6 +158,31 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(counted, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
     }
 
+    /// <summary>
+    /// Plate years run from 1999, where Glass's tree starts answering, to the
+    /// current year by the gateway's clock (lead's ruling, 10 December 2026);
+    /// a first-use year outside them leaves the year, and so the list, unset.
+    /// </summary>
+    [Theory]
+    [InlineData(1998, false)]
+    [InlineData(1999, true)]
+    [InlineData(2032, false)]
+    public async Task PlateYearsRunFrom1999ToTheCurrentYear(int firstUsedYear, bool kept)
+    {
+        var harness = PickerHarness(firstUsed: new DateOnly(firstUsedYear, 6, 15));
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        var current = harness.Clock.GetUtcNow().Year;
+        Assert.Equal(
+            Enumerable.Range(1999, current - 1999 + 1).Select(year => year.ToString(System.Globalization.CultureInfo.InvariantCulture)).OrderDescending(),
+            picker.PlateYear.Options.Select(option => option.Key));
+        Assert.Equal(kept ? firstUsedYear : (int?)null, picker.Query.PlateYear);
+        Assert.Equal(kept ? GlassTreeAnswer.List : GlassTreeAnswer.MonthNeeded, picker.Answer);
+    }
+
     public static TheoryData<long, GlassTreeAnswer> TreeCounts() => new()
     {
         { 0, GlassTreeAnswer.None },
