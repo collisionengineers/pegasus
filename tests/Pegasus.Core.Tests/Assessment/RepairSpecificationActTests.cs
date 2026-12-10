@@ -454,6 +454,50 @@ public sealed class RepairSpecificationActTests
     }
 
     [Fact]
+    public void SupplementaryStatementNamesTransitionsButOmitsWorkIncludedOnBothSides()
+    {
+        var removed = Line("check_labour") with { Description = "Included removed", Justification = "Included; no separate charge." };
+        var added = Line("check_labour") with { Description = "Included added", Justification = "Included; no separate charge." };
+        var fromChange = Line("check_labour") with { Description = "Included becomes timed", Justification = "Included; no separate charge." };
+        var toChange = fromChange with { WorkUnits = 1m };
+        var fromOther = Line("check_labour", workUnits: 1m) with { Description = "Timed becomes included", Justification = "Included; no separate charge." };
+        var toOther = fromOther with { WorkUnits = null };
+        var fromIncluded = Line("check_labour", paintWorkUnits: 1m) with
+        {
+            Description = "Still included", Justification = "Included in row 1; no separate charge.",
+        };
+        var toIncluded = fromIncluded with
+        {
+            PaintWorkUnits = 2m, Justification = "Included in row 2; no separate charge.",
+        };
+        var from = Estimate(Header(rate: 48m), removed, fromChange, fromOther, fromIncluded);
+        var to = Estimate(Header(rate: 48m), added, toChange, toOther, toIncluded);
+
+        var diff = RepairSpecificationComparison.Compare(from, to);
+        Assert.Single(diff.Added);
+        Assert.Single(diff.Removed);
+        Assert.Equal(3, diff.Changed.Count);
+        var statement = RepairSpecificationComparison.SupplementaryStatement(diff, "estimate");
+        Assert.Contains("the repair specification has been revised.", statement, StringComparison.Ordinal);
+        Assert.DoesNotContain("Included added", statement, StringComparison.Ordinal);
+        Assert.DoesNotContain("Included removed", statement, StringComparison.Ordinal);
+        Assert.Contains("Included becomes timed", statement, StringComparison.Ordinal);
+        Assert.Contains("Timed becomes included", statement, StringComparison.Ordinal);
+        Assert.DoesNotContain("Still included", statement, StringComparison.Ordinal);
+        Assert.Contains("The estimated repair cost has", statement, StringComparison.Ordinal);
+        var onlyIncluded = diff with { Changed = [Assert.Single(diff.Changed, change => change.From.Description == "Still included")] };
+        Assert.Contains("the repair specification has been revised.",
+            RepairSpecificationComparison.SupplementaryStatement(onlyIncluded, "estimate"), StringComparison.Ordinal);
+
+        var chargeable = Line("check_labour", workUnits: 1m) with
+        {
+            Description = "Road test", Justification = "Included; no separate charge.",
+        };
+        var withChargeable = diff with { Added = [.. diff.Added, chargeable] };
+        Assert.Contains("Road test", RepairSpecificationComparison.SupplementaryStatement(withChargeable, "estimate"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ARemovedLineAndARevisedRepairTimeReadInTheStatement()
     {
         var from = Estimate(

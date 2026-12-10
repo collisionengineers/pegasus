@@ -163,8 +163,11 @@ is marked.
 - A spec that an import changed supplements the version the last sent report
   used (else the grid it replaced), with the reason "Supplementary estimate
   received"; no statement is composed against a version with no lines. The
-  composed supplementary statement prints on the report only when the
-  Engineer says so; **Dismiss** clears what the spec supplements, recorded by
+  newly composed supplementary statement leaves added and removed included
+  operations out of the rows it names, and leaves out changes included on both
+  sides. It names changes between included and chargeable work. A stored
+  statement keeps its text even in a new report. The
+  statement prints on the report only when the Engineer says so; **Dismiss** clears what the spec supplements, recorded by
   the next Case Save.
 - Send to AI proposes only.
 
@@ -302,7 +305,10 @@ Both routes land the same spec.
   Specialist line: priced by hours at the spec's rate, or a fixed sum when it
   has no hours.
 - An included operation is a no-charge Other line, with no hours or price,
-  noted as included in its row. It is never a new part.
+  noted as included in its row. It is never a new part. It stays in the
+  Repair Spec grid, indented with its note, and is left out of the Case
+  page's and report's Additional Operations lists, the figure breakdown and
+  Print Repair Spec.
 - A part's side prints after its description, `(L)` or `(R)`.
 - A guide time or price the engineer changed in Glass's, Glass's reason for
   it (XML only), and a row's annotations and selected criteria are the line's

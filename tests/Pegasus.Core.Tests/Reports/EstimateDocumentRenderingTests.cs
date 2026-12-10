@@ -45,6 +45,42 @@ public sealed class EstimateDocumentRenderingTests
     }
 
     [Fact]
+    public void IncludedOperationsAreOmittedButChargeableOtherAndTotalsRemain()
+    {
+        var included = Line("check_labour", 1, "Included trim") with
+        {
+            Justification = "Included in Body row 1; no separate charge.",
+        };
+        var check = Line("check_labour", 2, "Road test", workUnits: 1m) with { Justification = included.Justification };
+        var price = Line("check_labour", 3, "Priced operation", price: 5m) with { Justification = included.Justification };
+        var withIncluded = Estimate(Details(rate: 50m), included, check, price);
+        var withoutIncluded = withIncluded with { Lines = [check, price] };
+
+        var snapshot = Snapshot(withIncluded);
+        Assert.Collection(snapshot.Lines,
+            line => Assert.Equal("Road test", line.Description),
+            line => Assert.Equal("Priced operation", line.Description));
+        Assert.Equal(EstimateHours.Of(withoutIncluded), snapshot.Hours);
+        Assert.Equal(EstimateTotals.Compute(withoutIncluded).Printed, snapshot.Totals.Printed);
+        Assert.Equal(EstimateTotals.Breakdown(withoutIncluded), snapshot.Breakdown);
+        snapshot.Validate();
+    }
+
+    [Fact]
+    public void AnEstimateWithOnlyIncludedRowsHasTheExistingEmptyDocumentRefusal()
+    {
+        var included = Line("check_labour", 1, "Included trim") with
+        {
+            Justification = "Included in Body row 1; no separate charge.",
+        };
+        var snapshot = Snapshot(Estimate(Details(rate: 50m), included));
+
+        Assert.Empty(snapshot.Lines);
+        var error = Assert.Throws<ReportRenderRejectedException>(snapshot.Validate);
+        Assert.Equal("The estimate has no lines.", error.Message);
+    }
+
+    [Fact]
     public void ALinesPriceIsItsUnitAmountTimesItsQuantity()
     {
         var snapshot = Snapshot(Estimate(

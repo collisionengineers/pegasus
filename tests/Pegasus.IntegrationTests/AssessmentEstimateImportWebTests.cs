@@ -1735,6 +1735,133 @@ public sealed partial class AssessmentEstimateImportWebTests
         return await client.SendAsync(request);
     }
 
+    [Fact]
+    public async Task IncludedRowsRemainInTheGridButNotInTheWorkList()
+    {
+        var caseId = Guid.NewGuid();
+        var initial = DraftSpecification(caseId);
+        var original = initial.Lines.Single();
+        var included = original with
+        {
+            Id = Guid.NewGuid(), Position = 2, Type = "check_labour", Description = "Included trim",
+            WorkUnits = null, Price = null, Justification = "Included in Body row 1; no separate charge.",
+        };
+        var check = original with
+        {
+            Id = Guid.NewGuid(), Position = 3, Type = "check_labour", Description = "Road test",
+            WorkUnits = 1m, Price = null, Justification = included.Justification,
+        };
+        var price = original with
+        {
+            Id = Guid.NewGuid(), Position = 4, Type = "check_labour", Description = "Priced operation",
+            WorkUnits = null, Price = 5m, Justification = included.Justification,
+        };
+        var draft = initial with { Lines = [original, included, check, price] };
+        var store = new RecordingStores(caseId) { WorkingEstimate = draft };
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = Compose(baseFactory, store);
+        using var client = CreateEngineerClient(factory);
+        var url = $"?section=estimate&estimate={draft.SpecificationId:D}";
+
+        var reading = await client.GetStringAsync($"/Cases/{caseId:D}{url}");
+        var editing = await EnterEditModeAsync(client, caseId, url);
+        AssertEstimateLists(reading);
+        AssertEstimateLists(editing);
+    }
+
+    [Fact]
+    public async Task EditorRedrawUsesPostedOperationAndHoursForTheWorkList()
+    {
+        var caseId = Guid.NewGuid();
+        var initial = DraftSpecification(caseId);
+        var source = initial.Lines.Single();
+        var note = "Included in Body row 1; no separate charge.";
+        var changed = source with
+        {
+            Id = Guid.NewGuid(), Position = 1, Type = "check_labour", Description = "Changed to repair",
+            WorkUnits = null, Price = null, Justification = note,
+        };
+        var sibling = changed with { Id = Guid.NewGuid(), Position = 2, Description = "Included sibling" };
+        var cleared = changed with { Id = Guid.NewGuid(), Position = 3, Description = "Cleared hours", WorkUnits = 1m };
+        var charged = changed with { Id = Guid.NewGuid(), Position = 4, Description = "Road test", WorkUnits = 1m };
+        var draft = initial with { Lines = [changed, sibling, cleared, charged] };
+        var store = new RecordingStores(caseId) { WorkingEstimate = draft };
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = Compose(baseFactory, store);
+        using var client = CreateEngineerClient(factory);
+        var editing = await EnterEditModeAsync(client, caseId, $"?section=estimate&estimate={draft.SpecificationId:D}");
+        var fields = new List<KeyValuePair<string, string>>
+        {
+            new("__RequestVerificationToken", AntiforgeryValue(editing)),
+            new("estimateId", draft.SpecificationId.ToString("D")),
+            new("estimateName", draft.Details.Name),
+            new("estimateLabourRate", "55"),
+            new("estimateVatPercent", "20"),
+        };
+        fields.AddRange(HeaderFields(draft.Details.VatPolicy, draft.Details.AppliedDiscounts));
+        foreach (var (line, operation, hours) in new[]
+        {
+            (changed, "Repair", string.Empty),
+            (sibling, "Other", string.Empty),
+            (cleared, "Other", string.Empty),
+            (charged, "Other", "1"),
+        })
+        {
+            fields.Add(new("lineId", line.Id.ToString("D")));
+            fields.Add(new("lineOperation", operation));
+            fields.Add(new("lineDescription", line.Description!));
+            fields.Add(new("linePartNumber", string.Empty));
+            fields.Add(new("lineQuantity", string.Empty));
+            fields.Add(new("lineLabourHours", hours));
+            fields.Add(new("linePaintHours", string.Empty));
+            fields.Add(new("linePartPounds", string.Empty));
+            fields.Add(new("lineMaterials", string.Empty));
+        }
+        using var response = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=EditLine&section=estimate", new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        var gridStart = html.IndexOf("data-estimate-grid-body", StringComparison.Ordinal);
+        Assert.True(gridStart >= 0);
+        var gridEnd = html.IndexOf("</tbody>", gridStart, StringComparison.Ordinal);
+        Assert.True(gridEnd > gridStart);
+        var grid = html[gridStart..gridEnd];
+        Assert.Contains("Included sibling", grid, StringComparison.Ordinal);
+        Assert.Contains("data-estimate-included=\"true\"", grid, StringComparison.Ordinal);
+        Assert.Contains(note, grid, StringComparison.Ordinal);
+        var listStart = html.IndexOf("data-estimate-worklists", StringComparison.Ordinal);
+        Assert.True(listStart >= 0);
+        var listEnd = html.IndexOf("data-estimate-rollup", listStart, StringComparison.Ordinal);
+        Assert.True(listEnd > listStart);
+        var lists = html[listStart..listEnd];
+        var repairs = Regex.Match(lists, @"Repairs required</div><ul>(?<items>.*?)</ul>", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(repairs.Success);
+        Assert.Contains("Changed to repair", repairs.Groups["items"].Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("Included sibling", lists, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cleared hours", lists, StringComparison.Ordinal);
+        Assert.Contains("Road test", lists, StringComparison.Ordinal);
+    }
+
+    private static void AssertEstimateLists(string html)
+    {
+        var gridStart = html.IndexOf("data-estimate-grid-body", StringComparison.Ordinal);
+        Assert.True(gridStart >= 0);
+        var gridEnd = html.IndexOf("</tbody>", gridStart, StringComparison.Ordinal);
+        Assert.True(gridEnd > gridStart);
+        var grid = html[gridStart..gridEnd];
+        Assert.Contains("Included trim", grid, StringComparison.Ordinal);
+        Assert.Contains("data-estimate-included=\"true\"", grid, StringComparison.Ordinal);
+        Assert.Contains("Included in Body row 1; no separate charge.", grid, StringComparison.Ordinal);
+        var listStart = html.IndexOf("data-estimate-worklists", StringComparison.Ordinal);
+        Assert.True(listStart >= 0);
+        var listEnd = html.IndexOf("data-estimate-rollup", listStart, StringComparison.Ordinal);
+        Assert.True(listEnd > listStart);
+        var lists = html[listStart..listEnd];
+        Assert.DoesNotContain("Included trim", lists, StringComparison.Ordinal);
+        Assert.Contains("Road test", lists, StringComparison.Ordinal);
+        Assert.Contains("Priced operation", lists, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// v28 P10: an unrecorded repairer VAT status stands on Registered and
     /// does not gate Use repair spec. The control is offered.

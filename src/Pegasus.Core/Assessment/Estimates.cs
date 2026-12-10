@@ -328,7 +328,7 @@ public enum EstimateLineColumns
 /// Other line with neither hours nor a price, noted as included in its row.
 /// The note is the line's Justification; this is the one place that writes
 /// it and the one place that recognises it, so the grid can draw the line as
-/// included (v36 item AC, 9 October 2026).
+/// included and the report and estimate work lists can omit it.
 /// </summary>
 public static class IncludedOperations
 {
@@ -345,6 +345,10 @@ public static class IncludedOperations
         && price is null
         && justification is not null
         && justification.StartsWith(NotePrefix, StringComparison.Ordinal);
+
+    /// <summary>Whether a recorded line is an included operation.</summary>
+    public static bool IsIncluded(CaseEstimateLineRecord line) =>
+        IsIncluded(line.Type, line.WorkUnits, line.Price, line.Justification);
 
     /// <summary>The note's own sentence, without the annotations that may follow it.</summary>
     public static string Sentence(string justification)
