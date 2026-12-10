@@ -336,25 +336,22 @@ public sealed class MailWorkspaceWebTests
         // A category is not an Inbox filter. TryParseQueue accepts only an
         // absent value or no_case_found. The unfiltered scope is the absent
         // parameter.
-        // "sort" has no "asc"/"desc" sentinel either: TryParseSort accepts
-        // only the absent value (newest) or "oldest" — the same two states
-        // the sort toggle link itself draws (Index.cshtml.cs OldestFirst /
-        // RefreshFields), so "oldest" is the value that exercises the
-        // round-trip instead of hitting that same 404.
+        // The Received heading follows the Cases list query contract:
+        // sort=received&dir=asc is oldest first; no sort is newest first.
         // "search" matches against the attachment file name or an
         // IntakeReceipts search document (BuildMatches) — never the seeded
         // subject/body text, and SeedAsync writes no IntakeReceipts row — so
         // "estimate" (the attachment every seeded row carries) is the term
         // that actually leaves rows in the filtered list; a term that
         // matches nothing would render zero rows and no row link at all.
-        var query = $"mailbox={FirstMailboxFilter}&folder=inbox&search=estimate&sort=oldest";
+        var query = $"mailbox={FirstMailboxFilter}&folder=inbox&search=estimate&sort=received&dir=asc";
         await GetHtmlAsync(client, "/Inbox");
         var listHtml = await GetHtmlAsync(client, $"/Inbox?{query}");
 
         // Prove a row actually rendered under this filtered query before
         // reading anything off it, then read the "unread"/"sort" tokens off
         // that rendered row's own link (Index.cshtml's row <a>) rather than
-        // asserting a guessed ordered substring — the sort *toggle* link
+        // asserting a guessed ordered substring — the Received heading link
         // deliberately carries the opposite value, so only the row link
         // proves what this query round-trips.
         var triggerIndex = listHtml.IndexOf("data-mail-open", StringComparison.Ordinal);
@@ -369,7 +366,8 @@ public sealed class MailWorkspaceWebTests
         var rowHref = WebUtility.HtmlDecode(rowHrefMatch.Groups["href"].Value);
         // No Unread scope (Inbox, 13 September): the row link never carries one.
         Assert.DoesNotContain("unread=", rowHref, StringComparison.Ordinal);
-        Assert.Contains("sort=oldest", rowHref, StringComparison.Ordinal);
+        Assert.Contains("sort=received", rowHref, StringComparison.Ordinal);
+        Assert.Contains("dir=asc", rowHref, StringComparison.Ordinal);
 
         // The dialog's fragment reads the same exact message and writes nothing.
         using (var dialogResponse = await client.GetAsync($"/Inbox/{ids[0]:D}?{query}&handler=Dialog"))
@@ -391,7 +389,8 @@ public sealed class MailWorkspaceWebTests
         // mailbox id, not the seed key.
         Assert.Contains($"mailbox={FirstMailboxFilter}", messageHtml, StringComparison.Ordinal);
         Assert.Contains("search=estimate", messageHtml, StringComparison.Ordinal);
-        Assert.Contains("sort=oldest", messageHtml, StringComparison.Ordinal);
+        Assert.Contains("sort=received", messageHtml, StringComparison.Ordinal);
+        Assert.Contains("dir=asc", messageHtml, StringComparison.Ordinal);
 
         Assert.Equal(0, classificationStore.CorrectionCalls);
     }
@@ -1520,7 +1519,7 @@ public sealed class MailWorkspaceWebTests
 
         var html = await GetHtmlAsync(
             client,
-            $"/Inbox?mailbox={FirstMailboxFilter}&sort=oldest&selected={ids[1]:D}");
+            $"/Inbox?mailbox={FirstMailboxFilter}&sort=received&dir=asc&selected={ids[1]:D}");
 
         Assert.Contains(InboxRowList, html, StringComparison.Ordinal);
         var selectedRow = MailRow(html, ids[1]);
@@ -1533,7 +1532,8 @@ public sealed class MailWorkspaceWebTests
         var subject = Between(selectedRow, "<a class=\"row-title\"", "</a>");
         Assert.Contains($"href=\"/Inbox/{ids[1]:D}?", subject, StringComparison.Ordinal);
         Assert.Contains($"mailbox={FirstMailboxFilter}", subject, StringComparison.Ordinal);
-        Assert.Contains("sort=oldest", subject, StringComparison.Ordinal);
+        Assert.Contains("sort=received", subject, StringComparison.Ordinal);
+        Assert.Contains("dir=asc", subject, StringComparison.Ordinal);
         Assert.DoesNotContain("selected=", subject, StringComparison.Ordinal);
         Assert.DoesNotContain("title=", subject, StringComparison.Ordinal);
         // Script opens it in the dialog; the link is the record page, as it always was.
@@ -1847,26 +1847,38 @@ public sealed class MailWorkspaceWebTests
         Assert.DoesNotContain("Message 2 from instructions", dismissed, StringComparison.Ordinal);
         Assert.Contains("aria-current=\"page\"", dismissed, StringComparison.Ordinal);
 
-        // The sort toggle flips the received order server-side. The arrow is
-        // rendered through the HTML encoder (an expression, not markup text),
-        // so the page carries the entity form of the glyph; the literal
-        // chunk is "Received " followed by that entity.
-        var oldest = await GetHtmlAsync(client, "/Inbox?sort=oldest");
+        // The Received heading uses the Cases list's sort and direction
+        // query keys, exposes the current order on its link, and remains the
+        // only sortable heading in the compact grid.
+        var oldest = await GetHtmlAsync(client, "/Inbox?sort=received&dir=asc");
         var newestIndex = oldest.IndexOf("Message 2 from instructions", StringComparison.Ordinal);
         var middleIndex = oldest.IndexOf("Message 1 from instructions", StringComparison.Ordinal);
-        Assert.True(newestIndex > middleIndex, "sort=oldest must list the newest message last.");
-        Assert.Contains("Received &#x2191;", oldest, StringComparison.Ordinal);
-        Assert.DoesNotContain("&#x2193;", oldest, StringComparison.Ordinal);
-        Assert.Contains("sort=oldest", oldest, StringComparison.Ordinal);
+        Assert.True(newestIndex > middleIndex, "dir=asc must list the newest message last.");
+        var receivedHeading = Between(oldest, "id=\"cases-sort-received\"", "</a>");
+        Assert.Contains("href=\"/Inbox#cases-sort-received\"", receivedHeading, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Received order: oldest first; activate for newest first\"", receivedHeading, StringComparison.Ordinal);
+        Assert.DoesNotContain("role=\"columnheader\"", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-sort=", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
+        Assert.Contains("icon-arrow-up", receivedHeading, StringComparison.Ordinal);
+        Assert.DoesNotContain("sort-toggle", oldest, StringComparison.Ordinal);
         var newest = await GetHtmlAsync(client, "/Inbox");
-        Assert.Contains("Received &#x2193;", newest, StringComparison.Ordinal);
+        var newestHeading = Between(newest, "inbox-ledger-head", "</div>");
+        Assert.Contains("aria-label=\"Received order: newest first; activate for oldest first\"", newestHeading, StringComparison.Ordinal);
+        Assert.Contains("sort=received&amp;dir=asc#cases-sort-received", newestHeading, StringComparison.Ordinal);
+        Assert.Contains("icon-arrow-down", newestHeading, StringComparison.Ordinal);
+
+        var filter = Between(oldest, "class=\"inbox-toolbar inbox-filter\"", "</form>");
+        Assert.Contains("name=\"sort\" value=\"received\"", filter, StringComparison.Ordinal);
+        Assert.Contains("name=\"dir\" value=\"asc\"", filter, StringComparison.Ordinal);
 
         // An unknown sort or folder value is refused.
         using var badSort = await client.GetAsync("/Inbox?sort=newest-first");
+        using var badDirection = await client.GetAsync("/Inbox?sort=received&dir=sideways");
         using var badFolder = await client.GetAsync("/Inbox?folder=unread");
         using var sent = await client.GetAsync("/Inbox?folder=sent");
         using var deleted = await client.GetAsync("/Inbox?folder=deleted");
         Assert.Equal(HttpStatusCode.NotFound, badSort.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, badDirection.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, badFolder.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, sent.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
@@ -1894,18 +1906,19 @@ public sealed class MailWorkspaceWebTests
         // scope and order, and so does the record's own Dismiss.
         var oldest = await GetHtmlAsync(
             client,
-            $"/Inbox?mailbox={FirstMailboxFilter}&sort=oldest&pageNumber=2");
-        Assert.Contains("sort=oldest&amp;pageNumber=2", oldest, StringComparison.Ordinal);
+            $"/Inbox?mailbox={FirstMailboxFilter}&sort=received&dir=asc&pageNumber=2");
+        Assert.Contains("sort=received&amp;dir=asc&amp;pageNumber=2", oldest, StringComparison.Ordinal);
 
         var detail = await GetHtmlAsync(
             client,
-            $"/Inbox/{ids[0]:D}?mailbox={FirstMailboxFilter}&sort=oldest&pageNumber=2");
+            $"/Inbox/{ids[0]:D}?mailbox={FirstMailboxFilter}&sort=received&dir=asc&pageNumber=2");
         Assert.Contains(
-            $"/Inbox?mailbox={FirstMailboxFilter}&amp;sort=oldest&amp;pageNumber=2",
+            $"/Inbox?mailbox={FirstMailboxFilter}&amp;sort=received&amp;dir=asc&amp;pageNumber=2",
             detail,
             StringComparison.Ordinal);
         var dismissForm = Regex.Match(detail, "<form[^>]*data-message-dismissal=\"dismiss\"[^>]*>").Value;
-        Assert.Contains("sort=oldest", dismissForm, StringComparison.Ordinal);
+        Assert.Contains("sort=received", dismissForm, StringComparison.Ordinal);
+        Assert.Contains("dir=asc", dismissForm, StringComparison.Ordinal);
         Assert.Contains("pageNumber=2", dismissForm, StringComparison.Ordinal);
         // One column: no section rides any of the record's links.
         Assert.DoesNotContain("section=", Between(detail, "<article class=\"record\">", "</article>"), StringComparison.Ordinal);
@@ -1918,7 +1931,9 @@ public sealed class MailWorkspaceWebTests
         await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 30);
         using var client = IntakeWebDriver.CreateClient(factory);
 
-        var html = await GetHtmlAsync(client, $"/Inbox?mailbox={FirstMailboxFilter}&pageNumber=2");
+        var html = await GetHtmlAsync(
+            client,
+            $"/Inbox?mailbox={FirstMailboxFilter}&sort=received&dir=asc&pageNumber=2");
 
         // Refresh reruns the query the operator is looking at. A bare GET form
         // submits nothing and silently resets the screen to page one of
@@ -1928,6 +1943,8 @@ public sealed class MailWorkspaceWebTests
             $"name=\"mailbox\" value=\"{FirstMailboxFilter}\"",
             form,
             StringComparison.Ordinal);
+        Assert.Contains("name=\"sort\" value=\"received\"", form, StringComparison.Ordinal);
+        Assert.Contains("name=\"dir\" value=\"asc\"", form, StringComparison.Ordinal);
         Assert.Contains("name=\"pageNumber\" value=\"2\"", form, StringComparison.Ordinal);
     }
 

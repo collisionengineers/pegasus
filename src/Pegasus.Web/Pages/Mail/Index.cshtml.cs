@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
@@ -69,9 +70,13 @@ public sealed class IndexModel(
     [BindProperty(SupportsGet = true, Name = "principal")]
     public string? PrincipalFilter { get; set; }
 
-    /// <summary>The list's sort toggle: <c>oldest</c>, or absent for newest.</summary>
+    /// <summary>The optional sorted column, matching the Cases list's <c>sort</c> query key.</summary>
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortOrder { get; set; }
+
+    /// <summary>The direction of the received-time heading, matching the Cases list's <c>dir</c> query key.</summary>
+    [BindProperty(SupportsGet = true, Name = "dir")]
+    public string? SortDirection { get; set; }
 
     /// <summary>The message whose row carries the selection mark; the address names it so a reload or Back lands on it.</summary>
     [BindProperty(SupportsGet = true, Name = "selected")]
@@ -99,6 +104,32 @@ public sealed class IndexModel(
     public bool Dismissed { get; private set; }
 
     public bool OldestFirst { get; private set; }
+
+    public string ReceivedSortState => OldestFirst ? "ascending" : "descending";
+
+    public string ReceivedSortHref
+    {
+        get
+        {
+            var fields = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["mailbox"] = MailboxFilter,
+                ["folder"] = FolderRouteValue,
+                ["principal"] = PrincipalFilter,
+                ["search"] = SearchTerm,
+                ["queue"] = QueueFilter,
+                ["sort"] = OldestFirst ? null : "received",
+                ["dir"] = OldestFirst ? null : "asc"
+            };
+            return QueryHelpers.AddQueryString(
+                "/Inbox",
+                fields.Where(field => !string.IsNullOrWhiteSpace(field.Value))) + "#cases-sort-received";
+        }
+    }
+
+    public string? SortRouteValue => OldestFirst ? "received" : null;
+
+    public string? SortDirectionRouteValue => OldestFirst ? "asc" : null;
 
     public RetainedMailPage Results { get; private set; } =
         new([], 1, PageSize, 0, false);
@@ -445,14 +476,15 @@ public sealed class IndexModel(
         search = SearchTerm,
         principal = PrincipalFilter,
         queue = QueueFilter,
-        sort = OldestFirst ? "oldest" : null,
+        sort = SortRouteValue,
+        dir = SortDirectionRouteValue,
         pageNumber = PageNumber is > 1 ? PageNumber : null
     });
 
     private bool TryParseListContext()
     {
         if (!TryParseFolder(FolderFilter, out var folder, out var dismissed)
-            || !TryParseSort(SortOrder, out var oldestFirst)
+            || !TryParseSort(SortOrder, SortDirection, out var oldestFirst)
             || !TryParseQueue(QueueFilter, out var normalizedQueue, out var noCaseFound))
         {
             return false;
@@ -560,7 +592,8 @@ public sealed class IndexModel(
         ["search"] = SearchTerm,
         ["principal"] = PrincipalFilter,
         ["queue"] = QueueFilter,
-        ["sort"] = OldestFirst ? "oldest" : null,
+        ["sort"] = SortRouteValue,
+        ["dir"] = SortDirectionRouteValue,
         ["selected"] = SelectedMessageId?.ToString("D"),
         ["pageNumber"] = Results.Page > 1
             ? Results.Page.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -715,21 +748,15 @@ public sealed class IndexModel(
     }
 
     /// <summary>
-    /// The sort toggle is a link with two states, so only the two drawn values
-    /// are addresses: absent (newest) and <c>oldest</c>.
+    /// The Received heading follows the Cases list: its default is newest first,
+    /// and oldest first is <c>sort=received&amp;dir=asc</c>.
     /// </summary>
-    internal static bool TryParseSort(string? value, out bool oldestFirst)
+    internal static bool TryParseSort(string? value, string? direction, out bool oldestFirst)
     {
-        oldestFirst = false;
-        switch (value)
-        {
-            case null or "":
-                return true;
-            case "oldest":
-                oldestFirst = true;
-                return true;
-            default:
-                return false;
-        }
+        value = string.IsNullOrEmpty(value) ? null : value;
+        direction = string.IsNullOrEmpty(direction) ? null : direction;
+        oldestFirst = direction == "asc";
+        return (value is null or "received")
+            && (direction is null or "asc" or "desc");
     }
 }
