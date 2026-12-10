@@ -96,14 +96,14 @@ public sealed class InlineForwardedMailRouteTests
     }
 
     /// <summary>
-    /// #2550: 38 staff forwards to instructions@ from 3 December 2026 were
-    /// refused as needing "exactly one consistent original sender". Each was
-    /// an Outlook forward of a thread: the staff signature with its inline
-    /// images, then one header block per earlier message, the Principal's and
-    /// the member of staff's own replies between them. Every block names the
-    /// one external sender or Collision Engineers' own, so the thread proves
-    /// that sender (principals.md: the one proved external original sender).
-    /// The message is synthetic, built in the same structure.
+    /// #2550: staff forwards of Outlook threads to instructions@ were refused
+    /// as needing "exactly one consistent original sender". This synthetic
+    /// forward has their structure: the staff signature with its inline
+    /// images, then three header blocks, the Principal's reply, the member of
+    /// staff's own reply and the Principal's request. Each block names one
+    /// address, the Principal's or Collision Engineers' own, so the thread
+    /// proves the Principal's (principals.md: the one proved external
+    /// original sender).
     /// </summary>
     [Fact]
     public async Task AnOutlookThreadForwardProvesItsOneExternalSender()
