@@ -289,7 +289,12 @@ Both routes land the same spec.
   to the hour) converts every printed time to hours; the XML's `TimeUnit`
   does the same, 60 being the hour.
 - Parts and position appendices are evidence for existing rows, never extra
-  charges. Repeated charges and clipped text stay as printed.
+  charges. When no operation-section row is classified as Replace, Glass's
+  prints no parts table and the sheet is read without one. If any such row is
+  present and the parts table is absent, the sheet is refused. The Position
+  appendix stays required and complete. When the parts table is printed, its
+  existing joins and Total Parts reconciliation are required.
+  Repeated charges and clipped text stay as printed.
 - A `Sundry items (N %)` Summary row contributes its printed amount to the
   material-total reconciliation. An amount above zero becomes one parts line
   named `Sundry items`; zero adds no line. A repeated row, unreadable amount or

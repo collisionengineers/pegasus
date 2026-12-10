@@ -359,3 +359,212 @@ public sealed class PdfEstimateDocumentParserTests
                 storedCandidate.MediaType));
     }
 }
+
+/// <summary>CI-run synthetic PDF coverage for Glass repair-only sheets.</summary>
+public sealed class GlassRepairOnlySheetParserTests
+{
+    [Theory]
+    [InlineData("summary-after-aux")]
+    [InlineData("summary-header-at-page-end")]
+    public void RepairOnlySheetWithoutPartsTableReadsThroughBothPdfEntryPoints(string layout)
+    {
+        var pdf = RepairOnlySheetPdf(layout);
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var sheet = PdfEstimateDocumentParser.ReadGlassSheet(pdf);
+
+        Assert.Equal(3, parsed.Lines.Count);
+        Assert.Equal(3, sheet.Estimate.Lines.Count);
+        Assert.Equal(parsed.SourceTotals, sheet.Estimate.SourceTotals);
+        Assert.Null(parsed.SourceTotals!.Parts);
+        Assert.Null(parsed.SourceTotals.Materials);
+        Assert.Equal(2m, parsed.SourceTotals.PanelWorkUnits);
+        Assert.Equal(1m, parsed.SourceTotals.PaintWorkUnits);
+        Assert.Equal(240m, parsed.SourceTotals.Net);
+        Assert.Equal(48m, parsed.SourceTotals.Vat);
+        Assert.Equal(288m, parsed.SourceTotals.Gross);
+        Assert.All(parsed.Lines, line => Assert.Null(line.PartNumber));
+    }
+
+    [Fact]
+    public void AReplacedOperationWithoutPartsTableIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", replaceBody: true),
+            "source appendices are incomplete");
+    }
+
+    [Fact]
+    public void APrintedPartsTableWithoutItsTotalIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", printPartsTable: true, includeTotalParts: false),
+            "source appendices are incomplete");
+    }
+
+    [Fact]
+    public void ARepairOnlySheetWithAnUnmatchedPositionIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", includeAuxiliaryPosition: false),
+            "source appendices are incomplete");
+    }
+
+    [Fact]
+    public void ARepairOnlySheetWithoutTheAppendixEndMarkerIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", includeEndMarker: false),
+            "complete tables are missing");
+    }
+
+    [Fact]
+    public void ACompleteEmptyPartsTableKeepsItsPrintedTotal()
+    {
+        var pdf = RepairOnlySheetPdf("summary-after-aux", printPartsTable: true);
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+
+        Assert.Equal(0m, parsed.SourceTotals!.Parts);
+        Assert.Equal(0m, parsed.SourceTotals.Materials);
+    }
+
+    private static void AssertRefusedByBoth(byte[] pdf, string expectedReason)
+    {
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains(expectedReason, parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedReason, readRejection.Message, StringComparison.Ordinal);
+    }
+
+    private static byte[] RepairOnlySheetPdf(
+        string summaryLayout,
+        bool replaceBody = false,
+        bool printPartsTable = false,
+        bool includeTotalParts = true,
+        bool includeAuxiliaryPosition = true,
+        bool includeEndMarker = true)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var firstPage = builder.AddPage(PageSize.A4);
+        var summaryPage = builder.AddPage(PageSize.A4);
+        void Put(PdfPageBuilder page, double y, params (double X, string Text)[] words)
+        {
+            foreach (var (x, text) in words)
+            {
+                page.AddText(text, 9, new PdfPoint(x, y), font);
+            }
+        }
+
+        Put(firstPage, 800, (28, "Glass's Information Services"));
+        Put(firstPage, 780, (28, "Vehicle Registration Number:"));
+        Put(firstPage, 768, (28, "VIN:"));
+        Put(firstPage, 756, (28, "Glass's national Code"), (194, "123456001"));
+        Put(firstPage, 744, (28, "Date:"), (194, "10.12.2026"));
+        Put(firstPage, 732, (28, "Database version:"), (194, "2026.12."));
+        Put(firstPage, 720, (28, "Labour time unit:"), (194, "1 Hour"));
+        Put(firstPage, 708, (28, "Currency:"), (194, "GBP"));
+
+        Put(firstPage, 630, (28, "Body"), (237, "Repair"), (359, "Overlap-time"));
+        Put(firstPage, 618, (239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        Put(firstPage, 600, (28, "1001"), (92, "Synthetic repair"), (247, replaceBody ? "RP" : "R"),
+            (318, "1.00"), (467, "80.00"), (526, replaceBody ? "100.00" : "0.00"));
+        Put(firstPage, 588, (28, "Labour costs"), (465, "80.00"));
+        Put(firstPage, 576, (28, "Material costs"), (530, replaceBody ? "100.00" : "0.00"));
+        Put(firstPage, 564, (28, "Total Body"), (510, replaceBody ? "180.00" : "80.00"));
+
+        Put(firstPage, 510, (28, "Auxiliary work"), (237, "Repair"), (359, "Overlap-time"));
+        Put(firstPage, 498, (239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        Put(firstPage, 480, (28, "2001"), (92, "Synthetic operation"), (247, "EC"),
+            (318, "1.00"), (467, "80.00"), (526, "0.00"));
+        Put(firstPage, 468, (28, "Labour costs"), (465, "80.00"));
+        Put(firstPage, 456, (28, "Material costs"), (530, "0.00"));
+        Put(firstPage, 444, (28, "Total Auxiliary work"), (510, "80.00"));
+
+        Put(firstPage, 390, (28, "Paint"), (233, "Paint type"), (304, "Paint level"), (512, "Material"));
+        Put(firstPage, 378, (302, "level"), (375, "time"), (521, "costs"));
+        Put(firstPage, 360, (28, "Synthetic paint repair"), (253, "200"), (312, "I"),
+            (383, "1.00"), (457, "80.00"), (527, "0.00"));
+        Put(firstPage, 348, (28, "Labour costs"), (448, "80.00"));
+        Put(firstPage, 336, (28, "Material costs"), (518, "0.00"));
+        Put(firstPage, 324, (28, "Total Paint"), (510, "80.00"));
+
+        if (summaryLayout == "summary-after-aux")
+        {
+            Put(firstPage, 110, (28, "Summary"), (230, "Labour rate"));
+            Put(firstPage, 92, (28, "Body"), (249, "80.00"), (395, "1.00"), (454, "80.00"),
+                (515, replaceBody ? "100.00" : "0.00"));
+            Put(firstPage, 78, (28, "Auxiliary work"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+        }
+        else if (summaryLayout == "summary-header-at-page-end")
+        {
+            Put(firstPage, 32, (28, "Summary"), (230, "Labour rate"));
+        }
+        else
+        {
+            throw new ArgumentOutOfRangeException(nameof(summaryLayout));
+        }
+        Put(firstPage, 20, (286, "-"), (294, "1"), (304, "-"));
+
+        var rowY = 790d;
+        if (summaryLayout == "summary-after-aux")
+        {
+            Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+            rowY -= 18;
+        }
+        else
+        {
+            Put(summaryPage, rowY, (28, "Body"), (249, "80.00"), (395, "1.00"), (454, "80.00"),
+                (515, replaceBody ? "100.00" : "0.00"));
+            rowY -= 14;
+            Put(summaryPage, rowY, (28, "Auxiliary work"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+            rowY -= 14;
+            Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+            rowY -= 18;
+        }
+
+        var totalMaterial = replaceBody ? "100.00" : "0.00";
+        var net = replaceBody ? "340.00" : "240.00";
+        var vat = replaceBody ? "68.00" : "48.00";
+        var gross = replaceBody ? "408.00" : "288.00";
+        Put(summaryPage, rowY, (28, "Total Labour"), (387, "3.00"), (441, "240.00"));
+        rowY -= 14;
+        Put(summaryPage, rowY, (28, "Total Material"), (511, totalMaterial));
+        rowY -= 14;
+        Put(summaryPage, rowY, (28, "Repair costs excl. VAT"), (511, net));
+        rowY -= 14;
+        Put(summaryPage, rowY, (28, "VAT"), (49, "(20.00"), (82, "%)"), (515, vat));
+        rowY -= 14;
+        Put(summaryPage, rowY, (28, "Repair costs incl. VAT"), (505.5, gross));
+        rowY -= 30;
+
+        if (printPartsTable)
+        {
+            Put(summaryPage, rowY, (28, "Part name"), (205, "Part no."), (334, "Previous part no."),
+                (478, "Material costs"));
+            rowY -= 16;
+            if (includeTotalParts)
+            {
+                Put(summaryPage, rowY, (28, "Total Parts"), (509.5, "0.00"));
+                rowY -= 22;
+            }
+        }
+        Put(summaryPage, rowY, (28, "Part name"), (205, "Position no."));
+        rowY -= 16;
+        Put(summaryPage, rowY, (28, "Synthetic repair"), (205, "1001"));
+        rowY -= 14;
+        if (includeAuxiliaryPosition)
+        {
+            Put(summaryPage, rowY, (28, "Synthetic operation"), (205, "2001"));
+            rowY -= 14;
+        }
+        if (includeEndMarker)
+        {
+            Put(summaryPage, rowY, (28, "Abbreviations"), (205, "Description"));
+        }
+        return builder.Build();
+    }
+}

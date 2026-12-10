@@ -8,7 +8,7 @@ namespace Pegasus.Infrastructure.Assessment;
 
 /// <summary>
 /// Reads Glass's printed calculation tables, not flattened text. Included work
-/// and the two appendices remain evidence; only the main rows carry charges.
+/// and any printed appendices remain evidence; only the main rows carry charges.
 /// A sheet prints any of the operation sections Glass's defines (Body,
 /// Mechanical, Electrical, Auxiliary work, Upholstery, Dent repair,
 /// Mechatronics, Special work), each in the Body column layout, then Paint,
@@ -183,6 +183,7 @@ internal static class GlassEstimatePdfParser
         private readonly List<(string Description, string Part, decimal Amount)> parts = [];
         private readonly HashSet<Row> positioned = [];
         private Section section;
+        private bool partsTableStarted;
         private Row? parent;
         private bool annotation;
         private string? registration, vin, date, database, typeNumber, mileage;
@@ -227,6 +228,7 @@ internal static class GlassEstimatePdfParser
             {
                 FlushPosition();
                 section = text.Contains("Previous part no.", StringComparison.Ordinal) ? Section.Parts : Section.Positions;
+                if (section == Section.Parts) partsTableStarted = true;
                 partNumberColumnX = section == Section.Parts ? PartNumberColumnX(row) : null;
                 return;
             }
@@ -774,7 +776,10 @@ internal static class GlassEstimatePdfParser
                 || totalLabour + totalMaterial != net || net + vat != gross
                 || decimal.Round(net.Value * vatPercent.Value / 100, 2, MidpointRounding.AwayFromZero) != vat)
                 throw Reject("The document's printed totals do not reconcile");
-            if (partsTotal is null || parts.Sum(item => item.Amount) != partsTotal
+            var partsAppendixIncomplete = partsTableStarted
+                ? partsTotal is null || parts.Sum(item => item.Amount) != partsTotal
+                : MainRows().Any(item => OperationOf(item) == EstimateOperation.Replace);
+            if (partsAppendixIncomplete
                 || positioned.Count != MainRows().Count()) throw Reject("The source appendices are incomplete");
             JoinParts();
             // Rows the appendix does not name (included work, paint) keep every line they printed.
