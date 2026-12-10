@@ -418,7 +418,8 @@ internal static class GlassEstimatePdfParser
                 emptyAdditionalFields = true;
                 return;
             }
-            if (emptyEstimate && emptySelectedCriteria && text.StartsWith("Part index", StringComparison.Ordinal))
+            if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields
+                && text.StartsWith("Part index", StringComparison.Ordinal))
                 throw Reject("An unknown summary row was found");
             if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields && !emptyPartIndex)
             {
