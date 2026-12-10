@@ -75,10 +75,13 @@ var queueDataMessageSenderRole = subscriptionResourceId('Microsoft.Authorization
 var tableDataContributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
 var monitoringMetricsPublisherRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
 var cognitiveServicesUserRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a97b65f3-24c7-4388-baec-2e87135dc908')
-// Min Pool Size covers one Work Centre load's fan-out of about 14 contexts
-// (issue 1957; 5 was #951's trial and left most of each load opening new
-// physical connections after a lull).
-var webSqlConnectionString = 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Database=${sqlDatabase.name};Authentication=Active Directory Managed Identity;User Id=${webIdentity.properties.clientId};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Min Pool Size=16;'
+// Min Pool Size keeps ready the connections a busy minute uses: a Work
+// Centre load opens about 30 contexts at once and a photo gallery up to 39,
+// and on 9 December 2026 the database peaked at 71 sessions while the Web
+// opened 841 new physical connections in seven hours at 16 (issues 2500 and
+// 2503; 16 was issue 1957's figure for a fan-out of about 14, 5 was #951's
+// trial).
+var webSqlConnectionString = 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Database=${sqlDatabase.name};Authentication=Active Directory Managed Identity;User Id=${webIdentity.properties.clientId};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Min Pool Size=64;'
 var workerSqlConnectionString = 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Database=${sqlDatabase.name};Authentication=Active Directory Managed Identity;User Id=${workerIdentity.properties.clientId};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;'
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
