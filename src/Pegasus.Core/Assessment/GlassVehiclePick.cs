@@ -25,6 +25,9 @@ public enum GlassTreeAnswer
 
     /// <summary>No plate month is chosen, and Glass's tree needs one.</summary>
     MonthNeeded,
+
+    /// <summary>No plate year is chosen, and Glass's tree needs one; asked before the month.</summary>
+    YearNeeded,
 }
 
 /// <summary>One option of a Glass's tree filter: the key Glass's takes and the words it shows.</summary>
@@ -182,6 +185,15 @@ public static class GlassVehiclePick
     }
 
     /// <summary>
+    /// Whether the picker is offered for the Case's vehicle type: a car, or a
+    /// Case with no type recorded yet. Any other type opens on a blank vehicle
+    /// as before the picker ("Blank vehicle as today", operator, 10 December
+    /// 2026); vans can follow as their own work.
+    /// </summary>
+    public static bool PicksFor(string? caseVehicleType) =>
+        string.IsNullOrWhiteSpace(caseVehicleType) || VehicleTypeFor(caseVehicleType) is not null;
+
+    /// <summary>
     /// Glass's vehicle type for the Case's: a car is Glass's car type; any other
     /// type has not been read from the tree and starts unset.
     /// </summary>
@@ -330,8 +342,13 @@ public static class GlassVehiclePick
     public static GlassTreeAnswer Answer(GlassTreeQuery query, long? count)
     {
         ArgumentNullException.ThrowIfNull(query);
-        // The year is missing only when the Case records no Year and no lookup date.
-        if (query.PlateYear is null || query.PlateMonth is null)
+        // A missing year is asked for first ("A year line beside it",
+        // operator, 10 December 2026), then a missing month.
+        if (query.PlateYear is null)
+        {
+            return GlassTreeAnswer.YearNeeded;
+        }
+        if (query.PlateMonth is null)
         {
             return GlassTreeAnswer.MonthNeeded;
         }

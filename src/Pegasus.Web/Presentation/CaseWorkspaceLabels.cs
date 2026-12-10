@@ -1721,6 +1721,7 @@ public static class CaseWorkspaceLabels
         public const string NoVehicle = "No vehicle matches these choices.";
         public const string TooManyVehicles = "More than 200 vehicles match. Narrow the choices.";
         public const string MonthNeeded = "Choose the plate month to list the vehicles.";
+        public const string YearNeeded = "Choose the plate year to list the vehicles.";
 
         /// <summary>The plate months as the picker names them, January first.</summary>
         public static IReadOnlyList<string> MonthNames { get; } =

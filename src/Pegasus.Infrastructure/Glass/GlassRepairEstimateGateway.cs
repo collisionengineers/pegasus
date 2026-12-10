@@ -783,22 +783,24 @@ public sealed partial class GlassRepairEstimateGateway(
                     var lookup = await StageAsync(session, "Lookup", () => client.LookupAsync(provider.Registration, provider.MileageMiles, cancellationToken));
                     provider.NatCode = lookup.NatCode;
                 }
-                catch (GlassMvaStageException notFound)
-                    when (notFound.FailureCode == GlassFailure.LookupNotFound && provider.MayPick)
-                {
-                    // A member of staff chooses the vehicle from Glass's search
-                    // tree before anything is made (round v65, operator,
-                    // 10 December 2026). The tree is read once now, so a tree
-                    // Glass's will not answer fails the launch here; the
-                    // session then waits, Active and holding the account.
-                    await StageAsync(session, "Tree", () => PickerAsync(client, session, provider, null, cancellationToken));
-                    provider.AwaitingPick = true;
-                    LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
-                    return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
-                        null, provider, digest, null, CancellationToken.None);
-                }
                 catch (GlassMvaStageException notFound) when (notFound.FailureCode == GlassFailure.LookupNotFound)
                 {
+                    if (provider.MayPick
+                        && GlassVehiclePick.PicksFor((await caseAuthority.ReadVehicleFactsAsync(
+                            session.CaseId, provider.Registration, cancellationToken)).VehicleType))
+                    {
+                        // A member of staff chooses a car from Glass's search
+                        // tree before anything is made (round v65, operator,
+                        // 10 December 2026). The tree is read once now, so a tree
+                        // Glass's will not answer fails the launch here; the
+                        // session then waits, Active and holding the account.
+                        await StageAsync(session, "Tree", () => PickerAsync(client, session, provider, null, cancellationToken));
+                        provider.AwaitingPick = true;
+                        LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
+                        return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
+                            null, provider, digest, null, CancellationToken.None);
+                    }
+
                     // The portal's own "vehicle details have not been found".
                     // The estimate is started on a placeholder vehicle and the
                     // Engineer identifies the real one inside the estimator

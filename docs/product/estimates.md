@@ -600,9 +600,11 @@ part of the build, so the list stays until the staff member's next press of
 
 A member of staff's press that starts a new estimate on a plate Glass's does
 not know opens a vehicle picker in the Glass's window, so the estimate starts
-on the real car (operator, 10 December 2026). A connector's session starts on
-a placeholder vehicle, as it did before; a reopen and a continued session do
-not search the plate.
+on the real car (operator, 10 December 2026). Only a car, or a Case with no
+vehicle type recorded yet, gets the picker: a van, motorcycle, scooter,
+trailer or any other type opens on a blank vehicle exactly as before, with no
+tree read. A connector's session starts on a placeholder vehicle, as it did
+before; a reopen and a continued session do not search the plate.
 
 - The launch's plate search is made once. An answer without a type number
   settles nothing. Pegasus then reads Glass's search tree once, and the session
@@ -625,7 +627,8 @@ not search the plate.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
   Glass's counts and lists only with a make and a model, and lists every row
   it has, so Pegasus asks for the count first and the rows only up to 200.
-  With no plate month the picker says "Choose the plate month to list the
+  With no plate year the picker says "Choose the plate year to list the
+  vehicles."; with a year but no plate month, "Choose the plate month to list the
   vehicles."; with no match, "No vehicle matches these choices."; above 200,
   or with Make or Model at Any, "More than 200 vehicles match. Narrow the
   choices." Otherwise it counts

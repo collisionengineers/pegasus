@@ -226,11 +226,13 @@ public sealed class GlassVehiclePickerWebTests
         { "0", Listed, 0 },
         { "too-many", "?year=2009&month=6&make=" + GlassProviderFixture.TreeMakeKey + "&model=", 2 },
         { "month", "?year=2009&month=&make=" + GlassProviderFixture.TreeMakeKey + "&model=" + GlassProviderFixture.TreeModelKey, 2 },
+        { "year", "?year=&month=6&make=" + GlassProviderFixture.TreeMakeKey + "&model=" + GlassProviderFixture.TreeModelKey, 2 },
     };
 
     /// <summary>
     /// Open on a blank vehicle is offered, and works with no row chosen,
-    /// whatever the picker answers: a list, no vehicle, too many, or no month.
+    /// whatever the picker answers: a list, no vehicle, too many, no month or
+    /// no year.
     /// </summary>
     [Theory]
     [MemberData(nameof(EveryAnswer))]
@@ -241,6 +243,11 @@ public sealed class GlassVehiclePickerWebTests
         GlassProviderFixture.ScriptTree(workspace.Mva, count);
         var html = await PageAsync(workspace, picker + filters);
         Assert.Contains("data-picker-count=\"" + (answer == "list" ? "2" : answer) + "\"", html, StringComparison.Ordinal);
+        if (answer == "year")
+        {
+            Assert.Contains(GlassLabels.YearNeeded, html, StringComparison.Ordinal);
+            Assert.DoesNotContain(GlassLabels.MonthNeeded, html, StringComparison.Ordinal);
+        }
         Assert.Contains(GlassLabels.OpenBlank, html, StringComparison.Ordinal);
         var form = FormFor(html, "Blank");
         Assert.False(form.ContainsKey("vehicle"));

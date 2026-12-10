@@ -106,6 +106,19 @@ public sealed class GlassVehiclePickTests
     }
 
     [Theory]
+    [InlineData("car", true)]
+    [InlineData(" CAR ", true)]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("van", false)]
+    [InlineData("motorcycle", false)]
+    [InlineData("scooter", false)]
+    [InlineData("trailer", false)]
+    [InlineData("other", false)]
+    public void OnlyACarOrNoRecordedTypeIsPicked(string? recorded, bool picks) =>
+        Assert.Equal(picks, GlassVehiclePick.PicksFor(recorded));
+
+    [Theory]
     [InlineData("car", "10")]
     [InlineData(" Car ", "10")]
     [InlineData("van", null)]
@@ -138,10 +151,12 @@ public sealed class GlassVehiclePickTests
     }
 
     [Fact]
-    public void NoPlateMonthOrYearAsksForTheMonth()
+    public void NoPlateYearAsksForTheYearAndNoMonthForTheMonth()
     {
         Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { PlateMonth = null }, 20));
-        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null }, 20));
+        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null }, 20));
+        // The year is asked for first when both are missing (operator, 10 December 2026).
+        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null, PlateMonth = null }, null));
     }
 
     [Theory]

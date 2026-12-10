@@ -73,6 +73,36 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.False(state.GetProperty("placeholder").GetBoolean());
     }
 
+    /// <summary>
+    /// Only a car, or a Case with no vehicle type yet, gets the picker; any
+    /// other type opens on a blank vehicle exactly as before it, with no tree
+    /// read ("Blank vehicle as today", operator, 10 December 2026).
+    /// </summary>
+    [Theory]
+    [InlineData("van", false)]
+    [InlineData("motorcycle", false)]
+    [InlineData("trailer", false)]
+    [InlineData("car", true)]
+    [InlineData(null, true)]
+    public async Task OnlyACarOrAnUnrecordedTypeGetsThePicker(string? vehicleType, bool picks)
+    {
+        // The placeholder's own detail form, which a blank vehicle is proved by.
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = vehicleType };
+
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(picks, GlassVehiclePick.AwaitsVehiclePick(session));
+        Assert.Equal(picks ? 0 : 1, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(picks, harness.Mva.Count(TreeFill) > 0);
+        if (!picks)
+        {
+            Assert.Equal(PlaceholderVehicleId, session.ProviderVehicleId);
+            Assert.Equal(EreId, session.ProviderEstimateId);
+        }
+    }
+
     /// <summary>Operator, 10 December 2026 (K): a tree Glass's will not answer fails the launch and frees the account.</summary>
     [Fact]
     public async Task ATreeGlassWillNotAnswerFailsTheLaunchAndFreesTheAccount()
@@ -180,7 +210,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             Enumerable.Range(1999, current - 1999 + 1).Select(year => year.ToString(System.Globalization.CultureInfo.InvariantCulture)).OrderDescending(),
             picker.PlateYear.Options.Select(option => option.Key));
         Assert.Equal(kept ? firstUsedYear : (int?)null, picker.Query.PlateYear);
-        Assert.Equal(kept ? GlassTreeAnswer.List : GlassTreeAnswer.MonthNeeded, picker.Answer);
+        Assert.Equal(kept ? GlassTreeAnswer.List : GlassTreeAnswer.YearNeeded, picker.Answer);
     }
 
     public static TheoryData<long, GlassTreeAnswer> TreeCounts() => new()

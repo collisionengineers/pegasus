@@ -40,6 +40,9 @@
     </form>
     @switch (Model.Answer)
     {
+        case GlassTreeAnswer.YearNeeded:
+            <p class="glass-picker-count" role="status" data-picker-count="year">@GlassLabels.YearNeeded</p>
+            break;
         case GlassTreeAnswer.MonthNeeded:
             <p class="glass-picker-count" role="status" data-picker-count="month">@GlassLabels.MonthNeeded</p>
             break;
