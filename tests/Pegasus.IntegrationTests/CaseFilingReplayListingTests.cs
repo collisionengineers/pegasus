@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -84,20 +83,6 @@ public sealed class CaseFilingReplayListingTests
     public async Task APageIsTwoStatementsWhateverTheBacklog()
     {
         await using var harness = await Harness.CreateAsync();
-        await using (var modelContext = await harness.Factory.CreateDbContextAsync())
-        {
-            var history = modelContext.Model.FindEntityType(typeof(IntakeMutationHistoryEntity))!;
-            var replayHistory = Assert.Single(history.GetIndexes(), index =>
-                index.Properties.Count == 3
-                    && index.Properties[0].Name == nameof(IntakeMutationHistoryEntity.IntakeReceiptId)
-                    && index.Properties[1].Name == nameof(IntakeMutationHistoryEntity.CaseId)
-                    && index.Properties[2].Name == nameof(IntakeMutationHistoryEntity.EventType));
-            Assert.Collection(
-                replayHistory.GetIncludeProperties()!,
-                property => Assert.Equal(nameof(IntakeMutationHistoryEntity.OccurredAtUtc), property),
-                property => Assert.Equal(nameof(IntakeMutationHistoryEntity.OperationKey), property));
-        }
-
         var linkedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-10);
         for (var index = 0; index < 15; index++)
         {

@@ -10,6 +10,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -2645,7 +2646,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         {
             await using (var modelContext = await estate.Database.CreateContextAsync())
             {
-                var versions = modelContext.Model.FindEntityType(typeof(DocumentVersionEntity))!;
+                var model = modelContext.GetService<IDesignTimeModel>().Model;
+                var versions = model.FindEntityType(typeof(DocumentVersionEntity))!;
                 var recentVersions = Assert.Single(versions.GetIndexes(), index =>
                     index.Properties.Count == 2
                         && index.Properties[0].Name == nameof(DocumentVersionEntity.CreatedAtUtc)
@@ -2659,22 +2661,6 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                     property => Assert.Equal(nameof(DocumentVersionEntity.ContentLength), property),
                     property => Assert.Equal(nameof(DocumentVersionEntity.MediaType), property),
                     property => Assert.Equal(nameof(DocumentVersionEntity.Sha256), property));
-
-                var occurrences = modelContext.Model.FindEntityType(typeof(DocumentOccurrenceEntity))!;
-                var savedVariants = Assert.Single(occurrences.GetIndexes(), index =>
-                    index.Properties.Count == 2
-                        && index.Properties[0].Name == nameof(DocumentOccurrenceEntity.VersionId)
-                        && index.Properties[1].Name == nameof(DocumentOccurrenceEntity.RecordedAtUtc));
-                Assert.Equal(
-                    "[SemanticRole] = N'Image'",
-                    savedVariants.GetFilter());
-                Assert.Collection(
-                    savedVariants.GetIncludeProperties()!,
-                    property => Assert.Equal(nameof(DocumentOccurrenceEntity.RotationDegrees), property),
-                    property => Assert.Equal(nameof(DocumentOccurrenceEntity.CropLeft), property),
-                    property => Assert.Equal(nameof(DocumentOccurrenceEntity.CropTop), property),
-                    property => Assert.Equal(nameof(DocumentOccurrenceEntity.CropWidth), property),
-                    property => Assert.Equal(nameof(DocumentOccurrenceEntity.CropHeight), property));
             }
 
             var now = estate.Clock.GetUtcNow();

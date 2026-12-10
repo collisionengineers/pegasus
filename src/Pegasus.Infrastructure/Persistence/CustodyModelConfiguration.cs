@@ -97,18 +97,6 @@ internal static class CustodyModelConfiguration
             // The Case's paged document list reads newest first by this key.
             entity.HasIndex(value => new { value.CaseId, value.RecordedAtUtc, value.Id })
                 .IsDescending(false, true, true);
-            // The thumbnail sweep matches saved image variants to their source
-            // version and filing time.
-            entity.HasIndex(value => new { value.VersionId, value.RecordedAtUtc })
-                .HasFilter("[SemanticRole] = N'Image'")
-                .IncludeProperties(value => new
-                {
-                    value.RotationDegrees,
-                    value.CropLeft,
-                    value.CropTop,
-                    value.CropWidth,
-                    value.CropHeight
-                });
             entity.HasOne<CaseEntity>().WithMany().HasForeignKey(value => value.CaseId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CaseDocumentEntity>().WithMany().HasForeignKey(value => value.DocumentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<DocumentVersionEntity>().WithMany().HasForeignKey(value => value.VersionId).OnDelete(DeleteBehavior.Restrict);

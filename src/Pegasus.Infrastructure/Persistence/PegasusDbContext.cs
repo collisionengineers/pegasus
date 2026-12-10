@@ -800,9 +800,6 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => item.OperationKey).IsUnique();
             entity.HasIndex(item => new { item.IntakeReceiptId, item.OccurredAtUtc });
             entity.HasIndex(item => new { item.CaseId, item.OccurredAtUtc });
-            // Case-filing replay repeatedly probes one receipt, Case and event.
-            entity.HasIndex(item => new { item.IntakeReceiptId, item.CaseId, item.EventType })
-                .IncludeProperties(item => new { item.OccurredAtUtc, item.OperationKey });
             entity.HasOne(item => item.IntakeReceipt)
                 .WithMany()
                 .HasForeignKey(item => item.IntakeReceiptId)
