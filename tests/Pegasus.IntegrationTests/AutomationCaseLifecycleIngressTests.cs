@@ -1172,14 +1172,43 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Null(released.HoldReason);
             Assert.Equal(1, await db.CaseWorkflowEvents.AsNoTracking()
                 .CountAsync(row => row.CaseId == releasedCaseId && row.EventType == "case_held"));
-            // The initial report is sent and no Repair invoice is filed, so
-            // the next report is not initial and waits on the Repair invoice
-            // blocker (CaseReportGenerationTests reads the blocker from these facts).
+            // The initial report was sent; without an invoice the next report
+            // is still initial after staff release the hold.
             var garage = await CaseGarage.ReadAsync(db, releasedCaseId, CancellationToken.None);
-            Assert.True(garage.InitialReportSent);
             Assert.False(garage.RepairInvoiceFiled);
-            Assert.False(GarageAuthorisationPolicy.MakesInitialReport(garage));
+            Assert.True(GarageAuthorisationPolicy.MakesInitialReport(garage));
         }
+    }
+
+    [Fact]
+    public async Task AnotherAcceptedInitialReportSendRecordsAnotherLineAndReholdsAReleasedCase()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (caseId, firstSend) = await SeedHeldGarageAuditAsync(mcpFactory, "resend-engineer");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        Assert.Equal(
+            nameof(CaseLifecycleState.ReportPreparation),
+            await GarageActionAsync(mcpFactory, client, token, caseId, 1, "release_hold",
+                "mcp:release-for-correction", "Correct the initial report."));
+        Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, firstSend));
+
+        var correctedGeneration = await SeedInitialReportAsync(mcpFactory, caseId);
+        var secondSend = await SeedInitialReportSendAsync(
+            mcpFactory, correctedGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+        Assert.True(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
+        Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
+        Assert.Equal(CaseLifecycleState.Held, await StateAsync(mcpFactory, caseId));
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal(2, await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
+            row.CaseId == caseId && row.EventType == GarageAuthorisationPolicy.InitialReportSentEventType));
+        Assert.Equal(2, await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
+            row.CaseId == caseId && row.EventType == "case_held"));
+        var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
+        Assert.True(workflow.HoldAwaitsRepairInvoice);
     }
 
     /// <summary>

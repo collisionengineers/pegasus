@@ -238,12 +238,12 @@ could not be generated."
 ### The initial report
 
 A Garage authorisation & invoice Audit whose garage is authorised, with no
-confirmed Repair invoice, no waiving Outcome and no initial report sent,
-generates its **initial report**: the ordinary Audit report from the Current
-repair spec, frozen as any generation is, with no fee note page, no separate
-fee note and no ULA Invoice. Nothing on its face says initial. The next
-report after a Repair invoice is confirmed, or after an initial report has
-been sent, is the real report, which makes them.
+confirmed Repair invoice and no waiving Outcome generates its **initial report**:
+the ordinary Audit report from the Current repair spec, frozen as any
+generation is, with no fee note page, no separate
+fee note and no ULA Invoice. Nothing on its face says initial. The report
+can be changed and regenerated after its first send. The next report after a
+Repair invoice is confirmed is the real report, which makes them.
 
 - **Not counted.** Its send shows only in the Case's history and
   correspondence. It is not a report sent in any figure or list, it is not
@@ -297,11 +297,8 @@ switches' commentary and unrelated damage.
   Accounts.
 - A Garage authorisation & invoice Audit, unless Total loss or Cash in lieu,
   also waits for "Authorise garage" ("Case record · The garage has not been
-  authorised.", cleared by the Next action's Mark done). Once an initial
-  report has been sent, Generate is refused with "Repair invoice" ("Case
-  files · No Repair invoice is filed on the Case.") until one is filed. Not
-  ready names "External estimate incomplete". They hold Generate, not the
-  preview.
+  authorised.", cleared by the Next action's Mark done). Not ready names
+  "External estimate incomplete". They hold Generate, not the preview.
 - The agreed fee starts as the Principal's default fee
   ([principals](principals.md)). No blocker names a value for who recorded
   it (a lookup, an extraction or the Automation Actor).

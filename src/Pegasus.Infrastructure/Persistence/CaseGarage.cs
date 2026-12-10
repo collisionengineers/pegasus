@@ -75,8 +75,7 @@ internal static class CaseGarage
             garageAuthorisedAtUtc is not null,
             GarageAuthorisationPolicy.IsWaived(outcome),
             await HasConfirmedAsync(db, caseId, DocumentSemanticRole.ExternalEstimate, cancellationToken),
-            await HasConfirmedAsync(db, caseId, DocumentSemanticRole.RepairInvoice, cancellationToken),
-            await EfCaseReportSendHistoryQueries.InitialReportSentAsync(db, caseId, cancellationToken));
+            await HasConfirmedAsync(db, caseId, DocumentSemanticRole.RepairInvoice, cancellationToken));
     }
 
     /// <summary>The same, for a caller that holds only the Case's id.</summary>

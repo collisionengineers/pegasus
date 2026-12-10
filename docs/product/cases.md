@@ -542,8 +542,8 @@ stale. Each Audit work bills its own fee.
 4. **The repair invoice.** A confirmed Repair invoice releases that hold
    back to With Engineer with its Engineer, whatever that account's state;
    the next report is the real one. A hold staff placed is not released by
-   a file. Released by hand instead, the Case is With Engineer and Generate
-   is refused with "Repair invoice" until one is filed.
+   a file. Released by hand instead, the Case is With Engineer and its initial
+   report can be changed and regenerated before the invoice is filed.
 
 **Moves.** Upload, Change type and custody confirmation move the Case in
 their own act. The Worker's one-minute sweep moves it for every other route
