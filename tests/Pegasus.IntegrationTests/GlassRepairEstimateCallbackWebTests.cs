@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -958,6 +959,116 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.DoesNotContain("Fetch again", await workspace.CaseHtmlAsync(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task RefusedPlaceholderSheetGenerationsAndExactReplayUseRealCaseCustody()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var workspace = await Workspace.CreateAsync(logs: logs);
+        await workspace.SetStandardRateAsync(80m);
+        await workspace.ClaimLeaseAsync();
+        GlassProviderFixture.ScriptUnknownPlate(workspace.Mva);
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK, string.Empty));
+
+        var sheetA = "%PDF-1.4\nrefused render A"u8.ToArray();
+        var sheetB = "%PDF-1.4\nrefused render B"u8.ToArray();
+        GlassProviderFixture.ScriptEstimator(workspace.Mva, sheetA);
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+
+        var firstFailure = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, firstFailure.State);
+        Assert.Equal("glass.export.unreadable", firstFailure.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        var html = await workspace.CaseHtmlAsync();
+        Assert.Contains("Fetch again", html, StringComparison.Ordinal);
+
+        GlassProviderFixture.ScriptEstimator(workspace.Mva, sheetB);
+        using (var second = await workspace.PostGlassAsync("ResumeGlass", FormFor(html, "ResumeGlass")))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(second, workspace.CaseId);
+        }
+
+        var secondFailure = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, secondFailure.State);
+        Assert.Equal("glass.export.unreadable", secondFailure.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        html = await workspace.CaseHtmlAsync();
+
+        var generations = new List<(DocumentOccurrenceEntity Occurrence, CaseDocumentEntity Document, DocumentVersionEntity Version)>();
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var rows = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join document in context.Set<CaseDocumentEntity>().AsNoTracking()
+                    on occurrence.DocumentId equals document.Id
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == workspace.CaseId
+                    && occurrence.OperationKey.StartsWith($"{firstFailure.OperationKey}:rejected-pdf:")
+                select new { Occurrence = occurrence, Document = document, Version = version })
+                .ToListAsync();
+            generations.AddRange(rows.Select(item => (item.Occurrence, item.Document, item.Version)));
+        }
+
+        Assert.Equal(2, generations.Count);
+        var operationA = $"{firstFailure.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheetA))[..16]}";
+        var operationB = $"{firstFailure.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheetB))[..16]}";
+        var firstGeneration = Assert.Single(generations, item => item.Occurrence.OperationKey == operationA);
+        var secondGeneration = Assert.Single(generations, item => item.Occurrence.OperationKey == operationB);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(
+            GlassProviderFixture.EreId, "rejected-pdf"), firstGeneration.Document.SeriesIdentity);
+        Assert.Equal(firstGeneration.Document.SeriesIdentity, secondGeneration.Document.SeriesIdentity);
+        Assert.NotEqual(firstGeneration.Document.Id, secondGeneration.Document.Id);
+        Assert.NotEqual(firstGeneration.Version.Id, secondGeneration.Version.Id);
+        Assert.NotEqual(firstGeneration.Occurrence.SourceOccurrenceIdentity,
+            secondGeneration.Occurrence.SourceOccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                firstFailure.Id, Convert.ToHexStringLower(SHA256.HashData(sheetA))),
+            firstGeneration.Occurrence.SourceOccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                firstFailure.Id, Convert.ToHexStringLower(SHA256.HashData(sheetB))),
+            secondGeneration.Occurrence.SourceOccurrenceIdentity);
+        using (var replay = await workspace.PostGlassAsync("ResumeGlass", FormFor(html, "ResumeGlass")))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(replay, workspace.CaseId);
+        }
+
+        var replayed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, replayed.State);
+        Assert.Equal("glass.export.unreadable", replayed.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            Assert.Equal(2, await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .CountAsync(item => item.CaseId == workspace.CaseId
+                    && item.OperationKey.StartsWith($"{firstFailure.OperationKey}:rejected-pdf:")));
+            var results = await context.Set<GlassRepairEstimateSessionEntity>()
+                .Where(item => item.Id == firstFailure.Id)
+                .Select(item => item.ResultArtifactsJson)
+                .SingleAsync();
+            using var json = JsonDocument.Parse(results!);
+            var rejected = json.RootElement.GetProperty("rejectedPdf");
+            Assert.Equal(secondGeneration.Document.Id, rejected.GetProperty("documentId").GetGuid());
+            Assert.Equal(secondGeneration.Version.Id, rejected.GetProperty("versionId").GetGuid());
+            Assert.Equal(secondGeneration.Occurrence.Id, rejected.GetProperty("occurrenceId").GetGuid());
+        }
+        Assert.DoesNotContain(logs.Entries, entry =>
+            entry.Message.Contains("could not retain an export in custody", StringComparison.Ordinal));
+        Assert.Equal(1, workspace.Mva.Count("POST /index/unqualified-vehicle-insert"));
+    }
+
     /// <summary>
     /// The return is claimed at once and its import runs in the background:
     /// the window waits on the Glass's window, which says the estimate is being
@@ -1513,6 +1624,37 @@ public sealed class GlassRepairEstimateCallbackWebTests
     internal sealed class CaseReadFault
     {
         public bool Armed { get; set; }
+    }
+
+    private sealed record CapturedLog(string Category, Microsoft.Extensions.Logging.LogLevel Level, string Message);
+
+    private sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILoggerProvider
+    {
+        private readonly ConcurrentQueue<CapturedLog> entries = new();
+
+        public IReadOnlyList<CapturedLog> Entries => [.. entries];
+
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) =>
+            new CapturingLogger(categoryName, entries);
+
+        public void Dispose() { }
+
+        private sealed class CapturingLogger(
+            string category, ConcurrentQueue<CapturedLog> entries) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                Microsoft.Extensions.Logging.LogLevel logLevel,
+                Microsoft.Extensions.Logging.EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue(new(category, logLevel, formatter(state, exception)));
+        }
     }
 
     /// <summary>The host's own Case header read, faulting while the switch is armed.</summary>

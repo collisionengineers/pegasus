@@ -2643,6 +2643,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var first = Assert.Single(harness.Custody.Retained);
         Assert.Equal(GlassRepairEstimateSessionState.Failed, firstFailure.State);
         Assert.Equal(CaseArtifactCustodyDisposition.Pending, first.Result.Disposition);
+        harness.Store.ForgetResultArtifacts(session.Id);
+        Assert.Null(harness.Store.ResultsOf(session.Id));
 
         var replay = await harness.ResumeAsync(
             new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
@@ -2654,6 +2656,44 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(first.Result.VersionId, harness.Custody.Retained[0].Result.VersionId);
         Assert.Equal(first.Result.OccurrenceId, harness.Custody.Retained[0].Result.OccurrenceId);
         Assert.Equal(CaseArtifactCustodyDisposition.Pending, harness.Custody.Retained[0].Result.Disposition);
+        Assert.Empty(harness.Import.Requests);
+        using var results = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        var replayedArtifact = results.RootElement.GetProperty("rejectedXml");
+        Assert.Equal(first.Result.DocumentId, replayedArtifact.GetProperty("documentId").GetGuid());
+        Assert.Equal(first.Result.VersionId, replayedArtifact.GetProperty("versionId").GetGuid());
+        Assert.Equal(first.Result.OccurrenceId, replayedArtifact.GetProperty("occurrenceId").GetGuid());
+    }
+
+    [Theory]
+    [InlineData("sha256")]
+    [InlineData("length")]
+    [InlineData("media-type")]
+    public async Task ARejectedXmlAcceptedIntentWithMismatchedMetadataDoesNotSetASessionArtifactPointer(string mismatch)
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        var rejectedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Wing", time: "1.00"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, rejectedXml, ContentType: "application/xml"));
+
+        var firstFailure = await harness.CompleteAsync(session);
+        var original = Assert.Single(harness.Custody.Retained);
+        harness.Store.ForgetResultArtifacts(session.Id);
+        harness.Custody.FindResultOverride = mismatch switch
+        {
+            "sha256" => original.Result with { Sha256 = new string('0', 64) },
+            "length" => original.Result with { ContentLength = original.Result.ContentLength + 1 },
+            "media-type" => original.Result with { MediaType = "application/pdf" },
+            _ => throw new ArgumentOutOfRangeException(nameof(mismatch)),
+        };
+
+        var replay = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, replay.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, replay.FailureCode);
+        Assert.Single(harness.Custody.Retained);
+        Assert.Null(harness.Store.ResultsOf(session.Id));
         Assert.Empty(harness.Import.Requests);
     }
 
@@ -4398,6 +4438,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
         /// <summary>Thrown by the next retention, as a Box sign-in that cannot start is.</summary>
         public Exception? Failure { get; set; }
 
+        /// <summary>One status answer altered to prove the gateway rejects a mismatched accepted intent.</summary>
+        public CaseArtifactCustodyResult? FindResultOverride { get; set; }
+
         public async Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
@@ -4465,7 +4508,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public Task<CaseArtifactCustodyResult?> FindByOperationKeyAsync(
             ActionActor actor, Guid caseId, string operationKey, CancellationToken cancellationToken) =>
             Task.FromResult(byOperationKey.TryGetValue((caseId, operationKey), out var prior)
-                ? prior.Result
+                ? FindResultOverride ?? prior.Result
                 : null);
 
         private static CaseArtifactCustodyResult Result(
@@ -4481,7 +4524,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 identity.Occurrence,
                 BoxFileId: null,
                 BoxVersionId: null,
-                disposition == CaseArtifactCustodyDisposition.Confirmed ? sha256 : null,
+                sha256,
                 contentLength,
                 mediaType,
                 disposition == CaseArtifactCustodyDisposition.Failed ? "custody_refused" : null,
@@ -4548,6 +4591,14 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public GlassRepairEstimateSessionMaterial Material(Guid sessionId) => Sessions[sessionId];
 
         public string? ResultsOf(Guid sessionId) => Sessions[sessionId].ResultArtifactsJson;
+
+        /// <summary>Models a lost session write after custody accepted an artifact.</summary>
+        public void ForgetResultArtifacts(Guid sessionId)
+        {
+            var material = Sessions[sessionId];
+            Sessions[sessionId] = new GlassRepairEstimateSessionMaterial(
+                material.Session, material.ProtectedProviderState, material.CallbackDigest);
+        }
 
         /// <summary>How many times the gateway has read a session from the store.</summary>
         public int Reads { get; private set; }
