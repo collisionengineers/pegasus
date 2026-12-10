@@ -223,7 +223,12 @@ report's own, a Held Case included; otherwise the first that applies:
   during a save is declined; a refused or lost save stops what waited. A
   value the browser cannot accept is not sent; the status word says so.
 - A save's answer redraws the ribbon, notices, aside and dialogs and carries
-  the version, token and key the next save sends; nothing reloads.
+  the version, token and key the next save sends; nothing reloads. A save
+  that landed while the Case moved on as its answer was read is still
+  confirmed as saved: that answer keeps the page's aside and names the
+  save's own version on every form, so the next save reconciles what system
+  work changed meanwhile, and the page catches up, aside included, once the
+  Case reads as it stands.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,
