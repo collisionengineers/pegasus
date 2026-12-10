@@ -1255,8 +1255,12 @@ public sealed partial class EfCaseWorkflowStore(
 
         var workflow = await WorkflowQuery(context, tracking: false)
             .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
+        var originalState = Enum.Parse<CaseLifecycleState>(
+            outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
+            ignoreCase: false);
+        var originalVersion = outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
         return new(
-            Map(workflow),
+            Map(workflow) with { State = originalState, Version = originalVersion },
             outcome.DeclarationId ?? Guid.Empty,
             [],
             outcome.Channel ?? request.Channel,

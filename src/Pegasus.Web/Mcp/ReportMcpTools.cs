@@ -305,7 +305,7 @@ internal sealed class ReportMcpTools(
                         generationId, channel, fromMailboxId, declarationId,
                         editLeaseToken, cancellationToken),
                 };
-                var workflow = await workflowQueries.GetAsync(caseId, cancellationToken)
+                var workflow = result.Workflow ?? await workflowQueries.GetAsync(caseId, cancellationToken)
                     ?? throw new McpException("The case was not found.");
                 return new ReportActionToolResult(
                     caseId,
@@ -555,7 +555,7 @@ internal sealed class ReportMcpTools(
                 markedGeneration = await reportGenerations.GetAsync(
                     actor, caseId, markedGenerationId, cancellationToken)
                     ?? throw new McpException("Generate and confirm the report before marking it sent.");
-                return new ActOutcome("Recorded", markedGeneration, [], null, null);
+                return new ActOutcome("Recorded", markedGeneration, [], null, null, Workflow: replay.Workflow);
             }
 
             markedGeneration = generationId is { } selectedGenerationId
@@ -566,7 +566,7 @@ internal sealed class ReportMcpTools(
             markedGenerationId = markedGeneration.Id;
         }
 
-        await leases.RunCaseAsync(
+        var workflow = await leases.RunCaseAsync(
             caseId,
             expectedVersion,
             editLeaseToken,
@@ -585,7 +585,13 @@ internal sealed class ReportMcpTools(
                     cancellationToken),
             },
             cancellationToken);
-        return new ActOutcome("Recorded", approved ?? markedGeneration, [], null, null);
+        return new ActOutcome(
+            "Recorded",
+            approved ?? markedGeneration,
+            [],
+            null,
+            null,
+            Workflow: verb == "mark_report_sent" ? workflow : null);
 
         async Task<CaseWorkflowRecord> MarkAsync(string token)
         {
@@ -696,5 +702,6 @@ internal sealed class ReportMcpTools(
         string? FeeNoteOutcome,
         string? PrincipalInvoiceOutcome,
         string? ImagePackOutcome = null,
-        string? RepairSpecOutcome = null);
+        string? RepairSpecOutcome = null,
+        CaseWorkflowRecord? Workflow = null);
 }

@@ -654,6 +654,8 @@ public sealed class AutomationCaseLifecycleIngressTests
         var mark = await ReadStructuredContentAsync(marked);
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
+        var markedVersion = mark.GetProperty("caseVersion").GetInt64();
+        Assert.Equal(nameof(CaseLifecycleState.ReportSent), mark.GetProperty("state").GetString());
         Guid declarationIdAfterMark;
         DateTimeOffset markedAtUtc;
         Guid[] tasksAfterMark;
@@ -693,6 +695,42 @@ public sealed class AutomationCaseLifecycleIngressTests
         }));
         var replayed = await ReadStructuredContentAsync(replay);
         Assert.Equal(generationId, replayed.GetProperty("generationId").GetGuid());
+
+        CaseWorkflowRecord returned;
+        await using (var returnScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var returnStore = returnScope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>();
+            var returnLease = await returnScope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(caseId, markedVersion, editor, "test:claim-return-after-report-mark"),
+                CancellationToken.None);
+            returned = await new ReturnCaseToEngineer(returnStore).ExecuteAsync(
+                new(
+                    caseId,
+                    markedVersion,
+                    editor,
+                    "test:return-after-report-mark",
+                    "The Case needs more report preparation.",
+                    returnLease.Token),
+                CancellationToken.None);
+        }
+        Assert.Equal(CaseLifecycleState.ReportPreparation, returned.State);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, await StateAsync(mcpFactory, caseId));
+        using (var replayAfterReturn = await PostMcpAsync(client, token, ToolCallPayload(79, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            channel = "WhatsApp"
+        })))
+        {
+            var originalResult = await ReadStructuredContentAsync(replayAfterReturn);
+            Assert.Equal("Recorded", originalResult.GetProperty("outcome").GetString());
+            Assert.Equal(markedVersion, originalResult.GetProperty("caseVersion").GetInt64());
+            Assert.Equal(nameof(CaseLifecycleState.ReportSent), originalResult.GetProperty("state").GetString());
+            Assert.Equal(generationId, originalResult.GetProperty("generationId").GetGuid());
+        }
 
         using (var changedGeneration = await PostMcpAsync(client, token, ToolCallPayload(74, "pegasus_report_action", new
         {
