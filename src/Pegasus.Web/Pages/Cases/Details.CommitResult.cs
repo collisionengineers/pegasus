@@ -178,7 +178,6 @@ public sealed partial class DetailsModel
             CurrentReportGeneration = await generation;
             OtherReportGeneration = otherGeneration is null ? null : await otherGeneration;
             OriginalReport = ReadOriginalReport();
-            using (DocumentReadTelemetry.Start("web.case.report-mark-choices"))
             using (var markReads = new BoundedReads(cancellationToken))
             {
                 var markGeneration = CurrentReportGeneration is

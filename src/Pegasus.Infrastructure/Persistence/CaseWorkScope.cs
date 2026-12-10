@@ -75,17 +75,19 @@ internal static class CaseWorkScope
             .Include(work => work.ReportApproval)
             .Include(work => work.ReportSentEvidence)
             .Where(work => work.CaseId == caseId)
+            .Select(work => new
+            {
+                Work = work,
+                DeclaredSend = context.CaseDeclaredReportSends.AsNoTracking()
+                    .FirstOrDefault(send => send.WorkId == work.Id && send.UndoneAtUtc == null)
+            })
             .ToListAsync(cancellationToken);
-        var workIds = rows.Select(work => work.Id).ToArray();
-        var declaredSends = await context.CaseDeclaredReportSends.AsNoTracking()
-            .Where(send => workIds.Contains(send.WorkId) && send.UndoneAtUtc == null)
-            .ToDictionaryAsync(send => send.WorkId, cancellationToken);
-        var primary = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Primary)
+        var primary = rows.SingleOrDefault(row => row.Work.Kind == CaseWorkKinds.Primary)
             ?? throw new InvalidDataException($"Case '{caseId}' has no primary work.");
-        var audit = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Audit);
+        var audit = rows.SingleOrDefault(row => row.Work.Kind == CaseWorkKinds.Audit);
         return new(
-            Map(primary, declaredSends.GetValueOrDefault(primary.Id)),
-            audit is null ? null : Map(audit, declaredSends.GetValueOrDefault(audit.Id)));
+            Map(primary.Work, primary.DeclaredSend),
+            audit is null ? null : Map(audit.Work, audit.DeclaredSend));
     }
 
     public static CaseWork Map(CaseWorkEntity entity, CaseDeclaredReportSendEntity? declaredSend = null) => new(

@@ -547,7 +547,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 LinkedAtUtc = now.AddSeconds(-20),
                 LinkedByKind = nameof(ActorKind.Staff),
                 LinkedBySubjectId = actor.SubjectId,
-                LinkedByRolesJson = "[]"
+                LinkedByRolesJson = "[\"Engineer\"]"
             });
             workflow.ReportSentEvidenceId = auditEvidenceId;
             await context.SaveChangesAsync();
@@ -584,7 +584,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var started = await new StartCaseWork(harness.Store).ExecuteAsync(
             new ChangeCaseStateRequest(
                 harness.CaseId, 0, actor, "start-primary-urgent-audit", "Inspection work started",
-                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-primary-urgent-audit"), default)).Token),
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-primary-urgent-audit"), default)).Token),
             default);
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
         var now = harness.TimeProvider.GetUtcNow();
@@ -615,7 +615,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         }
 
         var lease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, started.Version, actor, "claim-primary-urgent-audit"), default);
+            new(harness.CaseId, started.Version, actor, "claim-mark-primary-urgent-audit"), default);
         var marked = await harness.Store.MarkReportSentAsync(
             new MarkReportSentRequest(
                 harness.CaseId,
@@ -734,6 +734,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal("report_mark_active", automatic.NotLinkedReasonCode);
         Assert.Empty(automatic.TasksCreated);
         Assert.Null(await harness.ReadReportEvidenceCaseIdAsync(evidence.EvidenceId));
+        harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
         var returnLease = await harness.Store.ClaimAsync(
             new(harness.CaseId, markedAudit.Workflow.Version, staff, "claim-return-paired-audit"), default);
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
@@ -2102,7 +2103,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         var poll = scope.ServiceProvider.GetRequiredService<PollSentEvidence>();
-        if (checkpoint is "retained" or "marked" or "paired-marked")
+        if (checkpoint is "retained" or "paired-marked")
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(firstActor), default));

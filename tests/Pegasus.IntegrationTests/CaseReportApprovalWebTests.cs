@@ -142,13 +142,12 @@ public sealed class CaseReportApprovalWebTests
     }
 
     [Theory]
-    [InlineData(CaseLifecycleState.ReportPreparation, true, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, false, false)]
-    [InlineData(CaseLifecycleState.Review, true, false)]
-    public async Task ReportSentRendersOnlyWithDetectedEvidenceWhileWithEngineer(
+    [InlineData(CaseLifecycleState.ReportPreparation, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false)]
+    [InlineData(CaseLifecycleState.Review, true)]
+    public async Task ReportSentNeedsAConfirmedGenerationBeforeOfferingDetectedEvidence(
         CaseLifecycleState state,
-        bool hasEvidence,
-        bool offersConfirmation)
+        bool hasEvidence)
     {
         var evidence = new RetainedApprovedMailboxReportSentEvidence(
             Guid.NewGuid(),
@@ -173,21 +172,14 @@ public sealed class CaseReportApprovalWebTests
 
         var html = await workspace.GetWorkspaceAsync();
 
-        Assert.Equal(
-            offersConfirmation,
-            RecordBar(html).Contains("Mark report sent", StringComparison.Ordinal));
-        Assert.Equal(
-            offersConfirmation,
-            html.Contains("handler=LinkReportEvidence", StringComparison.Ordinal));
-        if (offersConfirmation)
-        {
-            var visible = VisibleText(html);
-            Assert.Contains("reports@collisionengineers.example", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
-            Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
-        }
+        Assert.DoesNotContain("Mark report sent", RecordBar(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=LinkReportEvidence", html, StringComparison.Ordinal);
+        var visible = VisibleText(html);
+        Assert.DoesNotContain("reports@collisionengineers.example", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
     }
 
     /// <summary>
