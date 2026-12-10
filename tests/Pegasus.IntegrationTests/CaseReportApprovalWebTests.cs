@@ -149,20 +149,7 @@ public sealed class CaseReportApprovalWebTests
         CaseLifecycleState state,
         bool hasEvidence)
     {
-        var evidence = new RetainedApprovedMailboxReportSentEvidence(
-            Guid.NewGuid(),
-            "reports@collisionengineers.example",
-            "sent-folder-handle",
-            "immutable-item-handle",
-            "internet-message-handle",
-            "conversation-handle",
-            "reply-chain-handle",
-            "source-occurrence-handle",
-            new string('b', 64),
-            new string('c', 64),
-            new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2031, 5, 6, 9, 5, 0, TimeSpan.Zero),
-            ActionActor.SystemWorker("sent-mail-worker"));
+        var evidence = DetectedEvidence();
         var store = new RecordingCaseDetailsStore
         {
             State = state,
@@ -180,6 +167,68 @@ public sealed class CaseReportApprovalWebTests
         Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
         Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
         Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReportSentOfferShowsConfirmedGenerationAndMatchingDetectedEvidence()
+    {
+        var evidence = DetectedEvidence();
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            AssignedEngineerId = Guid.NewGuid(),
+            AvailableReportSentEvidence = [evidence]
+        };
+        var generations = new CaseViewsWebTests.ReportsPerWork(store.CaseId);
+        using var workspace = await EnterEngineerEditModeAsync(
+            store,
+            services =>
+            {
+                Substitute<ICaseReportGenerationStore>(services, generations);
+                Substitute<IAvailableReportSentEvidenceQueries>(services, new MatchingReportEvidenceQueries(evidence));
+            },
+            keepDatabase: true);
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?view=inspection");
+        var visible = VisibleText(html);
+
+        Assert.Contains("Mark report sent", RecordBar(html), StringComparison.Ordinal);
+        Assert.Contains("handler=LinkReportEvidence", html, StringComparison.Ordinal);
+        Assert.Contains("reports@collisionengineers.example", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
+    }
+
+    private static RetainedApprovedMailboxReportSentEvidence DetectedEvidence() => new(
+        Guid.NewGuid(),
+        "reports@collisionengineers.example",
+        "sent-folder-handle",
+        "immutable-item-handle",
+        "internet-message-handle",
+        "conversation-handle",
+        "reply-chain-handle",
+        "source-occurrence-handle",
+        new string('b', 64),
+        new string('c', 64),
+        new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero),
+        new DateTimeOffset(2031, 5, 6, 9, 5, 0, TimeSpan.Zero),
+        ActionActor.SystemWorker("sent-mail-worker"));
+
+    private sealed class MatchingReportEvidenceQueries(
+        RetainedApprovedMailboxReportSentEvidence evidence) : IAvailableReportSentEvidenceQueries
+    {
+        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>>([evidence]);
+
+        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListMatchingReportAsync(
+            Guid caseId,
+            CaseWorkSelector work,
+            Guid generationId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>>([evidence]);
     }
 
     /// <summary>
