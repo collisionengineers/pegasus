@@ -292,10 +292,7 @@ public sealed class AutomationDocumentIngressTests
             rearmedVersion = result.GetProperty("caseVersion").GetInt64();
         }
 
-        // Stand in for the queued custody worker confirming the folder.
-        await database.ExecuteAsync(
-            $"UPDATE Cases SET CustodyRootRemoteId = N'{caseRoot}', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
-        using var added = await AutomationMcpTestSupport.PostMcpAsync(
+        using (var waiting = await AutomationMcpTestSupport.PostMcpAsync(
             client,
             token,
             AutomationMcpTestSupport.ToolCallPayload(45, "pegasus_document_add", new
@@ -305,6 +302,30 @@ public sealed class AutomationDocumentIngressTests
                 mediaType = "text/plain",
                 semanticRole = "Other",
                 expectedCaseVersion = rearmedVersion,
+                operationKey = "mcp:document-add-while-custody-pending",
+                contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+            })))
+        {
+            var error = await AutomationMcpTestSupport.ReadErrorTextAsync(waiting);
+            Assert.Contains("Wait until it is available", error, StringComparison.Ordinal);
+            Assert.DoesNotContain("retry_custody", error, StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
+        var currentVersionAfterQueue = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        // Stand in for the queued custody worker confirming the folder.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'{caseRoot}', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        using var added = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(46, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = "after-custody.txt",
+                mediaType = "text/plain",
+                semanticRole = "Other",
+                expectedCaseVersion = currentVersionAfterQueue,
                 operationKey = "mcp:document-add-after-custody-retry",
                 contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
             }));

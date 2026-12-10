@@ -268,16 +268,9 @@ public sealed record AddCaseDocumentCommand(
     string EditLeaseToken);
 
 public sealed class CaseBoxFolderUnavailableException(CaseCustodyState? state)
-    : InvalidOperationException(MessageFor(state))
+    : InvalidOperationException("The Case's Box folder is unavailable.")
 {
     public CaseCustodyState? State { get; } = state;
-
-    private static string MessageFor(CaseCustodyState? state) => state switch
-    {
-        CaseCustodyState.Pending => "The Case's Box folder is being prepared. Wait until it is available, then call pegasus_document_add with the current Case version and a new operation key.",
-        CaseCustodyState.Failed => "The Case's Box folder setup failed. First call pegasus_document_action with action retry_custody and retryTarget case_source; then call pegasus_document_add with the current Case version and a new operation key.",
-        _ => "The Case's Box folder is unavailable. Check its custody state before retrying pegasus_document_add."
-    };
 }
 
 public sealed record AddCaseDocumentResult(

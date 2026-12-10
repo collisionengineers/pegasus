@@ -2250,6 +2250,20 @@ internal sealed class EfDocumentCustodyStore(
                 out var parsedState)
                     ? parsedState
                     : (CaseCustodyState?)null;
+            if (custodyState == CaseCustodyState.Failed
+                && await context.ExternalWorkItems.AsNoTracking().AnyAsync(item =>
+                    item.CaseId == workflow.Case.Id
+                    && item.Kind == ExternalWorkKinds.CreateCaseCustody
+                    && (item.State == ExternalWorkStatePersistence.Pending
+                        || item.State == ExternalWorkStatePersistence.Dispatching
+                        || item.State == ExternalWorkStatePersistence.Queued
+                        || item.State == ExternalWorkStatePersistence.Processing),
+                    cancellationToken))
+            {
+                // retry_custody re-arms work first; the Case's visible state
+                // stays failed until that work confirms its folder.
+                custodyState = CaseCustodyState.Pending;
+            }
             throw new CaseBoxFolderUnavailableException(custodyState);
         }
         if (isNewDocument)

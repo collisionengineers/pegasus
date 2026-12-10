@@ -391,8 +391,9 @@ available, then retry with the current Case version and a new operation key;
 the refused one-command call released its lease, so replaying its key cannot
 claim that lease again. If initial custody failed, first use
 `pegasus_document_action` with `action: retry_custody` and
-`retryTarget: case_source`; after the folder is available, retry the add with
-the current Case version and a new operation key.
+`retryTarget: case_source`; after that retry is queued, wait until the folder is
+available, then retry the add with the current Case version and a new
+operation key.
 
 1. `pegasus_upload_begin` declares the size (1 byte to 10 MiB) and SHA-256
    under an operation key and returns an `uploadId`; the same declaration
