@@ -2555,9 +2555,10 @@ public sealed class GlassRepairEstimateCallbackWebTests
             await using var context = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
-            foreach (var current in await context.Set<CaseRepairSpecificationEntity>()
-                         .Where(item => item.WorkId == CaseId && item.IsCurrent)
-                         .ToArrayAsync())
+            var existing = await context.Set<CaseRepairSpecificationEntity>()
+                .Where(item => item.WorkId == CaseId)
+                .ToArrayAsync();
+            foreach (var current in existing.Where(item => item.IsCurrent))
             {
                 current.IsCurrent = false;
             }
@@ -2566,7 +2567,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
             {
                 Id = Guid.NewGuid(),
                 WorkId = CaseId,
-                Version = 1,
+                Version = existing.Select(item => item.Version).DefaultIfEmpty(0).Max() + 1,
                 State = nameof(RepairSpecificationState.Draft),
                 SourceRoute = nameof(RepairSpecificationSourceRoute.Manual),
                 CreatedBy = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
