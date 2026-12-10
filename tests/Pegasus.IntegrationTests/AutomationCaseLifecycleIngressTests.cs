@@ -674,17 +674,12 @@ public sealed class AutomationCaseLifecycleIngressTests
                 .Select(item => item.Id)
                 .ToArrayAsync();
             tasksAfterMark = tasksAfterMark.Order().ToArray();
-            var reportArtifact = await db.Set<GeneratedCaseArtifactEntity>().SingleAsync(item =>
-                item.GenerationId == generationId
-                && item.Kind == nameof(CaseReportArtifactKind.AssessmentReport));
             db.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
             {
                 Id = Guid.NewGuid(),
                 GenerationId = generationId,
-                VersionId = reportArtifact.VersionId,
                 Kind = nameof(CaseReportArtifactKind.ImagePack),
-                Sha256 = new string('b', 64),
-                State = nameof(CaseReportArtifactStatus.Confirmed),
+                State = nameof(CaseReportArtifactStatus.Pending),
                 OperationKey = $"mcp-mark-image-pack:{generationId:N}"
             });
             await db.SaveChangesAsync();
