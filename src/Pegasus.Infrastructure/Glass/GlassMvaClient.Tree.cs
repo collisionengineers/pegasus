@@ -235,15 +235,36 @@ internal sealed partial class GlassMvaClient
     /// <summary>
     /// The tree's count: a whole number followed by a byte-order mark when
     /// any vehicle matches. With none, or without a make or model, Glass's
-    /// answers its page-context object instead, and the portal shows no count
-    /// (fifth read): anything but a whole number is no count.
+    /// answers its page-context object (keys <c>currentController</c>,
+    /// <c>currentUser</c> and so on) and the portal shows no count (fifth
+    /// read): that object is no count. Anything else, a sign-in page or a
+    /// broken answer, is not an answer this adapter knows.
     /// </summary>
     internal static long? TreeCountOf(string body)
     {
-        var text = (body ?? string.Empty).Trim('﻿', ' ', '\r', '\n', '\t', '"');
-        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
-            ? count
-            : null;
+        var text = (body ?? string.Empty).Trim('\ufeff', ' ', '\r', '\n', '\t');
+        if (long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+        {
+            return count;
+        }
+        if (text.StartsWith('{'))
+        {
+            try
+            {
+                using var answer = JsonDocument.Parse(text);
+                if (answer.RootElement.ValueKind == JsonValueKind.Object
+                    && answer.RootElement.TryGetProperty("currentController", out _))
+                {
+                    return null;
+                }
+            }
+            catch (JsonException)
+            {
+                // Falls through to the refusal below.
+            }
+        }
+
+        throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: $"count=unreadable length={text.Length}");
     }
 
     /// <summary>
@@ -252,9 +273,11 @@ internal sealed partial class GlassMvaClient
     /// </summary>
     internal static IReadOnlyList<GlassTreeRow> TreeRowsOf(JsonElement answer)
     {
-        // No match answers {"success":false,"rows":0} (fifth read).
+        // No match answers exactly {"success":false,"rows":0} (fifth read).
         if (answer.ValueKind == JsonValueKind.Object
-            && answer.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+            && answer.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False
+            && answer.TryGetProperty("rows", out var none) && none.ValueKind == JsonValueKind.Number
+            && none.TryGetInt64(out var noRows) && noRows == 0)
         {
             return [];
         }

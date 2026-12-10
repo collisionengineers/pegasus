@@ -186,6 +186,47 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>
+    /// A sign-in page where the count should be is not "no vehicle": Glass's
+    /// own session ended, so the picker signs in again, in memory, and reads
+    /// once more; a second unreadable count fails the session as any tree read
+    /// Glass's will not answer does.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASignInPageAtTheCountSignsInAgainAndNeverReadsAsNoVehicle(bool twice)
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        const string SignInPage = "<html><body><form action=\"/login/index\"></form></body></html>";
+        harness.Mva.Enqueue(TreeCount, new Reply(HttpStatusCode.OK, SignInPage));
+        if (twice)
+        {
+            harness.Mva.Enqueue(TreeCount, new Reply(HttpStatusCode.OK, SignInPage));
+        }
+        var signedIn = harness.Mva.Count("POST /login/index");
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, Listed, CancellationToken.None);
+
+        Assert.Equal(signedIn + 1, harness.Mva.Count("POST /login/index"));
+        var stored = harness.Store.Material(waiting.Id).Session;
+        if (twice)
+        {
+            Assert.Null(picker);
+            Assert.Equal(GlassRepairEstimateSessionState.Failed, stored.State);
+            Assert.Equal(GlassFailure.TreeRequest, stored.FailureCode);
+        }
+        else
+        {
+            Assert.NotNull(picker);
+            Assert.Equal(GlassTreeAnswer.List, picker.Answer);
+            Assert.Equal(2, picker.Rows.Count);
+            // A read that succeeds writes nothing, not even the new sign-in.
+            Assert.Equal(waiting.Version, stored.Version);
+        }
+    }
+
+    /// <summary>
     /// Glass's counts and lists only with a make and a model, so with either
     /// at Any the picker asks for neither and says to narrow the choices, as
     /// the approved mockup draws Model at Any.

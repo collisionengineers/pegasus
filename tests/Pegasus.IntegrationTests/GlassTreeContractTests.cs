@@ -83,17 +83,30 @@ public sealed class GlassTreeContractTests
     [Theory]
     [InlineData("170", 170)]
     [InlineData("171\uFEFF", 171)]
-    [InlineData("\"20\"", 20)]
     public void TheCountIsAWholeNumber(string body, long expected) =>
         Assert.Equal((long?)expected, GlassMvaClient.TreeCountOf(body));
 
     /// <summary>With no match, no make or no model Glass's answers its page-context object: no count.</summary>
+    [Fact]
+    public void ThePageContextObjectIsNoCount()
+    {
+        Assert.Null(GlassMvaClient.TreeCountOf(GlassProviderFixture.TreeNoCount));
+        Assert.Null(GlassMvaClient.TreeCountOf(GlassProviderFixture.TreeNoCount + "\uFEFF"));
+    }
+
+    /// <summary>A sign-in page, an error text or a broken answer is not a count and fails the read.</summary>
     [Theory]
     [InlineData("")]
-    [InlineData(GlassProviderFixture.TreeNoCount)]
+    [InlineData("<html><form id=\"login\"></form></html>")]
     [InlineData("-1")]
-    public void AnythingButAWholeNumberIsNoCount(string body) =>
-        Assert.Null(GlassMvaClient.TreeCountOf(body));
+    [InlineData("{\"currentController\":")]
+    [InlineData("{\"error\":\"session\"}")]
+    [InlineData("[]")]
+    public void AnUnreadableCountFailsTheRead(string body)
+    {
+        var refused = Assert.Throws<GlassMvaStageException>(() => GlassMvaClient.TreeCountOf(body));
+        Assert.Equal(GlassFailure.TreeRequest, refused.FailureCode);
+    }
 
     [Fact]
     public void AnEmptyArrayIsNoOptions()
@@ -129,6 +142,9 @@ public sealed class GlassTreeContractTests
     [Theory]
     [InlineData("{\"rows\":[]}")]
     [InlineData("{\"success\":true,\"rows\":0}")]
+    [InlineData("{\"success\":false}")]
+    [InlineData("{\"success\":false,\"rows\":3}")]
+    [InlineData("{\"success\":false,\"rows\":\"0\",\"message\":\"x\"}")]
     [InlineData("[{\"natcode\":false,\"typeId\":\"typeId_1\"}]")]
     [InlineData("[{\"natcode\":\"112007001\"}]")]
     public void ARowWithoutItsTypeNumberOrTypeIdIsRefused(string body)
