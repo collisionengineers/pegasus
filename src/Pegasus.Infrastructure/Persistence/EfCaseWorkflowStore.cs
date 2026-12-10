@@ -1190,16 +1190,34 @@ public sealed partial class EfCaseWorkflowStore(
         if (workId == Guid.Empty)
         {
             await using var read = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var declaration = await read.Set<CaseDeclaredReportSendEntity>().AsNoTracking().SingleOrDefaultAsync(
-                item => item.Id == declarationId,
+            var replayEvent = await read.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+                item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey.Trim(),
                 cancellationToken);
-            if (declaration is null)
+            if (replayEvent is not null && IsReportMarkEvent(replayEvent))
             {
-                declarationId = Guid.Empty;
+                var replayOutcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+                    replayEvent.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+                    ?? throw new InvalidDataException("The report-sent event has no outcome.");
+                workId = replayOutcome.WorkId;
+                declarationId = replayOutcome.DeclarationId ?? Guid.Empty;
+                linkedEvidenceId = replayOutcome.EvidenceId;
+                evidenceLinked = replayOutcome.EvidenceId is not null;
+                markedMailboxAddress = replayOutcome.MailboxAddress;
             }
-            else
+
+            if (!evidenceLinked && declarationId != Guid.Empty)
             {
-                markedMailboxAddress = declaration.MailboxAddress;
+                var declaration = await read.Set<CaseDeclaredReportSendEntity>().AsNoTracking().SingleOrDefaultAsync(
+                    item => item.Id == declarationId,
+                    cancellationToken);
+                if (declaration is null)
+                {
+                    declarationId = Guid.Empty;
+                }
+                else
+                {
+                    markedMailboxAddress = declaration.MailboxAddress;
+                }
             }
         }
         return new(
@@ -1255,12 +1273,8 @@ public sealed partial class EfCaseWorkflowStore(
 
         var workflow = await WorkflowQuery(context, tracking: false)
             .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
-        var originalState = Enum.Parse<CaseLifecycleState>(
-            outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
-            ignoreCase: false);
-        var originalVersion = outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
         return new(
-            Map(workflow) with { State = originalState, Version = originalVersion },
+            RestoreReportMarkWorkflow(Map(workflow), outcome.Workflow),
             outcome.DeclarationId ?? Guid.Empty,
             [],
             outcome.Channel ?? request.Channel,
@@ -1294,6 +1308,17 @@ public sealed partial class EfCaseWorkflowStore(
         {
             return false;
         }
+    }
+
+    private static CaseWorkflowRecord RestoreReportMarkWorkflow(
+        CaseWorkflowRecord workflow,
+        JsonElement snapshot)
+    {
+        var state = Enum.Parse<CaseLifecycleState>(
+            snapshot.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
+            ignoreCase: false);
+        var version = snapshot.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
+        return workflow with { State = state, Version = version };
     }
 
     private sealed record ReportMarkHistoryOutcome(
@@ -2170,6 +2195,13 @@ public sealed partial class EfCaseWorkflowStore(
                 throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
             }
             var replayWorkflow = await WorkflowQuery(context, tracking: false).SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
+            if (request is MarkReportSentRequest && IsReportMarkEvent(replay))
+            {
+                var markOutcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+                    replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+                    ?? throw new InvalidDataException("The report-sent event has no outcome.");
+                return RestoreReportMarkWorkflow(Map(replayWorkflow), markOutcome.Workflow);
+            }
             // The few refusals Core kept for a replay (Close, Reopen), asked of the workflow already read.
             refuseReplay?.Invoke(replayWorkflow);
             if (refuseReplayAsync is not null)
