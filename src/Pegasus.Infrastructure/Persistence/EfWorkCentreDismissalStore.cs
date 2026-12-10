@@ -42,15 +42,14 @@ internal sealed class EfWorkCentreDismissalStore(
         ArgumentNullException.ThrowIfNull(actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        // The record's row, or the gap its first dismissal would fill, is the
-        // first lock, so dismissals of one record queue here and each finds the
-        // row the one before it wrote: a re-dismissal never sends an insert
-        // that its key refuses.
-        await context.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [WorkCentreDismissals] WITH (UPDLOCK, HOLDLOCK) WHERE [RecordId] = {recordId}",
-            cancellationToken);
+        // The record's row, or the gap its first dismissal would fill, is read
+        // under the first lock, so dismissals of one record queue here and each
+        // finds the row the one before it wrote: a re-dismissal never sends an
+        // insert that its key refuses.
         var row = await context.Set<WorkCentreDismissalEntity>()
-            .SingleOrDefaultAsync(item => item.RecordId == recordId, cancellationToken);
+            .FromSqlInterpolated(
+                $"SELECT * FROM [WorkCentreDismissals] WITH (UPDLOCK, HOLDLOCK) WHERE [RecordId] = {recordId}")
+            .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
         {
             context.Set<WorkCentreDismissalEntity>().Add(new WorkCentreDismissalEntity
