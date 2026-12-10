@@ -429,7 +429,9 @@ What it does depends on where it is pressed:
   because it was empty, it reopens that saved estimate in a new session under
   the pressing staff member's own login. No vehicle is made. Otherwise, and
   always on **New repair spec**, it starts a new estimate on a new stock vehicle.
-  This is how a Case holds a second Glass's spec.
+  This is how a Case holds a second Glass's spec. On a plate Glass's does not
+  know, the window first asks which vehicle
+  ([A plate Glass's does not know](#a-plate-glasss-does-not-know)).
 
 A launch is refused when the Case records no registration, no mileage or an
 unrecognised mileage unit. A press against a Case that changed after the page
@@ -588,30 +590,71 @@ part of the build, so the list stays until the staff member's next press of
   build's return is brought back, the window waits on the reopen of the new
   spec and opens the estimator; if that reopen did not open, it reports the
   build's outcome on the Case as after any return. It has no link and no
-  control, and moves on by itself (a timed reload without script). The Case page opens the window on
-  this card. As it hands its outcome to the Case it says
+  control, and moves on by itself (a timed reload without script); the one
+  exception is the vehicle picker
+  ([A plate Glass's does not know](#a-plate-glasss-does-not-know)). The Case
+  page opens the window on this card. As it hands its outcome to the Case it says
   "Returning to the Case…" without the line under it, and closes.
 
-### Placeholder vehicles
+### A plate Glass's does not know
 
-A plate Glass's does not know launches on a placeholder vehicle.
+A member of staff's press that starts a new estimate on a plate Glass's does
+not know opens a vehicle picker in the Glass's window, so the estimate starts
+on the real car (operator, 10 December 2026). A connector's session starts on
+a placeholder vehicle, as it did before; a reopen and a continued session do
+not search the plate.
 
 - The launch's plate search is made once. An answer without a type number
-  settles nothing. The launch then inserts a placeholder (the portal's "Add
-  Unqualified Vehicle") with the Case registration as its model text, one per
-  launch and never reused, proves it, selects it and opens the estimator. The
-  Engineer identifies the real vehicle inside the estimator. The host log
-  says the launch is on a placeholder. A press while the owner's saved return
-  waits for Glass's continues that waiting session, without another launch.
-- Glass's publishes no export for an estimate on a placeholder. Its export is
-  asked for once; when there is none, Pegasus proves and selects the
-  placeholder, starts the estimate as a reopen does, opens the estimator and
-  takes the calculation sheet PDF it prints. Nothing is saved there. The sheet
-  is read by the Glass's sheet reader, kept as the session's calculation sheet
-  and imported as the export would be.
-- A placeholder's export or sheet may name no plate and no mileage, or the
-  Case's own; any other vehicle's is refused. The type number it names is
-  recorded on the session, not compared.
+  settles nothing. Pegasus then reads Glass's search tree once, and the session
+  waits, open and holding the account, with no vehicle and no estimate. A tree
+  Glass's will not answer fails the launch (`glass.tree.request`) as any
+  launch stage does, and frees the account. The host log says the session
+  waits for its vehicle.
+- The picker says "Glass's does not know <registration>. Choose the vehicle."
+  Its filters are Vehicle type (Car), Plate year, Plate month, Make, Model,
+  Body type, Doors, Fuel, Transmission and Engine. They start from what the
+  Case records: plate year and month from the vehicle lookup's first-use
+  date, tagged Lookup, or without one the Case's Year, with the month left to
+  the Engineer; make ignoring case; model as the longest Glass's model name
+  that starts the Case's model and ends at a word break ("207 CC" for
+  "207 CC GT"), or Any when none does or two tie; fuel, body type and
+  transmission only when the Case records them in Glass's own words. Engine is
+  never preset. A filter the Case set is tagged Case.
+- Each filter change asks Glass's again, and Glass's narrows by every filter.
+  With no plate month the picker says "Choose the plate month to list the
+  vehicles."; with no match, "No vehicle matches these choices."; above 200,
+  "More than 200 vehicles match. Narrow the choices." Otherwise it counts
+  them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
+  Engine, Power, Transmission and Fuel, one choice each. A single row is not
+  chosen for the Engineer. Without script, Apply sends the filters.
+- **Use this vehicle** makes a stock vehicle from the chosen row at the Case's
+  mileage: Glass's type number and no registration. **Open on a blank
+  vehicle** inserts a placeholder (the portal's "Add Unqualified Vehicle")
+  with the Case registration as its model text, one per launch and never
+  reused, and the Engineer identifies the real vehicle inside the estimator.
+  A chosen row is read again from Glass's for its filters before anything is
+  made, and only the first answer is taken: a second makes nothing. The window
+  then says "Preparing Glass's…" and the launch, or Import and open's build,
+  carries on as after any press.
+- The vehicle chosen is kept for the Case, whoever chose it, and is already
+  chosen the next time the picker opens on that Case while it records the
+  same registration. The picker still shows.
+- A press of Glass's while the picker waits opens it again; the Case page does
+  not report a stalled estimator while it shows. Close session ends the
+  session and frees the account. A return from Glass's to a waiting session
+  is refused.
+- Glass's publishes the export of a vehicle made from the picker as soon as
+  it is made, so its single ask finds it. It publishes none for an estimate on
+  a placeholder. Its export is asked for once; when there is none, Pegasus
+  proves and selects the vehicle, starts the estimate as a reopen does, opens
+  the estimator and takes the calculation sheet PDF it prints. Nothing is
+  saved there. The sheet is read by the Glass's sheet reader, kept as the
+  session's calculation sheet and imported as the export would be.
+- The export or sheet of either may name no plate, or the Case's own, and no
+  mileage or the Case's; any other vehicle's is refused. The type number it
+  names is recorded on the session, not compared, so an Engineer who chose the
+  wrong trim corrects it inside the estimator. An export with no positions is
+  not imported, and the next press reopens it.
 - Get valuation on such a plate is not valued
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
 
@@ -622,6 +665,8 @@ identify the expected vehicle id, registration, mileage and type number, and
 show the configured repair profile. A placeholder's form must show the
 recorded vehicle id, a numeric type number (the recorded one, once there is
 one) and an empty registration, with the profile; it has no mileage to prove.
+A vehicle made from the picker is proved the same way, by the type number of
+the row chosen.
 Missing or contradictory controls refuse the action.
 
 - A launch reads the form of a real vehicle it has just created once more,
@@ -816,7 +861,7 @@ Pegasus forgets the window's key.
 | --- | --- | --- |
 | Prepared | Prepared | Recorded; work not yet at Glass's, or interrupted before it got there. Can be continued |
 | Launching | Starting | Provider work under way; a build is held here until its own return is claimed |
-| Active | Open | The estimator is open |
+| Active | Open | The estimator is open, or the vehicle picker waits for the Engineer to choose |
 | Importing | Recording | The return is being brought in; cannot be closed |
 | AwaitingImport | Waiting | The return is held until its owner presses Glass's |
 | AwaitingGlass | Waiting for Glass's | A saved return is waiting for Glass's to answer; the account is free |

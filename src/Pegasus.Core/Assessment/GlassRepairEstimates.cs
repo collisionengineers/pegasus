@@ -571,6 +571,25 @@ public interface IGlassRepairEstimateGateway
         GlassRepairEstimateContinueRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareResumeAsync(
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken);
+    /// <summary>
+    /// The vehicle picker of a session that waits for its vehicle
+    /// (<see cref="GlassVehiclePick.AwaitsVehiclePick"/>), read from Glass's
+    /// tree for <paramref name="query"/>, or for the Case's own facts when it
+    /// is null. Null when the session no longer waits: it was picked, closed,
+    /// or Glass's tree could not be read, which fails the session as any
+    /// launch stage does. A read changes nothing at Glass's.
+    /// </summary>
+    Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
+        ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken);
+    /// <summary>
+    /// The Engineer's pick: the row is read again from Glass's for the pick's
+    /// own filters and must be listed exactly once, or the blank vehicle is
+    /// chosen. The pick is claimed against the version the picker was read
+    /// at, so a second answer finds the session moved on. The step owes the
+    /// launch, or the build for Import and open.
+    /// </summary>
+    Task<GlassRepairEstimateStep> PrepareVehiclePickAsync(
+        GlassVehiclePickRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
         CancellationToken cancellationToken);
@@ -763,6 +782,13 @@ public interface IGlassRepairEstimateSessionStore
         GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken);
     Task SaveAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
         CancellationToken cancellationToken);
+    /// <summary>
+    /// <see cref="SaveAsync"/> of a vehicle pick, and the Case's kept vehicle
+    /// replaced by <paramref name="choice"/> in the same transaction; a blank
+    /// pick passes null and leaves the kept vehicle as it is.
+    /// </summary>
+    Task SavePickAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSession> CloseAsync(
         GlassRepairEstimateCloseRequest request, CancellationToken cancellationToken);
     /// <summary>The session that holds the external account now, or null when none does.</summary>

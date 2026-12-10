@@ -60,6 +60,10 @@ internal static class GlassFailure
     public const string LoginLanding = "glass.login.landing";
     public const string LookupRequest = "glass.lookup.request";
     public const string LookupNotFound = "glass.lookup.notfound";
+    /// <summary>Glass's search tree could not be read for the vehicle picker (round v65, K).</summary>
+    public const string TreeRequest = "glass.tree.request";
+    /// <summary>The vehicle made from a tree row did not answer a usable stock id.</summary>
+    public const string TreeIdentity = "glass.tree.identity";
     public const string CandidatesRequest = "glass.candidates.request";
     public const string CandidatesRefused = "glass.candidates.refused";
     public const string CandidatesNone = "glass.candidates.none";

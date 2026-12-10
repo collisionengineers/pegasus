@@ -430,8 +430,18 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return new(ToMaterial(entity), Created: true);
     }
 
-    public async Task SaveAsync(
-        GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken)
+    public Task SaveAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken) =>
+        SaveCoreAsync(material, expectedVersion, null, Guid.Empty, cancellationToken);
+
+    public Task SavePickAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken) =>
+        SaveCoreAsync(material, expectedVersion, choice, chosenByUserId, cancellationToken);
+
+    private async Task SaveCoreAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(material);
         var session = material.Session;
@@ -487,6 +497,28 @@ public sealed class EfGlassRepairEstimateSessionStore(
             && entity.CallbackConsumedAtUtc is null)
         {
             entity.CallbackConsumedAtUtc = now;
+        }
+
+        if (choice is not null)
+        {
+            // The Case's kept vehicle is replaced with the session's own claim,
+            // so a pick that loses its claim keeps nothing.
+            var kept = await context.Set<GlassVehicleChoiceEntity>()
+                .SingleOrDefaultAsync(item => item.CaseId == session.CaseId, cancellationToken);
+            if (kept is null)
+            {
+                kept = new GlassVehicleChoiceEntity
+                {
+                    CaseId = session.CaseId,
+                    Registration = choice.Registration,
+                    ChoiceJson = GlassVehicleChoiceJson.Write(choice),
+                };
+                context.Add(kept);
+            }
+            kept.Registration = choice.Registration;
+            kept.ChoiceJson = GlassVehicleChoiceJson.Write(choice);
+            kept.ChosenByUserId = chosenByUserId;
+            kept.UpdatedAtUtc = now;
         }
 
         try

@@ -278,6 +278,8 @@ public sealed partial class GlassRepairEstimateGateway(
             PegasusCallback = options.CallbackFor(correlation).AbsoluteUri,
             ReturnedTypeNumber = refusedProvider?.ReturnedTypeNumber,
         };
+        // Only a new estimate searches the plate, so only one may pick its vehicle.
+        provider.MayPick = link is null && GlassVehiclePick.MayPick(request.Actor, reopensEstimate: false);
         if (link is not null)
         {
             provider.Linked = linkedSpec is not null;
@@ -361,6 +363,14 @@ public sealed partial class GlassRepairEstimateGateway(
             return session;
         }
 
+        var provider = Unprotect(material.ProtectedProviderState);
+        // A session waiting for its vehicle owes no launch until the pick, and
+        // its build is not interrupted by waiting.
+        if (provider.AwaitingPick)
+        {
+            return session;
+        }
+
         // A build the host stopped before it saved is not taken up again:
         // continuing it is a launch's continuation, so no post is ever sent
         // twice, and the window and the Case say no build ran. The first
@@ -370,7 +380,6 @@ public sealed partial class GlassRepairEstimateGateway(
             session = session with { Build = unfinished with { StoppedAt = GlassEstimateBuildPolicy.InterruptedCode } };
         }
 
-        var provider = Unprotect(material.ProtectedProviderState);
         var credential = await AccountForAsync(request.Actor, session, cancellationToken);
         if (IsUncertain(session, provider))
         {
@@ -774,6 +783,20 @@ public sealed partial class GlassRepairEstimateGateway(
                     var lookup = await StageAsync(session, "Lookup", () => client.LookupAsync(provider.Registration, provider.MileageMiles, cancellationToken));
                     provider.NatCode = lookup.NatCode;
                 }
+                catch (GlassMvaStageException notFound)
+                    when (notFound.FailureCode == GlassFailure.LookupNotFound && provider.MayPick)
+                {
+                    // A member of staff chooses the vehicle from Glass's search
+                    // tree before anything is made (round v65, operator,
+                    // 10 December 2026). The tree is read once now, so a tree
+                    // Glass's will not answer fails the launch here; the
+                    // session then waits, Active and holding the account.
+                    await StageAsync(session, "Tree", () => PickerAsync(client, session, provider, null, cancellationToken));
+                    provider.AwaitingPick = true;
+                    LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
+                    return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
+                        null, provider, digest, null, CancellationToken.None);
+                }
                 catch (GlassMvaStageException notFound) when (notFound.FailureCode == GlassFailure.LookupNotFound)
                 {
                     // The portal's own "vehicle details have not been found".
@@ -788,7 +811,12 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 session = await WriteAsync(session, GlassRepairEstimateSessionState.Launching,
                     null, provider, digest, null, cancellationToken);
-                provider.MvaVehicleId = provider.Placeholder
+                provider.MvaVehicleId = provider.PickTypeId is { } typeId
+                    // The chosen tree row's vehicle, at the Case's mileage; it
+                    // has no plate, so it is proved as a placeholder is.
+                    ? await StageAsync(session, "CreateTreeVehicle", () => client.CreateTreeVehicleAsync(
+                        typeId, provider.MileageMiles, cancellationToken))
+                    : provider.Placeholder
                     ? await StageAsync(session, "InsertPlaceholder", () => client.InsertPlaceholderAsync(
                         provider.Registration, cancellationToken))
                     : await StageAsync(session, "CreateVehicle", () => client.CreateVehicleAsync(
@@ -1845,6 +1873,16 @@ public sealed partial class GlassRepairEstimateGateway(
                 "This Glass's session carries no accepted return to fetch the export for again.");
         }
 
+        // A session waiting for its vehicle made nothing at Glass's: the press
+        // records the proved authority, which the pick is proved against, and
+        // the window goes back to the picker.
+        if (provider.AwaitingPick)
+        {
+            return new(
+                await WriteAsync(session, session.State, null, provider, material.CallbackDigest, null, cancellationToken),
+                GlassRepairEstimateContinuation.None);
+        }
+
         // A host may have stopped after the provider acted but before the ID
         // was recorded. A retry cannot prove it closed.
         if (IsUncertain(session, provider))
@@ -1923,6 +1961,13 @@ public sealed partial class GlassRepairEstimateGateway(
                 GlassRepairEstimateSessionConflict.Callback,
                 session.Id,
                 "This Glass's session is not waiting for a callback.");
+        }
+        if (provider.AwaitingPick)
+        {
+            throw Conflict(
+                GlassRepairEstimateSessionConflict.Callback,
+                session.Id,
+                "This Glass's session is waiting for its vehicle to be chosen, so it has started no estimate.");
         }
         GlassRepairEstimateSessionPolicy.RequireActor(callback.Actor, session);
         if (provider.EreId is null || provider.OriginalCallback is null)
@@ -2227,7 +2272,9 @@ public sealed partial class GlassRepairEstimateGateway(
     /// </summary>
     private static bool IsUncertain(GlassRepairEstimateSession session, ProviderState provider) =>
         session.State != GlassRepairEstimateSessionState.Prepared
-        && provider.MvaVehicleId is null;
+        && provider.MvaVehicleId is null
+        // A session waiting for its vehicle has made nothing.
+        && !provider.AwaitingPick;
 
     private static (string VehicleId, string EreId) RequireReopenable(ProviderState provider) =>
         provider is { MvaVehicleId: { } vehicleId, EreId: { } ereId }
@@ -3300,6 +3347,27 @@ public sealed partial class GlassRepairEstimateGateway(
         /// stock vehicle can be re-proved by it.
         /// </summary>
         public string? ReturnedTypeNumber { get; set; }
+
+        /// <summary>
+        /// A member of staff's launch of a new estimate: a plate Glass's does
+        /// not know opens the vehicle picker rather than a blank vehicle
+        /// (<see cref="GlassVehiclePick.MayPick"/>, round v65). Absent from
+        /// state protected before it existed, which reads as false.
+        /// </summary>
+        public bool MayPick { get; set; }
+
+        /// <summary>
+        /// The session waits, Active and holding the account, for the
+        /// Engineer to choose the vehicle; nothing has been made at Glass's.
+        /// </summary>
+        public bool AwaitingPick { get; set; }
+
+        /// <summary>
+        /// The tree row the Engineer chose, by Glass's type id, which the
+        /// launch makes the stock vehicle from; null for a blank vehicle and
+        /// for every vehicle the plate search found.
+        /// </summary>
+        public string? PickTypeId { get; set; }
 
         public string? PegasusCallback { get; set; }
 

@@ -4679,6 +4679,14 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 .Select(link => (Guid?)link.Key)
                 .FirstOrDefault());
 
+        /// <summary>What the Case records that starts the vehicle picker; the registration is the launch's.</summary>
+        public GlassVehicleFacts? VehicleFacts { get; set; }
+
+        public Task<GlassVehicleFacts> ReadVehicleFactsAsync(
+            Guid caseId, string registration, CancellationToken cancellationToken) =>
+            Task.FromResult((VehicleFacts ?? new GlassVehicleFacts(
+                registration, null, null, null, null, null, null, null, null, null)) with { Registration = registration });
+
         /// <summary>The repair specs of the work with their lines, as a build reads them.</summary>
         public Dictionary<Guid, RepairSpecificationVersion> Specifications { get; } = [];
 
@@ -5006,6 +5014,20 @@ public sealed partial class GlassRepairEstimateGatewayTests
             return creation;
         }
 
+        /// <summary>Each Case's kept vehicle, as a pick leaves it.</summary>
+        public Dictionary<Guid, (GlassVehicleChoice Choice, Guid ChosenBy)> Choices { get; } = [];
+
+        public async Task SavePickAsync(
+            GlassRepairEstimateSessionMaterial material, long expectedVersion,
+            GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken)
+        {
+            await SaveAsync(material, expectedVersion, cancellationToken);
+            if (choice is not null)
+            {
+                Choices[material.Session.CaseId] = (choice, chosenByUserId);
+            }
+        }
+
         public Task SaveAsync(
             GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken)
         {
@@ -5199,6 +5221,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 oneWriter.Release();
             }
         }
+
+        public Task SavePickAsync(
+            GlassRepairEstimateSessionMaterial material, long expectedVersion,
+            GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken) =>
+            inner.SavePickAsync(material, expectedVersion, choice, chosenByUserId, cancellationToken);
 
         public void Dispose() => oneWriter.Dispose();
     }

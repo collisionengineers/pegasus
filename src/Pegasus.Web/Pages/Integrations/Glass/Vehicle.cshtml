@@ -1,0 +1,21 @@
+@page "/Integrations/Glass/Vehicle/{sessionId:guid}"
+@model Pegasus.Web.Pages.Integrations.Glass.VehicleModel
+@using GlassLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession
+@{
+    Layout = "Shared/_LayoutAuth";
+    ViewData["Title"] = GlassLabels.Launch;
+    ViewData["AuthCardClass"] = "auth-card--wide";
+}
+@* The vehicle picker a plate Glass's does not know opens on (round v65). The
+   window stays the Glass's window: its title and Case line, then the picker.
+   Filters submit on change through site.js's data-auto-submit; without script
+   the Apply button submits them. No script of its own. *@
+@section Styles {
+    <meta name="robots" content="noindex" />
+}
+<h1>@GlassLabels.Launch</h1>
+@if (Model.CaseLine is { Length: > 0 } caseLine)
+{
+    <p class="glass-case">@caseLine</p>
+}
+<partial name="_GlassVehiclePicker" model="Model.Picker" />

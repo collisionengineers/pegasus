@@ -1908,6 +1908,14 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 ? Task.FromException<GlassRepairEstimateStep>(failure)
                 : inner.PrepareResumeAsync(request, cancellationToken);
 
+        public Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
+            ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken) =>
+            inner.ReadVehiclePickerAsync(actor, sessionId, query, cancellationToken);
+
+        public Task<GlassRepairEstimateStep> PrepareVehiclePickAsync(
+            GlassVehiclePickRequest request, CancellationToken cancellationToken) =>
+            inner.PrepareVehiclePickAsync(request, cancellationToken);
+
         public Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
             Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
             CancellationToken cancellationToken) =>
