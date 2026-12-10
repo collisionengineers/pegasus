@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
@@ -2644,8 +2645,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var first = Assert.Single(harness.Custody.Retained);
         Assert.Equal(GlassRepairEstimateSessionState.Failed, firstFailure.State);
         Assert.Equal(CaseArtifactCustodyDisposition.Pending, first.Result.Disposition);
-        harness.Store.ForgetResultArtifacts(session.Id);
-        Assert.Null(harness.Store.ResultsOf(session.Id));
+        harness.Store.ForgetRejectedXmlPointer(session.Id);
+        AssertNoRejectedXmlPointer(harness.Store.ResultsOf(session.Id));
 
         var replay = await harness.ResumeAsync(
             new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
@@ -2679,7 +2680,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         var firstFailure = await harness.CompleteAsync(session);
         var original = Assert.Single(harness.Custody.Retained);
-        harness.Store.ForgetResultArtifacts(session.Id);
+        harness.Store.ForgetRejectedXmlPointer(session.Id);
         harness.Custody.FindResultOverride = mismatch switch
         {
             "sha256" => original.Result with { Sha256 = new string('0', 64) },
@@ -2694,7 +2695,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassRepairEstimateSessionState.Failed, replay.State);
         Assert.Equal(GlassFailure.ExportUnreadable, replay.FailureCode);
         Assert.Single(harness.Custody.Retained);
-        Assert.Null(harness.Store.ResultsOf(session.Id));
+        AssertNoRejectedXmlPointer(harness.Store.ResultsOf(session.Id));
         Assert.Empty(harness.Import.Requests);
     }
 
@@ -4003,6 +4004,15 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     private static Dictionary<string, string> QueryOf(Uri uri) => QueryOf(uri.Query);
 
+    private static void AssertNoRejectedXmlPointer(string? json)
+    {
+        Assert.NotNull(json);
+        using var results = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(JsonValueKind.Null, results.RootElement.GetProperty("rejectedXml").ValueKind);
+        Assert.True(results.RootElement.GetProperty("relayConfirmed").GetBoolean());
+        Assert.True(results.RootElement.TryGetProperty("callbackQueryDigest", out _));
+    }
+
     private static Dictionary<string, string> QueryOf(string query)
     {
         var parsed = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -4593,12 +4603,18 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         public string? ResultsOf(Guid sessionId) => Sessions[sessionId].ResultArtifactsJson;
 
-        /// <summary>Models a lost session write after custody accepted an artifact.</summary>
-        public void ForgetResultArtifacts(Guid sessionId)
+        /// <summary>Models a lost artifact pointer while retaining the accepted return facts.</summary>
+        public void ForgetRejectedXmlPointer(Guid sessionId)
         {
             var material = Sessions[sessionId];
+            var results = JsonNode.Parse(material.ResultArtifactsJson!)
+                ?? throw new InvalidOperationException("The stored return result is missing.");
+            results["rejectedXml"] = null;
             Sessions[sessionId] = new GlassRepairEstimateSessionMaterial(
-                material.Session, material.ProtectedProviderState, material.CallbackDigest);
+                material.Session,
+                material.ProtectedProviderState,
+                material.CallbackDigest,
+                results.ToJsonString());
         }
 
         /// <summary>How many times the gateway has read a session from the store.</summary>
