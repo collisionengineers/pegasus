@@ -433,7 +433,7 @@ the open row.
   as in "Instructions and images".
   "Review pending" is left for a Case lacking none of them, one staff
   reopened to Not ready.
-- **Unassigned Images** has a Show choice. **Identified** (the default)
+- **Unassigned Images** has three toggle buttons. **Identified** (the default)
   lists the vehicle-images records still awaiting an instruction;
   **Unidentified** (`&show=unidentified`) the open Unidentified items;
   **Closed items** (`&show=closed`) the closed ones, each reading "Closed ·
