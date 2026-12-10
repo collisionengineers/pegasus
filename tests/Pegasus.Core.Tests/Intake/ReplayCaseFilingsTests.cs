@@ -584,7 +584,9 @@ public sealed class ReplayCaseFilingsTests
             Task.FromResult<ReadOnlyMemory<byte>?>(null);
 
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
-            Task.FromResult<ReadOnlyMemory<byte>?>(Missing.Contains(storageKey) ? null : Content);
+            // A missing file reads as no content, not as an empty one: a null
+            // byte[] would convert to an empty memory and fail as corrupt.
+            Task.FromResult(Missing.Contains(storageKey) ? (ReadOnlyMemory<byte>?)null : Content);
     }
 
     /// <summary>Case custody that answers every file with one disposition.</summary>
