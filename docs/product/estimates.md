@@ -282,8 +282,10 @@ Both routes land the same spec.
   reconcile. An unknown summary row refuses the import. An empty sheet with no
   section rows and zero totals, ending its Summary with `Total repair costs`
   at zero, is read as empty and refused by the session as carrying no estimate
-  (`glass.export.empty`). Glass's `Selected criteria` block and its rows may
-  follow that zero total before `Additional Fields`. A non-zero `Total repair costs`, or that row beside
+  (`glass.export.empty`). Glass's `Selected criteria` heading may follow that
+  zero total. Until `Additional Fields`, its rows may contain text only in the
+  label column, not a Total, VAT, repair-cost, section or `Part index` label;
+  no criteria rows is also valid. A non-zero `Total repair costs`, or that row beside
   section rows, is still refused. `Additional Fields` and `Part index` are
   accepted only in the empty layout.
 - Sheet labour hours are already net of overlap and are not reduced again by

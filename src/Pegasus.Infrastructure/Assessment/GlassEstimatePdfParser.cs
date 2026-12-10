@@ -412,6 +412,8 @@ internal static class GlassEstimatePdfParser
             }
             if (emptyEstimate && text.StartsWith("Additional Fields", StringComparison.Ordinal))
             {
+                if (Cell(row, 0, 225) != "Additional Fields" || Cell(row, 225, 580).Length != 0)
+                    throw Reject("An unknown summary row was found");
                 if (emptyAdditionalFields || emptyPartIndex) throw Reject("An empty summary row is repeated");
                 emptyAdditionalFields = true;
                 return;
@@ -420,7 +422,9 @@ internal static class GlassEstimatePdfParser
                 throw Reject("An unknown summary row was found");
             if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields && !emptyPartIndex)
             {
-                if (Cell(row, 225, 580).Length != 0)
+                var criteria = Cell(row, 0, 225);
+                if (criteria.Length == 0 || Cell(row, 225, 580).Length != 0
+                    || IsKnownEmptySummaryLabel(criteria))
                     throw Reject("An unknown summary row was found");
                 return;
             }
@@ -493,6 +497,15 @@ internal static class GlassEstimatePdfParser
             }
             else throw Reject("An unknown summary row was found");
         }
+
+        private static bool IsKnownEmptySummaryLabel(string text) =>
+            text == "Total" || text.StartsWith("Total ", StringComparison.Ordinal)
+            || text == "VAT" || text.StartsWith("VAT ", StringComparison.Ordinal)
+            || text == "Repair costs" || text.StartsWith("Repair costs ", StringComparison.Ordinal)
+            || text == "Part index" || text.StartsWith("Part index ", StringComparison.Ordinal)
+            || text == "Additional Fields" || text.StartsWith("Additional Fields ", StringComparison.Ordinal)
+            || SectionLabels.Any(entry => text == entry.Label
+                || text.StartsWith(entry.Label + " ", StringComparison.Ordinal));
 
         private void ReadParts(VisualRow row, string text)
         {

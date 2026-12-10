@@ -1578,7 +1578,9 @@ public sealed class GlassEstimateEmptySheetParserTests
     [Fact]
     public void ARepeatedSummaryTotalInsideSelectedCriteriaIsRefusedByBothEntryPoints()
     {
-        var pdf = EmptySheetPdf(includeSelectedCriteria: true, summaryRowInCriteriaBlock: "Total Material");
+        var pdf = EmptySheetPdf(
+            includeSelectedCriteria: true, summaryRowInCriteriaBlock: "Total Material",
+            criteriaRowHasMoney: false);
 
         var parseRejection = Assert.Throws<EstimateParseRejectedException>(
             () => new PdfEstimateDocumentParser().Parse(pdf));
@@ -1587,6 +1589,34 @@ public sealed class GlassEstimateEmptySheetParserTests
 
         Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
         Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASectionLabelInsideSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(
+            includeSelectedCriteria: true, summaryRowInCriteriaBlock: "Body",
+            criteriaRowHasMoney: false);
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SelectedCriteriaHeadingWithNoRowsIsReadByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(includeSelectedCriteria: true, includeSelectedCriteriaRows: false);
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var sheet = PdfEstimateDocumentParser.ReadGlassSheet(pdf);
+
+        Assert.Empty(parsed.Lines);
+        Assert.Empty(sheet.Estimate.Lines);
     }
 
     [Fact]
@@ -1726,9 +1756,11 @@ public sealed class GlassEstimateEmptySheetParserTests
         bool includePricedPart = false,
         decimal? sundryItems = null,
         bool includeSelectedCriteria = false,
+        bool includeSelectedCriteriaRows = true,
         string? summaryRowAfterTotal = null,
         bool includeUnknownMonetaryAfterSelectedCriteria = false,
         string? summaryRowInCriteriaBlock = null,
+        bool criteriaRowHasMoney = true,
         bool includePrematurePartIndex = false,
         bool duplicateAdditionalFields = false,
         bool duplicatePartIndex = false)
@@ -1780,15 +1812,25 @@ public sealed class GlassEstimateEmptySheetParserTests
         if (includeSelectedCriteria)
         {
             Put((28, "Selected criteria"));
-            Put((28, "from 01.2020"));
-            Put((28, "from 03.2020"));
+            if (includeSelectedCriteriaRows)
+            {
+                Put((28, "from 01.2020"));
+                Put((28, "from 03.2020"));
+            }
             if (includeUnknownMonetaryAfterSelectedCriteria)
             {
                 Put((28, "Unexpected total"), (533, "1.00"));
             }
             if (summaryRowInCriteriaBlock is not null)
             {
-                Put((28, summaryRowInCriteriaBlock), (533, "1.00"));
+                if (criteriaRowHasMoney)
+                {
+                    Put((28, summaryRowInCriteriaBlock), (533, "1.00"));
+                }
+                else
+                {
+                    Put((28, summaryRowInCriteriaBlock));
+                }
             }
             if (includePrematurePartIndex)
             {
