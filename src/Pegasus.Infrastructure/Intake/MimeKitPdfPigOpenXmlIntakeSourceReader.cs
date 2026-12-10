@@ -1393,23 +1393,33 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     {
         sender = string.Empty;
         // MAIL-011: Core owns the forwarded-header shape. Route evidence keeps
-        // its own bar on top of it — exactly one forwarded block, carrying
-        // exactly one address — because an ambiguous body must not prove a
+        // its own bar on top of it, because an ambiguous body must not prove a
         // route. The shape and the bar are different rules.
-        var matches = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
-        if (matches.Count != 1)
+        //
+        // The bar is the one proved external original sender (principals.md):
+        // the From: addresses of every forwarded block in the body are read,
+        // and a body whose blocks name one address, or exactly one external
+        // address beside Collision Engineers' own, names that sender. An
+        // Outlook forward of a thread carries one block per earlier message,
+        // and staff forwards of threads were refused for it (#2550). Two
+        // different external senders still prove none.
+        var senders = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body)
+            .SelectMany(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
+            .Where(address => TryGetMailboxDomain(address, out _))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var proved = senders.Length == 1
+            ? senders
+            : senders
+                .Where(address => TryGetMailboxDomain(address, out var domain)
+                    && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+        if (proved.Length != 1)
         {
             return false;
         }
 
-        var fromValue = matches[0].Groups["from"].Value.Trim();
-        var mailboxes = StaffForwardBodyCleaner.HeaderAddresses(fromValue);
-        if (mailboxes.Count != 1 || !TryGetMailboxDomain(mailboxes[0], out _))
-        {
-            return false;
-        }
-
-        sender = mailboxes[0];
+        sender = proved[0];
         return true;
     }
 

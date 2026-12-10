@@ -66,8 +66,9 @@ public sealed class InlineForwardedMailRouteTests
     /// MAIL-011 widens the header shape, so a body can now match twice where
     /// it matched once — an outer block with no Cc quoting an inner one that
     /// has it. Route identity stays fail-closed on that: two forwarded blocks
-    /// prove no single original sender, and this pins the transition rather
-    /// than leaving it to be discovered in production.
+    /// naming two different external senders prove no single original sender,
+    /// and this pins the transition rather than leaving it to be discovered in
+    /// production.
     /// </summary>
     [Fact]
     public async Task TwoForwardedBlocksStillProveNoOriginalSender()
@@ -92,6 +93,75 @@ public sealed class InlineForwardedMailRouteTests
             result.TransportEvidence,
             item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
+    }
+
+    /// <summary>
+    /// #2550: 38 staff forwards to instructions@ from 3 December 2026 were
+    /// refused as needing "exactly one consistent original sender". Each was
+    /// an Outlook forward of a thread: the staff signature with its inline
+    /// images, then one header block per earlier message, the Principal's and
+    /// the member of staff's own replies between them. Every block names the
+    /// one external sender or Collision Engineers' own, so the thread proves
+    /// that sender (principals.md: the one proved external original sender).
+    /// The message is synthetic, built in the same structure.
+    /// </summary>
+    [Theory]
+    [InlineData("three-block thread")]
+    [InlineData("name-only first block")]
+    public async Task AnOutlookThreadForwardProvesItsOneExternalSender(string shape)
+    {
+        var body = shape switch
+        {
+            "three-block thread" => StaffSignature
+                + PrincipalReplyBlock
+                + StaffReplyBlock
+                + PrincipalRequestBlock,
+            "name-only first block" => StaffSignature
+                + "From: Rowan Staff\r\n"
+                + "Sent: 11 August 2031 09:12\r\n"
+                + "To: 'Morgan Claims' <morgan.claims@qdosassist.co.uk>\r\n"
+                + "Subject: RE: (QDOS99) Inspection request\r\n\r\n"
+                + "Morning, the photographs are attached.\r\n\r\n"
+                + PrincipalRequestBlock,
+            _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+        };
+
+        var result = await ReadAsync(ThreadForward(body));
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.Equal(
+            "morgan.claims@qdosassist.co.uk",
+            Assert.Single(result.TransportEvidence, item =>
+                item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal).Value);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal("morgan.claims@qdosassist.co.uk", Assert.Single(route.OriginalIdentities).Address);
+        Assert.Equal("morgan.claims@qdosassist.co.uk", route.EffectiveSender?.Address);
+    }
+
+    /// <summary>
+    /// A thread whose blocks name two different external senders still proves
+    /// none, whichever block is first: which of them counts is not stated.
+    /// </summary>
+    [Fact]
+    public async Task AThreadNamingTwoExternalSendersStillProvesNone()
+    {
+        var body = StaffSignature
+            + PrincipalReplyBlock
+            + StaffReplyBlock
+            + "From: Sam Broker <sam.broker@broker.example>\r\n"
+            + "Sent: 10 August 2031 16:05\r\n"
+            + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
+            + "Subject: (QDOS99) Inspection request\r\n\r\n"
+            + "Please inspect.";
+
+        var result = await ReadAsync(ThreadForward(body));
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.DoesNotContain(
+            result.TransportEvidence,
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
+        Assert.Null(route.EffectiveSender);
     }
 
     [Fact]
@@ -153,6 +223,74 @@ public sealed class InlineForwardedMailRouteTests
 
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
         Assert.Null(route.EffectiveSender);
+    }
+
+    private const string StaffSignature =
+        "\r\n\r\n[cid:image001.png@01DC0000.00000000]\r\n"
+        + "Email: rowan.staff@collisionengineers.co.uk<mailto:rowan.staff@collisionengineers.co.uk>\r\n"
+        + "Website: www.signature.example<https://www.signature.example/>\r\n"
+        + "This email and any attachments are confidential and intended solely for the addressee.\r\n\r\n";
+
+    private const string PrincipalReplyBlock =
+        "From: Morgan Claims <morgan.claims@qdosassist.co.uk>\r\n"
+        + "Sent: 11 August 2031 09:12\r\n"
+        + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
+        + "Cc: Claims Team <claims.team@qdosassist.co.uk>\r\n"
+        + "Subject: RE: (QDOS99) Inspection request\r\n\r\n"
+        + "Hi, the photographs are attached.\r\n\r\n"
+        + "[cid:image002.png@01DC0000.00000000]\r\n"
+        + "Morgan Claims\r\n\r\n";
+
+    private const string StaffReplyBlock =
+        "From: Rowan Staff <rowan.staff@collisionengineers.co.uk<mailto:rowan.staff@collisionengineers.co.uk>>\r\n"
+        + "Sent: Monday, August 11, 2031 8:40 AM\r\n"
+        + "To: Morgan Claims <morgan.claims@qdosassist.co.uk<mailto:morgan.claims@qdosassist.co.uk>>\r\n"
+        + "Subject: RE: (QDOS99) Inspection request\r\n\r\n"
+        + "Could you send the photographs?\r\n\r\n"
+        + "Email: rowan.staff@collisionengineers.co.uk<mailto:rowan.staff@collisionengineers.co.uk>\r\n\r\n";
+
+    private const string PrincipalRequestBlock =
+        "From: Morgan Claims <morgan.claims@qdosassist.co.uk<mailto:morgan.claims@qdosassist.co.uk>>\r\n"
+        + "Sent: 10 August 2031 16:05\r\n"
+        + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk<mailto:rowan.staff@collisionengineers.co.uk>>\r\n"
+        + "Subject: (QDOS99) Inspection request\r\n\r\n\r\n\r\n"
+        + "Morgan Claims\r\n"
+        + "Claims Handler\r\n";
+
+    // A 1x1 PNG, standing in for the signature's inline images.
+    private static readonly byte[] InlinePng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+
+    /// <summary>
+    /// A staff forward as Outlook sends it: multipart/related holding the
+    /// plain and HTML alternatives and the signature's inline image. The HTML
+    /// part writes each header label inside its own bold span, as Outlook does.
+    /// </summary>
+    private static MimeMessage ThreadForward(string plainBody)
+    {
+        var message = CreateMessage("rowan.staff@collisionengineers.co.uk");
+        message.Subject = "FW: (QDOS99) Inspection request";
+        var html = "<html><body><p class=\"MsoNormal\">Signature</p>"
+            + "<p class=\"MsoNormal\"><b><span lang=\"EN-US\">From:</span></b><span lang=\"EN-US\">"
+            + " Morgan Claims &lt;morgan.claims@qdosassist.co.uk&gt;<br>\r\n"
+            + "<b>Sent:</b> 11 August 2031 09:12<br>\r\n"
+            + "<b>To:</b> Rowan Staff &lt;rowan.staff@collisionengineers.co.uk&gt;<br>\r\n"
+            + "<b>Subject:</b> RE: (QDOS99) Inspection request</span></p></body></html>";
+        var alternative = new MultipartAlternative
+        {
+            new TextPart("plain") { Text = plainBody },
+            new TextPart("html") { Text = html },
+        };
+        var image = new MimePart("image", "png")
+        {
+            Content = new MimeContent(new MemoryStream(InlinePng)),
+            ContentDisposition = new ContentDisposition(ContentDisposition.Inline),
+            ContentTransferEncoding = ContentEncoding.Base64,
+            ContentId = "image001.png@01DC0000.00000000",
+            FileName = "image001.png",
+        };
+        message.Body = new MultipartRelated { alternative, image };
+        return message;
     }
 
     private static async Task<IntakeSourceReadResult> ReadAsync(string sender, string body)
