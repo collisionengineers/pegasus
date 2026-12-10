@@ -1532,9 +1532,12 @@ public sealed class GlassEstimateEmptySheetParserTests
     [Fact]
     public void EmptyEstimateSummaryAndItsAdditionalRowsReadAsZeroTotals()
     {
-        var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf());
+        var pdf = EmptySheetPdf(includeSelectedCriteria: true);
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var sheet = PdfEstimateDocumentParser.ReadGlassSheet(pdf);
 
         Assert.Empty(parsed.Lines);
+        Assert.Empty(sheet.Estimate.Lines);
         Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
         Assert.NotNull(parsed.SourceTotals);
         Assert.Equal(0m, parsed.SourceTotals.Parts);
@@ -1542,6 +1545,62 @@ public sealed class GlassEstimateEmptySheetParserTests
         Assert.Equal(0m, parsed.SourceTotals.Net);
         Assert.Equal(0m, parsed.SourceTotals.Vat);
         Assert.Equal(0m, parsed.SourceTotals.Gross);
+    }
+
+    [Fact]
+    public void AnUnknownSummaryRowAfterZeroTotalsBeforeSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(summaryRowAfterTotal: "Unexpected summary detail");
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnknownMonetaryRowAfterSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(includeSelectedCriteria: true, includeUnknownMonetaryAfterSelectedCriteria: true);
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARepeatedSummaryTotalInsideSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(includeSelectedCriteria: true, summaryRowInCriteriaBlock: "Total Material");
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PartIndexBeforeAdditionalFieldsAfterSelectedCriteriaIsRefusedByBothEntryPoints()
+    {
+        var pdf = EmptySheetPdf(includeSelectedCriteria: true, includePrematurePartIndex: true);
+
+        var parseRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+        var readRejection = Assert.Throws<EstimateParseRejectedException>(
+            () => PdfEstimateDocumentParser.ReadGlassSheet(pdf));
+
+        Assert.Contains("unknown summary row", parseRejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", readRejection.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1584,9 +1643,30 @@ public sealed class GlassEstimateEmptySheetParserTests
     public void ALayoutMissingItsPartIndexRefusesTheEmptySheet()
     {
         var rejection = Assert.Throws<EstimateParseRejectedException>(
-            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includePartIndex: false)));
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(
+                includePartIndex: false, includeSelectedCriteria: true)));
 
         Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RepeatedAdditionalFieldsAfterSelectedCriteriaRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(
+                includeSelectedCriteria: true, duplicateAdditionalFields: true)));
+
+        Assert.Contains("repeated", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RepeatedPartIndexAfterSelectedCriteriaRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(
+                includeSelectedCriteria: true, duplicatePartIndex: true)));
+
+        Assert.Contains("repeated", rejection.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1644,7 +1724,14 @@ public sealed class GlassEstimateEmptySheetParserTests
         bool includePartIndex = true,
         decimal? totalParts = null,
         bool includePricedPart = false,
-        decimal? sundryItems = null)
+        decimal? sundryItems = null,
+        bool includeSelectedCriteria = false,
+        string? summaryRowAfterTotal = null,
+        bool includeUnknownMonetaryAfterSelectedCriteria = false,
+        string? summaryRowInCriteriaBlock = null,
+        bool includePrematurePartIndex = false,
+        bool duplicateAdditionalFields = false,
+        bool duplicatePartIndex = false)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -1686,10 +1773,40 @@ public sealed class GlassEstimateEmptySheetParserTests
         {
             Put((28, "Total repair costs"), (520, "£"), (531, totalRepairCosts));
         }
+        if (summaryRowAfterTotal is not null)
+        {
+            Put((28, summaryRowAfterTotal));
+        }
+        if (includeSelectedCriteria)
+        {
+            Put((28, "Selected criteria"));
+            Put((28, "from 01.2020"));
+            Put((28, "from 03.2020"));
+            if (includeUnknownMonetaryAfterSelectedCriteria)
+            {
+                Put((28, "Unexpected total"), (533, "1.00"));
+            }
+            if (summaryRowInCriteriaBlock is not null)
+            {
+                Put((28, summaryRowInCriteriaBlock), (533, "1.00"));
+            }
+            if (includePrematurePartIndex)
+            {
+                Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            }
+        }
         Put((28, "Additional Fields"));
+        if (duplicateAdditionalFields)
+        {
+            Put((28, "Additional Fields"));
+        }
         if (includePartIndex)
         {
             Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            if (duplicatePartIndex)
+            {
+                Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            }
             Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
             Put((259, "manufacturers."));
             Put((286, "-"), (294, "1"), (304, "-"));

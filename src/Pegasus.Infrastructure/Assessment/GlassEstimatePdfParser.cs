@@ -189,6 +189,7 @@ internal static class GlassEstimatePdfParser
         private decimal? unitDivisor;
         private bool pounds;
         private bool emptyEstimate;
+        private bool emptySelectedCriteria;
         private bool emptyAdditionalFields;
         private bool emptyPartIndex;
         private decimal? sundryItems;
@@ -399,10 +400,25 @@ internal static class GlassEstimatePdfParser
 
         private void ReadSummary(VisualRow row, string text)
         {
+            if (emptyEstimate && text == "Selected criteria")
+            {
+                if (emptySelectedCriteria) throw Reject("An empty summary row is repeated");
+                if (emptyAdditionalFields || emptyPartIndex) throw Reject("An unknown summary row was found");
+                emptySelectedCriteria = true;
+                return;
+            }
             if (emptyEstimate && text.StartsWith("Additional Fields", StringComparison.Ordinal))
             {
                 if (emptyAdditionalFields || emptyPartIndex) throw Reject("An empty summary row is repeated");
                 emptyAdditionalFields = true;
+                return;
+            }
+            if (emptyEstimate && emptySelectedCriteria && text.StartsWith("Part index", StringComparison.Ordinal))
+                throw Reject("An unknown summary row was found");
+            if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields && !emptyPartIndex)
+            {
+                if (Cell(row, 225, 580).Length != 0)
+                    throw Reject("An unknown summary row was found");
                 return;
             }
             if (emptyEstimate && text.StartsWith("Part index", StringComparison.Ordinal))
