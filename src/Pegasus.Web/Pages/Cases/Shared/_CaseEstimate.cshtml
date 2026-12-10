@@ -514,8 +514,11 @@
         </div>
         RenderBottom(
             editable
-                ? Model.EditorLines.Select(row => (row.Operation, row.Description ?? string.Empty)).ToArray()
-                : readLines.Select(line => (OperationOf(line.Type), line.Description ?? string.Empty)).ToArray(),
+                ? Model.EditorLines
+                    .Where(row => row.ExistingLineId is not { } id || !lineOrigins.TryGetValue(id, out var original) || !Pegasus.Web.Pages.Cases.DetailsModel.IsIncludedInWorkList(row, original))
+                    .Select(row => (row.Operation, row.Description ?? string.Empty)).ToArray()
+                : readLines.Where(line => !IncludedOperations.IsIncluded(line))
+                    .Select(line => (OperationOf(line.Type), line.Description ?? string.Empty)).ToArray(),
             printed, totals, vatChargedOn, discounts, estimate?.IsCurrent == true);
     }
 

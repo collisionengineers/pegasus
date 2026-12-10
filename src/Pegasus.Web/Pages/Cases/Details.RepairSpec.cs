@@ -1836,6 +1836,13 @@ public sealed partial class DetailsModel
                 ? parsed
                 : decimal.MinusOne;
 
+    /// <summary>Whether the editor's current values and recorded note describe included work.</summary>
+    internal static bool IsIncludedInWorkList(EstimateEditorLine row, CaseEstimateLineRecord original) =>
+        EstimateOperations.TryParse(row.Operation, out var operation)
+        && IncludedOperations.IsIncluded(
+            EstimateOperations.ToLineType(operation), PostedFigure(row.LabourHours),
+            PostedFigure(row.PartPounds), original.Justification);
+
     /// <summary>
     /// The line one editor row posts, for the save's reader and for a redraw.
     /// A figure that does not read, or an operation the editor does not offer,

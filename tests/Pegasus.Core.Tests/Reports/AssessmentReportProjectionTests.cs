@@ -686,6 +686,29 @@ public sealed class AssessmentReportProjectionTests
     }
 
     [Fact]
+    public void IncludedOperationsAreLeftOffReportWhileChargeableOtherRemains()
+    {
+        var estimate = ReadyCurrentEstimate();
+        var included = Line(4, "check_labour", "Included trim") with
+        {
+            WorkUnits = null,
+            Justification = "Included in Body row 1; no separate charge.",
+        };
+        var check = Line(5, "check_labour", "Road test") with { WorkUnits = 1m, Justification = included.Justification };
+        var price = Line(6, "check_labour", "Priced operation") with { WorkUnits = null, Price = 5m, Justification = included.Justification };
+        var withLines = estimate with { Lines = [.. estimate.Lines, included, check, price] };
+        var result = AssessmentReportProjection.Project(ReadyInput() with { CurrentEstimate = withLines });
+
+        var operations = result.Snapshot!.Operations;
+        Assert.DoesNotContain("Included trim", operations);
+        Assert.Contains("Road test", operations);
+        Assert.Contains("Priced operation", operations);
+        var withoutIncluded = withLines with { Lines = [.. estimate.Lines, check, price] };
+        Assert.Equal(EstimateHours.Of(withoutIncluded), EstimateHours.Of(withLines));
+        Assert.Equal(EstimateTotals.Compute(withoutIncluded).Printed, EstimateTotals.Compute(withLines).Printed);
+    }
+
+    [Fact]
     public void ACurrentRepairSpecWithNoLinesIsNotReady()
     {
         // Taking a spec into use no longer needs lines, so report readiness
