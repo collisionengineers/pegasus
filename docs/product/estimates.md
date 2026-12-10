@@ -306,12 +306,13 @@ Both routes land the same spec.
   named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
   material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
-  must equal the printed rate × section hours, and the Body and Paint rates
-  must agree. Additional costs prints no rate, so its labour is checked at the
-  Body rate (else Paint's); its hours stay out of the Total Labour hours while
-  its cost is in. The document's Total Labour must equal either the sum of
-  the section labours or the one rate × total hours, rounded once, plus
-  Additional costs.
+  must equal the printed rate × section hours. When an Additional costs
+  section is present and both the Body and Paint rates are printed, the two
+  must agree: Additional costs prints no rate, so its labour is checked at
+  the Body rate (else Paint's), and without either rate its section cannot
+  reconcile. Its hours stay out of the Total Labour hours while its cost is
+  in. The document's Total Labour must equal either the sum of the section
+  labours or the one rate × total hours, rounded once, plus Additional costs.
 - An additional operation (the XML's Extra costs, Glass's own set-up time
   included; the sheet's Auxiliary work or Additional costs `EC` row) is a
   Specialist line: priced by hours at the spec's rate, or a fixed sum when it
