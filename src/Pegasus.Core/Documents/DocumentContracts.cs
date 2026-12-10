@@ -266,6 +266,11 @@ public sealed record AddCaseDocumentCommand(
     long ExpectedCaseVersion,
     string EditLeaseToken);
 
+public sealed class CaseBoxFolderUnavailableException()
+    : InvalidOperationException("The Case has no Box folder yet; retry after its folder is available.")
+{
+}
+
 public sealed record AddCaseDocumentResult(
     DocumentOccurrence Occurrence,
     DocumentVersion Version,

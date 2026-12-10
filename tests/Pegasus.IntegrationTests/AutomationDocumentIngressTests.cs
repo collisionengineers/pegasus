@@ -147,6 +147,45 @@ public sealed class AutomationDocumentIngressTests
     }
 
     [Fact]
+    public async Task AddRefusesWithActionableReasonWhenCaseFolderIsNotAvailable()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+
+        using var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                40,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "not-ready.txt",
+                    mediaType = "text/plain",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 0,
+                    operationKey = "mcp:document-add-no-case-folder",
+                    contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+                }));
+
+        var error = await AutomationMcpTestSupport.ReadErrorTextAsync(response);
+        Assert.Contains(
+            "The Case has no Box folder yet; retry after its folder is available.",
+            error,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("A complete managed document address is required", error, StringComparison.Ordinal);
+        Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
+    }
+
+    [Fact]
     public async Task AddCanCopyAnIntakeAssetAndTheAuthenticatedDownloadIsByteIdentical()
     {
         using var artifactRoot = new TemporaryArtifactDirectory();

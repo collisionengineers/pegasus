@@ -2231,17 +2231,23 @@ internal sealed class EfDocumentCustodyStore(
                 value => value.CaseId == command.CaseId
                     && value.SourceOccurrenceIdentity == command.SourceOccurrenceIdentity,
                 cancellationToken);
-        if (document is null)
+        var isNewDocument = document is null;
+        document ??= new()
         {
-            document = new()
-            {
-                Id = Guid.NewGuid(),
-                CaseId = command.CaseId,
-                Ordinal = newDocumentOrdinal
-                    ?? await NextDocumentOrdinalAsync(context, command.CaseId, cancellationToken),
-                SourceOccurrenceIdentity = command.SourceOccurrenceIdentity,
-                CustodySubfolder = subfolder
-            };
+            Id = Guid.NewGuid(),
+            CaseId = command.CaseId,
+            Ordinal = newDocumentOrdinal
+                ?? await NextDocumentOrdinalAsync(context, command.CaseId, cancellationToken),
+            SourceOccurrenceIdentity = command.SourceOccurrenceIdentity,
+            CustodySubfolder = subfolder
+        };
+        var documentRoot = CaseCustodyFolders.RootOf(workflow.Case, document);
+        if (string.IsNullOrWhiteSpace(documentRoot))
+        {
+            throw new CaseBoxFolderUnavailableException();
+        }
+        if (isNewDocument)
+        {
             context.Add(document);
         }
 
@@ -2294,7 +2300,7 @@ internal sealed class EfDocumentCustodyStore(
             Address(
                 command.CaseId,
                 workflow.Case.Reference,
-                CaseCustodyFolders.RootOf(workflow.Case, document),
+                documentRoot,
                 occurrence,
                 version));
     }
