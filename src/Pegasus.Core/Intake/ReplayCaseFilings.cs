@@ -159,6 +159,28 @@ public sealed class ReplayCaseFilings(
         return await FileAsync(candidates.Where(candidate => IsDue(candidate, nowUtc)).ToArray(), nowUtc, cancellationToken);
     }
 
+    /// <summary>
+    /// A diagnostic that cannot be written does not change how the attempt
+    /// settles, as for queued processing's own failure log.
+    /// </summary>
+    private void LogFailure(
+        CaseFilingReplayCandidate candidate,
+        int attempt,
+        string failureCode,
+        bool terminal,
+        CaseFilingFailureCause[] causes)
+    {
+        try
+        {
+            failureLog?.CaseFilingFailure(
+                candidate.ReceiptId, candidate.CaseId, candidate.AssociationVersion,
+                attempt, MaximumAttempts, failureCode, terminal, causes);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     private async Task<ReplayCaseFilingsResult> FileAsync(
         IReadOnlyList<CaseFilingReplayCandidate> due,
         DateTimeOffset nowUtc,
@@ -243,20 +265,15 @@ public sealed class ReplayCaseFilings(
             {
                 // A fault the sweep does not settle ends it; it is named first.
                 const string unexpectedCode = "unexpected_intake_processing_failure";
-                failureLog?.CaseFilingFailure(
-                    candidate.ReceiptId, candidate.CaseId, candidate.AssociationVersion,
-                    attempt, MaximumAttempts, unexpectedCode, terminal: true,
+                LogFailure(candidate, attempt, unexpectedCode, terminal: true,
                     [new(null, unexpectedCode, exception)]);
                 throw;
             }
 
             if (failure is not null)
             {
-                failureLog?.CaseFilingFailure(
-                    candidate.ReceiptId, candidate.CaseId, candidate.AssociationVersion,
-                    attempt, MaximumAttempts, failure.FailureCode,
-                    terminal: failure.Kind == CaseFilingReplayEvent.Exhausted,
-                    causes);
+                LogFailure(candidate, attempt, failure.FailureCode,
+                    terminal: failure.Kind == CaseFilingReplayEvent.Exhausted, causes);
                 foreach (var fileFailure in fileFailures)
                 {
                     await store.RecordFileFailureAsync(
