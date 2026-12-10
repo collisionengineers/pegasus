@@ -1,5 +1,7 @@
 using System.Net;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
 using Pegasus.Infrastructure.Glass;
@@ -756,10 +758,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
     /// <summary>
     /// The real store keeps one chosen vehicle per Case, written in the same
     /// transaction as the pick's claim, and reads it back as the Case's kept
-    /// vehicle. A write at a version the session has moved past changes neither
-    /// the session nor the kept vehicle. A later pick replaces it. The row names
-    /// who chose it but has no key to the staff accounts, so it outlives the
-    /// account that chose it.
+    /// vehicle. A write at a version the session has moved past is refused
+    /// before anything is written, so it changes neither the session nor the
+    /// kept vehicle (a write that loses at the save itself is the one
+    /// transaction's to undo and is not raced here). A later pick replaces it.
     /// </summary>
     [Fact]
     [Trait("Category", "SqlServer")]
@@ -792,12 +794,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(current.Session.Version, (await store.GetAsync(picked.Id, CancellationToken.None))!.Session.Version);
         Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
 
-        // A later pick replaces it, and the account that made it need not exist.
-        var gone = Guid.NewGuid();
-        await store.SavePickAsync(current, current.Session.Version, other, gone, CancellationToken.None);
+        // A later pick replaces it.
+        await store.SavePickAsync(current, current.Session.Version, other, database.OtherUserId, CancellationToken.None);
         Assert.Equal(other, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
-        var row = await ChoiceRowAsync();
-        Assert.Equal(gone, row.ChosenByUserId);
+        Assert.Equal(database.OtherUserId, (await ChoiceRowAsync()).ChosenByUserId);
 
         await using var context = await database.Factory.CreateDbContextAsync();
         Assert.Equal(1, await context.Set<GlassVehicleChoiceEntity>().CountAsync(item => item.CaseId == database.CaseId));
@@ -811,6 +811,58 @@ public sealed partial class GlassRepairEstimateGatewayTests
         {
             await using var read = await database.Factory.CreateDbContextAsync();
             return await read.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == database.CaseId);
+        }
+    }
+
+    /// <summary>
+    /// The Case's chosen vehicle is the Case's, not the account's: deleting
+    /// the staff account that chose it, through the administration route that
+    /// removes the account's Glass's sessions, leaves it kept and pre-chosen.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "SqlServer")]
+    public async Task TheChosenVehicleOutlivesTheStaffAccountThatChoseIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureServices: IdentityPersistenceTestServices.Configure);
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var factory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var users = services.GetRequiredService<UserManager<PegasusIdentityUser>>();
+        var administrator = await StaffAsync("picker-administrator", StaffRole.Administrator);
+        var engineer = await StaffAsync("picker-engineer", StaffRole.Engineer);
+        var caseId = await GlassRepairEstimatePersistenceTests.Harness.SeedCaseAsync(
+            factory, "GLAS31009", 9, GlassRepairEstimatePersistenceTests.Harness.StartUtc);
+        var harness = Harness.Create(
+            store: new EfGlassRepairEstimateSessionStore(factory, TimeProvider.System),
+            caseId: caseId,
+            engineerId: engineer,
+            otherEngineerId: administrator);
+        ScriptUnknownPlate(harness.Mva);
+        ScriptTreeVehicle(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        var version = (await services.GetRequiredService<IStaffAccountQueries>().GetAsync(engineer, default))!.Version;
+        await services.GetRequiredService<IDeleteStaffAccountStore>().DeleteAsync(
+            new(ActionActor.Staff(administrator, [StaffRole.Administrator]), engineer, null, "picker-delete", version),
+            default);
+
+        await using var context = await factory.CreateDbContextAsync();
+        Assert.False(await context.Set<GlassRepairEstimateSessionEntity>().AnyAsync(item => item.Id == waiting.Id));
+        var kept = await context.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == caseId);
+        Assert.Equal(engineer, kept.ChosenByUserId);
+        var facts = await new EfGlassRepairEstimateCaseAuthority(factory, TimeProvider.System)
+            .ReadVehicleFactsAsync(caseId, Registration, CancellationToken.None);
+        Assert.Equal(new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed), facts.Kept);
+
+        async Task<Guid> StaffAsync(string userName, StaffRole role)
+        {
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = userName };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, role.ToString())).Succeeded);
+            return user.Id;
         }
     }
 }
