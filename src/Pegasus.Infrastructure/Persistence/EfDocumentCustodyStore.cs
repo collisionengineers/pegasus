@@ -2244,7 +2244,13 @@ internal sealed class EfDocumentCustodyStore(
         var documentRoot = CaseCustodyFolders.RootOf(workflow.Case, document);
         if (string.IsNullOrWhiteSpace(documentRoot))
         {
-            throw new CaseBoxFolderUnavailableException();
+            var custodyState = Enum.TryParse<CaseCustodyState>(
+                workflow.Case.CustodyState,
+                ignoreCase: true,
+                out var parsedState)
+                    ? parsedState
+                    : (CaseCustodyState?)null;
+            throw new CaseBoxFolderUnavailableException(custodyState);
         }
         if (isNewDocument)
         {

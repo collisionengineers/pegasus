@@ -385,6 +385,15 @@ is no hash-only deduplication. Pegasus files
 attachments on a linked message's Case itself, so this source is for an intake
 asset that is not already on the Case.
 
+If `pegasus_document_add` finds no Case Box folder, its refusal distinguishes
+the custody state. While initial custody is pending, wait until the folder is
+available, then retry with the current Case version and a new operation key;
+the refused one-command call released its lease, so replaying its key cannot
+claim that lease again. If initial custody failed, first use
+`pegasus_document_action` with `action: retry_custody` and
+`retryTarget: case_source`; after the folder is available, retry the add with
+the current Case version and a new operation key.
+
 1. `pegasus_upload_begin` declares the size (1 byte to 10 MiB) and SHA-256
    under an operation key and returns an `uploadId`; the same declaration
    returns the same upload and its received parts, another is refused.
