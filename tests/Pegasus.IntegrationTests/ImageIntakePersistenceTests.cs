@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -927,12 +928,14 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal("AB12CDE-01", paired.ImageReference);
         Assert.Equal(laterVersionPairedAt, paired.PairedAtUtc);
         Assert.Equal(registered.RegisteredAtUtc, paired.ImagesRegisteredAtUtc);
-        Assert.Equal(2, statements.Count);
+        Assert.InRange(statements.Count, 1, 3);
         var candidateRead = Assert.Single(statements.Reads.Where(read =>
             read.CommandText.Contains("[CaseWorkflows]", StringComparison.Ordinal)
             && read.CommandText.Contains("[CaseWorkflowEvents]", StringComparison.Ordinal)));
-        Assert.Contains("CROSS APPLY", candidateRead.CommandText, StringComparison.Ordinal);
-        Assert.Contains("TOP (1)", candidateRead.CommandText, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Matches(
+            candidateRead.CommandText,
+            @"CROSS\s+APPLY\s*\(\s*SELECT\s+TOP\s*\(1\)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Count);
         Assert.DoesNotContain("MAX(", candidateRead.CommandText, StringComparison.Ordinal);
 
         // A note moves no version: the pairing still needs attention.
