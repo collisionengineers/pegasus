@@ -32,6 +32,16 @@ public sealed partial class DetailsModel
     public bool CommitAnswerDrawsAside { get; private set; } = true;
 
     /// <summary>
+    /// The version a commit's answer names for the page: the save's own when
+    /// the answer left the aside out, so the page stays behind the Case until
+    /// a catch up draws it as it stands; otherwise the version the answer read.
+    /// A save under a proven lease accepts a version the Case has moved past.
+    /// </summary>
+    public long AnsweredCaseVersion => CommitAnswerVersion ?? Case!.Workflow.Version;
+
+    private long? CommitAnswerVersion { get; set; }
+
+    /// <summary>
     /// Answers a commit that ran, landed or refused, with the parts the script
     /// swaps. A save keeps the session's lease and issues the next token itself,
     /// so the answer carries it; a commit that landed but ended the
@@ -45,7 +55,9 @@ public sealed partial class DetailsModel
     /// moved on while its answer was read (#2644): the report readiness read
     /// refuses a Case newer than the frame it reuses, so the answer is read
     /// once more without it and leaves the aside, the one part drawn from it,
-    /// to the catch up that follows every landed commit.
+    /// to a catch up: that answer names the save's own version, so every edit
+    /// heartbeat sees the Case past the page and asks for a catch up until one
+    /// lands, as well as the one that follows every landed commit.
     /// </summary>
     private async Task<IActionResult> AnswerCommitAsync(
         Guid id,
@@ -77,6 +89,7 @@ public sealed partial class DetailsModel
                 // the frame is read again, and readiness is left to the catch up.
                 found = await LoadCommitResultAsync(
                     id, actor, carriesPreparation, null, drawsReadiness: false, cancellationToken);
+                CommitAnswerVersion = heldEditorCommitVersion;
             }
             if (!found)
             {

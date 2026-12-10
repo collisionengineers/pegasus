@@ -9,8 +9,9 @@
       which is how the script knows it was refused;
     - the notices, the ribbon's two halves, the aside and the dialogs, each
       redrawn from the Case as it now stands. The aside is left out when the
-      Case moved on while its report readiness was read (#2644); the page
-      keeps its own until the catch up that follows the commit;
+      Case moved on while its report readiness was read (#2644); the answer
+      then names the save's own version, so the page keeps its own aside and
+      its heartbeat asks for a catch up until one draws the Case as it stands;
     - the Save form and the valuation's opening calculation, whose
       carry-forward inputs hold the version, lease and operation key the next
       commit sends;
@@ -24,13 +25,12 @@
 @model Pegasus.Web.Pages.Cases.DetailsModel
 @{
     var details = Model.Case!;
-    var workflow = details.Workflow;
     var summary = details.Summary;
     var editing = Model.IsEditing;
 }
 <partial name="Cases/Shared/_CaseNotices" model="Model" />
 <article class="record case-record @(editing ? "is-editing" : null)" id="case-record" data-case-record
-         data-case-id="@summary.CaseId" data-case-version="@workflow.Version"
+         data-case-id="@summary.CaseId" data-case-version="@Model.AnsweredCaseVersion"
          data-editor-commit="@Model.CommittedEditorCommand"
          data-section-current="@Model.Section"
          data-case-editing="@(editing ? "true" : "false")" data-case-view="@Model.ViewRoute">

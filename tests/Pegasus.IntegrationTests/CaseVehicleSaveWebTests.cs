@@ -726,10 +726,11 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// A save that landed while the Case moved on (#2644): system work advances
     /// the Case each time the answer reads its report readiness, so that read
     /// refuses the frame it was given. The save is still acknowledged as its
-    /// own commit, not a failure, and is not made again. The answer carries the
-    /// version the Case reached, the lease the save issued and a fresh operation
-    /// key, and leaves the aside to the catch up. The next commit, carrying
-    /// that authority, lands.
+    /// own commit, not a failure, and is not made again. The answer leaves the
+    /// aside out and names the save's own version, behind the Case, so the
+    /// page's heartbeat keeps asking for a catch up; it carries the lease the
+    /// save issued and a fresh operation key. The next commit, carrying that
+    /// authority, lands on the moved Case.
     /// </summary>
     [Fact]
     public async Task ACommittedSaveIsAcknowledgedWhenTheCaseMovesDuringItsAnswer()
@@ -753,10 +754,10 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var commit = EditorCommit(answer.Body);
         Assert.Equal((startVersion, startVersion + 1), (commit.ExpectedVersion, commit.Version));
         Assert.Equal(InputValue(editing, "operationKey"), commit.OperationKey);
-        Assert.Contains($"data-case-version=\"{startVersion + 2}\"", answer.Body, StringComparison.Ordinal);
+        Assert.Contains($"data-case-version=\"{startVersion + 1}\"", answer.Body, StringComparison.Ordinal);
         Assert.Contains("data-case-editing=\"true\"", answer.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-aside", answer.Body, StringComparison.Ordinal);
-        Assert.Equal((startVersion + 2).ToString(CultureInfo.InvariantCulture), SaveFormValue(answer.Body, "expectedVersion"));
+        Assert.Equal((startVersion + 1).ToString(CultureInfo.InvariantCulture), SaveFormValue(answer.Body, "expectedVersion"));
         Assert.NotEqual(InputValue(editing, "editLeaseToken"), SaveFormValue(answer.Body, "editLeaseToken"));
         Assert.NotEqual(InputValue(editing, "operationKey"), SaveFormValue(answer.Body, "operationKey"));
         // The save was made once: the Case stands at the save's version and the one move.
@@ -766,7 +767,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             WithAuthority(CurrentCaseSaveValues(editing, caseId, vehicleMake: "Another"), answer.Body), script: true);
 
         Assert.Equal(HttpStatusCode.OK, next.Status);
-        Assert.Equal((startVersion + 2, startVersion + 3),
+        Assert.Equal((startVersion + 1, startVersion + 3),
             (EditorCommit(next.Body).ExpectedVersion, EditorCommit(next.Body).Version));
         await using var scope = factory.Services.CreateAsyncScope();
         var data = await scope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
