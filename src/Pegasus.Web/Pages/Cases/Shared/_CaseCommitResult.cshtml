@@ -8,7 +8,9 @@
       the answer confirms (data-editor-commit). A refused commit carries none,
       which is how the script knows it was refused;
     - the notices, the ribbon's two halves, the aside and the dialogs, each
-      redrawn from the Case as it now stands;
+      redrawn from the Case as it now stands. The aside is left out when the
+      Case moved on while its report readiness was read (#2644); the page
+      keeps its own until the catch up that follows the commit;
     - the Save form and the valuation's opening calculation, whose
       carry-forward inputs hold the version, lease and operation key the next
       commit sends;
@@ -42,7 +44,10 @@
     {
         <partial name="Cases/Shared/_CaseEstimateLineIdentities" model="Model" />
     }
-    <partial name="Cases/Shared/_CaseAside" model="Model" />
+    @if (Model.CommitAnswerDrawsAside)
+    {
+        <partial name="Cases/Shared/_CaseAside" model="Model" />
+    }
 </article>
 @if (Model.FilesSection is not null)
 {
