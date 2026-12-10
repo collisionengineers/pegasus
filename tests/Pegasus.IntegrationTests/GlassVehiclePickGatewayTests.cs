@@ -494,6 +494,32 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>
+    /// A build's pick the host stopped before the create resumes as a launch,
+    /// as any Prepared build does: the build is marked interrupted and not
+    /// taken up again, the chosen vehicle is made once, and the Engineer gets
+    /// the empty estimate a launch gives with nothing posted to it.
+    /// </summary>
+    [Fact]
+    public async Task ABuildsPickTheHostStoppedBeforeTheCreateResumesAsALaunch()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.BuildAsync(Outside(OutsideLine(1, "specialist_fixed", Charge, price: 176.96m)));
+        var picked = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, TreeNatCode),
+            CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateContinuation.Build, picked.Continuation);
+
+        var resumed = await harness.ResumeAsync(
+            new(harness.Engineer, picked.Session.Id, picked.Session.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, resumed.State);
+        Assert.Equal(TreeVehicleId, resumed.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(GlassEstimateBuildPolicy.InterruptedCode, resumed.Build!.StoppedAt);
+        Assert.Equal(0, harness.Mva.Count("GET /ere/aco/part.php"));
+    }
+
+    /// <summary>
     /// A press, or a continued launch, while the picker waits changes nothing
     /// at Glass's: the session is not uncertain and goes back to the picker.
     /// </summary>
