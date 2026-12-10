@@ -82,7 +82,7 @@
 .cases-queue--cases[data-cases-queue="review"] col.c-update { width: 29%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 16%; }
 .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 15%; }
-.cases-update-content { display: flex; min-width: 0; }
+.cases-update-content { display: flex; min-width: 0; align-items: baseline; }
 .cases-update-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cases-update-time { flex: none; color: var(--muted); white-space: nowrap; font-size: 11px; }
 .cases-update-time::before { content: " · "; white-space: pre; }
