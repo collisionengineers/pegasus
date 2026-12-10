@@ -98,7 +98,7 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
             timing?.SetCustomProperty("report.photo.counts", counts);
             try
             {
-                images = await PrepareAsync(snapshot, kind, cancellationToken, timing).ConfigureAwait(false);
+                images = await PrepareAsync(snapshot, kind, timing, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -138,8 +138,8 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
     /// prints every image.
     /// </summary>
     private async Task<PreparedReportImages> PrepareAsync(
-        AssessmentReportSnapshot snapshot, CaseReportArtifactKind kind, CancellationToken cancellationToken,
-        System.Diagnostics.Activity? timing)
+        AssessmentReportSnapshot snapshot, CaseReportArtifactKind kind, System.Diagnostics.Activity? timing,
+        CancellationToken cancellationToken)
     {
         // The fee note and the Principal's own invoice print no photo and no signature.
         if (kind is CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice)
