@@ -50,7 +50,9 @@ internal static class ReportSends
                 GenerationId = generation.Id,
                 SentAtUtc = declaration.MarkedAtUtc,
                 ActorKind = ActorKind.Staff,
-                ActorSubjectId = declaration.CreditedEngineerId.ToString()
+#pragma warning disable CA1304, CA1311 // EF translates this to SQL LOWER, so culture does not apply.
+                ActorSubjectId = declaration.CreditedEngineerId.ToString().ToLower()
+#pragma warning restore CA1304, CA1311
             };
         return observed.Concat(declared);
     }

@@ -302,6 +302,45 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task CaseListResolvesTheCreditedEngineerForAReportSentMark()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-case-list-mark", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-case-list-mark-start"), default)).Token),
+            default);
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var markLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-case-list-mark"), default);
+
+        var marked = await harness.Store.MarkReportSentAsync(
+            new MarkReportSentRequest(
+                harness.CaseId, started.Version, actor, "mark-case-list-engineer", string.Empty,
+                markLease.Token, CaseWorkSelector.Current, generationId, ReportSendChannel.WhatsApp),
+            default);
+        var creditedEngineerId = marked.Workflow.AssignedEngineerId
+            ?? throw new InvalidOperationException("The marked work has no assigned Engineer.");
+        var list = new GetCaseList(
+            new EfCaseListQueries(harness.Factory),
+            new CaseListStaffAccountQueries(creditedEngineerId, "credited.engineer"));
+
+        var result = await list.ExecuteAsync(
+            new(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                null,
+                null,
+                IncludeTriage: false,
+                CaseListColumns.All.Where(column => column.Key == "sent_by").Select(column => column.Key).ToArray()),
+            default);
+
+        var row = Assert.Single(result.Rows, item => item.Record.CaseId == harness.CaseId);
+        Assert.Equal(creditedEngineerId.ToString("D"), row.Record.Primary.FirstSentBySubjectId);
+        Assert.Equal("credited.engineer", row.SentBy);
+    }
+
+    [Fact]
     public async Task EmailMarkWithoutDetectedEvidenceStoresTheApprovedMailboxAndNoEvidence()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
@@ -6554,6 +6593,30 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 PrincipalReportSendingRules.Default,
                 null));
         }
+    }
+
+    private sealed class CaseListStaffAccountQueries(Guid staffId, string userName) : IStaffAccountQueries
+    {
+        public Task<StaffAccountQuerySlice> ListAsync(int offset, int limit, CancellationToken cancellationToken) =>
+            Task.FromResult(new StaffAccountQuerySlice([], false));
+
+        public Task<StaffAccountSummary?> GetAsync(Guid requestedStaffId, CancellationToken cancellationToken) =>
+            Task.FromResult<StaffAccountSummary?>(requestedStaffId == staffId
+                ? new StaffAccountSummary(staffId, userName, true, false, StaffRole.Engineer)
+                : null);
+
+        public Task<IReadOnlyList<StaffAccountSummary>> GetManyAsync(
+            IReadOnlyCollection<Guid> staffIds,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<StaffAccountSummary>>(staffIds.Contains(staffId)
+                ? [new StaffAccountSummary(staffId, userName, true, false, StaffRole.Engineer)]
+                : []);
+
+        public Task<IReadOnlyList<SignOffEngineerProfile>> ListSignOffEngineersAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<SignOffEngineerProfile>>([]);
+
+        public Task<SignOffSignature?> GetSignOffSignatureAsync(Guid requestedStaffId, CancellationToken cancellationToken) =>
+            Task.FromResult<SignOffSignature?>(null);
     }
 
     private sealed class WorkflowHarness : IAsyncDisposable
