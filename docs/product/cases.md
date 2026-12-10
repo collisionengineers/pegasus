@@ -371,8 +371,9 @@ The Cases list shows the latest stage move, assignment or staff Case note in
 **Last Update**. Stage moves count whether made by staff, a connector, System
 or AI. Notes count when written by staff, including through a connector, and
 show the start of the note. Saves, queries, estimates, files, tasks and other
-actions do not count. A note or an assignment made after a stage move takes
-its place; History keeps its own words.
+actions do not count. Each assignment act counts, including assigning the same
+Engineer or Unassigned again. A later note or assignment takes the place of a
+stage move; History keeps its own words.
 
 The column uses these words: **Created**, **Moved to Review**, **Moved to Not
 ready**, **Moved to With Engineer**, **Assigned to {engineer}**, **Unassigned**,
@@ -380,8 +381,8 @@ ready**, **Moved to With Engineer**, **Assigned to {engineer}**, **Unassigned**,
 **Returned to Review**, **Returned to engineer**, **Reopened**, and **Closed**.
 Reopened is used for every destination; Closed covers each terminal outcome.
 An Engineer taking a Case reads Assigned to {engineer}. A Case that enters
-With Engineer without a new assignment reads Moved to With Engineer. A past-work report evidence link that leaves the Case's stage alone
-does not count. Initial report sends without a hold, archive, report evidence
+With Engineer without a new assignment reads Moved to With Engineer. A
+past-work report evidence link that leaves the Case's stage alone does not count. Initial report sends without a hold, archive, report evidence
 unlink and garage authorisation undo do not count.
 
 The date is the office day and month, with the year when it differs from the

@@ -52,6 +52,18 @@ public sealed class CaseLastUpdateLabelsTests
     }
 
     [Fact]
+    public void MissingStageTimeUsesCreationUnlessAnEligibleActExists()
+    {
+        var created = CaseLastUpdateLabels.Select(CaseLifecycleState.NotReady, At, null, null);
+        Assert.Equal("Created", created?.Text);
+        Assert.Equal(At, created?.AtUtc);
+        var note = CaseLastUpdateLabels.Select(CaseLifecycleState.NotReady, At, null,
+            new CaseLastUpdate("operator_note", "Staff note", At.AddMinutes(1)));
+        Assert.Equal("Staff note", note?.Text);
+        Assert.Equal(At.AddMinutes(1), note?.AtUtc);
+    }
+
+    [Fact]
     public void CreationAndOfficeYearUseTheOfficeCalendar()
     {
         Assert.Equal("Created", CaseLastUpdateLabels.Select(CaseLifecycleState.Review, At, At, null)?.Text);

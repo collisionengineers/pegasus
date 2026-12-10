@@ -22,7 +22,11 @@ public static class CaseLastUpdateLabels
                 return new(words, action.OccurredAtUtc);
             }
         }
-        if (state is not { } current || enteredAtUtc is not { } entered)
+        if (enteredAtUtc is not { } entered)
+        {
+            return createdAtUtc is { } created ? new("Created", created) : null;
+        }
+        if (state is not { } current)
         {
             return null;
         }

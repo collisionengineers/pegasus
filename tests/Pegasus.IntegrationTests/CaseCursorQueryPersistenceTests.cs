@@ -369,6 +369,8 @@ public sealed class CaseCursorQueryPersistenceTests
         }
         string[] reopenTypes = ["case_reopened_NotReady", "case_reopened_Review",
             "case_reopened_ReportPreparation", "case_reopened_ReportSent"];
+        var repeatedEngineer = await SeedCaseAsync(database, principalId, lineageId, "LAST31009", 9, BaseUtcNow);
+        var repeatedUnassigned = await SeedCaseAsync(database, principalId, lineageId, "LAST31010", 10, BaseUtcNow);
         var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var high = Guid.Parse("00000000-0000-0000-0000-000000000002");
         await using (var context = await database.CreateContextAsync())
@@ -401,6 +403,15 @@ public sealed class CaseCursorQueryPersistenceTests
             Add(Guid.Parse("00000000-0000-0000-0000-000000000004"), second, nameof(ActorKind.Staff), "case_hold_released", 1, "released");
             Add(Guid.Parse("00000000-0000-0000-0000-000000000003"), second, nameof(ActorKind.SystemWorker), "garage_estimate_completed_requirements", 1, "Ignored reason");
             Add(Guid.NewGuid(), outside, nameof(ActorKind.Staff), "operator_note", 10, "outside");
+            foreach (var (caseId, reason) in new[]
+            {
+                (repeatedEngineer, "Assigned to Pat"), (repeatedUnassigned, "Set to Unassigned")
+            })
+            {
+                Add(Guid.NewGuid(), caseId, nameof(ActorKind.Staff), "state_ReportPreparation", 1, reason);
+                Add(Guid.NewGuid(), caseId, nameof(ActorKind.Staff), "operator_note", 2, "intervening note");
+                Add(Guid.NewGuid(), caseId, nameof(ActorKind.Staff), "state_ReportPreparation", 3, reason);
+            }
             for (var i = 0; i < reopened.Count; i++)
             {
                 Add(Guid.NewGuid(), reopened[i], nameof(ActorKind.Automation), reopenTypes[i], 2, "reopened");
@@ -437,6 +448,11 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.Equal(found[second], full[second]);
         Assert.False(full.ContainsKey(empty));
         Assert.False(full.ContainsKey(outside));
+        var repeats = await store.GetLastStaffUpdatesAsync([repeatedEngineer, repeatedUnassigned], CancellationToken.None);
+        Assert.Equal("Assigned to Pat", repeats[repeatedEngineer].Reason);
+        Assert.Equal("Set to Unassigned", repeats[repeatedUnassigned].Reason);
+        Assert.Equal(BaseUtcNow.AddMinutes(3), repeats[repeatedEngineer].OccurredAtUtc);
+        Assert.Equal(BaseUtcNow.AddMinutes(3), repeats[repeatedUnassigned].OccurredAtUtc);
         var reopenResults = await store.GetLastStaffUpdatesAsync(reopened, CancellationToken.None);
         for (var i = 0; i < reopened.Count; i++)
         {

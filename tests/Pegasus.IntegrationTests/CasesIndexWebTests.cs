@@ -107,6 +107,14 @@ public sealed class CasesIndexWebTests
         }
         var saved = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
         AssertLastUpdate(saved, emptyId, "On hold", stageAt);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            await db.CaseWorkflows.Where(item => item.CaseId == emptyId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.StateEnteredAtUtc, (DateTimeOffset?)null));
+        }
+        var noStageTime = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
+        AssertLastUpdate(noStageTime, emptyId, "Created", IntakeWebApplicationFactory.FixedUtcNow);
         AssertLastUpdate(saved, caseId, note, at);
         var savedFind = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         AssertLastUpdate(savedFind, caseId, note, at);
