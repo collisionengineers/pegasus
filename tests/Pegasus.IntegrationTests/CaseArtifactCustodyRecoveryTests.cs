@@ -1556,7 +1556,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// A receipt's plan made before #2656 (the receipt's one key) or since
     /// (its key on the Case), partly or wholly filed, is resumed when the
     /// receipt is linked to the same Case again: its occurrence, version and
-    /// stored identity are reused, no second plan is made, and it completes
+    /// stored identity are reused, no second plan is made, a pending file is
+    /// filed by reconciliation (a retain leaves it pending), and it completes
     /// under its own plan's completion key. A changed request still
     /// conflicts. A completion an earlier build recorded on another Case does
     /// not complete the new Case's filing.
@@ -1630,16 +1631,23 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var writesBefore = store.WriteCount;
 
         var again = await plans.PrepareAsync(new(receiptId, caseId, [assetId], false), default);
-        if (state == "partial-reconcile")
+        if (state != "partial-reconcile")
+        {
+            // The resumed plan retains its file again. A file already filed
+            // answers Confirmed; one left pending answers Pending and writes
+            // nothing, leaving its upload to reconciliation.
+            var retained = await custody.RetainAsync(
+                request with { Content = new MemoryStream(content, writable: false) }, default);
+            Assert.Equal(
+                partial ? CaseArtifactCustodyDisposition.Pending : CaseArtifactCustodyDisposition.Confirmed,
+                retained.Disposition);
+            Assert.Equal(writesBefore, store.WriteCount);
+        }
+        if (partial)
         {
             var reconciled = await new ReconcilePendingArtifactCustody(
                 factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(10, default);
             Assert.Equal(1, reconciled.Confirmed);
-        }
-        else
-        {
-            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await custody.RetainAsync(
-                request with { Content = new MemoryStream(content, writable: false) }, default)).Disposition);
         }
 
         Assert.Equal(
