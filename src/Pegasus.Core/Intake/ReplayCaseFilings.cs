@@ -122,13 +122,19 @@ public interface ICaseFilingReplayStore
 /// planned files are all recorded with one still waiting for custody is
 /// <c>ReconcilePendingArtifactCustody</c>'s.
 /// </para>
+/// <para>
+/// Every failed attempt, and an unexpected fault that ends the sweep, is
+/// written once to the failure log with its causes before its history is
+/// recorded; a cancelled sweep and an attempt that files write nothing.
+/// </para>
 /// </remarks>
 public sealed class ReplayCaseFilings(
     ICaseFilingReplayStore store,
     IIntakeReceiptQueries receiptQueries,
     PromoteAssociatedIntakeCaseEvidence filer,
     TimeProvider timeProvider,
-    IIntakeStoreClock storeClock)
+    IIntakeStoreClock storeClock,
+    IIntakeProcessingFailureLog? failureLog = null)
 {
     /// <summary>The attempts one association gets: the live filing path's own bound.</summary>
     public static int MaximumAttempts => ProcessQueuedIntake.RetryDelays.Length;
@@ -166,6 +172,8 @@ public sealed class ReplayCaseFilings(
             cancellationToken.ThrowIfCancellationRequested();
             var attempt = candidate.FailedAttempts + 1;
             CaseFilingReplayRecord? failure = null;
+            CaseFilingFailureCause[] causes = [];
+            IReadOnlyList<CaseEvidenceFileFailure> fileFailures = [];
             try
             {
                 var receipt = await receiptQueries.GetAsync(candidate.ReceiptId, cancellationToken);
@@ -181,7 +189,9 @@ public sealed class ReplayCaseFilings(
                 if (outcome == AutomaticCaseEvidencePromotionOutcome.Failed)
                 {
                     // A stored terminal custody state: retrying cannot change it.
+                    // No exception raised it, so the diagnostic names its code alone.
                     failure = new(candidate, CaseFilingReplayEvent.Exhausted, attempt, "case_custody_failed", nowUtc);
+                    causes = [new(null, failure.FailureCode, null)];
                 }
                 else if (outcome is AutomaticCaseEvidencePromotionOutcome.Pending
                     or AutomaticCaseEvidencePromotionOutcome.Confirmed)
@@ -193,11 +203,12 @@ public sealed class ReplayCaseFilings(
             }
             catch (CaseEvidenceFileFailuresException exception)
             {
-                foreach (var fileFailure in exception.Failures)
-                {
-                    await store.RecordFileFailureAsync(
-                        candidate, fileFailure.AssetId, fileFailure.FailureCode, nowUtc, cancellationToken);
-                }
+                // Each file's own failure is recorded after the attempt's one
+                // diagnostic, which names every file's cause.
+                fileFailures = exception.Failures;
+                causes = exception.Failures
+                    .Select(item => new CaseFilingFailureCause(item.AssetId, item.FailureCode, item.Cause))
+                    .ToArray();
                 var retryable = exception.Failures.Any(item => item.FailureCode is "artifact_read_failure" or "intake_processing_failure");
                 var code = exception.Failures.Any(item => item.FailureCode == "intake_processing_failure")
                     ? "intake_processing_failure"
@@ -215,6 +226,7 @@ public sealed class ReplayCaseFilings(
                     attempt,
                     ProcessQueuedIntake.TransientFailureCode(exception),
                     nowUtc);
+                causes = [new(null, failure.FailureCode, exception)];
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
@@ -224,10 +236,33 @@ public sealed class ReplayCaseFilings(
                     attempt,
                     TerminalReplayFailureCode(exception),
                     nowUtc);
+                causes = [new(null, failure.FailureCode, exception)];
+            }
+            catch (Exception exception)
+                when (!(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+            {
+                // A fault the sweep does not settle ends it; it is named first.
+                const string unexpectedCode = "unexpected_intake_processing_failure";
+                failureLog?.CaseFilingFailure(
+                    candidate.ReceiptId, candidate.CaseId, candidate.AssociationVersion,
+                    attempt, MaximumAttempts, unexpectedCode, terminal: true,
+                    [new(null, unexpectedCode, exception)]);
+                throw;
             }
 
             if (failure is not null)
             {
+                failureLog?.CaseFilingFailure(
+                    candidate.ReceiptId, candidate.CaseId, candidate.AssociationVersion,
+                    attempt, MaximumAttempts, failure.FailureCode,
+                    terminal: failure.Kind == CaseFilingReplayEvent.Exhausted,
+                    causes);
+                foreach (var fileFailure in fileFailures)
+                {
+                    await store.RecordFileFailureAsync(
+                        candidate, fileFailure.AssetId, fileFailure.FailureCode, nowUtc, cancellationToken);
+                }
+
                 failures++;
                 if (failure.Kind == CaseFilingReplayEvent.Exhausted)
                 {

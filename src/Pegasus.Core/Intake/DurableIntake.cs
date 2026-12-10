@@ -913,9 +913,19 @@ public sealed class DispatchPendingIntakeWork(
 }
 
 /// <summary>
+/// One cause of a failed Case-filing attempt: the retained file it concerned,
+/// when it concerned one, its failure code, and the exception that raised it,
+/// when one did. A stored failed custody state has no exception.
+/// </summary>
+public sealed record CaseFilingFailureCause(
+    Guid? AssetId,
+    string FailureCode,
+    Exception? Exception);
+
+/// <summary>
 /// Records the cause when <see cref="ProcessQueuedIntake"/> catches a
 /// transient failure and schedules a retry or fails once retries are
-/// exhausted.
+/// exhausted, and when a <see cref="ReplayCaseFilings"/> attempt fails.
 /// </summary>
 public interface IIntakeProcessingFailureLog
 {
@@ -928,6 +938,20 @@ public interface IIntakeProcessingFailureLog
         string failureCode,
         bool terminal,
         Exception exception);
+
+    /// <summary>
+    /// One failed attempt to file a receipt on its Case, written once with
+    /// every cause the attempt had, before its failure history is recorded.
+    /// </summary>
+    void CaseFilingFailure(
+        Guid receiptId,
+        Guid caseId,
+        long associationVersion,
+        int attempt,
+        int maxAttempts,
+        string failureCode,
+        bool terminal,
+        IReadOnlyList<CaseFilingFailureCause> causes);
 }
 
 /// <summary>

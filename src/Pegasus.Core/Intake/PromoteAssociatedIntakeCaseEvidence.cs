@@ -188,7 +188,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         catch (Exception exception) when (associationVersion is not null && IntakeExceptionPolicy.IsRecoverable(exception))
         {
             failures.Add(new(asset.Id, exception is IntakeArtifactIntegrityException
-                ? "artifact_integrity_failure" : "artifact_read_failure"));
+                ? "artifact_integrity_failure" : "artifact_read_failure", exception));
             return null;
         }
         await using var stream = DocumentContentCachePublisherExtensions.StreamOf(content);
@@ -235,7 +235,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 FileNotFoundException => "artifact_read_failure",
                 IntakeDependencyUnavailableException => "intake_processing_failure",
                 _ => "artifact_integrity_failure"
-            }));
+            }, exception));
             return null;
         }
     }
@@ -279,7 +279,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
     }
 }
 
-internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode);
+/// <param name="Cause">The exception that failed the file, kept so the attempt's one diagnostic names it; none for a confirmation that came back without its proof.</param>
+internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode, Exception? Cause = null);
 
 internal sealed class CaseEvidenceFileFailuresException(List<CaseEvidenceFileFailure> failures) : Exception
 {
