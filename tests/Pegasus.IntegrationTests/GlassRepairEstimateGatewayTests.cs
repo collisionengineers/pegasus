@@ -5440,7 +5440,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 // chosen (round v65); answering Open on a blank vehicle reaches
                 // the placeholder launch the checks before the picker were
                 // written for.
-                launched = await PickAsync(launched, natCode: null, cancellationToken: cancellationToken);
+                launched = await PickAsync(launched, natCode: null, actor: launcher, cancellationToken: cancellationToken);
             }
             return await TokenAsync(launcher, launched);
         }
