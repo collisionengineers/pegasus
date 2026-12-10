@@ -61,7 +61,7 @@ public static class CaseLastUpdateLabels
         "state_ReportPreparation" when reason == "Set to Unassigned" => "Unassigned",
         "state_ReportPreparation" when reason?.StartsWith("Assigned to ", StringComparison.Ordinal) == true => reason,
         "state_ReportPreparation" when reason?.StartsWith("Taken by ", StringComparison.Ordinal) == true =>
-            "Assigned to " + reason["Taken by ".Length..],
+            "Assigned to " + reason!["Taken by ".Length..],
         _ => null
     };
 
