@@ -184,7 +184,7 @@ public sealed class EngineerActivityReportPersistenceTests
                 item.Send.SendId,
                 item.Send.WorkId,
                 item.Send.GenerationId,
-                item.Send.ActorKind,
+                Enum.Parse<Pegasus.Core.Identity.ActorKind>(item.Send.ActorKind, ignoreCase: true),
                 item.Send.ActorSubjectId,
                 item.Send.SentAtUtc,
                 item.IsFirst))
