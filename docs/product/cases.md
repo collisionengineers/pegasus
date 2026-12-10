@@ -542,8 +542,10 @@ stale. Each Audit work bills its own fee.
 4. **The repair invoice.** A confirmed Repair invoice releases that hold
    back to With Engineer with its Engineer, whatever that account's state;
    the next report is the real one. A hold staff placed is not released by
-   a file. Released by hand instead, the Case is With Engineer and Generate
-   is refused with "Repair invoice" until one is filed.
+   a file. Released by hand instead, the Case is With Engineer and its initial
+   report can be changed and regenerated before the invoice is filed. Once an
+   initial and a real report have been sent, removing the confirmed invoice
+   leaves Generate refused with "Repair invoice" until one is filed.
 
 **Moves.** Upload, Change type and custody confirmation move the Case in
 their own act. The Worker's one-minute sweep moves it for every other route
@@ -562,9 +564,7 @@ Held, closed or archived. Only the authorisation is taken back: the Case
 keeps its state and Engineer, and a current initial report goes stale.
 
 **Fixed wording.** Report readiness lists "Authorise garage" with "Case
-record · The garage has not been authorised." and, once an initial report
-has been sent, "Repair invoice" with "Case files · No Repair invoice is
-filed on the Case.", each until met or waived
+record · The garage has not been authorised.", until met or waived
 ([reports-and-sending](reports-and-sending.md)). Refusals: "Authorise
 garage is not offered on this Case." and "Undo garage authorisation is not
 offered on this Case." The mail classification evidence line for a ULA
