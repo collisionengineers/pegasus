@@ -1194,7 +1194,7 @@ public sealed class AutomationCaseLifecycleIngressTests
                 "mcp:release-for-correction", "Correct the initial report."));
         Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, firstSend));
 
-        var correctedGeneration = await SeedInitialReportAsync(mcpFactory, caseId);
+        var correctedGeneration = await SeedInitialReportAsync(mcpFactory, caseId, supersede: true);
         var secondSend = await SeedInitialReportSendAsync(
             mcpFactory, correctedGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
         Assert.True(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
@@ -1626,7 +1626,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A confirmed report of the Case's work, initial unless said otherwise.</summary>
     private static async Task<Guid> SeedInitialReportAsync(
-        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true)
+        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -1638,7 +1638,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             CaseId = caseId,
             WorkId = caseId,
             CaseVersion = 1,
-            SnapshotHash = new string('1', 64),
+            SnapshotHash = id.ToString("N").PadRight(64, '0'),
             SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"seed-initial-{id:N}"),
             TemplateVersion = "assessment-report/v1",
             RendererVersion = "renderer/v1",
@@ -1648,6 +1648,14 @@ public sealed class AutomationCaseLifecycleIngressTests
             Version = 1
         });
         await db.SaveChangesAsync();
+        if (supersede)
+        {
+            await db.Set<CaseReportGenerationEntity>()
+                .Where(item => item.CaseId == caseId && item.Id != id && item.SupersededById == null)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, nameof(Pegasus.Core.Reports.CaseReportGenerationState.Stale))
+                    .SetProperty(item => item.SupersededById, id));
+        }
         return id;
     }
 

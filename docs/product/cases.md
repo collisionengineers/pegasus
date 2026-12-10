@@ -562,9 +562,7 @@ Held, closed or archived. Only the authorisation is taken back: the Case
 keeps its state and Engineer, and a current initial report goes stale.
 
 **Fixed wording.** Report readiness lists "Authorise garage" with "Case
-record · The garage has not been authorised." and, once an initial report
-has been sent, "Repair invoice" with "Case files · No Repair invoice is
-filed on the Case.", each until met or waived
+record · The garage has not been authorised.", until met or waived
 ([reports-and-sending](reports-and-sending.md)). Refusals: "Authorise
 garage is not offered on this Case." and "Undo garage authorisation is not
 offered on this Case." The mail classification evidence line for a ULA
