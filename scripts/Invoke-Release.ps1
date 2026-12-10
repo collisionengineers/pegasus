@@ -1585,8 +1585,11 @@ function Write-ApprovalRequest {
     Write-Host "  Migration          head $($Preflight.Head) -> $($Build.MigrationIdentity)"
     Write-Host "  Route              $($Preflight.Route)"
     Write-Host "  Provision          $(if ($Preflight.ProvisionNeeded) { 'yes' } else { 'no' })"
-    if ($Preflight.LostStartupSettings.Count -gt 0) {
-        Write-Host "  Web App stopped    on the normal route, for the package deploy and provision: the template drops or changes $($Preflight.LostStartupSettings -join ', '), which the live package cannot start under"
+    if ($Preflight.ProvisionNeeded -and $Preflight.Route -eq 'Normal') {
+        Write-Host '  Web App stopped    on the normal route, for the package deploy and provision'
+        if (@($Preflight.LostStartupSettings).Count -gt 0) {
+            Write-Host "  Settings changed   $($Preflight.LostStartupSettings -join ', '), which the live package cannot start under"
+        }
     }
     Write-Host "  Targets            $webApp, $workerApp$(if ($Preflight.ClassifierPresent) { ", $classifierApp" }), SQL pegasus-prod-sql-252ow37gij/pegasus"
     Write-Host "  Old Web SHA        $($Preflight.ServingSha) (destructive route only; the approval names it and a window)"
@@ -1611,36 +1614,36 @@ function Invoke-NormalRoute {
     else {
         Set-RecordValue 'Migration' ("none (head $head)")
     }
-    # The Worker is expected live and approved, as before any normal release:
-    # a census disabled on purpose is refused, not quietly re-enabled.
-    #
-    # #2165: settings change only when the release provisions. When
-    # the template then drops or changes a setting the live package cannot
-    # start under, neither order of provision and deploy is safe on a running
-    # site, so the site is stopped, takes the package and the settings, and is
-    # started. A run resumed with the site
-    # already Stopped continues from there; one that finds the release already
-    # serving has nothing left to protect and takes the ordinary order.
+    # The Worker remains live and approved on the Normal route. A provision
+    # can restart Web, so put the approved package on a stopped site first.
     $lostSettings = @()
     if ($Provision) {
         $lostSettings = @(Get-LostStartupSettings -LiveSha (@(Invoke-Git -Arguments @('rev-parse', 'origin/main'))[0].Trim()) -CandidateSha $ApprovedReleaseSha)
     }
-    $serving = Get-WebVersion
-    $servingRelease = $null -ne $serving -and [string]$serving.sourceSha -ceq $ApprovedReleaseSha
-    if ($lostSettings.Count -gt 0 -and -not $servingRelease) {
-        if ([string](Get-WebSite).state -ceq 'Stopped') {
+    $site = Get-WebSite
+    $serving = if ([string]$site.state -ceq 'Running') { Get-WebVersion } else { $null }
+    $servingRelease = $null -ne $serving -and
+        [string]$serving.sourceSha -ceq $ApprovedReleaseSha -and [string]$serving.version -ceq $Version
+    if ($servingRelease) {
+        # A resumed run must not deploy the package over the release already
+        # serving. Provision remains the approved step when it was requested.
+        if ($Provision) { Invoke-Provision -Root $Root -ExpectedLiveWorkerActivation 'approved-live-worker' }
+        else { Set-RecordValue 'Provision' ('not run (no infra change, azd environment unchanged)') }
+        Wait-PegasusExpectedWebSite -ExpectedSourceRevision $ApprovedReleaseSha -ExpectedVersion $Version
+    }
+    elseif ($Provision) {
+        if ([string]$site.state -ceq 'Stopped') {
             Write-Host 'Resuming: the Web App is already Stopped; it is not stopped again.'
         }
         else {
-            Write-Host "The template drops or changes $($lostSettings -join ', '), which the live package cannot start under: stopping the Web App for the package deploy and provision."
+            if (@($lostSettings).Count -gt 0) {
+                Write-Host "The template drops or changes $($lostSettings -join ', '), which the live package cannot start under: stopping the Web App for the package deploy and provision."
+            }
             Invoke-Az -Failure "Unable to stop $webApp." -Arguments @('webapp', 'stop', '--subscription', $subscriptionId, '--resource-group', $resourceGroup, '--name', $webApp, '--output', 'none') | Out-Null
-            Wait-WebStopped
-            Write-Host 'Web App read back Stopped and unserved.'
-            Set-RecordValue 'Web stopped' ("for the package deploy and provision at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z ($($lostSettings -join ', '))")
         }
-        # The package goes on first, as on the destructive route: a start,
-        # however caused, then runs the release and never the live package
-        # under settings it stops on.
+        Wait-WebStopped
+        Write-Host 'Web App read back Stopped and unserved.'
+        Set-RecordValue 'Web stopped' ("for the package deploy and provision at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
         Publish-Web -PackagePath $WebPackagePath -Restart $false
         if ([string](Get-WebSite).state -cne 'Stopped') { throw 'The Web App did not remain Stopped after the package deployment.' }
         Invoke-Provision -Root $Root -ExpectedLiveWorkerActivation 'approved-live-worker'
@@ -1648,15 +1651,7 @@ function Invoke-NormalRoute {
         Wait-PegasusExpectedWebSite -ExpectedSourceRevision $ApprovedReleaseSha -ExpectedVersion $Version
     }
     else {
-        if ($Provision) {
-            # Provision may restart the site onto the previous package; on this
-            # route that package runs against a compatible schema and, with no
-            # setting it requires dropped, compatible settings.
-            Invoke-Provision -Root $Root -ExpectedLiveWorkerActivation 'approved-live-worker'
-        }
-        else {
-            Set-RecordValue 'Provision' ('not run (no infra change, azd environment unchanged)')
-        }
+        Set-RecordValue 'Provision' ('not run (no infra change, azd environment unchanged)')
         Publish-Web -PackagePath $WebPackagePath -Restart $true
         Wait-PegasusExpectedWebSite -ExpectedSourceRevision $ApprovedReleaseSha -ExpectedVersion $Version
     }
