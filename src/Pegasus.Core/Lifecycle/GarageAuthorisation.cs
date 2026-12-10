@@ -124,6 +124,7 @@ public static class GarageAuthorisationPolicy
             Waived: false,
             Authorised: true,
             RepairInvoiceFiled: false,
+            InitialAndRealReportSent: false,
         };
 
     /// <summary>

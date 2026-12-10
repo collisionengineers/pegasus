@@ -243,6 +243,8 @@ public sealed class GarageAuthorisationTests
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(Garage()));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(Garage(authorised: true, repairInvoiceFiled: true)));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(Garage(authorised: true, waived: true)));
+        Assert.False(GarageAuthorisationPolicy.MakesInitialReport(
+            Garage(authorised: true) with { InitialAndRealReportSent = true }));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(CaseGarageFacts.None));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(
             new CaseGarageFacts(false, true, false, true, false)));

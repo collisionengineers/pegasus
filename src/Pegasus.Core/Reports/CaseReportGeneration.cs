@@ -787,6 +787,12 @@ public static class CaseReportReadiness
         "The garage has not been authorised.",
         "Mark done");
 
+    /// <summary>The repair invoice is required again after a real report was sent.</summary>
+    public static readonly AssessmentReadinessItem RepairInvoiceMissing = new(
+        RepairInvoiceRequirement, "Case files",
+        "No Repair invoice is filed on the Case.",
+        "File the repairer's invoice on Files with the type Repair invoice.");
+
     internal static readonly AssessmentReadinessItem CurrentEstimateMissing = new(
         CurrentEstimateRequirement, "Estimates",
         "No repair spec is Current on the Case.",
@@ -844,6 +850,8 @@ public static class CaseReportReadiness
         if (input.Garage is { Applies: true, Waived: false })
         {
             Require(input.Garage.Authorised, GarageAuthorisationMissing);
+            Require(!input.Garage.InitialAndRealReportSent || input.Garage.RepairInvoiceFiled,
+                RepairInvoiceMissing);
         }
         var signatory = CaseSignOffEngineerResolver.Resolve(
             input.PersistedSignOffEngineerId,

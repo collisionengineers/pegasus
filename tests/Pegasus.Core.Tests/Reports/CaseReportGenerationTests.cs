@@ -80,6 +80,21 @@ public sealed class CaseReportGenerationTests
     }
 
     [Fact]
+    public void ARemovedInvoiceStillBlocksAfterAnInitialAndRealReportWereSent()
+    {
+        var garage = new CaseGarageFacts(
+            Applies: true, Authorised: true, Waived: false, ExternalEstimateFiled: true,
+            RepairInvoiceFiled: false, InitialAndRealReportSent: true);
+        var result = CaseReportReadiness.Evaluate(ReadyInput() with { Garage = garage });
+
+        Assert.Equal(CaseReportReadiness.RepairInvoiceMissing, Assert.Single(result.Reasons));
+        Assert.True(CaseReportReadiness.Evaluate(ReadyInput() with
+        {
+            Garage = garage with { RepairInvoiceFiled = true }
+        }).IsReady);
+    }
+
+    [Fact]
     public void ACompleteCaseIsReady()
     {
         var result = CaseReportReadiness.Evaluate(ReadyInput());

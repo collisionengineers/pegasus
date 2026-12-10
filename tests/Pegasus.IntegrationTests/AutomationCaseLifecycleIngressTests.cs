@@ -1211,6 +1211,31 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.True(workflow.HoldAwaitsRepairInvoice);
     }
 
+    [Fact]
+    public async Task RemovingTheInvoiceAfterTheRealReportWasSentKeepsTheInvoiceGate()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (caseId, _) = await SeedHeldGarageAuditAsync(mcpFactory, "invoice-removal-engineer");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        await AddGarageDocumentAsync(mcpFactory, client, token, caseId, 1, "RepairInvoice", "invoice.pdf");
+        var realGeneration = await SeedInitialReportAsync(mcpFactory, caseId, initial: false, supersede: true);
+        await SeedInitialReportSendAsync(mcpFactory, realGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var invoice = await db.Set<DocumentOccurrenceEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.RepairInvoice);
+        invoice.SemanticRole = DocumentSemanticRole.Other;
+        await db.SaveChangesAsync();
+
+        var garage = await CaseGarage.ReadAsync(db, caseId, CancellationToken.None);
+        Assert.False(garage.RepairInvoiceFiled);
+        Assert.True(garage.InitialAndRealReportSent);
+        Assert.False(GarageAuthorisationPolicy.MakesInitialReport(garage));
+    }
+
     /// <summary>
     /// Readiness is not applied to a held Case, so Release Hold applies what
     /// was filed while it was held: a garage Audit whose External estimate

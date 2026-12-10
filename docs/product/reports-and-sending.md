@@ -243,7 +243,9 @@ the ordinary Audit report from the Current repair spec, frozen as any
 generation is, with no fee note page, no separate
 fee note and no ULA Invoice. Nothing on its face says initial. The report
 can be changed and regenerated after its first send. The next report after a
-Repair invoice is confirmed is the real report, which makes them.
+Repair invoice is confirmed is the real report, which makes them. If an
+initial and a real report have been sent and the confirmed Repair invoice is
+removed, Generate waits for a confirmed Repair invoice.
 
 - **Not counted.** Its send shows only in the Case's history and
   correspondence. It is not a report sent in any figure or list, it is not
