@@ -199,8 +199,11 @@ internal sealed partial class GlassMvaClient
     /// <summary>
     /// A filter's options: Glass's answers one flat object of option key to its
     /// words, or an empty array when there are none (a model list for a make
-    /// it does not know; fifth read). Anything else is not an answer this
-    /// adapter knows.
+    /// it does not know; fifth read). An option with no key is asked for by its
+    /// words: Glass's lists an electric car's engine size as <c>"":"0.0"</c>,
+    /// and <c>engine_size=0.0</c> narrows to those cars where the empty key
+    /// narrows nothing (sixth read, 10 December 2026). Anything else is not an
+    /// answer this adapter knows.
     /// </summary>
     internal static IReadOnlyList<GlassTreeOption> TreeOptionsOf(JsonElement answer)
     {
@@ -222,11 +225,11 @@ internal sealed partial class GlassMvaClient
                 JsonValueKind.Number => property.Value.ToString(),
                 _ => null,
             };
-            if (property.Name.Length == 0 || string.IsNullOrWhiteSpace(label))
+            if (string.IsNullOrWhiteSpace(label))
             {
                 throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: "options=unreadable");
             }
-            options.Add(new(property.Name, label.Trim()));
+            options.Add(new(property.Name.Length == 0 ? label.Trim() : property.Name, label.Trim()));
         }
 
         return options;
