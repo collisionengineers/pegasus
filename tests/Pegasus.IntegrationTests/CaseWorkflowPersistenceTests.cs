@@ -2132,16 +2132,16 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     .Select(declaration => declaration.Id)
                     .SingleAsync();
             }
-            var workflow = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
-            var version = workflow.Version;
+            var currentWorkflow = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
+            var version = currentWorkflow.Version;
             if (pairedMarked)
             {
                 var returnLease = await harness.Store.ClaimAsync(
                     new(harness.CaseId, version, staff, "claim-return-mark-after-poll-failure"), default);
-                workflow = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
+                currentWorkflow = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
                     new(harness.CaseId, version, staff, "return-mark-after-poll-failure",
                         "Correct the report mark.", returnLease.Token), default);
-                version = workflow.Version;
+                version = currentWorkflow.Version;
             }
             var removeLease = await harness.Store.ClaimAsync(
                 new(harness.CaseId, version, staff, "claim-remove-mark-after-poll-failure"), default);
