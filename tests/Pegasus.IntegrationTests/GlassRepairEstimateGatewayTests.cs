@@ -2697,6 +2697,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(2, harness.Store.Sessions.Count);
 
         GlassProviderFixture.Script(harness.Mva);
+        harness.Mva.Set("GET /index/vehicle-details-value/", new(
+            HttpStatusCode.OK, GlassProviderFixture.VehicleDetail(locked: true)));
         var resumed = await harness.Gateway.ContinueLaunchAsync(
             new(harness.Engineer, unopened.Id), CancellationToken.None);
 
