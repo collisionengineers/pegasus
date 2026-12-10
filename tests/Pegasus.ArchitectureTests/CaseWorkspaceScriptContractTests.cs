@@ -991,10 +991,15 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("return !!chosen && chosen.hasAttribute('data-typed-choice');", script, StringComparison.Ordinal);
 
         var shared = Path.Combine(root, "src", "Pegasus.Web", "Pages", "Cases", "Shared");
+        // Only Manual entry carries the attribute: Razor writes a data-
+        // attribute even for a null value, so a conditional value put it on
+        // every option and no pick saved (#2479).
+        var inspection = File.ReadAllText(Path.Combine(shared, "_CaseInspectionAddress.cshtml"));
         Assert.Contains(
-            "data-typed-choice=\"@(choice.Kind == InspectionAddressChoiceKind.ManualEntry ? string.Empty : null)\"",
-            File.ReadAllText(Path.Combine(shared, "_CaseInspectionAddress.cshtml")),
+            "data-address=\"@choice.Address\" data-typed-choice",
+            inspection,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("data-typed-choice=\"@(", inspection, StringComparison.Ordinal);
         Assert.Contains(
             "data-rate-custom data-typed-choice />",
             File.ReadAllText(Path.Combine(shared, "_CaseEstimate.cshtml")),
