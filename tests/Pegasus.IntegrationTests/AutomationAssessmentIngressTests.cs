@@ -1496,6 +1496,7 @@ public sealed class AutomationAssessmentIngressTests
                 await ReadErrorTextAsync(empty),
                 StringComparison.Ordinal);
         }
+        long savedVersion;
         using (var response = await PostMcpAsync(
             client,
             token,
@@ -1504,7 +1505,8 @@ public sealed class AutomationAssessmentIngressTests
                 "pegasus_case_update_details",
                 new { caseId, expectedVersion = version, operationKey = "mcp:details-one-fact", claimantName = "Janet Corrected", vehicleYear = "2020" })))
         {
-            Assert.Equal(version + 1, (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64());
+            savedVersion = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+            Assert.Equal(version + 1, savedVersion);
         }
 
         using (var getResponse = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_case_get", new { caseId })))
@@ -1513,7 +1515,8 @@ public sealed class AutomationAssessmentIngressTests
             Assert.Equal("2020", get.GetProperty("details").GetProperty("vehicleYear").GetString());
             Assert.Contains(
                 get.GetProperty("recentHistory").EnumerateArray(),
-                item => item.TryGetProperty("reason", out var reason)
+                item => item.GetProperty("afterVersion").GetInt64() == savedVersion
+                    && item.TryGetProperty("reason", out var reason)
                     && reason.GetString()?.Contains("Vehicle year", StringComparison.Ordinal) == true);
         }
 

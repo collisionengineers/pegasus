@@ -369,7 +369,7 @@ internal sealed class CaseMcpTools(
                         claimSource?.ClaimSourceId,
                         claimSource?.EffectiveContactName,
                         claimSource?.EffectiveContactTelephone,
-                        claimSource?.EffectiveContactEmail,
+                        claimSource?.EffectiveContactEmailAddress,
                         data.Workspace?.ClaimSourceNotes,
                         data.Workspace?.PrincipalNotes,
                         header.Workflow.DueWork?.DueBy ?? Accepted(data.Inspection.Deadline),
