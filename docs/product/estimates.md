@@ -420,15 +420,15 @@ What it does depends on where it is pressed:
   "Import into Glass's?": "This estimate was made outside Pegasus. Import it
   into Glass's and open it there?" **Import and open** rebuilds the spec in
   Glass's ([Rebuilding an estimate made outside Pegasus](#rebuilding-an-estimate-made-outside-pegasus));
-  **Open an empty estimate** is the press the next item describes, and
+  **Open an empty estimate** starts a new estimate on a new stock vehicle, and
   **Cancel** closes the question. Every such spec is asked, whatever route it
   came by, and the outside estimate's vehicle is not checked against the Case.
 - On any other spec or with no spec, if the Case's latest confirmed return
-  from Glass's ended Failed without an import because Pegasus could not fetch
-  or read it, it was for another vehicle (registration, mileage or type), or
-  it was empty, it reopens that saved estimate in a new session under the
-  pressing staff member's own login. No vehicle is made. Otherwise, and always
-  on **New repair spec**, it starts a new estimate on a new stock vehicle.
+  from Glass's was not imported because Pegasus could not fetch or read it,
+  because it was for another vehicle (registration, mileage or type), or
+  because it was empty, it reopens that saved estimate in a new session under
+  the pressing staff member's own login. No vehicle is made. Otherwise, and
+  always on **New repair spec**, it starts a new estimate on a new stock vehicle.
 
 A launch is refused when the Case records no registration, no mileage or an
 unrecognised mileage unit. A press against a Case that changed after the page
@@ -459,8 +459,7 @@ Reload it and retry."
 ### Rebuilding an estimate made outside Pegasus
 
 **Import and open** starts a new estimate on a new stock vehicle, as any first
-press does. **Open an empty estimate** starts a new estimate on a new stock
-vehicle. Pegasus then opens Glass's editor itself, adds the spec's lines as
+press does. Pegasus then opens Glass's editor itself, adds the spec's lines as
 Glass's own dialogs serve them, saves, and brings the estimate back through
 the return path, so it lands as a new Glass's repair spec beside the outside
 one. The same work then reopens that spec's estimate for the staff member, as
