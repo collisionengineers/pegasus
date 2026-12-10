@@ -116,7 +116,7 @@
             <span>@OperatorLabels.CaseWorkspace.Subject</span>
             <span>@OperatorLabels.CaseWorkspace.Sender</span>
             <span>
-                <a id="cases-sort-received" href="@Model.ReceivedSortHref" aria-label="@OperatorLabels.CaseWorkspace.Received @Model.ReceivedSortState">
+                <a id="cases-sort-received" href="@Model.ReceivedSortHref" aria-label="@(Model.OldestFirst ? "Received order: oldest first; activate for newest first" : "Received order: newest first; activate for oldest first")">
                     <span>@OperatorLabels.CaseWorkspace.Received</span>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.OldestFirst ? "icon-arrow-up" : "icon-arrow-down")" /></svg>
                 </a>

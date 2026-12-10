@@ -1856,14 +1856,14 @@ public sealed class MailWorkspaceWebTests
         Assert.True(newestIndex > middleIndex, "dir=asc must list the newest message last.");
         var receivedHeading = Between(oldest, "id=\"cases-sort-received\"", "</a>");
         Assert.Contains("href=\"/Inbox#cases-sort-received\"", receivedHeading, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Received ascending\"", receivedHeading, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Received order: oldest first; activate for newest first\"", receivedHeading, StringComparison.Ordinal);
         Assert.DoesNotContain("role=\"columnheader\"", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
         Assert.DoesNotContain("aria-sort=", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
         Assert.Contains("icon-arrow-up", receivedHeading, StringComparison.Ordinal);
         Assert.DoesNotContain("sort-toggle", oldest, StringComparison.Ordinal);
         var newest = await GetHtmlAsync(client, "/Inbox");
         var newestHeading = Between(newest, "inbox-ledger-head", "</div>");
-        Assert.Contains("aria-label=\"Received descending\"", newestHeading, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Received order: newest first; activate for oldest first\"", newestHeading, StringComparison.Ordinal);
         Assert.Contains("sort=received&amp;dir=asc#cases-sort-received", newestHeading, StringComparison.Ordinal);
         Assert.Contains("icon-arrow-down", newestHeading, StringComparison.Ordinal);
 
