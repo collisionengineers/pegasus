@@ -379,8 +379,8 @@ ready**, **Moved to With Engineer**, **Assigned to {engineer}**, **Unassigned**,
 **On hold**, **Hold released**, **Garage authorised**, **Report sent**,
 **Returned to Review**, **Returned to engineer**, **Reopened**, and **Closed**.
 Reopened is used for every destination; Closed covers each terminal outcome.
-A Case that enters With Engineer without a new assignment reads Moved to With
-Engineer. A past-work report evidence link that leaves the Case's stage alone
+An Engineer taking a Case reads Assigned to {engineer}. A Case that enters
+With Engineer without a new assignment reads Moved to With Engineer. A past-work report evidence link that leaves the Case's stage alone
 does not count. Initial report sends without a hold, archive, report evidence
 unlink and garage authorisation undo do not count.
 
