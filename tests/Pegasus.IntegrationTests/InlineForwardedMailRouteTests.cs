@@ -105,26 +105,13 @@ public sealed class InlineForwardedMailRouteTests
     /// that sender (principals.md: the one proved external original sender).
     /// The message is synthetic, built in the same structure.
     /// </summary>
-    [Theory]
-    [InlineData("three-block thread")]
-    [InlineData("name-only first block")]
-    public async Task AnOutlookThreadForwardProvesItsOneExternalSender(string shape)
+    [Fact]
+    public async Task AnOutlookThreadForwardProvesItsOneExternalSender()
     {
-        var body = shape switch
-        {
-            "three-block thread" => StaffSignature
-                + PrincipalReplyBlock
-                + StaffReplyBlock
-                + PrincipalRequestBlock,
-            "name-only first block" => StaffSignature
-                + "From: Rowan Staff\r\n"
-                + "Sent: 11 August 2031 09:12\r\n"
-                + "To: 'Morgan Claims' <morgan.claims@qdosassist.co.uk>\r\n"
-                + "Subject: RE: (QDOS99) Inspection request\r\n\r\n"
-                + "Morning, the photographs are attached.\r\n\r\n"
-                + PrincipalRequestBlock,
-            _ => throw new ArgumentOutOfRangeException(nameof(shape)),
-        };
+        var body = StaffSignature
+            + PrincipalReplyBlock
+            + StaffReplyBlock
+            + PrincipalRequestBlock;
 
         var result = await ReadAsync(ThreadForward(body));
         var route = new PrincipalMailRoutePolicy().Evaluate(result);
@@ -139,20 +126,42 @@ public sealed class InlineForwardedMailRouteTests
     }
 
     /// <summary>
-    /// A thread whose blocks name two different external senders still proves
-    /// none, whichever block is first: which of them counts is not stated.
+    /// A thread proves no sender when its blocks name two different external
+    /// senders (which counts is not stated), when a block names someone with
+    /// no address (Outlook writes a name alone, and the name could be an
+    /// outside party's), or when one From: line names two addresses.
     /// </summary>
-    [Fact]
-    public async Task AThreadNamingTwoExternalSendersStillProvesNone()
+    [Theory]
+    [InlineData("two external senders")]
+    [InlineData("name-only first block")]
+    [InlineData("two addresses on one From line")]
+    public async Task AThreadWithAnUnprovedOrSecondExternalSenderProvesNone(string shape)
     {
-        var body = StaffSignature
-            + PrincipalReplyBlock
-            + StaffReplyBlock
-            + "From: Sam Broker <sam.broker@broker.example>\r\n"
-            + "Sent: 10 August 2031 16:05\r\n"
-            + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
-            + "Subject: (QDOS99) Inspection request\r\n\r\n"
-            + "Please inspect.";
+        var body = shape switch
+        {
+            "two external senders" => StaffSignature
+                + PrincipalReplyBlock
+                + StaffReplyBlock
+                + "From: Sam Broker <sam.broker@broker.example>\r\n"
+                + "Sent: 10 August 2031 16:05\r\n"
+                + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
+                + "Subject: (QDOS99) Inspection request\r\n\r\n"
+                + "Please inspect.",
+            "name-only first block" => StaffSignature
+                + "From: Sam Broker\r\n"
+                + "Sent: 11 August 2031 09:12\r\n"
+                + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
+                + "Subject: FW: (QDOS99) Inspection request\r\n\r\n"
+                + "Passing this on.\r\n\r\n"
+                + PrincipalRequestBlock,
+            "two addresses on one From line" => StaffSignature
+                + "From: Rowan Staff <rowan.staff@collisionengineers.co.uk>; Morgan Claims <morgan.claims@qdosassist.co.uk>\r\n"
+                + "Sent: 11 August 2031 09:12\r\n"
+                + "To: Instructions <instructions@collisionengineers.co.uk>\r\n"
+                + "Subject: (QDOS99) Inspection request\r\n\r\n"
+                + "Please inspect.",
+            _ => throw new ArgumentOutOfRangeException(nameof(shape)),
+        };
 
         var result = await ReadAsync(ThreadForward(body));
         var route = new PrincipalMailRoutePolicy().Evaluate(result);

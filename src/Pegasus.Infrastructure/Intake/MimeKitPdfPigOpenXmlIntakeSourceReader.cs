@@ -1396,16 +1396,26 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         // its own bar on top of it, because an ambiguous body must not prove a
         // route. The shape and the bar are different rules.
         //
-        // The bar is the one proved external original sender (principals.md):
-        // the From: addresses of every forwarded block in the body are read,
-        // and a body whose blocks name one address, or exactly one external
-        // address beside Collision Engineers' own, names that sender. An
-        // Outlook forward of a thread carries one block per earlier message,
-        // and staff forwards of threads were refused for it (#2550). Two
-        // different external senders still prove none.
-        var senders = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body)
-            .SelectMany(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
-            .Where(address => TryGetMailboxDomain(address, out _))
+        // The bar is the one proved external original sender (principals.md).
+        // Every forwarded block in the body must name exactly one address on
+        // its From: line: a block naming no one (Outlook writes a name alone)
+        // or several could be anyone's, so the body proves nothing. Across the
+        // blocks, one address, or exactly one external address beside
+        // Collision Engineers' own, is that sender. An Outlook forward of a
+        // thread carries one block per earlier message, and staff forwards of
+        // threads were refused for it (#2550). Two different external senders
+        // still prove none.
+        var blockSenders = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body)
+            .Select(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
+            .ToArray();
+        if (blockSenders.Length == 0
+            || blockSenders.Any(addresses => addresses.Count != 1 || !TryGetMailboxDomain(addresses[0], out _)))
+        {
+            return false;
+        }
+
+        var senders = blockSenders
+            .Select(addresses => addresses[0])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var proved = senders.Length == 1
