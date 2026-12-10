@@ -125,6 +125,17 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return entity is null ? null : ToMaterial(entity);
     }
 
+    public async Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
+        Guid caseId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await context.Set<GlassRepairEstimateSessionEntity>()
+            .AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .ToListAsync(cancellationToken);
+        return rows.Select(ToReturnFact).ToArray();
+    }
+
     /// <summary>
     /// The staff member's own newest session for a Case in the Glass's window. Ordered by the row's own
     /// <c>CreatedAtUtc</c> and then its id, so a Case they have launched
@@ -662,6 +673,26 @@ public sealed class EfGlassRepairEstimateSessionStore(
         using var document = JsonDocument.Parse(json);
         return document.RootElement.TryGetProperty("gaveUpWaiting", out var value)
             && value.ValueKind == JsonValueKind.True;
+    }
+
+    private static GlassRepairEstimateReturnFact ToReturnFact(GlassRepairEstimateSessionEntity entity)
+    {
+        var session = ToSession(entity);
+        if (string.IsNullOrWhiteSpace(entity.ResultArtifactsJson))
+        {
+            return new(session, false, null);
+        }
+
+        using var document = JsonDocument.Parse(entity.ResultArtifactsJson);
+        var root = document.RootElement;
+        var relayConfirmed = root.TryGetProperty("relayConfirmed", out var relay)
+            && relay.ValueKind == JsonValueKind.True;
+        Guid? importedEstimateId = root.TryGetProperty("importedEstimateId", out var imported)
+            && imported.ValueKind == JsonValueKind.String
+            && imported.TryGetGuid(out var estimateId)
+                ? estimateId
+                : null;
+        return new(session, relayConfirmed, importedEstimateId);
     }
 
     /// <summary>The stored owner kind: Staff for the Glass's window, Automation for a connector.</summary>

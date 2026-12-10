@@ -191,9 +191,41 @@ public sealed partial class GlassRepairEstimateGateway(
         // same vehicle ends here, before the account is asked: staff who share
         // one Glass's login share its one live slot, and that session may be
         // the one holding it.
-        var link = request.SpecificationId is { } specificationId
+        var linkedSpec = !request.NewRepairSpec && request.SpecificationId is { } specificationId
             ? await caseAuthority.FindEstimateAsync(facts.WorkId, specificationId, cancellationToken)
             : null;
+        var outside = linkedSpec is null && !request.NewRepairSpec && request.SpecificationId is { } source
+            ? await caseAuthority.FindBuildSourceAsync(facts.WorkId, source, cancellationToken)
+            : null;
+        var link = linkedSpec;
+        ProviderState? refusedProvider = null;
+        var opensOutsideEstimateEmpty = outside is { Lines.Count: > 0 } && !request.Build;
+        var mayReopenRefusedReturn = request.SpecificationId is null || outside is { Lines.Count: 0 };
+        if (link is null && !request.Actor.ViaConnector && !request.NewRepairSpec && !request.Build
+            && !opensOutsideEstimateEmpty && mayReopenRefusedReturn)
+        {
+            var refused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+                await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+            if (refused is not null)
+            {
+                var prior = await store.GetAsync(refused.Session.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("The refused Glass's return is no longer available.");
+                refusedProvider = Unprotect(prior.ProtectedProviderState);
+                if (string.IsNullOrWhiteSpace(refusedProvider.MvaVehicleId)
+                    || string.IsNullOrWhiteSpace(refusedProvider.EreId)
+                    || string.IsNullOrWhiteSpace(refusedProvider.NatCode))
+                {
+                    throw new InvalidOperationException("The refused Glass's return has incomplete vehicle facts.");
+                }
+                link = new GlassEstimateLink(
+                    refusedProvider.MvaVehicleId,
+                    refusedProvider.EreId,
+                    refusedProvider.NatCode,
+                    refusedProvider.Placeholder,
+                    refusedProvider.Registration,
+                    refusedProvider.MileageMiles);
+            }
+        }
         var vehicle = (facts.Registration, facts.MileageMiles);
         if (link is not null)
         {
@@ -202,16 +234,12 @@ public sealed partial class GlassRepairEstimateGateway(
             await store.SupersedeAsync(request.CaseId, link.VehicleId, request.Actor, cancellationToken);
         }
 
-        // Import and open: a spec with
-        // lines that belongs to no Glass's estimate is planned for a build.
-        // A spec that belongs to one reopens it, and a spec with no lines
-        // starts a new estimate, whatever was chosen. The outside estimate's
-        // vehicle is not checked against the Case: Glass's starts on the
-        // Case's vehicle as any launch does.
-        var build = request.Build && link is null && request.SpecificationId is { } source
-            && await caseAuthority.FindBuildSourceAsync(facts.WorkId, source, cancellationToken) is { } outside
-                ? GlassEstimateBuildPolicy.Plan(outside)
-                : null;
+        // Import and open is still the outside spec's explicit first action.
+        // Its Open an empty estimate answer remains fresh. A line-less outside
+        // spec and no spec may reopen the latest refused return instead.
+        var build = request.Build && linkedSpec is null && outside is not null
+            ? GlassEstimateBuildPolicy.Plan(outside)
+            : null;
 
         // The account holds one live session. Asking first makes the ordinary
         // refusal a read that names the session in the way; the store's index
@@ -236,6 +264,7 @@ public sealed partial class GlassRepairEstimateGateway(
             CaseVersion = request.ExpectedCaseVersion,
             LeaseToken = request.LeaseToken,
             PegasusCallback = options.CallbackFor(correlation).AbsoluteUri,
+            ReturnedTypeNumber = refusedProvider?.ReturnedTypeNumber,
         };
         if (link is not null)
         {
