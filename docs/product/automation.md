@@ -36,10 +36,17 @@ on and off.
 - It holds the casework right only: no Administrator, configuration,
   credential, cloud, release or deletion authority. No tool reaches a
   `Manage*` right.
-- One Automation client registration issues its tokens by client credentials,
-  for scripted callers such as the classifier agent. The same registration
-  issues a connector's tokens, which name a person and are not the Automation
-  Actor's ([Connectors](#connectors)).
+- The Automation client registration issues tokens by client credentials for
+  scripted callers. The same registration issues a connector's tokens, which
+  name a person and are not the Automation Actor's ([Connectors](#connectors)).
+  The WhatsApp classifier has its own client credentials. Its server-side tool
+  boundary permits only Case search and get, WhatsApp chat get, message list and
+  window, media download, classifier run recording, and WhatsApp link and mark.
+  Its link and mark require `eligibleOnly` and `expectedVersions`. The same
+  Automation stop control stops this client. Its client id and secret are
+  configured as `AutomationMcp:WhatsAppClassifierClientId` and
+  `AutomationMcp:WhatsAppClassifierClientSecret`; the classifier receives
+  those credentials as `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
 - Its calls are recorded in the Action logs area **Automation**; a lease
   it held is named in a take-over's history as AI.
 
