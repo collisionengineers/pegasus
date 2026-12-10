@@ -467,7 +467,7 @@ public sealed class StaffCorrespondenceWebTests
 
         var page = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}"));
         Assert.Matches(
-            "<div data-close-email-principal=\"CollisionEngineersRejected\">\\s*<label class=\"check\"><input type=\"checkbox\" name=\"emailPrincipal\" value=\"true\" /> E-mail the Principal</label>",
+            "<div data-close-email-principal=\"CollisionEngineersRejected\">\\s*<label class=\"check\"><input type=\"checkbox\" name=\"emailPrincipal\" value=\"true\" checked /> E-mail the Principal</label>",
             page);
         Assert.DoesNotContain("data-mail-new-message", page, StringComparison.Ordinal);
         Assert.Equal(
@@ -495,6 +495,30 @@ public sealed class StaffCorrespondenceWebTests
 
         using var newMessage = await client.GetAsync($"/Cases/{caseId:D}/NewMessage?handler=Dialog");
         Assert.Equal(HttpStatusCode.NotFound, newMessage.StatusCode);
+        Assert.Equal(0, send.SendCalls);
+    }
+
+    [Fact]
+    public async Task ClosingAsRejectedWithTheEmailUntickedOpensNothing()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var closed = await CloseCaseAsync(
+            factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: false);
+
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var landing = closed.Headers.Location!.ToString();
+        Assert.Contains($"/Cases/{caseId:D}", landing, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("compose=", landing, StringComparison.Ordinal);
+        Assert.DoesNotContain("open=", landing, StringComparison.Ordinal);
+        Assert.Equal(CaseLifecycleState.CollisionEngineersRejected,
+            (await CaseHeaderAsync(factory, caseId)).Workflow.State);
         Assert.Equal(0, send.SendCalls);
     }
 

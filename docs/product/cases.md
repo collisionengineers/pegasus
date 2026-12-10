@@ -599,7 +599,8 @@ rejected". Closing deletes no evidence and stops the chase schedule.
 - Open tasks do not block it.
 - **Rejection e-mail.** While the outcome is Collision Engineers rejected,
   and only where staff mail is available, the dialog shows the tick
-  **E-mail the Principal**, unticked. Ticked, the Case closes as normal and
+  **E-mail the Principal**, ticked. Staff may untick it; the Case then closes
+  without opening the e-mail. With it ticked, the Case closes as normal and
   the page returns with the e-mail dialogue open on the Case rejection
   template for staff to edit and send
   ([reports-and-sending](reports-and-sending.md)). Closing never waits for
