@@ -1502,9 +1502,19 @@ public sealed class AutomationAssessmentIngressTests
             ToolCallPayload(
                 16,
                 "pegasus_case_update_details",
-                new { caseId, expectedVersion = version, operationKey = "mcp:details-one-fact", claimantName = "Janet Corrected" })))
+                new { caseId, expectedVersion = version, operationKey = "mcp:details-one-fact", claimantName = "Janet Corrected", vehicleYear = "2020" })))
         {
             Assert.Equal(version + 1, (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64());
+        }
+
+        using (var getResponse = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_case_get", new { caseId })))
+        {
+            var get = await ReadStructuredContentAsync(getResponse);
+            Assert.Equal("2020", get.GetProperty("details").GetProperty("vehicleYear").GetString());
+            Assert.Contains(
+                get.GetProperty("recentHistory").EnumerateArray(),
+                item => item.TryGetProperty("reason", out var reason)
+                    && reason.GetString()?.Contains("Vehicle year", StringComparison.Ordinal) == true);
         }
 
         await using var readScope = mcpFactory.Services.CreateAsyncScope();
@@ -1521,7 +1531,7 @@ public sealed class AutomationAssessmentIngressTests
         Assert.Equal("Bay 4", data.Inspection.StorageLocation?.Current?.Value);
         Assert.Equal("Ford", data.Vehicle.Make.Current?.Value);
         Assert.Equal("Focus", data.Vehicle.Model.Current?.Value);
-        Assert.Equal("2019", data.Vehicle.Year.Current?.Value);
+        Assert.Equal("2020", data.Vehicle.Year.Current?.Value);
     }
 
     /// <summary>

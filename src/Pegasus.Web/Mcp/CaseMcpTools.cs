@@ -73,6 +73,36 @@ internal sealed record CaseHoldsToolItem(
     [property: Description("The Case's document storage failed, which holds it Not ready until pegasus_document_action retry_custody confirms it.")] bool DocumentStorageFailed,
     [property: Description("An Audit's original report is not on the Case yet.")] bool OriginalReportMissing);
 
+internal sealed record CaseGetDetailsToolItem(
+    string? ClaimantName,
+    string? ClaimantContactNumber,
+    string? ClaimantAddress,
+    string? ClaimNumber,
+    DateOnly? IncidentDate,
+    string? AccidentCircumstances,
+    string? VatStatus,
+    Guid? ClaimSourceId,
+    string? ClaimSourceContactName,
+    string? ClaimSourceContactTelephone,
+    string? ClaimSourceContactEmail,
+    string? ClaimSourceNotes,
+    string? PrincipalNotes,
+    DateOnly? DueBy,
+    string? RepairerName,
+    string? RepairerAddress,
+    Guid? RepairerDirectoryId,
+    string? VehicleRegistration,
+    string? VehicleMake,
+    string? VehicleModel,
+    string? VehicleYear,
+    long? VehicleMileage,
+    string? VehicleMileageUnit,
+    string? InspectionAddress,
+    string? StorageLocation,
+    DateOnly? InspectionDate,
+    DateOnly? InspectionDeadline,
+    Guid? SignOffEngineerId);
+
 internal sealed record CaseGetToolResult(
     CaseSearchToolItem Summary,
     long CaseVersion,
@@ -86,6 +116,9 @@ internal sealed record CaseGetToolResult(
     string? NextHistoryCursor,
     string CorrelationId)
 {
+    [Description("The current Case details accepted by pegasus_case_update_details.")]
+    public required CaseGetDetailsToolItem Details { get; init; }
+
     [Description("What a standalone Audit works from: OriginalEngineerReport, or GarageAuthorisationAndInvoice, which waits for the garage's estimate, the Engineer's authorisation of the garage and the repairer's invoice and has no original report. Every other Case type reads OriginalEngineerReport.")]
     public string AuditWorkflow { get; init; } = nameof(AuditWorkflowKind.OriginalEngineerReport);
 
@@ -324,13 +357,45 @@ internal sealed class CaseMcpTools(
                 {
                     AuditWorkflow = header.Workflow.AuditWorkflow.ToString(),
                     GarageAuthorisedAtUtc = header.Workflow.GarageAuthorisedAtUtc,
-                    ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer)
+                    ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),
+                    Details = new(
+                        Accepted(data.Claimant.Name),
+                        Accepted(data.Claimant.ContactNumber),
+                        Accepted(data.Claimant.Address),
+                        Accepted(data.Claim.Number),
+                        Accepted(data.Accident.IncidentDate),
+                        Accepted(data.Accident.Circumstances),
+                        Accepted(data.Instruction.VatStatus),
+                        claimSource?.ClaimSourceId,
+                        claimSource?.EffectiveContactName,
+                        claimSource?.EffectiveContactTelephone,
+                        claimSource?.EffectiveContactEmail,
+                        data.Workspace?.ClaimSourceNotes,
+                        data.Workspace?.PrincipalNotes,
+                        header.Workflow.DueWork?.DueBy ?? Accepted(data.Inspection.Deadline),
+                        repairerName,
+                        repairerAddress,
+                        repairerLink,
+                        Accepted(data.Vehicle.Registration),
+                        Accepted(data.Vehicle.Make),
+                        Accepted(data.Vehicle.Model),
+                        Accepted(data.Vehicle.Year),
+                        Accepted(data.Vehicle.Mileage),
+                        Accepted(data.Vehicle.MileageUnit),
+                        Accepted(data.Inspection.Address),
+                        Accepted(data.Inspection.StorageLocation),
+                        Accepted(data.Inspection.InspectionDate),
+                        Accepted(data.Inspection.Deadline),
+                        header.Workflow.SignOffEngineerId)
                 };
             },
             cancellationToken);
     }
 
     private static string? Accepted(CaseField<string>? field) =>
+        (field?.Confirmed ?? field?.Fact)?.Value;
+
+    private static T? Accepted<T>(CaseField<T>? field) where T : struct =>
         (field?.Confirmed ?? field?.Fact)?.Value;
 
     private static CaseSearchToolItem Map(CaseSearchItem item) => new(
