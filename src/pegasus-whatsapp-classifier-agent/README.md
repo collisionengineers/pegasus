@@ -37,4 +37,4 @@ Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-o
 
 ## Stop / disable procedure
 
-- This package has no background daemon or Azure timer; stop any scheduled test runner (cron/systemd timer) on the test host, or set `WA_CLASSIFIER_DRY_RUN=true` and `WA_CLASSIFIER_ENABLE_TEST_WRITES=false` in `.env` (or revoke the test client's `automation.whatsapp` grant in Pegasus Administration).
+- This package has no background daemon or Azure timer; stop any scheduled test runner (cron/systemd timer) on the test host. For subsequent runs, set `WA_CLASSIFIER_DRY_RUN=true` and `WA_CLASSIFIER_ENABLE_TEST_WRITES=false` in `.env`. An Administrator can also use **Stop automation** on Administration › Automation & AI: this stops the WhatsApp classifier client and every other Automation Actor and connector call, and releases Automation leases ([automation](../../docs/product/automation.md#stopping-automation)).
