@@ -3080,6 +3080,9 @@
             form.toggleAttribute('data-no-inplace', tick.checked);
         });
     }
+    // The generic dialog binder may have opened a dialog from the URL already.
+    // Synchronise that first paint too; its open event preceded this listener.
+    syncWithin(document, true);
     document.addEventListener('pegasus:dialog-open', function (event) {
         if (event.target instanceof Element) { syncWithin(event.target, true); }
     });

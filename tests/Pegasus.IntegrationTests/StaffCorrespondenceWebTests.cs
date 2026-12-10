@@ -523,6 +523,31 @@ public sealed class StaffCorrespondenceWebTests
     }
 
     /// <summary>
+    /// The Change case link can open Close case before the close-email
+    /// listeners register, so the script must synchronise the current DOM.
+    /// </summary>
+    [Fact]
+    public async Task CloseDialogScriptSynchronisesAnAlreadyOpenDialog()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var response = await client.GetAsync("/js/site.js");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var script = await response.Content.ReadAsStringAsync();
+        var closeEmail = script.IndexOf("// --- Close case: the rejection's e-mail tick", StringComparison.Ordinal);
+        Assert.True(closeEmail >= 0);
+        var closeBlock = script[closeEmail..];
+        var initialise = closeBlock.IndexOf("syncWithin(document, true);", StringComparison.Ordinal);
+        var registerOpenListener = closeBlock.IndexOf(
+            "document.addEventListener('pegasus:dialog-open'", StringComparison.Ordinal);
+        Assert.True(initialise >= 0 && registerOpenListener > initialise);
+        Assert.Contains("syncWithin(event.target, true);", closeBlock, StringComparison.Ordinal);
+        Assert.Contains("syncWithin(control.form, true);", closeBlock, StringComparison.Ordinal);
+        Assert.Contains("syncWithin(control.form, false);", closeBlock, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A rejected Case with no instruction e-mail: the landing names no message, and the Case's
     /// e-mail dialogue opens as a new message, To on the report's recipients,
     /// the subject the registration and the claimant, Message the Case
