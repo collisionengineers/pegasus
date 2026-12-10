@@ -45,7 +45,8 @@ on and off.
   Its link and mark require `eligibleOnly` and `expectedVersions`. The same
   Automation stop control stops this client. Its client id and secret are
   configured as `AutomationMcp:WhatsAppClassifierClientId` and
-  `AutomationMcp:WhatsAppClassifierClientSecret`.
+  `AutomationMcp:WhatsAppClassifierClientSecret`; the classifier receives
+  those credentials as `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
 - Its calls are recorded in the Action logs area **Automation**; a lease
   it held is named in a take-over's history as AI.
 
