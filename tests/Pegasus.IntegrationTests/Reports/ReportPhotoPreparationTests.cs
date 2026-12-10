@@ -390,14 +390,20 @@ public sealed class ReportPhotoPreparationTests
             return new ReportImageEvidence(
                 $"site-{index}.jpg",
                 "image/jpeg",
-                ReportImageContent.Opened(_ =>
+                ReportImageContent.Opened(async token =>
                 {
-                    caller.Cancel();
                     lock (counted)
                     {
                         opened.Add(index);
                     }
-                    return Task.FromResult(bytes);
+                    caller.Cancel();
+                    // When two opens cancel together, the second Cancel
+                    // returns at once while the first is still passing the
+                    // cancellation on to the render's token and the loop's.
+                    // This open returns only once it has reached the token the
+                    // loop gave it, the one the loop checks before the next.
+                    await CancelledAsync(token);
+                    return bytes;
                 }),
                 Convert.ToHexStringLower(SHA256.HashData(bytes)),
                 CaseAssetReportRole.Supporting,
@@ -414,7 +420,7 @@ public sealed class ReportPhotoPreparationTests
 
         // The first and perhaps the second were in flight when the caller
         // went; the third could only start after one of them had finished,
-        // and every open cancels first.
+        // and every open returns only once the loop's token is cancelled.
         Assert.Contains(1, opened);
         Assert.DoesNotContain(3, opened);
     }
@@ -478,6 +484,16 @@ public sealed class ReportPhotoPreparationTests
         Assert.Equal(0, gate.InFlight);
         Assert.Equal(
             new byte[] { 9 }, await gate.RunAsync(_ => Task.FromResult(new byte[] { 9 }), CancellationToken.None));
+    }
+
+    /// <summary>Waits until <paramref name="token"/> is cancelled, for at most 30 seconds.</summary>
+    private static async Task CancelledAsync(CancellationToken token)
+    {
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (token.Register(() => cancelled.TrySetResult()))
+        {
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
     }
 
     private static async Task SettledAsync(ReportRenderGate gate)
