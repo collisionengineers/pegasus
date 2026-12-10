@@ -70,7 +70,9 @@ names and sending rules.
   is set once, when the Case is made: a later change to the Case's Inspect
   at or to the Principal's Inspection mode does not move it.
 - Repairs Required lists Repair lines only; Audatex "Specialist …" labour
-  lines print as Specialist by hours under Additional Operations.
+  lines print as Specialist by hours under Additional Operations. Glass's
+  included operations stay in the Repair Spec grid and do not appear in the
+  report's Additional Operations list; Other lines with hours or a price remain.
 - The sign-off is the Case's Sign-off Engineer: name and signature image
   (required) and qualifications (optional) from that account, never typed
   identity. Who may be chosen is in [cases](cases.md); the account's data in
@@ -204,7 +206,10 @@ report's success; the Automation call fails.
 Estimate document (`case_estimate_document_previewed`). It and the figure
 breakdown reproduce the EVA breakdown example, whose layout
 [the renderer](../../src/Pegasus.Infrastructure/Reports/EstimateDocumentLayout.cs)
-owns. Its Labour, Materials, Parts and Other (Specialist) boxes print amounts
+owns. Glass's included operations stay in the Repair Spec grid and are left
+out of both printouts; Other lines with hours or a price remain. An estimate
+whose only lines are included operations is refused as having no lines. Its Labour,
+Materials, Parts and Other (Specialist) boxes print amounts
 before discount, each discount box the category's own discount plus its share
 of the overall one, Total Disc their sum, and the Labour rate 0.00%.
 
