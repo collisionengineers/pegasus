@@ -2668,6 +2668,48 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     [Fact]
+    public async Task ARefusedReturnReopenSignInFailureHoldsAndResumesTheSameSessionAndCallback()
+    {
+        var harness = Harness.Create();
+        var first = await harness.LaunchAsync();
+        harness.Mva.Set("GET /ndp_download/", new(
+            HttpStatusCode.OK,
+            GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ"),
+            ContentType: "application/xml"));
+        var refused = await harness.CompleteAsync(first);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, refused.State);
+        var vehiclesBeforeReopen = harness.Mva.Count("GET /index/create-new-vehicle");
+        harness.Mva.Set("GET /login/index", new(HttpStatusCode.ServiceUnavailable, string.Empty));
+
+        var unopened = await harness.LaunchAsync(operationKey: "refused-reopen-sign-in-fails");
+
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, unopened.State);
+        Assert.True(GlassRepairEstimateSessionPolicy.OccupiesAccount(unopened.State));
+        Assert.Equal(vehiclesBeforeReopen, harness.Mva.Count("GET /index/create-new-vehicle"));
+        var protectedState = await harness.ProviderStateAsync(unopened.Id);
+        var callback = protectedState.GetProperty("pegasusCallback").GetString()
+            ?? throw new InvalidOperationException("The unopened session had no callback.");
+        var callbackDigest = harness.Store.Material(unopened.Id).CallbackDigest;
+        var live = await harness.Store.FindLiveForAccountAsync(
+            refused.NormalizedExternalAccountKey, CancellationToken.None);
+        Assert.NotNull(live);
+        Assert.Equal(unopened.Id, live.Id);
+        Assert.Equal(2, harness.Store.Sessions.Count);
+
+        GlassProviderFixture.Script(harness.Mva);
+        var resumed = await harness.Gateway.ContinueLaunchAsync(
+            new(harness.Engineer, unopened.Id), CancellationToken.None);
+
+        Assert.Equal(unopened.Id, resumed.Id);
+        Assert.Equal(GlassRepairEstimateSessionState.Active, resumed.State);
+        Assert.Equal(vehiclesBeforeReopen, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Equal(callback, (await harness.ProviderStateAsync(resumed.Id))
+            .GetProperty("pegasusCallback").GetString());
+        Assert.Equal(callbackDigest, harness.Store.Material(resumed.Id).CallbackDigest);
+        Assert.Equal(2, harness.Store.Sessions.Count);
+    }
+
+    [Fact]
     public async Task NewRepairSpecStartsFreshEvenWhenTheCaseHasARefusedReturn()
     {
         var harness = Harness.Create();
