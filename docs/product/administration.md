@@ -531,10 +531,10 @@ the same way ([work-centre](work-centre.md)).
   an Inspection + Audit Case).
 - A report counts once in Reports sent, at its earliest send. An e-mail uses
   its Outlook Sent time, falling back to when Pegasus first observed it if
-  that time is absent; a staff declaration uses MarkedAtUtc. One e-mail
-  carrying both works is a send of each. Credit the e-mail to its sender and
-  a declaration to the Engineer frozen on the mark; each later send is a
-  Re-send. Generating again changes nothing.
+  that time is absent; a report-sent mark uses the time it was marked. One
+  e-mail carrying both works is a send of each. Credit the e-mail to its
+  sender and a report-sent mark to the Engineer frozen on the mark; each
+  later send is a Re-send. Generating again changes nothing.
 - An [initial report](reports-and-sending.md#the-initial-report)'s send is
   counted nowhere: not in Reports sent, Re-sends, fees, outcomes, sender
   credit or turnaround. The real report after it counts as a first send.
