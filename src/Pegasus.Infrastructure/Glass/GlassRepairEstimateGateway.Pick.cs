@@ -70,6 +70,16 @@ public sealed partial class GlassRepairEstimateGateway
                 "This Glass's session is not waiting for its vehicle to be chosen.");
         }
 
+        // Edit authority is proved by the Case version and lease the session
+        // recorded, as its import does, before Glass's is asked or anything is
+        // claimed: a picker left open after the lease lapsed or was taken over,
+        // or after the Case moved on, makes nothing. A press records fresh
+        // authority and comes back to the picker.
+        var facts = await caseAuthority.RequireEditAuthorityAsync(
+            request.Actor, session.CaseId, provider.CaseVersion, provider.LeaseToken, cancellationToken);
+        (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
+            provider.Registration, provider.MileageMiles, provider.Placeholder,
+            vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
         var credential = await AccountForAsync(request.Actor, session, cancellationToken);
         GlassVehicleChoice? choice = null;
         if (!request.Blank)
@@ -94,8 +104,9 @@ public sealed partial class GlassRepairEstimateGateway
                 : null;
             if (row is null)
             {
-                throw new GlassRepairEstimateRefusalException(
-                    "Glass's does not list the chosen vehicle for these choices.");
+                // Glass's does not list the chosen vehicle for these choices:
+                // nothing is claimed and the picker reads Glass's again.
+                return new(session, GlassRepairEstimateContinuation.None);
             }
 
             provider.PickTypeId = row.TypeId;

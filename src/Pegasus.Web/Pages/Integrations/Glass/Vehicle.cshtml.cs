@@ -3,8 +3,11 @@ using Microsoft.AspNetCore.Routing;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Web.Background;
+using Pegasus.Web.Pages.Cases;
+using GlassLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession;
 
 namespace Pegasus.Web.Pages.Integrations.Glass;
 
@@ -93,7 +96,8 @@ public sealed class VehicleModel(
     private async Task<IActionResult> PickAsync(
         Guid sessionId, long version, GlassTreeQuery query, string? natCode, CancellationToken cancellationToken)
     {
-        if (!TryGetOwner(out var actor, out _))
+        if (!TryGetOwner(out var actor, out var staffId)
+            || await glassSessions.GetOwnAsync(sessionId, staffId, cancellationToken) is not { } session)
         {
             return NotFound();
         }
@@ -115,22 +119,30 @@ public sealed class VehicleModel(
             // Another answer claimed the session first: the window waits on it.
             return Opening(sessionId);
         }
-        catch (GlassRepairEstimateRefusalException)
+        catch (Exception exception) when (exception is GlassRepairEstimateRefusalException
+            or CaseVersionConflictException or CaseEditLeaseConflictException or CaseEditLeaseExpiredException)
         {
-            // The row is no longer listed for these filters, or the session no
-            // longer waits: the picker reads Glass's again, or hands on.
-            return Picking(sessionId, query);
+            // The Case moved on, its edit lease lapsed or was taken over, or its
+            // vehicle changed since the press: nothing was made, and the window
+            // hands back to the Case, whose next Glass's press proves current
+            // authority and comes back to the picker.
+            TempData["CaseError"] = GlassLabels.LaunchRefused;
+            return DetailsModel.GlassReturn(this, session.CaseId);
         }
 
-        if (step.Continuation != GlassRepairEstimateContinuation.None)
+        if (step.Continuation == GlassRepairEstimateContinuation.None)
         {
-            var work = GlassSessionWork.For(actor, step);
-            if (reservation.Admit(work) == ProviderWorkAdmission.Full)
-            {
-                using var cap = new CancellationTokenSource(work.Cap ?? ProviderWorkService.TimeCap, clock);
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cap.Token);
-                await reservation.RunHereAsync(work, HttpContext.RequestServices, linked.Token);
-            }
+            // Glass's no longer lists the row for these filters: the picker
+            // reads Glass's again.
+            return GlassVehiclePick.AwaitsVehiclePick(step.Session) ? Picking(sessionId, query) : Opening(sessionId);
+        }
+
+        var work = GlassSessionWork.For(actor, step);
+        if (reservation.Admit(work) == ProviderWorkAdmission.Full)
+        {
+            using var cap = new CancellationTokenSource(work.Cap ?? ProviderWorkService.TimeCap, clock);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cap.Token);
+            await reservation.RunHereAsync(work, HttpContext.RequestServices, linked.Token);
         }
 
         return Opening(sessionId);

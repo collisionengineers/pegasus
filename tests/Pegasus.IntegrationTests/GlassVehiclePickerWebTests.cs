@@ -145,6 +145,33 @@ public sealed class GlassVehiclePickerWebTests
         Assert.Equal(0, workspace.Mva.Count(GlassProviderFixture.TreeCreate));
     }
 
+    /// <summary>
+    /// A picker left open after the Engineer finished editing and a colleague
+    /// took the Case: neither answer makes anything, and the window hands back
+    /// to the Case's estimate section with the launch refusal.
+    /// </summary>
+    [Theory]
+    [InlineData("Use")]
+    [InlineData("Blank")]
+    public async Task APickAfterTheLeaseWasTakenOverHandsBackToTheCase(string handler)
+    {
+        var (workspace, picker) = await WaitingOnThePickerAsync();
+        await using var _ = workspace;
+        var form = FormFor(await PageAsync(workspace, picker + Listed), handler);
+        form["vehicle"] = GlassProviderFixture.TreeNatCode;
+        await workspace.FinishEditingAsync();
+        await workspace.HoldAsAnotherStaffMemberAsync();
+
+        using var refused = await workspace.Client.PostAsync(
+            picker + "?handler=" + handler, new FormUrlEncodedContent(form));
+
+        await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        var waiting = Assert.Single(await workspace.SessionsAsync());
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Equal(0, workspace.Mva.Count(GlassProviderFixture.TreeCreate));
+        Assert.Equal(0, workspace.Mva.Count("POST /index/unqualified-vehicle-insert"));
+    }
+
     /// <summary>Open on a blank vehicle opens the estimator on a placeholder and keeps no choice.</summary>
     [Fact]
     public async Task OpenOnABlankVehicleOpensTheEstimatorOnAPlaceholder()

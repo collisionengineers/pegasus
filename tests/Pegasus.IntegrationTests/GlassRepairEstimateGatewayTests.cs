@@ -4649,15 +4649,21 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public GlassRepairEstimateCaseFacts Facts { get; set; } = facts;
         public Exception? Refusal { get; set; }
 
+        /// <summary>The Case version and lease each authority proof was made with.</summary>
+        public List<(long CaseVersion, string LeaseToken)> Proofs { get; } = [];
+
         public Task<GlassRepairEstimateCaseFacts> RequireEditAuthorityAsync(
             ActionActor actor,
             Guid caseId,
             long expectedCaseVersion,
             string editLeaseToken,
-            CancellationToken cancellationToken) =>
-            Refusal is null
+            CancellationToken cancellationToken)
+        {
+            Proofs.Add((expectedCaseVersion, editLeaseToken));
+            return Refusal is null
                 ? Task.FromResult(Facts)
                 : Task.FromException<GlassRepairEstimateCaseFacts>(Refusal);
+        }
 
         /// <summary>The Glass's estimate each repair spec belongs to, as an import records it.</summary>
         public Dictionary<Guid, GlassEstimateLink> Links { get; } = [];

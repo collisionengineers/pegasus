@@ -636,7 +636,12 @@ not search the plate.
   with the Case registration as its model text, one per launch and never
   reused, and the Engineer identifies the real vehicle inside the estimator.
   A chosen row is read again from Glass's for its filters before anything is
-  made, and only the first answer is taken: a second makes nothing. The window
+  made, and only the first answer is taken: a second makes nothing. A pick
+  stands on the Case version and edit lease the press recorded: when the Case
+  has moved on, or the lease lapsed or passed to a colleague, nothing is made
+  and the window goes back to the Case with "The Glass's estimate was not
+  started. Retry the operation."; the next Glass's press, with current
+  authority, returns to the picker. The window
   then says "Preparing Glass's…" and the launch, or Import and open's build,
   carries on as after any press.
 - The vehicle chosen is kept for the Case, whoever chose it, and is already
