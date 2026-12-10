@@ -164,7 +164,7 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         var session = Session(GlassRepairEstimateSessionState.Failed) with
         {
             FailureCode = failureCode,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
             OwnerKind = ActorKind.Automation,
         };
 
@@ -181,7 +181,7 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         var session = Session(GlassRepairEstimateSessionState.Failed) with
         {
             FailureCode = "glass.export.ambiguous",
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
         };
 
         Assert.NotNull(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
@@ -197,7 +197,7 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         {
             FailureCode = failureCode,
             GaveUpWaitingForGlass = true,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
         };
 
         Assert.NotNull(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
@@ -210,11 +210,11 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         var refusal = Session(GlassRepairEstimateSessionState.Failed) with
         {
             FailureCode = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
         };
         var imported = Session(GlassRepairEstimateSessionState.Completed) with
         {
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:31:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
         };
 
         Assert.Null(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
@@ -230,11 +230,11 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         var refusal = Session(GlassRepairEstimateSessionState.Failed) with
         {
             FailureCode = GlassRepairEstimateSessionPolicy.ExportEmptyFailureCode,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
         };
         var closedReopen = Session(GlassRepairEstimateSessionState.Cancelled) with
         {
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:31:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
         };
 
         var selected = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
@@ -257,12 +257,12 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         var earlier = Session(GlassRepairEstimateSessionState.Failed) with
         {
             FailureCode = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:30:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
         };
         var later = Session(state) with
         {
             FailureCode = failureCode,
-            CallbackConsumedAtUtc = DateTimeOffset.Parse("2031-05-06T10:31:00Z"),
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
         };
 
         Assert.Null(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
