@@ -837,8 +837,10 @@ public sealed class GlassRepairEstimateCallbackWebTests
     /// A legacy session-wide occurrence already retained before deployment is
     /// replayed as-is when the exact refused export is delivered.
     /// </summary>
-    [Fact]
-    public async Task AnUnreadableExportOffersAFetchAgainThatLandsTheSameEstimate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableExportReplaysLegacyCustodyOrKeepsARemovedArtifactRemoved(bool removeBeforeReturn)
     {
         await using var workspace = await Workspace.CreateAsync(role: StaffRoleNames.User);
         await workspace.SetStandardRateAsync(80m);
@@ -875,6 +877,18 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 CancellationToken.None);
         }
 
+        if (removeBeforeReturn)
+        {
+            await using var scope = workspace.CreateScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == original.VersionId);
+            version.IsLogicallyRemoved = true;
+            await context.SaveChangesAsync();
+        }
+
         using var returned = await workspace.ReturnAsync(correlation);
 
         await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
@@ -882,7 +896,10 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
         Assert.Equal("glass.export.unreadable", failed.FailureCode);
         Assert.Empty(await workspace.EstimatesAsync());
-        Assert.Equal("application/xml", Assert.Single(await workspace.RetainedMediaTypesAsync()));
+        if (!removeBeforeReturn)
+        {
+            Assert.Equal("application/xml", Assert.Single(await workspace.RetainedMediaTypesAsync()));
+        }
         await using (var scope = workspace.CreateScope())
         {
             await using var context = await scope.ServiceProvider
@@ -903,16 +920,24 @@ public sealed class GlassRepairEstimateCallbackWebTests
             Assert.Equal(original.VersionId, retained.Version.Id);
             Assert.Equal(original.OccurrenceId, retained.Occurrence.Id);
             Assert.Equal(rejectedSha256, retained.Version.Sha256);
+            Assert.Equal(removeBeforeReturn, retained.Version.IsLogicallyRemoved);
 
             var resultArtifacts = await context.Set<GlassRepairEstimateSessionEntity>()
                 .Where(item => item.Id == launch.Id)
                 .Select(item => item.ResultArtifactsJson)
                 .SingleAsync();
             using var resultJson = JsonDocument.Parse(resultArtifacts!);
-            var rejected = resultJson.RootElement.GetProperty("rejectedXml");
-            Assert.Equal(original.DocumentId, rejected.GetProperty("documentId").GetGuid());
-            Assert.Equal(original.VersionId, rejected.GetProperty("versionId").GetGuid());
-            Assert.Equal(original.OccurrenceId, rejected.GetProperty("occurrenceId").GetGuid());
+            if (removeBeforeReturn)
+            {
+                Assert.False(resultJson.RootElement.TryGetProperty("rejectedXml", out _));
+            }
+            else
+            {
+                var rejected = resultJson.RootElement.GetProperty("rejectedXml");
+                Assert.Equal(original.DocumentId, rejected.GetProperty("documentId").GetGuid());
+                Assert.Equal(original.VersionId, rejected.GetProperty("versionId").GetGuid());
+                Assert.Equal(original.OccurrenceId, rejected.GetProperty("occurrenceId").GetGuid());
+            }
         }
         var html = await workspace.CaseHtmlAsync();
         Assert.Contains("Fetch again", html, StringComparison.Ordinal);

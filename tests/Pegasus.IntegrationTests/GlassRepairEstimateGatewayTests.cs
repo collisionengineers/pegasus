@@ -2615,6 +2615,46 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.NotEqual(harness.Custody.Retained[0].OccurrenceIdentity, harness.Custody.Retained[1].OccurrenceIdentity);
         Assert.All(harness.Custody.Retained, retention =>
             Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-xml"), retention.SeriesIdentity));
+
+        // A later exact replay of the first render keeps its original document
+        // and occurrence instead of becoming a third document in the series.
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, firstXml, ContentType: "application/xml"));
+        var replayedFirst = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, changed.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassFailure.ExportUnreadable, replayedFirst.FailureCode);
+        Assert.Equal(2, harness.Custody.Retained.Count);
+        using var replayedFirstResults = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        Assert.Equal(firstDocumentId,
+            replayedFirstResults.RootElement.GetProperty("rejectedXml").GetProperty("documentId").GetGuid());
+    }
+
+    [Fact]
+    public async Task ARejectedXmlReplayRecoversAnAcceptedPendingCustodyIntentWithoutOfferingBytesAgain()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        var rejectedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Wing", time: "1.00"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, rejectedXml, ContentType: "application/xml"));
+        harness.Custody.Disposition = CaseArtifactCustodyDisposition.Pending;
+
+        var firstFailure = await harness.CompleteAsync(session);
+        var first = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, firstFailure.State);
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, first.Result.Disposition);
+
+        var replay = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassFailure.ExportUnreadable, replay.FailureCode);
+        Assert.Single(harness.Custody.Retained);
+        Assert.Equal(first.OperationKey, harness.Custody.Retained[0].OperationKey);
+        Assert.Equal(first.Result.DocumentId, harness.Custody.Retained[0].Result.DocumentId);
+        Assert.Equal(first.Result.VersionId, harness.Custody.Retained[0].Result.VersionId);
+        Assert.Equal(first.Result.OccurrenceId, harness.Custody.Retained[0].Result.OccurrenceId);
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, harness.Custody.Retained[0].Result.Disposition);
+        Assert.Empty(harness.Import.Requests);
     }
 
     [Fact]
