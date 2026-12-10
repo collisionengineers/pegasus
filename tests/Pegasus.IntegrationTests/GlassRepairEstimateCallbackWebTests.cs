@@ -1224,6 +1224,101 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.NotNull(freshEstimator);
     }
 
+    [Fact]
+    public async Task RefusedReturnReopenSupersedesSameVehicleConnectorAndColleagueSessionsInSql()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        var connectorId = await workspace.SeedConnectorSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(FixtureAccount),
+            providerVehicleId: failed.ProviderVehicleId);
+        var colleagueId = await workspace.SeedColleagueAsync("glass-reopen-colleague");
+        var staffSessionId = await workspace.SeedStaffSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(ColleagueAccount),
+            failed.ProviderVehicleId!,
+            colleagueId);
+        var vehicleCreations = workspace.Mva.Count("GET /index/create-new-vehicle");
+
+        var reopened = await workspace.LaunchThroughGatewayAsync("sql-refused-takeover");
+
+        var sessions = await workspace.SessionsAsync();
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, Assert.Single(sessions, item => item.Id == connectorId).State);
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, Assert.Single(sessions, item => item.Id == staffSessionId).State);
+        Assert.Equal(failed.ProviderVehicleId, reopened.ProviderVehicleId);
+        Assert.Equal(failed.ProviderEstimateId, reopened.ProviderEstimateId);
+        Assert.Equal(vehicleCreations, workspace.Mva.Count("GET /index/create-new-vehicle"));
+    }
+
+    [Fact]
+    public async Task RefusedReturnReopenRefusesSameVehicleConnectorMidImportBeforeSqlLaunchOrGlassContact()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        var connectorId = await workspace.SeedConnectorSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(FixtureAccount),
+            GlassRepairEstimateSessionState.Importing,
+            providerVehicleId: failed.ProviderVehicleId);
+        var requestsBefore = workspace.Mva.Requests.Count;
+
+        var conflict = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(
+            () => workspace.LaunchThroughGatewayAsync("sql-refused-importing-takeover"));
+
+        Assert.Equal(GlassRepairEstimateSessionConflict.Importing, conflict.Conflict);
+        Assert.Equal(requestsBefore, workspace.Mva.Requests.Count);
+        var sessions = await workspace.SessionsAsync();
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(GlassRepairEstimateSessionState.Importing, Assert.Single(sessions, item => item.Id == connectorId).State);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, Assert.Single(sessions, item => item.Id == failed.Id).State);
+    }
+
+    [Fact]
+    public async Task RefusedRealVehicleReopenWithChangedCaseRegistrationStopsBeforeSqlLaunchOrGlassContact()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.False((await workspace.ProviderStateAsync(failed.Id)).GetProperty("placeholder").GetBoolean());
+        await workspace.ChangeRegistrationAsync("XY65ZZZ");
+        var requestsBefore = workspace.Mva.Requests.Count;
+
+        var refusal = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(
+            () => workspace.LaunchThroughGatewayAsync("sql-refused-changed-registration"));
+
+        Assert.Contains("registration has changed", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(requestsBefore, workspace.Mva.Requests.Count);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed,
+            Assert.Single(await workspace.SessionsAsync()).State);
+    }
+
     /// <summary>
     /// A signed-in stranger cannot spend a session they did not launch, and the
     /// refusal leaves the return address usable by the Engineer who owns it.
@@ -2025,6 +2120,44 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 "name=\"editLeaseToken\"", await CaseHtmlAsync(), StringComparison.Ordinal);
         }
 
+        public async Task ChangeRegistrationAsync(string registration)
+        {
+            var leaseToken = FormFor(await CaseHtmlAsync(), "LaunchGlass")["editLeaseToken"];
+            var actor = ActionActor.Staff(
+                DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var page = await scope.ServiceProvider.GetRequiredService<IGetCasePageFrame>()
+                .ExecuteAsync(new(CaseId, actor, Work: CaseWorkSelector.Current), CancellationToken.None)
+                ?? throw new InvalidOperationException("The test Case page was not available.");
+            var vehicle = page.Data.Vehicle;
+            var mileage = vehicle.Mileage.Current?.Value
+                ?? throw new InvalidOperationException("The test Case has no mileage.");
+            if (!CaseOdometer.TryParseUnit(vehicle.MileageUnit.Current?.Value, out var mileageUnit))
+            {
+                throw new InvalidOperationException("The test Case has no mileage unit.");
+            }
+
+            await scope.ServiceProvider.GetRequiredService<ISaveCaseWorkspace>().ExecuteAsync(
+                new SaveCaseWorkspaceRequest(
+                    CaseId,
+                    page.Data.Version,
+                    actor,
+                    $"change-registration-{Guid.NewGuid():N}",
+                    null,
+                    leaseToken)
+                {
+                    Vehicle = new(
+                        registration,
+                        vehicle.Make.Current?.Value,
+                        vehicle.Model.Current?.Value,
+                        new(mileage, mileageUnit, page.Data.Workspace?.VehicleMileageDisplayUnit),
+                        null,
+                        vehicle.Year.Current?.Value),
+                },
+                CancellationToken.None);
+            await ClaimLeaseAsync();
+        }
+
         public async Task<GlassRepairEstimateCaseFacts> RequireCaseAuthorityAsync(
             long expectedVersion,
             string leaseToken)
@@ -2112,6 +2245,27 @@ public sealed class GlassRepairEstimateCallbackWebTests
 
         public async Task<HttpResponseMessage> LaunchAsync() =>
             await PostGlassAsync("LaunchGlass", await LaunchFormAsync());
+
+        public async Task<GlassRepairEstimateSession> LaunchThroughGatewayAsync(string operationKey)
+        {
+            var leaseToken = FormFor(await CaseHtmlAsync(), "ReleaseLease")["editLeaseToken"];
+            var actor = ActionActor.Staff(
+                DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var gateway = scope.ServiceProvider.GetRequiredService<IGlassRepairEstimateGateway>();
+            var step = await gateway.PrepareLaunchAsync(
+                new GlassRepairEstimateLaunchRequest(
+                    actor,
+                    CaseId,
+                    await CaseVersionAsync(),
+                    leaseToken,
+                    operationKey,
+                    Guid.NewGuid()),
+                CancellationToken.None);
+            return step.Continuation == GlassRepairEstimateContinuation.Launch
+                ? await gateway.ContinueLaunchAsync(new(actor, step.Session.Id), CancellationToken.None)
+                : step.Session;
+        }
 
         /// <summary>
         /// The one-use token the provider will return with, read where the
@@ -2465,7 +2619,8 @@ public sealed class GlassRepairEstimateCallbackWebTests
             string accountKey,
             GlassRepairEstimateSessionState state = GlassRepairEstimateSessionState.Active,
             Guid? pegasusUserId = null,
-            int createdMinutesLater = 0)
+            int createdMinutesLater = 0,
+            string? providerVehicleId = null)
         {
             var sessionId = Guid.NewGuid();
             await using var scope = factory.Services.CreateAsyncScope();
@@ -2481,12 +2636,38 @@ public sealed class GlassRepairEstimateCallbackWebTests
                         Version: 0,
                         OperationKey: "mcp:" + Guid.NewGuid().ToString("N"),
                         FixedUtcNow.AddMinutes(createdMinutesLater),
-                        ProviderVehicleId: null,
+                        ProviderVehicleId: providerVehicleId,
                         ProviderEstimateId: null,
                         FailureCode: null)
                     {
                         OwnerKind = ActorKind.Automation,
                     },
+                    protectedProviderState: "protected:fixture:not-a-secret",
+                    GlassRepairEstimateGateway.CallbackDigestOf(NewCorrelation())),
+                CancellationToken.None);
+            return sessionId;
+        }
+
+        public async Task<Guid> SeedStaffSessionAsync(
+            Guid caseId, string accountKey, string providerVehicleId, Guid staffId)
+        {
+            var sessionId = Guid.NewGuid();
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IGlassRepairEstimateSessionStore>().CreateAsync(
+                new GlassRepairEstimateSessionMaterial(
+                    new GlassRepairEstimateSession(
+                        sessionId,
+                        caseId,
+                        staffId,
+                        CredentialGeneration: 1,
+                        accountKey,
+                        GlassRepairEstimateSessionState.Active,
+                        Version: 0,
+                        OperationKey: "staff:" + Guid.NewGuid().ToString("N"),
+                        FixedUtcNow,
+                        ProviderVehicleId: providerVehicleId,
+                        ProviderEstimateId: null,
+                        FailureCode: null),
                     protectedProviderState: "protected:fixture:not-a-secret",
                     GlassRepairEstimateGateway.CallbackDigestOf(NewCorrelation())),
                 CancellationToken.None);

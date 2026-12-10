@@ -2557,20 +2557,114 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var refused = await harness.CompleteAsync(first);
         Assert.Equal(GlassRepairEstimateSessionState.Failed, refused.State);
         var original = await harness.ProviderStateAsync(refused.Id);
+        const string earlierAcceptedEstimateId = "1954487";
+        var priorState = JsonNode.Parse(original.GetRawText())?.AsObject()
+            ?? throw new InvalidOperationException("The refused provider state was not an object.");
+        var priorEstimateIds = priorState["estimateIds"]?.AsArray()
+            ?? throw new InvalidOperationException("The refused provider state had no estimate ids.");
+        priorEstimateIds.Add(earlierAcceptedEstimateId);
+        var priorMaterial = await harness.Sessions.GetAsync(refused.Id, CancellationToken.None)
+            ?? throw new InvalidOperationException("The refused session was not stored.");
+        var protector = harness.Protection.CreateProtector(GlassRepairEstimateGateway.ProtectionPurpose);
+        harness.Store.Sessions[refused.Id] = priorMaterial with
+        {
+            ProtectedProviderState = protector.Protect(priorState.ToJsonString()),
+        };
         var vehiclesBeforePress = harness.Mva.Count("GET /index/create-new-vehicle");
+        harness.Mva.Set("POST /ere/start-ere", new(
+            HttpStatusCode.OK,
+            GlassProviderFixture.StartEre(GlassProviderFixture.LaunchUrl(
+                $"https://mva.test/ere/ere-callback/ere_id/{earlierAcceptedEstimateId}/ere_session/{GlassProviderFixture.EreSession}"))));
 
         var reopened = await harness.LaunchAsync(operationKey: "reopen-refused-return");
 
         var next = await harness.ProviderStateAsync(reopened.Id);
         Assert.NotEqual(refused.Id, reopened.Id);
         Assert.Equal(original.GetProperty("mvaVehicleId").GetString(), next.GetProperty("mvaVehicleId").GetString());
-        Assert.Equal(original.GetProperty("ereId").GetString(), next.GetProperty("ereId").GetString());
+        Assert.Equal(earlierAcceptedEstimateId, next.GetProperty("ereId").GetString());
         Assert.Equal(original.GetProperty("natCode").GetString(), next.GetProperty("natCode").GetString());
         Assert.Equal(original.GetProperty("registration").GetString(), next.GetProperty("registration").GetString());
         Assert.Equal(original.GetProperty("mileageMiles").GetInt64(), next.GetProperty("mileageMiles").GetInt64());
-        Assert.True(next.GetProperty("linked").GetBoolean());
+        Assert.False(next.GetProperty("linked").GetBoolean());
+        var reopenedEstimateIds = next.GetProperty("estimateIds").EnumerateArray()
+            .Select(item => item.GetString()
+                ?? throw new InvalidOperationException("A stored estimate id was not a string."))
+            .ToArray();
+        Assert.Contains(earlierAcceptedEstimateId, reopenedEstimateIds);
+        var originalEstimateId = original.GetProperty("ereId").GetString()
+            ?? throw new InvalidOperationException("The refused estimate had no id.");
+        Assert.Contains(originalEstimateId, reopenedEstimateIds);
         Assert.Equal(vehiclesBeforePress, harness.Mva.Count("GET /index/create-new-vehicle"));
         Assert.Equal(2, harness.Store.Sessions.Count);
+
+        var closed = await harness.Gateway.CloseAsync(
+            new(Engineer, reopened.Id, reopened.Version, ExternalSessionClosed: true,
+                Reason: "Closed after accepted-id reopen."),
+            CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, closed.State);
+        const string foreignEstimateId = "1954499";
+        harness.Mva.Set("POST /ere/start-ere", new(
+            HttpStatusCode.OK,
+            GlassProviderFixture.StartEre(GlassProviderFixture.LaunchUrl(
+                $"https://mva.test/ere/ere-callback/ere_id/{foreignEstimateId}/ere_session/{GlassProviderFixture.EreSession}"))));
+
+        var foreign = await harness.LaunchAsync(operationKey: "reopen-refused-foreign-estimate");
+
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, foreign.State);
+        Assert.Equal("glass.start.ere_id", foreign.FailureCode);
+        await harness.Gateway.CloseAsync(
+            new(Engineer, foreign.Id, foreign.Version, ExternalSessionClosed: true,
+                Reason: "Closed after foreign estimate refusal."),
+            CancellationToken.None);
+        harness.Mva.Set("POST /ere/start-ere", new(
+            HttpStatusCode.OK,
+            GlassProviderFixture.StartEre(GlassProviderFixture.LaunchUrl())));
+
+        var recovered = await harness.LaunchAsync(operationKey: "reopen-original-refused-return-again");
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, recovered.State);
+        Assert.Equal(refused.ProviderVehicleId, recovered.ProviderVehicleId);
+        Assert.Equal(originalEstimateId, recovered.ProviderEstimateId);
+    }
+
+    [Fact]
+    public async Task ARefusedReturnImportedBetweenSelectionAndLoadIsNotReopened()
+    {
+        var harness = Harness.Create();
+        var first = await harness.LaunchAsync();
+        harness.Mva.Set("GET /ndp_download/", new(
+            HttpStatusCode.OK,
+            GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ"),
+            ContentType: "application/xml"));
+        var refused = await harness.CompleteAsync(first);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, refused.State);
+        var requestsBefore = harness.Mva.Requests.Count;
+        var sessionsBefore = harness.Store.Sessions.Count;
+        harness.Store.AfterReturnFactsRead = () =>
+        {
+            var material = harness.Store.Sessions[refused.Id];
+            var results = JsonNode.Parse(material.ResultArtifactsJson!)
+                ?? throw new InvalidOperationException("The stored return result is missing.");
+            results["importedEstimateId"] = Guid.NewGuid().ToString("D");
+            harness.Store.Sessions[refused.Id] = material with
+            {
+                Session = material.Session with
+                {
+                    State = GlassRepairEstimateSessionState.Completed,
+                    FailureCode = null,
+                    Version = material.Session.Version + 1,
+                },
+                ResultArtifactsJson = results.ToJsonString(),
+            };
+        };
+
+        var conflict = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(
+            () => harness.LaunchAsync(operationKey: "refused-return-imported-before-reopen"));
+
+        Assert.Equal(GlassRepairEstimateSessionConflict.Version, conflict.Conflict);
+        Assert.Equal(requestsBefore, harness.Mva.Requests.Count);
+        Assert.Equal(sessionsBefore, harness.Store.Sessions.Count);
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, harness.Store.Sessions[refused.Id].Session.State);
     }
 
     [Fact]
@@ -4753,6 +4847,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         public Func<int> RequestCount { get; set; } = () => 0;
 
+        public Action? AfterReturnFactsRead { get; set; }
+
         public GlassRepairEstimateSessionMaterial Material(Guid sessionId) => Sessions[sessionId];
 
         public string? ResultsOf(Guid sessionId) => Sessions[sessionId].ResultArtifactsJson;
@@ -4807,6 +4903,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
                     return new GlassRepairEstimateReturnFact(session, relay, imported);
                 })
                 .ToArray();
+            var afterRead = AfterReturnFactsRead;
+            AfterReturnFactsRead = null;
+            afterRead?.Invoke();
             return Task.FromResult(facts);
         }
 

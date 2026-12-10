@@ -210,6 +210,18 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 var prior = await store.GetAsync(refused.Session.Id, cancellationToken)
                     ?? throw new InvalidOperationException("The refused Glass's return is no longer available.");
+                var currentRefused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+                    await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+                if (prior.Session.Version != refused.Session.Version
+                    || currentRefused is null
+                    || currentRefused.Session.Id != refused.Session.Id
+                    || currentRefused.Session.Version != prior.Session.Version)
+                {
+                    throw Conflict(
+                        GlassRepairEstimateSessionConflict.Version,
+                        refused.Session.Id,
+                        "The refused Glass's return changed before it could be reopened.");
+                }
                 refusedProvider = Unprotect(prior.ProtectedProviderState);
                 if (string.IsNullOrWhiteSpace(refusedProvider.MvaVehicleId)
                     || string.IsNullOrWhiteSpace(refusedProvider.EreId)
@@ -268,12 +280,24 @@ public sealed partial class GlassRepairEstimateGateway(
         };
         if (link is not null)
         {
-            provider.Linked = true;
+            provider.Linked = linkedSpec is not null;
             provider.NatCode = link.NatCode;
             provider.Placeholder = link.Placeholder;
             provider.MvaVehicleId = link.VehicleId;
             provider.EreId = link.EstimateId;
-            provider.EstimateIds.Add(link.EstimateId);
+            if (refusedProvider is not null)
+            {
+                provider.EstimateIds.AddRange(refusedProvider.EstimateIds);
+                if (refusedProvider.EreId is { } previousEstimateId
+                    && !provider.EstimateIds.Contains(previousEstimateId))
+                {
+                    provider.EstimateIds.Add(previousEstimateId);
+                }
+            }
+            if (!provider.EstimateIds.Contains(link.EstimateId))
+            {
+                provider.EstimateIds.Add(link.EstimateId);
+            }
         }
         var prepared = new GlassRepairEstimateSession(
             request.SessionId,

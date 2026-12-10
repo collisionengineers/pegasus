@@ -429,6 +429,7 @@ What it does depends on where it is pressed:
   because it was empty, it reopens that saved estimate in a new session under
   the pressing staff member's own login. No vehicle is made. Otherwise, and
   always on **New repair spec**, it starts a new estimate on a new stock vehicle.
+  This is how a Case holds a second Glass's spec.
 
 A launch is refused when the Case records no registration, no mileage or an
 unrecognised mileage unit. A press against a Case that changed after the page
