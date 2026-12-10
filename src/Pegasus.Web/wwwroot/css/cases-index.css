@@ -79,7 +79,8 @@
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-update { width: 25%; }
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-last { width: 10%; }
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-cl { width: 10%; }
-.cases-queue--cases[data-cases-queue="review"] col.c-update { width: 24%; }
+.cases-queue--cases[data-cases-queue="review"] col.c-update { width: 29%; }
+.cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 16%; }
 .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 15%; }
 .cases-update-content { display: flex; min-width: 0; }
 .cases-update-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
