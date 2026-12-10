@@ -716,6 +716,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(originalMarkContent, replayed.GetRawText());
         Assert.Empty(replayed.GetProperty("artifacts").EnumerateArray());
 
+        const string crossVerbKey = "mcp:return-after-report-mark";
         CaseWorkflowRecord returned;
         await using (var returnScope = mcpFactory.Services.CreateAsyncScope())
         {
@@ -728,7 +729,7 @@ public sealed class AutomationCaseLifecycleIngressTests
                     caseId,
                     markedVersion,
                     editor,
-                    "test:return-after-report-mark",
+                    crossVerbKey,
                     "The Case needs more report preparation.",
                     returnLease.Token),
                 CancellationToken.None);
@@ -820,7 +821,6 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Contains("Generate and confirm the report before marking it sent.", await ReadErrorTextAsync(emptyGeneration), StringComparison.Ordinal);
         }
 
-        const string crossVerbKey = "test:return-after-report-mark";
         await using (var collisionScope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var db = await collisionScope.ServiceProvider
