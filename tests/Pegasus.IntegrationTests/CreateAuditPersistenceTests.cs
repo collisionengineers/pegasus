@@ -446,6 +446,12 @@ public sealed class CreateAuditPersistenceTests
         await harness.ExecuteSqlAsync(
             $"UPDATE CaseWorkflows SET State = '{state}', ReportApprovalId = NULL, ReportSentEvidenceId = NULL "
             + $"WHERE CaseId = '{harness.CaseId:D}'");
+        await using (var beforeContext = await harness.ContextAsync())
+        {
+            var before = await beforeContext.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            before.StateEnteredAtUtc = DateTimeOffset.Parse("2026-01-01T00:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+            await beforeContext.SaveChangesAsync();
+        }
         var request = await harness.RequestAsync($"create-audit-unsent-{state}");
 
         var result = await harness.CreateAudit.ExecuteAsync(request, default);
@@ -472,6 +478,9 @@ public sealed class CreateAuditPersistenceTests
         var history = await context.CaseWorkflowEvents.AsNoTracking()
             .SingleAsync(item => item.CaseId == harness.CaseId && item.OperationKey == request.OperationKey);
         Assert.Equal("audit_created", history.EventType);
+        Assert.Equal(state == CaseLifecycleState.ReportPreparation
+            ? DateTimeOffset.Parse("2026-01-01T00:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture)
+            : history.OccurredAtUtc, workflow.StateEnteredAtUtc);
     }
 
     [Fact]

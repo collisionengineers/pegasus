@@ -879,6 +879,7 @@ internal sealed class EfQueuedCustodyProcessor(
                     context, caseEntity.Id, workflow.State, cancellationToken)))
         {
             workflow.State = CaseLifecycleState.Review.ToString();
+            workflow.StateEnteredAtUtc = now;
         }
         var recorded = new List<FiledRetainedContent>(retainedFiles.Count);
         await MoveUnfiledDocumentsOffRetainedNumbersAsync(

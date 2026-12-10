@@ -352,7 +352,7 @@ public sealed class CaseCursorQueryPersistenceTests
     }
 
     [Fact]
-    public async Task LastStaffUpdateUsesOneBoundedReadAndIgnoresViewsAndOtherActors()
+    public async Task LastUpdateUsesOneBoundedReadForStageActsAndStaffNotes()
     {
         var counter = new SqlStatementCounter();
         await using var database = await LocalDbTestDatabase.CreateAsync(
@@ -362,6 +362,13 @@ public sealed class CaseCursorQueryPersistenceTests
         var second = await SeedCaseAsync(database, principalId, lineageId, "LAST31002", 2, BaseUtcNow);
         var empty = await SeedCaseAsync(database, principalId, lineageId, "LAST31003", 3, BaseUtcNow);
         var outside = await SeedCaseAsync(database, principalId, lineageId, "LAST31004", 4, BaseUtcNow);
+        var reopened = new List<Guid>();
+        for (var i = 0; i < 4; i++)
+        {
+            reopened.Add(await SeedCaseAsync(database, principalId, lineageId, $"LAST3100{i + 5}", i + 5, BaseUtcNow));
+        }
+        string[] reopenTypes = ["case_reopened_NotReady", "case_reopened_Review",
+            "case_reopened_ReportPreparation", "case_reopened_ReportSent"];
         var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var high = Guid.Parse("00000000-0000-0000-0000-000000000002");
         await using (var context = await database.CreateContextAsync())
@@ -388,8 +395,15 @@ public sealed class CaseCursorQueryPersistenceTests
             Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "fixture_system", 7, "system");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Automation), "fixture_ai", 8, "ai");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Principal), "fixture_principal", 9, "principal");
-            Add(Guid.NewGuid(), second, nameof(ActorKind.Staff), "case_workspace_saved", 1, "Second Case save");
+            // The later operation wins a same-time tie even when its GUID sorts first.
+            Add(Guid.Parse("00000000-0000-0000-0000-000000000004"), second, nameof(ActorKind.Staff), "case_hold_released", 1, "released");
+            Add(Guid.Parse("00000000-0000-0000-0000-000000000003"), second, nameof(ActorKind.SystemWorker), "garage_estimate_completed_requirements", 1, "Ignored reason");
             Add(Guid.NewGuid(), outside, nameof(ActorKind.Staff), "operator_note", 10, "outside");
+            for (var i = 0; i < reopened.Count; i++)
+            {
+                Add(Guid.NewGuid(), reopened[i], nameof(ActorKind.Automation), reopenTypes[i], 2, "reopened");
+                Add(Guid.NewGuid(), reopened[i], nameof(ActorKind.Staff), "case_workspace_saved", 3, "ignored save");
+            }
             await context.SaveChangesAsync();
         }
         await using var scope = database.CreateAsyncScope();
@@ -405,8 +419,8 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.Equal("operator_note", found[first].EventType);
         Assert.Equal("Connector note", found[first].Reason);
         Assert.Equal(BaseUtcNow.AddMinutes(2), found[first].OccurredAtUtc);
-        Assert.Equal("case_workspace_saved", found[second].EventType);
-        Assert.Equal("Second Case save", found[second].Reason);
+        Assert.Equal("garage_estimate_completed_requirements", found[second].EventType);
+        Assert.Equal("Ignored reason", found[second].Reason);
         Assert.Equal(BaseUtcNow.AddMinutes(1), found[second].OccurredAtUtc);
         Assert.False(found.ContainsKey(empty));
         Assert.False(found.ContainsKey(outside));
@@ -421,6 +435,11 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.Equal(found[second], full[second]);
         Assert.False(full.ContainsKey(empty));
         Assert.False(full.ContainsKey(outside));
+        var reopenResults = await store.GetLastStaffUpdatesAsync(reopened, CancellationToken.None);
+        for (var i = 0; i < reopened.Count; i++)
+        {
+            Assert.Equal(reopenTypes[i], reopenResults[reopened[i]].EventType);
+        }
     }
 
     [Fact]

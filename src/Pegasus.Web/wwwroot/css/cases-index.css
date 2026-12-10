@@ -73,8 +73,10 @@
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-last { width: 10%; }
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-update,
 .cases-queue--cases[data-cases-queue="review"] col.c-update { width: 28%; }
-.cases-update-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cases-update-time { display: block; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.cases-update-content { display: flex; min-width: 0; }
+.cases-update-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cases-update-time { flex: none; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.cases-update-time::before { content: " · "; white-space: pre; }
 
 
 /* The open row's facts stand beneath it, as the Work Centre ledger's do. */

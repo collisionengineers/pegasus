@@ -33,13 +33,20 @@ public sealed class EfCaseQueryStore(
             "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
             + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
             + "CROSS APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
-            + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId "
-            + "AND e.ActorKind = N'Staff' AND e.EventType NOT IN (N'"
-            + CaseReportPresentationEvents.ArtifactDownloaded + "', N'"
-            + CaseReportPresentationEvents.DraftPreviewed + "', N'"
-            + CaseReportPresentationEvents.EstimateDocumentPreviewed + "', N'"
-            + CaseEditAuthority.LeaseTakenOverEventType + "') "
-            + "ORDER BY e.OccurredAtUtc DESC, e.Id DESC) AS latest";
+            + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId AND ("
+            + "(e.EventType = N'operator_note' AND e.ActorKind = N'Staff') OR "
+            + "e.EventType IN (N'manual_case_created', N'case_created_as_replacement', "
+            + "N'case_held', N'case_hold_released', N'case_returned_to_review', "
+            + "N'case_returned_to_engineer', N'case_reopened_NotReady', N'case_reopened_Review', "
+            + "N'case_reopened_ReportPreparation', N'case_reopened_ReportSent', N'garage_authorised', "
+            + "N'garage_estimate_completed_requirements', N'case_closed_PrincipalCancelled', "
+            + "N'case_closed_CollisionEngineersRejected', N'case_created_in_error_replaced') OR "
+            + "(e.EventType = N'state_ReportPreparation' AND ("
+            + "e.Reason COLLATE Latin1_General_100_BIN2 LIKE N'Assigned to %' OR "
+            + "e.Reason COLLATE Latin1_General_100_BIN2 LIKE N'Taken by %' OR "
+            + "(e.Reason COLLATE Latin1_General_100_BIN2 = N'Set to Unassigned' "
+            + "AND DATALENGTH(e.Reason) = DATALENGTH(N'Set to Unassigned'))))) "
+            + "ORDER BY e.OccurredAtUtc DESC, e.AfterVersion DESC, e.Id DESC) AS latest";
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var idsParameter = new SqlParameter("@ids", SqlDbType.NVarChar, -1) { Value = ids };
         var rows = await context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql, idsParameter)

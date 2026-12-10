@@ -480,7 +480,11 @@ internal sealed class EfExternalWorkStore(
                 if (workflow is not null)
                 {
                     var beforeVersion = workflow.Version;
-                    workflow.State = CaseLifecycleState.NotReady.ToString();
+                    if (workflow.State != CaseLifecycleState.NotReady.ToString())
+                    {
+                        workflow.State = CaseLifecycleState.NotReady.ToString();
+                        workflow.StateEnteredAtUtc = failedAtUtc;
+                    }
                     CaseMutationGuard.Advance(workflow);
                     context.CaseHistory.Add(new()
                     {
@@ -658,7 +662,11 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 if (workflow is not null)
                 {
                     var beforeVersion = workflow.Version;
-                    workflow.State = CaseLifecycleState.NotReady.ToString();
+                    if (workflow.State != CaseLifecycleState.NotReady.ToString())
+                    {
+                        workflow.State = CaseLifecycleState.NotReady.ToString();
+                        workflow.StateEnteredAtUtc = failedAtUtc;
+                    }
                     CaseMutationGuard.Advance(workflow);
                     context.CaseHistory.Add(new()
                     {

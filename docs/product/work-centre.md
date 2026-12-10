@@ -454,7 +454,7 @@ the open row.
 **Rows.** Each queue keeps its own row shape:
 
 - a Case row: Case/PO, registration, claimant, Principal, received, due,
-  Last Update ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
+  Last Update, the latest stage move, assignment or staff note ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
   none) or the state (Queries and Held; Review has no State column).
   "Editing · name" stands under the Case/PO while a staff edit lease is
   live. An Inspection + Audit Case is one row showing its Inspection's

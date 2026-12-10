@@ -64,8 +64,7 @@ public sealed class CasesIndexWebTests
             Assert.NotEmpty(emptyRow);
             var cells = Regex.Matches(emptyRow, "<td(?:\\s[^>]*)?>(.*?)</td>", RegexOptions.Singleline);
             Assert.True(cells.Count > 6);
-            Assert.Equal("—", WebUtility.HtmlDecode(cells[6].Groups[1].Value).Trim());
-            Assert.DoesNotContain("cases-update-text", cells[6].Value, StringComparison.Ordinal);
+            Assert.Contains("cases-update-text", cells[6].Value, StringComparison.Ordinal);
         }
         var filtered = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         Assert.Contains("data-auto-submit-results=\"cases-table\"", filtered, StringComparison.Ordinal);
@@ -85,9 +84,9 @@ public sealed class CasesIndexWebTests
             await db.SaveChangesAsync();
         }
         var saved = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
-        AssertLastUpdate(saved, caseId, "Case data saved — " + savedFields, at.AddMinutes(1));
+        AssertLastUpdate(saved, caseId, note, at);
         var savedFind = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
-        AssertLastUpdate(savedFind, caseId, "Case data saved — " + savedFields, at.AddMinutes(1));
+        AssertLastUpdate(savedFind, caseId, note, at);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
@@ -101,8 +100,7 @@ public sealed class CasesIndexWebTests
             await db.SaveChangesAsync();
         }
         var estimate = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held"));
-        Assert.Contains("Estimate read: garage.pdf", estimate, StringComparison.Ordinal);
-        Assert.DoesNotContain("Estimate read — Estimate read:", estimate, StringComparison.Ordinal);
+        Assert.DoesNotContain("Estimate read: garage.pdf", estimate, StringComparison.Ordinal);
         var assignmentAt = at.AddMinutes(3);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -140,8 +138,10 @@ public sealed class CasesIndexWebTests
             RegexOptions.Singleline);
         Assert.True(cell.Success);
         Assert.Equal(expectedText, WebUtility.HtmlDecode(cell.Groups["text"].Value));
-        Assert.Equal(Pegasus.Web.Presentation.OperatorLabels.OfficeTime(expectedTime),
+        Assert.Equal(Pegasus.Web.Presentation.CaseLastUpdateLabels.Date(expectedTime, IntakeWebApplicationFactory.FixedUtcNow),
             WebUtility.HtmlDecode(cell.Groups["time"].Value));
+        Assert.Contains($"title=\"{Pegasus.Web.Presentation.OperatorLabels.OfficeTime(expectedTime)}\"",
+            row.Value, StringComparison.Ordinal);
     }
 
     [Fact]
