@@ -739,7 +739,7 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.ok(classify?.description);
     assert.match(classify.description, /desktop or from images does not make it an Audit/);
     assert.match(classify.description, /audit or review another firm's original report, attached or not/);
-    assert.match(classify.description, /for every PCH inspection request/);
+    assert.match(classify.description, /for every PCH inspection request and every QDOS ENGINEER NOTIFICATION/);
     assert.doesNotMatch(classify.description, /never .* as Audit/i);
   });
 
@@ -1068,8 +1068,7 @@ describe("the prompt's work tells and existing-job check (#2474)", () => {
     }
     assert.match(block, /^- QDOS: /m);
     assert.match(block, /"AUDIT REPORT NOTIFICATION" is Audit/);
-    assert.match(block, /"ENGINEER NOTIFICATION" is Inspection/);
-    assert.match(block, /"REPORT \+ AUDIT REPORT" it is InspectionAndAudit/);
+    assert.match(block, /"ENGINEER NOTIFICATION" is InspectionAndAudit, with or without "REPORT \+ AUDIT REPORT"/);
   });
 
   it("pins the challenge to the firm's own report and step 4's refusal sentence", () => {

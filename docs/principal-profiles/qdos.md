@@ -33,7 +33,7 @@ context, no desk noise) is owned by the Mail pages and
 
 Owner:
 `src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs`
-(`principal_mail_classification`, Version 11).
+(`principal_mail_classification`, Version 12).
 
 Built **only on operator-guaranteed generated tells**, matched
 case-sensitively (the casing is part of the tell — a human sentence mentioning
@@ -130,10 +130,7 @@ The classification decision carries the case type; allocation reads
 (`src/Pegasus.Core/Intake/IntakeAllocation.cs`) — no case is created on an
 untyped instruction.
 
-Mapping proved on the corpus: `ENGINEER NOTIFICATION` → Inspection;
-`ENGINEER NOTIFICATION` with `REPORT + AUDIT REPORT` → Inspection + Audit
-(provable from the instruction letter alone, with no third-party report
-attached to the email — operator-confirmed on EREF10);
+`ENGINEER NOTIFICATION`, with or without `REPORT + AUDIT REPORT`, → Inspection + Audit;
 `AUDIT REPORT NOTIFICATION` → Audit. Missing or ambiguous standalone Audit
 evidence does not withhold the Audit Case/PO: the type alone gives it the `a.`
 prefix, and the missing original report is a Case requirement

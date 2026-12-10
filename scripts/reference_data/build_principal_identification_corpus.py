@@ -28,7 +28,7 @@ PACKAGE_RELATIVE_PATH = Path(
 PEGASUS_POLICY_SNAPSHOTS = (
     ("principal-mail-route-v1", "src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs"),
     (
-        "principal-mail-classification-v11",
+        "principal-mail-classification-v12",
         "src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs",
     ),
     ("principal-case-match-v1", "src/Pegasus.Core/Intake/CaseMatching/PrincipalCaseMatchPolicy.cs"),
@@ -278,7 +278,7 @@ QDOS_ACCEPTED_CLASSIFICATION = (
     ("body.triage-only-request", "sender-authored-body", "Triage Only Request", "triage-request"),
     ("subject.engineer-triage", "subject", "Engineer Triage", "triage-request"),
     ("attachment.audit-report-notification", "instruction-document", "AUDIT REPORT NOTIFICATION", "new-instruction/Audit"),
-    ("attachment.engineer-notification", "instruction-document", "ENGINEER NOTIFICATION", "new-instruction/Inspection"),
+    ("attachment.engineer-notification", "instruction-document", "ENGINEER NOTIFICATION", "new-instruction/InspectionAndAudit"),
     ("body.pav-dispute-letter", "sender-authored-body", "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.", "opens-query"),
 )
 
@@ -710,7 +710,7 @@ def qdos_accepted_rules() -> list[dict[str, Any]]:
             "signal": signal,
             "taxonomyTarget": target,
             "criterionState": state(observed=True, accepted=True, active=True),
-            "evidenceRefs": ["principal-mail-classification-v11"],
+            "evidenceRefs": ["principal-mail-classification-v12"],
         }
         for rule_id, source_role, signal, target in QDOS_ACCEPTED_CLASSIFICATION
     ]
@@ -893,7 +893,7 @@ def dossier(
         evidence_refs.update(
             {
                 "principal-mail-route-v1",
-                "principal-mail-classification-v11",
+                "principal-mail-classification-v12",
                 "principal-case-match-v1",
                 "qdos-extraction-policy-v17",
                 "qdos-local-email-evidence",
@@ -956,7 +956,7 @@ def dossier(
         ),
         "caseTypes": (
             [
-                {"classification": "new-instruction/Inspection", "caseType": "Inspection"},
+                {"classification": "new-instruction/InspectionAndAudit", "caseType": "InspectionAndAudit"},
                 {"classification": "new-instruction/Audit", "caseType": "Audit"},
                 {"classification": "inspection plus REPORT + AUDIT REPORT marker", "caseType": "InspectionAndAudit"},
             ]
