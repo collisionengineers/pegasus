@@ -13,7 +13,8 @@ namespace Pegasus.Infrastructure.Assessment;
 /// Mechanical, Electrical, Auxiliary work, Upholstery, Dent repair,
 /// Mechatronics, Special work), each in the Body column layout, then Paint,
 /// then Additional costs; a priced sheet needs at least one operation section
-/// and Paint, and every section a sheet prints must reconcile. Glass's empty
+/// and may omit Paint only when no Paint section, rows, Summary row or paint
+/// amounts print. Every section a sheet prints must reconcile. Glass's empty
 /// sheet layout is accepted only with its zero summary and complete identity.
 /// Every printed operation code lands as <see cref="GlassOperations"/> maps
 /// it, the same table the XML reader maps its repair kind with: RP and RN are
@@ -732,8 +733,7 @@ internal static class GlassEstimatePdfParser
             }
             if (registration is null || vin is null || date is null || database is null || unitDivisor is not { } divisor || !pounds
                 || rows.Count == 0 || rows.Count + (sundryItems is > 0m ? 1 : 0) > AssessmentPolicy.MaximumEstimateLines
-                || section != Section.End
-                || !totals.ContainsKey(Section.Paint) || !totals.Keys.Any(IsOperationSection))
+                || section != Section.End || !totals.Keys.Any(IsOperationSection))
                 throw Reject("The source identity, units or complete tables are missing");
 
             // Additional costs prints no rate: it is the Body rate, and Body and Paint must agree on it.

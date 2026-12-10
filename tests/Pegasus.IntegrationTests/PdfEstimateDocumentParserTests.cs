@@ -428,6 +428,43 @@ public sealed class GlassRepairOnlySheetParserTests
         Assert.Equal(0m, parsed.SourceTotals.Materials);
     }
 
+    [Fact]
+    public void AReplacedEstimateWithoutPaintReadsThroughBothPdfEntryPoints()
+    {
+        var pdf = RepairOnlySheetPdf(
+            "summary-after-aux", replaceBody: true, printPartsTable: true,
+            includePaint: false, includePaintSummary: false);
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var sheet = PdfEstimateDocumentParser.ReadGlassSheet(pdf);
+
+        Assert.Equal(2, parsed.Lines.Count);
+        Assert.Equal(2, sheet.Estimate.Lines.Count);
+        Assert.Equal(100m, parsed.SourceTotals!.Parts);
+        Assert.Equal(0m, parsed.SourceTotals.Materials);
+        Assert.Equal(2m, parsed.SourceTotals.PanelWorkUnits);
+        Assert.Null(parsed.SourceTotals.PaintWorkUnits);
+        Assert.Equal(260m, parsed.SourceTotals.Net);
+        Assert.Equal(52m, parsed.SourceTotals.Vat);
+        Assert.Equal(312m, parsed.SourceTotals.Gross);
+        Assert.Equal("PN-SYN-1", parsed.Lines[0].PartNumber);
+    }
+
+    [Fact]
+    public void APrintedPaintSectionWithoutASummaryRowIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", includePaintSummary: false),
+            "main rows disagree with their printed section totals or rate");
+    }
+
+    [Fact]
+    public void APaintSummaryRowWithoutAPaintSectionIsRefusedThroughBothPdfEntryPoints()
+    {
+        AssertRefusedByBoth(
+            RepairOnlySheetPdf("summary-after-aux", includePaint: false, includePaintSummary: true),
+            "summary row names a section the sheet does not print");
+    }
+
     private static void AssertRefusedByBoth(byte[] pdf, string expectedReason)
     {
         var parseRejection = Assert.Throws<EstimateParseRejectedException>(
@@ -445,7 +482,9 @@ public sealed class GlassRepairOnlySheetParserTests
         bool printPartsTable = false,
         bool includeTotalParts = true,
         bool includeAuxiliaryPosition = true,
-        bool includeEndMarker = true)
+        bool includeEndMarker = true,
+        bool includePaint = true,
+        bool includePaintSummary = true)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -484,13 +523,16 @@ public sealed class GlassRepairOnlySheetParserTests
         Put(firstPage, 456, (28, "Material costs"), (530, "0.00"));
         Put(firstPage, 444, (28, "Total Auxiliary work"), (510, "80.00"));
 
-        Put(firstPage, 390, (28, "Paint"), (233, "Paint type"), (304, "Paint level"), (512, "Material"));
-        Put(firstPage, 378, (302, "level"), (375, "time"), (521, "costs"));
-        Put(firstPage, 360, (28, "Synthetic paint repair"), (253, "200"), (312, "I"),
-            (383, "1.00"), (457, "80.00"), (527, "0.00"));
-        Put(firstPage, 348, (28, "Labour costs"), (448, "80.00"));
-        Put(firstPage, 336, (28, "Material costs"), (518, "0.00"));
-        Put(firstPage, 324, (28, "Total Paint"), (510, "80.00"));
+        if (includePaint)
+        {
+            Put(firstPage, 390, (28, "Paint"), (233, "Paint type"), (304, "Paint level"), (512, "Material"));
+            Put(firstPage, 378, (302, "level"), (375, "time"), (521, "costs"));
+            Put(firstPage, 360, (28, "Synthetic paint repair"), (253, "200"), (312, "I"),
+                (383, "1.00"), (457, "80.00"), (527, "0.00"));
+            Put(firstPage, 348, (28, "Labour costs"), (448, "80.00"));
+            Put(firstPage, 336, (28, "Material costs"), (518, "0.00"));
+            Put(firstPage, 324, (28, "Total Paint"), (510, "80.00"));
+        }
 
         if (summaryLayout == "summary-after-aux")
         {
@@ -512,8 +554,11 @@ public sealed class GlassRepairOnlySheetParserTests
         var rowY = 790d;
         if (summaryLayout == "summary-after-aux")
         {
-            Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
-            rowY -= 18;
+            if (includePaintSummary)
+            {
+                Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+                rowY -= 18;
+            }
         }
         else
         {
@@ -522,15 +567,26 @@ public sealed class GlassRepairOnlySheetParserTests
             rowY -= 14;
             Put(summaryPage, rowY, (28, "Auxiliary work"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
             rowY -= 14;
-            Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
-            rowY -= 18;
+            if (includePaintSummary)
+            {
+                Put(summaryPage, rowY, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+                rowY -= 18;
+            }
         }
 
         var totalMaterial = replaceBody ? "100.00" : "0.00";
-        var net = replaceBody ? "340.00" : "240.00";
-        var vat = replaceBody ? "68.00" : "48.00";
-        var gross = replaceBody ? "408.00" : "288.00";
-        Put(summaryPage, rowY, (28, "Total Labour"), (387, "3.00"), (441, "240.00"));
+        var totalHours = includePaint ? "3.00" : "2.00";
+        var totalLabour = includePaint ? "240.00" : "160.00";
+        var net = includePaint
+            ? replaceBody ? "340.00" : "240.00"
+            : replaceBody ? "260.00" : "160.00";
+        var vat = includePaint
+            ? replaceBody ? "68.00" : "48.00"
+            : replaceBody ? "52.00" : "32.00";
+        var gross = includePaint
+            ? replaceBody ? "408.00" : "288.00"
+            : replaceBody ? "312.00" : "192.00";
+        Put(summaryPage, rowY, (28, "Total Labour"), (387, totalHours), (441, totalLabour));
         rowY -= 14;
         Put(summaryPage, rowY, (28, "Total Material"), (511, totalMaterial));
         rowY -= 14;
@@ -546,9 +602,14 @@ public sealed class GlassRepairOnlySheetParserTests
             Put(summaryPage, rowY, (28, "Part name"), (205, "Part no."), (334, "Previous part no."),
                 (478, "Material costs"));
             rowY -= 16;
+            if (replaceBody)
+            {
+                Put(summaryPage, rowY, (28, "Synthetic repair"), (205, "PN-SYN-1"), (528, "100.00"));
+                rowY -= 16;
+            }
             if (includeTotalParts)
             {
-                Put(summaryPage, rowY, (28, "Total Parts"), (509.5, "0.00"));
+                Put(summaryPage, rowY, (28, "Total Parts"), (509.5, replaceBody ? "100.00" : "0.00"));
                 rowY -= 22;
             }
         }

@@ -275,9 +275,11 @@ Both routes land the same spec.
 
 - A sheet with priced rows uses its operation sections (Body, Mechanical,
   Electrical, Auxiliary work, Upholstery, Dent repair, Mechatronics, Special
-  work; at least one), Paint (required) and Additional costs, with included
+  work; at least one), Paint when present, and Additional costs, with included
   operations, guide codes, unambiguous part numbers, notes and printed
-  amounts. An unknown summary row refuses the import. An empty sheet with no
+  amounts. Paint may be absent only when no Paint section, rows, Summary row or
+  paint amounts print; any Paint section that prints must be complete and
+  reconcile. An unknown summary row refuses the import. An empty sheet with no
   section rows and zero totals, ending its Summary with `Total repair costs`
   at zero, is read as empty and refused by the session as carrying no estimate
   (`glass.export.empty`). Glass's `Selected criteria` block and its rows may
@@ -300,12 +302,13 @@ Both routes land the same spec.
   named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
   material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
-  must equal the printed rate × section hours, and the Body and Paint rates
-  must agree. Additional costs prints no rate, so its labour is checked at the
-  Body rate (else Paint's); its hours stay out of the Total Labour hours while
-  its cost is in. The document's Total Labour must equal either the sum of
-  the section labours or the one rate × total hours, rounded once, plus
-  Additional costs.
+  must equal the printed rate × section hours. For Additional costs, Body and
+  Paint rates must agree when an Additional costs section is present and both
+  are printed. Additional costs prints no rate, so its labour is checked at
+  the Body rate (else Paint's); without either rate its section cannot
+  reconcile. Its hours stay out of Total Labour hours while its cost is in.
+  The document's Total Labour must equal either the sum of the section labours
+  or the one rate × total hours, rounded once, plus Additional costs.
 - An additional operation (the XML's Extra costs, Glass's own set-up time
   included; the sheet's Auxiliary work or Additional costs `EC` row) is a
   Specialist line: priced by hours at the spec's rate, or a fixed sum when it
