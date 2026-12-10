@@ -217,12 +217,13 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
 
         if (hasPlainEngineerTitle)
         {
-            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit));
+            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit, EngineerNotificationTitle));
         }
 
         if (hasReportPlusAudit)
         {
-            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit));
+            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit,
+                $"{EngineerNotificationTitle} ({ReportPlusAuditMarker})"));
         }
 
         if (candidates.Count == 0)
@@ -275,6 +276,12 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         if (sameCategoryCount <= 1)
         {
             return name;
+        }
+
+        if (candidate.Identity is not null && candidate.CaseType is not null
+            && candidates.Count(item => item.Category == candidate.Category && item.CaseType == candidate.CaseType) > 1)
+        {
+            return $"{name}/{candidate.CaseType} ({candidate.Identity})";
         }
 
         return candidate.CaseType is not null

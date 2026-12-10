@@ -257,7 +257,8 @@ public sealed class PrincipalMailClassificationPolicyTests
 
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.CaseType);
-        Assert.Contains("new-instruction/InspectionAndAudit, new-instruction/InspectionAndAudit", result.Reason, StringComparison.Ordinal);
+        Assert.Contains("new-instruction/InspectionAndAudit (ENGINEER NOTIFICATION),", result.Reason, StringComparison.Ordinal);
+        Assert.Contains("new-instruction/InspectionAndAudit (ENGINEER NOTIFICATION (REPORT + AUDIT REPORT))", result.Reason, StringComparison.Ordinal);
     }
 
     /// <summary>
