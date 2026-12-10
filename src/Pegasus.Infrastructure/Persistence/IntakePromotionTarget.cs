@@ -15,6 +15,18 @@ internal sealed record PromotionTargetEvaluation(
     long AssociationVersion = 0);
 
 /// <summary>
+/// A receipt's filing plan on one Case that is not bound to an association
+/// version, and the completion key paired with it.
+/// </summary>
+/// <param name="PlanKey">The plan's key: the one found, or the Case's own when none is.</param>
+/// <param name="CompletionKey">The completion key that plan is finished under.</param>
+/// <param name="Plan">The recorded plan, or null when none is recorded yet.</param>
+internal sealed record OrdinaryPromotionPlan(
+    string PlanKey,
+    string CompletionKey,
+    IntakeMutationHistoryEntity? Plan);
+
+/// <summary>
 /// Loads the facts <see cref="CaseFilingTargetRule"/> decides on: the plan
 /// (<see cref="EfIntakeMutationStore"/>) and every custody step
 /// (<see cref="Custody.EfCaseArtifactCustody"/>) read it here, so the two can
@@ -100,6 +112,69 @@ internal static class IntakePromotionTarget
                 triageVersion is not null,
                 followsRecordMerge));
         return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision, association.Version);
+    }
+
+    /// <summary>
+    /// The keys <see cref="SelectOrdinaryPlan"/> chooses among: the receipt's
+    /// plan on this Case, then the one plan a build before #2656 recorded for
+    /// the receipt whatever its Case.
+    /// </summary>
+    public static string[] OrdinaryPlanKeys(Guid receiptId, Guid caseId) =>
+    [
+        AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId),
+        AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId)
+    ];
+
+    /// <summary>
+    /// The plan a filing that is not bound to an association version resumes
+    /// on this Case, from the history rows read under
+    /// <see cref="OrdinaryPlanKeys"/>: the receipt's own plan on the Case;
+    /// otherwise the receipt-wide plan an earlier build recorded, but only
+    /// when it is this receipt's on this same Case; otherwise none, and a new
+    /// plan is recorded under the Case's own key. Each plan is completed under
+    /// its own paired key, so a plan made for another Case before a re-link
+    /// never blocks or completes this Case's filing (#2656).
+    /// </summary>
+    public static OrdinaryPromotionPlan SelectOrdinaryPlan(
+        IntakeMutationHistoryEntity[] rows,
+        Guid receiptId,
+        Guid caseId)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var caseKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId);
+        var caseCompletion = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
+        var casePlan = rows.SingleOrDefault(item => item.OperationKey == caseKey);
+        if (casePlan is not null)
+        {
+            return new(caseKey, caseCompletion, casePlan);
+        }
+
+        var receiptKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        var receiptPlan = rows.SingleOrDefault(item => item.OperationKey == receiptKey);
+        if (receiptPlan is not null && receiptPlan.IntakeReceiptId == receiptId && receiptPlan.CaseId == caseId)
+        {
+            return new(
+                receiptKey,
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, (long?)null),
+                receiptPlan);
+        }
+
+        return new(caseKey, caseCompletion, null);
+    }
+
+    /// <summary>Reads the rows under <see cref="OrdinaryPlanKeys"/> and selects among them.</summary>
+    public static async Task<OrdinaryPromotionPlan> FindOrdinaryPlanAsync(
+        PegasusDbContext db,
+        Guid receiptId,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var keys = OrdinaryPlanKeys(receiptId, caseId);
+        var rows = await db.IntakeMutationHistory.AsNoTracking()
+            .Where(item => keys.Contains(item.OperationKey))
+            .ToArrayAsync(cancellationToken);
+        return SelectOrdinaryPlan(rows, receiptId, caseId);
     }
 
     /// <summary>

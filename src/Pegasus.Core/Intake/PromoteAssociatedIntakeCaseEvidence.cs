@@ -188,7 +188,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         catch (Exception exception) when (associationVersion is not null && IntakeExceptionPolicy.IsRecoverable(exception))
         {
             failures.Add(new(asset.Id, exception is IntakeArtifactIntegrityException
-                ? "artifact_integrity_failure" : "artifact_read_failure"));
+                ? "artifact_integrity_failure" : "artifact_read_failure", exception));
             return null;
         }
         await using var stream = DocumentContentCachePublisherExtensions.StreamOf(content);
@@ -235,7 +235,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 FileNotFoundException => "artifact_read_failure",
                 IntakeDependencyUnavailableException => "intake_processing_failure",
                 _ => "artifact_integrity_failure"
-            }));
+            }, exception));
             return null;
         }
     }
@@ -279,7 +279,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
     }
 }
 
-internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode);
+/// <param name="Cause">The exception that failed the file, kept so the attempt's one diagnostic names it; none for a confirmation that came back without its proof.</param>
+internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode, Exception? Cause = null);
 
 internal sealed class CaseEvidenceFileFailuresException(List<CaseEvidenceFileFailure> failures) : Exception
 {
@@ -336,7 +337,22 @@ public static class AutomaticCaseEvidencePromotionOperationKey
     public static string For(Guid caseId, Guid receiptId, Guid assetId) =>
         $"case-intake:{caseId:N}:{receiptId:N}:{assetId:N}";
 
+    /// <summary>
+    /// The plan key a build before #2656 recorded for every filing that was
+    /// not bound to an association version, one per receipt whatever its
+    /// Case. Such a plan is still resumed and completed on its own Case
+    /// (<see cref="Completion(Guid, long?)"/> with no version), and never
+    /// blocks a later Case's plan.
+    /// </summary>
     public static string Plan(Guid receiptId) => $"case-intake-promotion:{receiptId:N}";
+
+    /// <summary>
+    /// The plan key of a filing that is not bound to an association version:
+    /// one per receipt and Case, so a receipt re-linked to another Case is
+    /// planned and filed there (#2656).
+    /// </summary>
+    public static string Plan(Guid receiptId, Guid caseId) =>
+        $"case-intake-promotion:{receiptId:N}:{caseId:N}";
 
     public static string Plan(Guid receiptId, long? associationVersion) => associationVersion is { } version
         ? $"case-intake-promotion:{receiptId:N}:{version}"
@@ -345,6 +361,10 @@ public static class AutomaticCaseEvidencePromotionOperationKey
     public static string Completion(Guid receiptId, long? associationVersion) => associationVersion is { } version
         ? $"case-intake-promotion-complete:{receiptId:N}:{version}"
         : $"case-intake-promotion-complete:{receiptId:N}";
+
+    /// <summary>The completion key paired with <see cref="Plan(Guid, Guid)"/>.</summary>
+    public static string Completion(Guid receiptId, Guid caseId) =>
+        $"case-intake-promotion-complete:{receiptId:N}:{caseId:N}";
 
     public static string Verified(Guid receiptId, long associationVersion, Guid assetId) =>
         $"case-intake-verified:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(

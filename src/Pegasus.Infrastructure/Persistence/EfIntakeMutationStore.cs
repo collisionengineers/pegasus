@@ -38,8 +38,6 @@ internal sealed class EfIntakeMutationStore(
             throw new ArgumentException("A receipt, Case and distinct retained assets are required.", nameof(request));
         }
 
-        var operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId, request.AssociationVersion);
-        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(request.IntakeReceiptId, request.AssociationVersion);
         var assetIds = request.AssetIds.Order().ToArray();
         // The photo link hold-back is kept in the plan but not hashed: a
         // receipt's channel never changes, and hashing it would make every
@@ -71,9 +69,31 @@ internal sealed class EfIntakeMutationStore(
             return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
         }
 
-        var replay = await context.IntakeMutationHistory
-            .AsNoTracking()
-            .SingleOrDefaultAsync(item => item.OperationKey == operationKey, cancellationToken);
+        // A filing bound to an association version has that version's plan.
+        // Any other has the receipt's plan on this Case: a plan an earlier
+        // build recorded for the receipt alone is resumed only on its own
+        // Case, so a re-linked receipt is planned afresh on its new Case
+        // (#2656).
+        string operationKey;
+        string completionKey;
+        IntakeMutationHistoryEntity? replay;
+        if (request.AssociationVersion is { } planVersion)
+        {
+            operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId, planVersion);
+            completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(request.IntakeReceiptId, planVersion);
+            replay = await context.IntakeMutationHistory
+                .AsNoTracking()
+                .SingleOrDefaultAsync(item => item.OperationKey == operationKey, cancellationToken);
+        }
+        else
+        {
+            var ordinary = await IntakePromotionTarget.FindOrdinaryPlanAsync(
+                context, request.IntakeReceiptId, request.CaseId, cancellationToken);
+            operationKey = ordinary.PlanKey;
+            completionKey = ordinary.CompletionKey;
+            replay = ordinary.Plan;
+        }
+
         if (replay is not null)
         {
             if (replay.IntakeReceiptId != request.IntakeReceiptId
@@ -83,7 +103,9 @@ internal sealed class EfIntakeMutationStore(
                 throw new IntakeOperationConflictException();
             }
             if (await context.IntakeMutationHistory.AsNoTracking().AnyAsync(
-                    item => item.OperationKey == completionKey,
+                    item => item.OperationKey == completionKey
+                        && item.IntakeReceiptId == request.IntakeReceiptId
+                        && item.CaseId == request.CaseId,
                     cancellationToken))
             {
                 return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
