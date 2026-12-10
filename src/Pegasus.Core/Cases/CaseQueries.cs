@@ -638,7 +638,7 @@ public sealed record CaseLastUpdate(string EventType, string? Reason, DateTimeOf
 
 public interface ICaseQueryStore
 {
-    /// <summary>The newest qualifying staff act for each supplied Case.</summary>
+    /// <summary>The newest qualifying stage or assignment act, or staff note, for each supplied Case.</summary>
     Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
         IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
 

@@ -59,5 +59,7 @@ public sealed class CaseLastUpdateLabelsTests
         Assert.Equal("9 Dec 2026", CaseLastUpdateLabels.Date(At, At.AddYears(1)));
         var yearBoundary = new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero);
         Assert.Equal("31 Dec", CaseLastUpdateLabels.Date(yearBoundary, yearBoundary));
+        var summerNight = new DateTimeOffset(2026, 6, 30, 23, 30, 0, TimeSpan.Zero);
+        Assert.Equal("1 Jul", CaseLastUpdateLabels.Date(summerNight, summerNight));
     }
 }

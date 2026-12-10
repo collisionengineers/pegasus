@@ -33,6 +33,7 @@ public sealed class CasesIndexWebTests
             factory, client, "CD34 EFG", "LAST-UPDATE-02");
         var note = "Review <claim> & " + new string('x', 300);
         var at = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(2);
+        var stageAt = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(1);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
@@ -40,6 +41,8 @@ public sealed class CasesIndexWebTests
                 new(caseId, actor, "last-update-note", note), at, CancellationToken.None);
             var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
             await db.CaseWorkflowEvents.Where(item => item.CaseId == emptyId).ExecuteDeleteAsync();
+            await db.CaseWorkflows.Where(item => item.CaseId == emptyId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.StateEnteredAtUtc, stageAt));
         }
         (string Tab, string State, bool Query)[] tabs =
         [
@@ -58,13 +61,17 @@ public sealed class CasesIndexWebTests
                         .SetProperty(item => item.HasOpenQuery, query));
             }
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
-            var emptyRow = Regex.Match(html, $"<tr data-cases-row=\"{emptyId:D}\".*?</tr>", RegexOptions.Singleline).Value;
             Assert.Contains("Last Update", html, StringComparison.Ordinal);
             AssertLastUpdate(html, caseId, note, at);
-            Assert.NotEmpty(emptyRow);
-            var cells = Regex.Matches(emptyRow, "<td(?:\\s[^>]*)?>(.*?)</td>", RegexOptions.Singleline);
-            Assert.True(cells.Count > 6);
-            Assert.Contains("cases-update-text", cells[6].Value, StringComparison.Ordinal);
+            var stageWords = state switch
+            {
+                "NotReady" => "Moved to Not ready",
+                "Review" => "Moved to Review",
+                "ReportPreparation" => "Moved to With Engineer",
+                "Held" => "On hold",
+                _ => throw new InvalidOperationException()
+            };
+            AssertLastUpdate(html, emptyId, stageWords, stageAt);
         }
         var filtered = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         Assert.Contains("data-auto-submit-results=\"cases-table\"", filtered, StringComparison.Ordinal);
@@ -81,9 +88,25 @@ public sealed class CasesIndexWebTests
                 ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
                 OccurredAtUtc = at.AddMinutes(1), Reason = savedFields, BeforeVersion = 40, AfterVersion = 41
             });
+            db.CaseWorkflowEvents.AddRange(
+                new CaseWorkflowEventEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = emptyId, EventType = "case_workspace_saved",
+                    OperationKey = "empty-stage-save", RequestHash = new string('0', 64),
+                    ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                    OccurredAtUtc = at.AddMinutes(1), Reason = "save", BeforeVersion = 80, AfterVersion = 81
+                },
+                new CaseWorkflowEventEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = emptyId, EventType = "case_query_logged",
+                    OperationKey = "empty-stage-query", RequestHash = new string('0', 64),
+                    ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                    OccurredAtUtc = at.AddMinutes(2), Reason = "query", BeforeVersion = 81, AfterVersion = 82
+                });
             await db.SaveChangesAsync();
         }
         var saved = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
+        AssertLastUpdate(saved, emptyId, "On hold", stageAt);
         AssertLastUpdate(saved, caseId, note, at);
         var savedFind = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         AssertLastUpdate(savedFind, caseId, note, at);
@@ -117,6 +140,25 @@ public sealed class CasesIndexWebTests
         }
         var assignment = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
         AssertLastUpdate(assignment, caseId, "Assigned to Pat", assignmentAt);
+        var returnedAt = at.AddMinutes(4);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            await db.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "Review")
+                    .SetProperty(item => item.HasOpenQuery, true)
+                    .SetProperty(item => item.StateEnteredAtUtc, returnedAt));
+            db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+            {
+                Id = Guid.NewGuid(), CaseId = caseId, EventType = "case_returned_to_review",
+                OperationKey = "return-with-open-query", RequestHash = new string('0', 64),
+                ActorKind = nameof(ActorKind.SystemWorker), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                OccurredAtUtc = returnedAt, Reason = "reason not shown", BeforeVersion = 43, AfterVersion = 44
+            });
+            await db.SaveChangesAsync();
+        }
+        var queried = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=query");
+        AssertLastUpdate(queried, caseId, "Returned to Review", returnedAt);
         foreach (var tab in new[] { "triage", "unassigned", "unassigned&show=unidentified", "unassigned&show=closed" })
         {
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
@@ -138,8 +180,7 @@ public sealed class CasesIndexWebTests
             RegexOptions.Singleline);
         Assert.True(cell.Success);
         Assert.Equal(expectedText, WebUtility.HtmlDecode(cell.Groups["text"].Value));
-        Assert.Equal(Pegasus.Web.Presentation.CaseLastUpdateLabels.Date(expectedTime, IntakeWebApplicationFactory.FixedUtcNow),
-            WebUtility.HtmlDecode(cell.Groups["time"].Value));
+        Assert.Equal("6 May", WebUtility.HtmlDecode(cell.Groups["time"].Value));
         Assert.Contains($"title=\"{Pegasus.Web.Presentation.OperatorLabels.OfficeTime(expectedTime)}\"",
             row.Value, StringComparison.Ordinal);
     }

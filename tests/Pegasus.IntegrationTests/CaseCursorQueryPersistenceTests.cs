@@ -392,9 +392,11 @@ public sealed class CaseCursorQueryPersistenceTests
             Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.DraftPreviewed, 4, "preview");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.EstimateDocumentPreviewed, 5, "estimate preview");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseEditAuthority.LeaseTakenOverEventType, 6, "take over");
-            Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "fixture_system", 7, "system");
-            Add(Guid.NewGuid(), first, nameof(ActorKind.Automation), "fixture_ai", 8, "ai");
-            Add(Guid.NewGuid(), first, nameof(ActorKind.Principal), "fixture_principal", 9, "principal");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "operator_note", 7, "system note");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Automation), "operator_note", 8, "ai note");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Principal), "operator_note", 9, "principal note");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), "case_query_logged", 10, "query opened");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "case_query_resolved", 11, "query resolved");
             // The later operation wins a same-time tie even when its GUID sorts first.
             Add(Guid.Parse("00000000-0000-0000-0000-000000000004"), second, nameof(ActorKind.Staff), "case_hold_released", 1, "released");
             Add(Guid.Parse("00000000-0000-0000-0000-000000000003"), second, nameof(ActorKind.SystemWorker), "garage_estimate_completed_requirements", 1, "Ignored reason");
