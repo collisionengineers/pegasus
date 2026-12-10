@@ -1260,11 +1260,34 @@ try {
     $case = 'Normal route with provision'
     Assert-True ($result.ExitCode -ne 0) $case 'should stop at the full smoke run-from-package read.' $result.Diagnostic
     Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach the full smoke.' $result.Diagnostic
-    Assert-Order -Result $result -Case $case -Patterns @('azd env set PEGASUS_WEB_ACTIVATION approved*', 'azd provision*', 'az webapp deploy*--restart true*')
+    Assert-Order -Result $result -Case $case -Patterns @('az webapp stop*', 'az rest*/health/live*', 'az webapp deploy*--restart false*', 'azd provision*', 'az webapp start*', 'az rest*/health/ready*', 'az functionapp deployment source config-zip*')
     Assert-True ((Get-CallCount $result.Calls 'azd provision*') -eq 1) $case 'provisioned other than once.' $result.Diagnostic
-    # A template that drops no setting the live package requires keeps
-    # the ordinary order, and the site is never stopped.
-    Assert-NoCall -Result $result -Case $case -Patterns @('*--no-state*', 'az webapp stop*', 'az webapp start*')
+    Assert-NoCall -Result $result -Case $case -Patterns @('*--no-state*', 'az webapp deploy*--restart true*')
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-Provision')) `
+        -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false) -MigrationHead $identity
+    $case = 'Normal provision resumes with Web stopped'
+    Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach full smoke.' $result.Diagnostic
+    Assert-Order -Result $result -Case $case -Patterns @('az rest*/health/live*', 'az webapp deploy*--restart false*', 'azd provision*', 'az webapp start*')
+    Assert-NoCall -Result $result -Case $case -Patterns @('az webapp stop*', 'az webapp deploy*--restart true*')
+
+    foreach ($withProvision in @($false, $true)) {
+        $arguments = @($executeNormal)
+        if ($withProvision) { $arguments += '-Provision' }
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $arguments `
+            -Estate (New-Estate -NewSha $releaseSha -WebSourceSha $releaseSha) -MigrationHead $identity
+        $case = "Normal resume already serving, provision=$withProvision"
+        Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach full smoke.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns @('az webapp stop*', 'az webapp start*', 'az webapp deploy*')
+        Assert-Order -Result $result -Case $case -Patterns @('az rest*/health/ready*', 'az rest*azurewebsites.net/diagnostics/version*', 'az functionapp deployment source config-zip*')
+        Assert-True ((Get-CallCount $result.Calls 'azd provision*') -eq [int]$withProvision) $case 'did not honour the approved provision choice.' $result.Diagnostic
+    }
+
+    $wrongVersion = New-Estate -NewSha $releaseSha -WebSourceSha $releaseSha
+    $wrongVersion.web.releaseVersion = '9.9.9'
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate $wrongVersion -MigrationHead $identity
+    $case = 'Matching SHA with wrong version is not an activated release'
+    Assert-True ((Get-CallCount $result.Calls 'az webapp deploy*--restart true*') -eq 1) $case 'skipped a site at the wrong version.' $result.Diagnostic
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha -ClassifierPresent $false) -MigrationHead $identity
     $case = 'Normal route without a classifier'
