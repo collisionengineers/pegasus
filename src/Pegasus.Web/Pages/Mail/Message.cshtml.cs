@@ -182,7 +182,14 @@ public sealed class MessageModel(
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortOrder { get; set; }
 
+    [BindProperty(SupportsGet = true, Name = "dir")]
+    public string? SortDirection { get; set; }
+
     public bool OldestFirst { get; private set; }
+
+    public string? SortRouteValue => OldestFirst ? "received" : null;
+
+    public string? SortDirectionRouteValue => OldestFirst ? "asc" : null;
 
     private bool NoCaseFoundFilter { get; set; }
 
@@ -2424,7 +2431,8 @@ public sealed class MessageModel(
             pageNumber = PageRouteValue,
             search = SearchTerm,
             queue = QueueFilter,
-            sort = OldestFirst ? "oldest" : null,
+            sort = SortRouteValue,
+            dir = SortDirectionRouteValue,
             compose,
             mailOperationId
         });
@@ -2440,7 +2448,8 @@ public sealed class MessageModel(
             folder = FolderFilter,
             search = SearchTerm,
             queue = QueueFilter,
-            sort = OldestFirst ? "oldest" : null,
+            sort = SortRouteValue,
+            dir = SortDirectionRouteValue,
             pageNumber = PageRouteValue,
             selected = open,
             open,
@@ -2642,7 +2651,7 @@ public sealed class MessageModel(
     {
         if (!IndexModel.TryParseFolder(FolderFilter, out listFolder, out var dismissed)
             || !ParseQueueFilter()
-            || !IndexModel.TryParseSort(SortOrder, out var oldestFirst))
+            || !IndexModel.TryParseSort(SortOrder, SortDirection, out var oldestFirst))
         {
             return false;
         }

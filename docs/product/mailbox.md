@@ -331,6 +331,8 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
   time. Search and filter results update in place, keeping the search field
   mounted and preserving its current text and selection while staff type.
   There is no category filter and no Unread tab.
+- The Received heading sorts the list in both directions, using the same
+  `sort=` and `dir=` query keys as the Cases list. Newest first is the default.
 - Each row shows its Case (or its Vehicle images reference linking to
   `/VehicleImages/{id}`, or none), Type, subject, sender with the Principal,
   and received time. A New instruction shows its work type beneath its Type. A
