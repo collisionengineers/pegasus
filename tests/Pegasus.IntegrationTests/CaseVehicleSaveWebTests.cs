@@ -5,13 +5,16 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
@@ -720,6 +723,143 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     private const int CommitAnswerCommands = 28;
 
     /// <summary>
+    /// A save that landed while the Case moved on (#2644): system work advances
+    /// the Case each time the answer reads its report readiness, so that read
+    /// refuses the frame it was given. The save is still acknowledged as its
+    /// own commit, not a failure, and is not made again. The answer carries the
+    /// version the Case reached, the lease the save issued and a fresh operation
+    /// key, and leaves the aside to the catch up. The next commit, carrying
+    /// that authority, lands.
+    /// </summary>
+    [Fact]
+    public async Task ACommittedSaveIsAcknowledgedWhenTheCaseMovesDuringItsAnswer()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-commit-case-moves", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var startVersion = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.MoveCase = true;
+        reads.Calls = 0;
+
+        var answer = await CommitAsync(
+            client, editing, caseId, CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"), script: true);
+
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        Assert.Equal(1, reads.Calls);
+        var commit = EditorCommit(answer.Body);
+        Assert.Equal((startVersion, startVersion + 1), (commit.ExpectedVersion, commit.Version));
+        Assert.Equal(InputValue(editing, "operationKey"), commit.OperationKey);
+        Assert.Contains($"data-case-version=\"{startVersion + 2}\"", answer.Body, StringComparison.Ordinal);
+        Assert.Contains("data-case-editing=\"true\"", answer.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-aside", answer.Body, StringComparison.Ordinal);
+        Assert.Equal((startVersion + 2).ToString(CultureInfo.InvariantCulture), SaveFormValue(answer.Body, "expectedVersion"));
+        Assert.NotEqual(InputValue(editing, "editLeaseToken"), SaveFormValue(answer.Body, "editLeaseToken"));
+        Assert.NotEqual(InputValue(editing, "operationKey"), SaveFormValue(answer.Body, "operationKey"));
+        // The save was made once: the Case stands at the save's version and the one move.
+        Assert.Equal(startVersion + 2, await CaseVersionAsync(factory, caseId));
+
+        var next = await CommitAsync(client, editing, caseId,
+            WithAuthority(CurrentCaseSaveValues(editing, caseId, vehicleMake: "Another"), answer.Body), script: true);
+
+        Assert.Equal(HttpStatusCode.OK, next.Status);
+        Assert.Equal((startVersion + 2, startVersion + 3),
+            (EditorCommit(next.Body).ExpectedVersion, EditorCommit(next.Body).Version));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var data = await scope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+            .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal("Another", data!.Vehicle.Make.Confirmed?.Value);
+    }
+
+    /// <summary>
+    /// Only a version conflict is answered without the aside: any other fault in
+    /// a landed save's answer keeps its failure answer.
+    /// </summary>
+    [Fact]
+    public async Task AnUnrelatedFaultInACommittedSavesAnswerKeepsItsFailure()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-commit-answer-fault", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var startVersion = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.Fault = new InvalidOperationException("The report readiness read failed.");
+
+        var answer = await CommitAsync(
+            client, editing, caseId, CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"), script: true);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
+        Assert.Equal(startVersion + 1, await CaseVersionAsync(factory, caseId));
+    }
+
+    private static WebApplicationFactory<Program> WithReportReadiness(
+        IntakeWebApplicationFactory factory, ReportReadiness reads) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportSnapshotSource>();
+            services.AddScoped<ICaseReportSnapshotSource>(provider => new MovingReportSource(
+                provider.GetRequiredService<EfAssessmentReportProjectionSource>(),
+                provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                reads));
+        }));
+
+    private static async Task<long> CaseVersionAsync(WebApplicationFactory<Program> factory, Guid caseId)
+    {
+        await using var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await db.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+    }
+
+    /// <summary>What the report readiness read does: move the Case first, or fail.</summary>
+    private sealed class ReportReadiness
+    {
+        public bool MoveCase { get; set; }
+
+        public Exception? Fault { get; set; }
+
+        public int Calls { get; set; }
+    }
+
+    /// <summary>
+    /// The real report snapshot source, read after system work has moved the
+    /// Case by one version, as happened between a save and its answer, so the
+    /// source's own version check meets the move.
+    /// </summary>
+    private sealed class MovingReportSource(
+        EfAssessmentReportProjectionSource inner,
+        IDbContextFactory<PegasusDbContext> contexts,
+        ReportReadiness reads) : ICaseReportSnapshotSource
+    {
+        public async Task<CaseReportFreezeInputs?> GetAsync(
+            Guid caseId, ActionActor actor, CaseWorkSelector work, ReportProjectionReuse? reuse,
+            CancellationToken cancellationToken)
+        {
+            reads.Calls++;
+            if (reads.Fault is { } fault)
+            {
+                throw fault;
+            }
+            if (reads.MoveCase)
+            {
+                await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+                await db.CaseWorkflows.Where(item => item.CaseId == caseId)
+                    .ExecuteUpdateAsync(update => update.SetProperty(item => item.Version, item => item.Version + 1),
+                        cancellationToken);
+            }
+            return await ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// A save keeps the session's lease and issues its next token, so the token
     /// it was made under is spent. A commit that still sends that token, at the
     /// version the save answered, is refused as a lost lease is: the refused shape
@@ -1077,7 +1217,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     private static async Task<Guid> AcceptCaseAsync(
-        IntakeWebApplicationFactory factory,
+        WebApplicationFactory<Program> factory,
         string operationKey,
         bool withMileage)
     {
