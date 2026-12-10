@@ -919,13 +919,24 @@ internal sealed class EfQueuedCustodyProcessor(
         CaseCustodyRoot root,
         CancellationToken cancellationToken)
     {
+        var woken = await StoreConcurrencyRetry.ExecuteAsync(
+            token => RecordManualCaseCustodyAsync(workId, leaseToken, root, token), cancellationToken);
+        await PublishWokenFoldsAsync(woken, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Guid>> RecordManualCaseCustodyAsync(
+        Guid workId,
+        string leaseToken,
+        CaseCustodyRoot root,
+        CancellationToken cancellationToken)
+    {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
         {
-            return;
+            return [];
         }
 
         var authority = await CaseMutationGuard.LoadAsync(
@@ -961,7 +972,7 @@ internal sealed class EfQueuedCustodyProcessor(
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await PublishWokenFoldsAsync(woken, cancellationToken);
+        return woken;
     }
 
     private async Task CompleteAuditCustodyAsync(
