@@ -540,7 +540,8 @@ rejection e-mail.
   is recorded, then Reply with finding on the Triage outcome template. Its
   Sent item is the Triage's response evidence, never a completion condition.
 - **Rejection e-mail.** Close case as Collision Engineers rejected offers a
-  tick that reopens the page with the dialogue: a Reply to the instruction
+  tick that starts ticked; unticking it closes without opening the e-mail.
+  When ticked, the page reopens with the dialogue: a Reply to the instruction
   e-mail, or a "New message" To the report's addresses with Subject the
   registration and claimant. Its template reads "Good {greeting}," /
   "Unfortunately we are unable to accept this instruction for
