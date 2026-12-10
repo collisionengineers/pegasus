@@ -229,6 +229,12 @@ public sealed class PrincipalIdentificationCorpusTests
             Assert.True(criterionState.GetProperty("runtimeActive").GetBoolean());
         });
 
+        var engineerTell = accepted.Single(item => item.GetProperty("id").GetString() == "attachment.engineer-notification");
+        Assert.Equal("new-instruction/InspectionAndAudit", engineerTell.GetProperty("taxonomyTarget").GetString());
+        var engineerType = qdos.GetProperty("caseTypes").EnumerateArray()
+            .Single(item => item.GetProperty("classification").GetString() == "new-instruction/InspectionAndAudit");
+        Assert.Equal("InspectionAndAudit", engineerType.GetProperty("caseType").GetString());
+
         var candidates = qdos.GetProperty("candidateTaxonomyPredicates").EnumerateArray().ToArray();
         Assert.Equal(5, candidates.Length);
         Assert.All(candidates, item =>

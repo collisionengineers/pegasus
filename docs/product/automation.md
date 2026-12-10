@@ -947,8 +947,8 @@ plate read of its photographs.
    it an Audit; `Audit` when asked to audit or review another engineering
    firm's original report, attached or not, or auditing a garage's repair for a
    Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both, and for every PCH inspection
-   request).
+   `InspectionAndAudit` when asked for both, for every PCH inspection
+   request, and for every QDOS `ENGINEER NOTIFICATION`).
    - Before it creates a Case the agent looks for an existing job: it reads
      each attached document that is not an image and runs both of step 3's
      lookups for the e-mail, and the create tool refuses until it has

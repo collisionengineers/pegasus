@@ -347,7 +347,7 @@ public sealed class QdosAllocationRecoveryTests
                     new(IntakeEvidenceSource.DocumentContent, "instruction", "ENGINEER NOTIFICATION"),
                     new(IntakeEvidenceSource.DocumentContent, "other attachment", "REPORT + AUDIT REPORT")
                 ],
-                Expected: (CaseType?)CaseType.Inspection),
+                Expected: (CaseType?)CaseType.InspectionAndAudit),
             (
                 Name: "nested-combined",
                 Content: (IReadOnlyList<IntakeContentFragment>)
@@ -355,7 +355,7 @@ public sealed class QdosAllocationRecoveryTests
                     new(IntakeEvidenceSource.DocumentContent, "instruction", "ENGINEER NOTIFICATION"),
                     new(IntakeEvidenceSource.DocumentContent, "message body, attached email 1, attached letter", "ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)")
                 ],
-                Expected: (CaseType?)CaseType.Inspection),
+                Expected: (CaseType?)CaseType.InspectionAndAudit),
             (
                 Name: "simultaneous-titles",
                 Content: (IReadOnlyList<IntakeContentFragment>)
@@ -600,14 +600,16 @@ public sealed class QdosAllocationRecoveryTests
     /// classified Inspection is created as Inspection + Audit, and its attempt
     /// records the type the Case was created with.
     /// </summary>
-    [Fact]
-    public async Task APchInspectionFromEmailIsCreatedAsInspectionAndAudit()
+    [Theory]
+    [InlineData("PCH")]
+    [InlineData("QDOS")]
+    public async Task PrincipalInspectionFromEmailIsCreatedAsInspectionAndAudit(string principalCode)
     {
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
             CaseType.Inspection,
-            "PCH");
+            principalCode);
 
         IntakeAllocationResult? result;
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -615,6 +617,33 @@ public sealed class QdosAllocationRecoveryTests
             result = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
                 .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
         }
+
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
+        Assert.Equal(CaseType.InspectionAndAudit, result?.State.AttemptedCaseType);
+        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+    }
+
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("combined")]
+    public async Task QdosEngineerLetterClassificationCreatesInspectionAndAudit(string letter)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var title = letter == "plain"
+            ? "ENGINEER NOTIFICATION"
+            : "ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)";
+        var classification = new PrincipalMailClassificationPolicy("QDOS").Classify(new(
+            IntakeSourceReadStatus.Readable,
+            [new(IntakeEvidenceSource.DocumentContent, "synthetic instruction", title)],
+            [],
+            [],
+            false));
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, classification.CaseType, "QDOS", classificationDecision: classification);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+            .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
         Assert.Equal(CaseType.InspectionAndAudit, result?.State.AttemptedCaseType);

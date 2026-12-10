@@ -10,7 +10,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     public void PolicyKeyAndVersionAreStable()
     {
         Assert.Equal("principal_mail_classification", PrincipalMailClassificationPolicy.Key);
-        Assert.Equal(11, PrincipalMailClassificationPolicy.Version);
+        Assert.Equal(12, PrincipalMailClassificationPolicy.Version);
     }
 
     /// <summary>
@@ -257,8 +257,7 @@ public sealed class PrincipalMailClassificationPolicyTests
 
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.CaseType);
-        Assert.Contains("new-instruction/Inspection,", result.Reason, StringComparison.Ordinal);
-        Assert.Contains("new-instruction/InspectionAndAudit", result.Reason, StringComparison.Ordinal);
+        Assert.Contains("new-instruction/InspectionAndAudit, new-instruction/InspectionAndAudit", result.Reason, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -517,17 +516,13 @@ public sealed class PrincipalMailClassificationPolicyTests
     [Theory]
     [InlineData("ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)\nOur Ref: 23456/1")]
     [InlineData("ENGINEER NOTIFICATION\nOur Ref: 23456/1")]
-    public void EngineerNotificationTitleClassifiesNewInstructionInspection(string document)
+    public void EngineerNotificationTitleClassifiesNewInstructionInspectionAndAudit(string document)
     {
         var result = Classify(document: document);
 
         Assert.Equal(MailClassificationOutcome.Classified, result.Outcome);
         Assert.Equal(MailCategory.NewInstruction, result.Category);
-        Assert.Equal(
-            document.Contains("REPORT + AUDIT REPORT", StringComparison.Ordinal)
-                ? CaseType.InspectionAndAudit
-                : CaseType.Inspection,
-            result.CaseType);
+        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
     }
 
     [Fact]
@@ -681,7 +676,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     }
 
     [Theory]
-    [InlineData(true, "ENGINEER NOTIFICATION", CaseType.Inspection)]
+    [InlineData(true, "ENGINEER NOTIFICATION", CaseType.InspectionAndAudit)]
     [InlineData(true, "AUDIT REPORT NOTIFICATION", CaseType.Audit)]
     [InlineData(false, "ENGINEER NOTIFICATION", null)]
     public void QdosClassificationUsesOnlyTheProvedAttachedOriginal(
@@ -720,7 +715,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     }
 
     [Fact]
-    public void CombinedMarkerInADifferentDocumentDoesNotUpgradeInspection()
+    public void CombinedMarkerInADifferentDocumentDoesNotCreateAnotherCandidate()
     {
         var result = new PrincipalMailClassificationPolicy("QDOS").Classify(new(
             IntakeSourceReadStatus.Readable,
@@ -732,11 +727,11 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
 
-        Assert.Equal(CaseType.Inspection, result.CaseType);
+        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
     }
 
     [Fact]
-    public void CombinedMarkerInsideNestedEmailDoesNotUpgradeInspection()
+    public void CombinedMarkerInsideNestedEmailDoesNotCreateAnotherCandidate()
     {
         var result = new PrincipalMailClassificationPolicy("QDOS").Classify(new(
             IntakeSourceReadStatus.Readable,
@@ -748,7 +743,7 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
 
-        Assert.Equal(CaseType.Inspection, result.CaseType);
+        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
     }
 
     [Fact]
@@ -776,7 +771,7 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.CaseType);
         Assert.Contains("new-instruction/Audit", result.Reason, StringComparison.Ordinal);
-        Assert.Contains("new-instruction/Inspection", result.Reason, StringComparison.Ordinal);
+        Assert.Contains("new-instruction/InspectionAndAudit", result.Reason, StringComparison.Ordinal);
     }
 
     [Fact]

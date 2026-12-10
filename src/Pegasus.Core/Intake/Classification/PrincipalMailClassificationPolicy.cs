@@ -49,11 +49,13 @@ namespace Pegasus.Core.Intake;
 ///
 /// Version 11 types every PCH inspection request Inspection + Audit; PCH's
 /// Connexus Audit Report request stays a standalone Audit.
+///
+/// Version 12 types QDOS ENGINEER NOTIFICATION instructions Inspection + Audit.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 11;
+    public const int Version = 12;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
@@ -215,7 +217,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
 
         if (hasPlainEngineerTitle)
         {
-            candidates.Add(new(MailCategory.NewInstruction, CaseType.Inspection));
+            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit));
         }
 
         if (hasReportPlusAudit)
