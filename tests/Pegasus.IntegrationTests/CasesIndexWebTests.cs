@@ -50,6 +50,8 @@ public sealed class CasesIndexWebTests
                     RegexOptions.Singleline);
                 Assert.True(button.Success, $"Missing {label} show button.");
                 Assert.Equal(label, WebUtility.HtmlDecode(button.Groups["label"].Value));
+                Assert.Contains($"id=\"queue-{value}\"", button.Value, StringComparison.Ordinal);
+                Assert.Contains($"formaction=\"/Cases#queue-{value}\"", button.Value, StringComparison.Ordinal);
                 Assert.Contains($"aria-pressed=\"{(value == selectedValue ? "true" : "false")}\"",
                     button.Value, StringComparison.Ordinal);
                 Assert.Contains("class=\"chip\"", button.Value, StringComparison.Ordinal);
