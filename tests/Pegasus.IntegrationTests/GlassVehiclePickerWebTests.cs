@@ -28,13 +28,21 @@ public sealed class GlassVehiclePickerWebTests
         VehicleLabels.EngineCc, GlassLabels.Power, VehicleLabels.Transmission, VehicleLabels.Fuel,
     ];
 
-    private static async Task<(Workspace Workspace, string Picker)> WaitingOnThePickerAsync()
+    /// <summary>
+    /// A launch waiting on the picker. Only a Use check scripts the tree
+    /// vehicle: its detail form replaces the placeholder's, which a Blank
+    /// check's launch must still prove.
+    /// </summary>
+    private static async Task<(Workspace Workspace, string Picker)> WaitingOnThePickerAsync(bool treeVehicle = true)
     {
         var workspace = await Workspace.CreateAsync();
         workspace.AnswerPickerBlank = false;
         await workspace.ClaimLeaseAsync();
         GlassProviderFixture.ScriptUnknownPlate(workspace.Mva);
-        GlassProviderFixture.ScriptTreeVehicle(workspace.Mva);
+        if (treeVehicle)
+        {
+            GlassProviderFixture.ScriptTreeVehicle(workspace.Mva);
+        }
 
         using var launched = await workspace.LaunchAsync();
         Assert.Equal(HttpStatusCode.Redirect, launched.StatusCode);
@@ -193,7 +201,7 @@ public sealed class GlassVehiclePickerWebTests
     [Fact]
     public async Task OpenOnABlankVehicleOpensTheEstimatorOnAPlaceholder()
     {
-        var (workspace, picker) = await WaitingOnThePickerAsync();
+        var (workspace, picker) = await WaitingOnThePickerAsync(treeVehicle: false);
         await using var disposing = workspace;
         var form = FormFor(await PageAsync(workspace, picker + Listed), "Blank");
 
@@ -228,7 +236,7 @@ public sealed class GlassVehiclePickerWebTests
     [MemberData(nameof(EveryAnswer))]
     public async Task OpenOnABlankVehicleWorksInEveryAnswer(string answer, string filters, long count)
     {
-        var (workspace, picker) = await WaitingOnThePickerAsync();
+        var (workspace, picker) = await WaitingOnThePickerAsync(treeVehicle: false);
         await using var disposing = workspace;
         GlassProviderFixture.ScriptTree(workspace.Mva, count);
         var html = await PageAsync(workspace, picker + filters);
