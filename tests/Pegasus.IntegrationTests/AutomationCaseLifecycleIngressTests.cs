@@ -654,6 +654,8 @@ public sealed class AutomationCaseLifecycleIngressTests
         var mark = await ReadStructuredContentAsync(marked);
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
+        Assert.Empty(mark.GetProperty("artifacts").EnumerateArray());
+        var originalMarkContent = mark.GetRawText();
         var markedVersion = mark.GetProperty("caseVersion").GetInt64();
         Assert.Equal(nameof(CaseLifecycleState.ReportSent), mark.GetProperty("state").GetString());
         Guid declarationIdAfterMark;
@@ -672,10 +674,27 @@ public sealed class AutomationCaseLifecycleIngressTests
                 .Select(item => item.Id)
                 .ToArrayAsync();
             tasksAfterMark = tasksAfterMark.Order().ToArray();
+            var reportArtifact = await db.Set<GeneratedCaseArtifactEntity>().SingleAsync(item =>
+                item.GenerationId == generationId
+                && item.Kind == nameof(CaseReportArtifactKind.AssessmentReport));
+            db.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generationId,
+                VersionId = reportArtifact.VersionId,
+                Kind = nameof(CaseReportArtifactKind.ImagePack),
+                Sha256 = new string('b', 64),
+                State = nameof(CaseReportArtifactStatus.Confirmed),
+                OperationKey = $"mcp-mark-image-pack:{generationId:N}"
+            });
+            await db.SaveChangesAsync();
         }
         using (var listed = await PostMcpAsync(client, token, ToolCallPayload(78, "pegasus_report_list", new { caseId })))
         {
             var list = await ReadStructuredContentAsync(listed);
+            var originalGeneration = list.GetProperty("generations").EnumerateArray()
+                .Single(item => item.GetProperty("generationId").GetGuid() == generationId);
+            Assert.Equal(2, originalGeneration.GetProperty("artifacts").GetArrayLength());
             var declaredSend = list.GetProperty("declaredSend");
             Assert.Equal(nameof(ReportSendChannel.WhatsApp), declaredSend.GetProperty("channel").GetString());
             Assert.Equal(markedAtUtc, declaredSend.GetProperty("markedAtUtc").GetDateTimeOffset());
@@ -694,7 +713,8 @@ public sealed class AutomationCaseLifecycleIngressTests
             channel = "WhatsApp"
         }));
         var replayed = await ReadStructuredContentAsync(replay);
-        Assert.Equal(generationId, replayed.GetProperty("generationId").GetGuid());
+        Assert.Equal(originalMarkContent, replayed.GetRawText());
+        Assert.Empty(replayed.GetProperty("artifacts").EnumerateArray());
 
         CaseWorkflowRecord returned;
         await using (var returnScope = mcpFactory.Services.CreateAsyncScope())
@@ -757,6 +777,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Equal(markedVersion, originalResult.GetProperty("caseVersion").GetInt64());
             Assert.Equal(nameof(CaseLifecycleState.ReportSent), originalResult.GetProperty("state").GetString());
             Assert.Equal(generationId, originalResult.GetProperty("generationId").GetGuid());
+            Assert.Equal(originalMarkContent, originalResult.GetRawText());
         }
 
         using (var changedGeneration = await PostMcpAsync(client, token, ToolCallPayload(74, "pegasus_report_action", new

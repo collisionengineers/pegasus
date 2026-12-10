@@ -313,7 +313,7 @@ internal sealed class ReportMcpTools(
                     result.Outcome,
                     workflow.Version,
                     workflow.State.ToString(),
-                    result.Generation?.Id,
+                    result.Generation?.Id ?? result.GenerationId,
                     (result.Generation?.Artifacts ?? [])
                         .Select(artifact => MapArtifact(artifact, approvedSha256: null))
                         .ToArray(),
@@ -552,10 +552,14 @@ internal sealed class ReportMcpTools(
             if (replay is not null)
             {
                 markedGenerationId = replay.GenerationId;
-                markedGeneration = await reportGenerations.GetAsync(
-                    actor, caseId, markedGenerationId, cancellationToken)
-                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
-                return new ActOutcome("Recorded", markedGeneration, [], null, null, Workflow: replay.Workflow);
+                return new ActOutcome(
+                    "Recorded",
+                    null,
+                    [],
+                    null,
+                    null,
+                    Workflow: replay.Workflow,
+                    GenerationId: markedGenerationId);
             }
 
             markedGeneration = generationId is { } selectedGenerationId
@@ -587,11 +591,12 @@ internal sealed class ReportMcpTools(
             cancellationToken);
         return new ActOutcome(
             "Recorded",
-            approved ?? markedGeneration,
+            verb == "mark_report_sent" ? null : approved ?? markedGeneration,
             [],
             null,
             null,
-            Workflow: verb == "mark_report_sent" ? workflow : null);
+            Workflow: verb == "mark_report_sent" ? workflow : null,
+            GenerationId: verb == "mark_report_sent" ? markedGenerationId : null);
 
         async Task<CaseWorkflowRecord> MarkAsync(string token)
         {
@@ -703,5 +708,6 @@ internal sealed class ReportMcpTools(
         string? PrincipalInvoiceOutcome,
         string? ImagePackOutcome = null,
         string? RepairSpecOutcome = null,
-        CaseWorkflowRecord? Workflow = null);
+        CaseWorkflowRecord? Workflow = null,
+        Guid? GenerationId = null);
 }
