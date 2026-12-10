@@ -1701,6 +1701,9 @@ public static class CaseWorkspaceLabels
         public const string PlateMonth = "Plate month";
         public const string Doors = "Doors";
         public const string Derivative = "Derivative";
+
+        /// <summary>The picker's filter button for a browser without script.</summary>
+        public const string Apply = "Apply";
         public const string OnSale = "On sale";
         public const string Power = "Power";
         public const string Any = "Any";

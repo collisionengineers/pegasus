@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Infrastructure.Persistence;
 using static Pegasus.IntegrationTests.GlassRepairEstimateCallbackWebTests;
+using GlassLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession;
+using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle;
 
 namespace Pegasus.IntegrationTests;
 
@@ -18,6 +20,13 @@ public sealed class GlassVehiclePickerWebTests
 {
     private const string Listed = "?year=2009&month=6&make=" + GlassProviderFixture.TreeMakeKey
         + "&model=" + GlassProviderFixture.TreeModelKey;
+
+    /// <summary>The eight columns the operator approved (round v65, J and the second round).</summary>
+    private static readonly string[] Headings =
+    [
+        GlassLabels.Derivative, GlassLabels.OnSale, VehicleLabels.BodyType, GlassLabels.Doors,
+        VehicleLabels.EngineCc, GlassLabels.Power, VehicleLabels.Transmission, VehicleLabels.Fuel,
+    ];
 
     private static async Task<(Workspace Workspace, string Picker)> WaitingOnThePickerAsync()
     {
@@ -66,6 +75,14 @@ public sealed class GlassVehiclePickerWebTests
         Assert.Contains("id=\"glass-picker-use\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"glass-picker-blank\"", html, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit", html, StringComparison.Ordinal);
+        Assert.Contains(
+            "<noscript><button type=\"submit\" class=\"btn\">" + GlassLabels.Apply + "</button></noscript>",
+            html,
+            StringComparison.Ordinal);
+        foreach (var heading in Headings)
+        {
+            Assert.Contains(">" + heading + "</th>", html, StringComparison.Ordinal);
+        }
 
         // The window's Go hands back to the picker while it waits.
         using var go = await workspace.Client.GetAsync(OpeningRoute + waiting.Id.ToString("D") + "?handler=Go");
@@ -193,5 +210,63 @@ public sealed class GlassVehiclePickerWebTests
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync();
         Assert.False(await context.Set<GlassVehicleChoiceEntity>().AnyAsync());
+    }
+
+    public static TheoryData<string, string, long> EveryAnswer() => new()
+    {
+        { "list", Listed, 2 },
+        { "0", Listed, 0 },
+        { "too-many", "?year=2009&month=6&make=" + GlassProviderFixture.TreeMakeKey + "&model=", 2 },
+        { "month", "?year=2009&month=&make=" + GlassProviderFixture.TreeMakeKey + "&model=" + GlassProviderFixture.TreeModelKey, 2 },
+    };
+
+    /// <summary>
+    /// Open on a blank vehicle is offered, and works with no row chosen,
+    /// whatever the picker answers: a list, no vehicle, too many, or no month.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EveryAnswer))]
+    public async Task OpenOnABlankVehicleWorksInEveryAnswer(string answer, string filters, long count)
+    {
+        var (workspace, picker) = await WaitingOnThePickerAsync();
+        await using var disposing = workspace;
+        GlassProviderFixture.ScriptTree(workspace.Mva, count);
+        var html = await PageAsync(workspace, picker + filters);
+        Assert.Contains("data-picker-count=\"" + (answer == "list" ? "2" : answer) + "\"", html, StringComparison.Ordinal);
+        Assert.Contains(GlassLabels.OpenBlank, html, StringComparison.Ordinal);
+        var form = FormFor(html, "Blank");
+        Assert.False(form.ContainsKey("vehicle"));
+
+        using var blank = await workspace.SettleAsync(
+            await workspace.Client.PostAsync(picker + "?handler=Blank", new FormUrlEncodedContent(form)));
+
+        _ = ReadEstimator(blank);
+        Assert.Equal(GlassProviderFixture.PlaceholderVehicleId, Assert.Single(await workspace.SessionsAsync()).ProviderVehicleId);
+    }
+
+    /// <summary>Another member of staff can neither see the picker nor answer it.</summary>
+    [Fact]
+    public async Task AnotherMemberOfStaffGetsNotFound()
+    {
+        var (workspace, picker) = await WaitingOnThePickerAsync();
+        await using var disposing = workspace;
+        var form = FormFor(await PageAsync(workspace, picker + Listed), "Blank");
+        var stranger = Guid.NewGuid().ToString("D");
+
+        using var look = new HttpRequestMessage(HttpMethod.Get, picker + Listed);
+        look.Headers.Add("X-Test-Subject", stranger);
+        using var looked = await workspace.Client.SendAsync(look);
+        using var answer = new HttpRequestMessage(HttpMethod.Post, picker + "?handler=Blank")
+        {
+            Content = new FormUrlEncodedContent(form),
+        };
+        answer.Headers.Add("X-Test-Subject", stranger);
+        using var answered = await workspace.Client.SendAsync(answer);
+
+        Assert.Equal(HttpStatusCode.NotFound, looked.StatusCode);
+        Assert.True(answered.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest,
+            $"A stranger's answer is refused, not {answered.StatusCode}.");
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(Assert.Single(await workspace.SessionsAsync())));
+        Assert.Equal(0, workspace.Mva.Count("POST /index/unqualified-vehicle-insert"));
     }
 }

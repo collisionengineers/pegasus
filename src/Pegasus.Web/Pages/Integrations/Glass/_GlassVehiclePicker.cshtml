@@ -36,7 +36,7 @@
         @Filter("fuel", VehicleLabels.Fuel, VehicleModel.Field.Fuel, Model.Fuel, GlassLabels.Any, null)
         @Filter("transmission", VehicleLabels.Transmission, VehicleModel.Field.Transmission, Model.Transmission, GlassLabels.Any, null)
         @Filter("engine", VehicleLabels.EngineCc, VehicleModel.Field.Engine, Model.EngineSize, GlassLabels.Any, null)
-        <noscript><button type="submit" class="btn">Apply</button></noscript>
+        <noscript><button type="submit" class="btn">@GlassLabels.Apply</button></noscript>
     </form>
     @switch (Model.Answer)
     {

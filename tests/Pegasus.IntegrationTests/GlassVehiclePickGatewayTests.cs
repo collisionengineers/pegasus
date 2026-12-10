@@ -616,7 +616,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
     public async Task ABuildWaitsForItsVehicleAndThePickContinuesItAsABuild()
     {
         var harness = PickerHarness();
-        var outside = Outside(OutsideLine(1, "specialist_fixed", "Valet", price: 40m));
+        var outside = Outside(
+            OutsideLine(1, "specialist_fixed", "Valet", price: 40m),
+            OutsideLine(2, "specialist_fixed", Charge, price: 176.96m));
 
         var waiting = await harness.BuildAsync(outside);
 
@@ -632,6 +634,20 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         Assert.Equal(GlassRepairEstimateContinuation.Build, step.Continuation);
         Assert.Equal(GlassRepairEstimateSessionState.Prepared, step.Session.State);
+        Assert.Equal(0, harness.Mva.Count("GET /ere/aco/part.php"));
+
+        // The build's own work then makes the chosen vehicle, starts the
+        // estimate on it and builds the lines there, as after any launch.
+        var built = await harness.ContinueAsync(harness.Engineer, step, CancellationToken.None);
+
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(TreeVehicleId, built.ProviderVehicleId);
+        var started = harness.Mva.Requests.FindIndex(request => request.Path == "/ere/start-ere");
+        var firstAct = harness.Mva.Requests.FindIndex(request => request.Path == "/ere/aco/part.php");
+        Assert.True(started >= 0 && firstAct > started, "Nothing is posted before the estimate starts.");
+        Assert.Equal(GlassEstimateBuildOutcome.LeftOff, built.Build!.Acts[0].Outcome);
+        Assert.Equal(GlassEstimateBuildPolicy.NoRowCode, built.Build.Acts[0].ReasonCode);
+        Assert.Equal(GlassEstimateBuildOutcome.Added, built.Build.Acts[1].Outcome);
     }
 
     /// <summary>
@@ -660,38 +676,73 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.True(Assert.Single(harness.Import.Requests).GlassEstimate!.Placeholder);
     }
 
-    /// <summary>Another vehicle's mileage is refused, and an estimate saved with nothing priced is empty.</summary>
-    [Fact]
-    public async Task AChosenVehiclesReturnWithAnotherMileageOrNothingPricedIsRefused()
+    /// <summary>
+    /// Another plate, another mileage and an estimate saved with nothing
+    /// priced are refused for a chosen vehicle as for a blank one.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PlaceholderExportsOfAnotherVehicle))]
+    public async Task AChosenVehiclesReturnOfAnotherVehicleOrNothingPricedIsRefused(string xml, string expectedFailure)
     {
         var harness = PickerHarness();
         var waiting = await harness.LaunchAsync(answerPickerBlank: false);
         var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
-        harness.Mva.Set("GET /ndp_download/", new(
-            HttpStatusCode.OK,
-            GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "", mileage: "12345"),
-            ContentType: "application/xml"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, xml, ContentType: "application/xml"));
 
         var refused = await harness.CompleteAsync(session);
 
         Assert.Equal(GlassRepairEstimateSessionState.Failed, refused.State);
-        Assert.Equal(GlassFailure.IdentityMileage, refused.FailureCode);
+        Assert.Equal(expectedFailure, refused.FailureCode);
         Assert.Empty(harness.Import.Requests);
     }
 
     /// <summary>
-    /// The real store keeps the Case's chosen vehicle in the same transaction
-    /// as the pick's claim, replaces it on the next pick, and reads it back as
-    /// the Case's kept vehicle. The row has no key to the staff accounts, so it
-    /// outlives the account that chose it.
+    /// A chosen vehicle's return with no export in the grid falls to the
+    /// estimator's calculation sheet, as a blank vehicle's does: the grid is
+    /// asked once, the sheet is read, retained and imported as a blank
+    /// vehicle's estimate, on the vehicle made from the row.
+    /// </summary>
+    [Fact]
+    public async Task AChosenVehiclesReturnWithNoExportLandsTheCalculationSheet()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        var sheet = CalculationSheet();
+        ScriptEstimator(harness.Mva, sheet);
+
+        var completed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Equal(1, harness.Mva.Count(ExportGrid));
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        var retained = Assert.Single(harness.Custody.Retained);
+        Assert.Equal("application/pdf", retained.MediaType);
+        Assert.Equal(sheet, retained.Content);
+        var imported = Assert.Single(harness.Import.Requests);
+        Assert.Equal(retained.Sha256, imported.Sha256);
+        Assert.True(imported.GlassEstimate!.Placeholder);
+        Assert.Equal(TreeVehicleId, imported.GlassEstimate.VehicleId);
+    }
+
+    /// <summary>
+    /// The real store keeps one chosen vehicle per Case, written in the same
+    /// transaction as the pick's claim, and reads it back as the Case's kept
+    /// vehicle. A write at a version the session has moved past changes neither
+    /// the session nor the kept vehicle. A later pick replaces it. The row names
+    /// who chose it but has no key to the staff accounts, so it outlives the
+    /// account that chose it.
     /// </summary>
     [Fact]
     [Trait("Category", "SqlServer")]
     public async Task TheRealStoreKeepsOneChosenVehiclePerCase()
     {
         await using var database = await GlassRepairEstimatePersistenceTests.Harness.CreateAsync();
+        var store = new EfGlassRepairEstimateSessionStore(database.Factory, TimeProvider.System);
         var harness = Harness.Create(
-            store: new EfGlassRepairEstimateSessionStore(database.Factory, TimeProvider.System),
+            store: store,
             caseId: database.CaseId,
             engineerId: database.UserId,
             otherEngineerId: database.OtherUserId);
@@ -700,19 +751,40 @@ public sealed partial class GlassRepairEstimateGatewayTests
         harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
 
         var waiting = await harness.LaunchAsync(answerPickerBlank: false);
-        await harness.PickAsync(waiting, TreeNatCode, Listed);
+        var picked = await harness.PickAsync(waiting, TreeNatCode, Listed);
 
         var authority = new EfGlassRepairEstimateCaseAuthority(database.Factory, TimeProvider.System);
-        var facts = await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None);
-        Assert.Equal(new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed), facts.Kept);
+        var chosen = new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(database.UserId, (await ChoiceRowAsync()).ChosenByUserId);
+
+        // A claim that lost its version keeps nothing.
+        var current = (await store.GetAsync(picked.Id, CancellationToken.None))!;
+        var other = new GlassVehicleChoice(Registration, TreeOtherNatCode, TreeOtherTypeId, Listed);
+        await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            store.SavePickAsync(current, waiting.Version, other, database.OtherUserId, CancellationToken.None));
+        Assert.Equal(current.Session.Version, (await store.GetAsync(picked.Id, CancellationToken.None))!.Session.Version);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+
+        // A later pick replaces it, and the account that made it need not exist.
+        var gone = Guid.NewGuid();
+        await store.SavePickAsync(current, current.Session.Version, other, gone, CancellationToken.None);
+        Assert.Equal(other, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        var row = await ChoiceRowAsync();
+        Assert.Equal(gone, row.ChosenByUserId);
 
         await using var context = await database.Factory.CreateDbContextAsync();
-        var row = await context.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == database.CaseId);
-        Assert.Equal(database.UserId, row.ChosenByUserId);
+        Assert.Equal(1, await context.Set<GlassVehicleChoiceEntity>().CountAsync(item => item.CaseId == database.CaseId));
         var references = await context.Database
             .SqlQueryRaw<string>(
                 "SELECT OBJECT_NAME(referenced_object_id) AS [Value] FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'GlassVehicleChoices')")
             .ToListAsync();
         Assert.Equal("Cases", Assert.Single(references));
+
+        async Task<GlassVehicleChoiceEntity> ChoiceRowAsync()
+        {
+            await using var read = await database.Factory.CreateDbContextAsync();
+            return await read.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == database.CaseId);
+        }
     }
 }
