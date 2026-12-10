@@ -4008,7 +4008,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
     {
         Assert.NotNull(json);
         using var results = System.Text.Json.JsonDocument.Parse(json);
-        Assert.Equal(JsonValueKind.Null, results.RootElement.GetProperty("rejectedXml").ValueKind);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, results.RootElement.GetProperty("rejectedXml").ValueKind);
         Assert.True(results.RootElement.GetProperty("relayConfirmed").GetBoolean());
         Assert.True(results.RootElement.TryGetProperty("callbackQueryDigest", out _));
     }
