@@ -79,9 +79,39 @@ public sealed class AutomationClientRegistry(
                 cancellationToken);
         }
 
+        await EnsureWhatsAppClassifierRegisteredAsync(cancellationToken);
         await EnsureDesktopRegisteredAsync(cancellationToken);
         cache.Set(EnsuredCacheKey, value: true, EnsureLifetime);
         cache.Remove(EnabledCacheKey);
+    }
+
+    private async Task EnsureWhatsAppClassifierRegisteredAsync(CancellationToken cancellationToken)
+    {
+        if (options.WhatsAppClassifierClientId is not { } clientId)
+        {
+            return;
+        }
+        var descriptor = new OpenIddictApplicationDescriptor
+        {
+            ClientId = clientId,
+            ClientSecret = options.WhatsAppClassifierClientSecret!,
+            DisplayName = AutomationMcp.ClientDisplayName,
+            ClientType = OpenIddictConstants.ClientTypes.Confidential,
+            ConsentType = OpenIddictConstants.ConsentTypes.Implicit
+        };
+        descriptor.Permissions.Add(OpenIddictConstants.Permissions.Endpoints.Token);
+        descriptor.Permissions.Add(OpenIddictConstants.Permissions.GrantTypes.ClientCredentials);
+        descriptor.Permissions.Add(OpenIddictConstants.Permissions.Prefixes.Scope + AutomationMcp.CasesScope);
+        descriptor.Permissions.Add(OpenIddictConstants.Permissions.Prefixes.Scope + AutomationMcp.WhatsAppScope);
+        var application = await applications.FindByClientIdAsync(clientId, cancellationToken);
+        if (application is null)
+        {
+            await applications.CreateAsync(descriptor, cancellationToken);
+        }
+        else
+        {
+            await applications.UpdateAsync(application, descriptor, cancellationToken);
+        }
     }
 
     /// <summary>
@@ -121,6 +151,16 @@ public sealed class AutomationClientRegistry(
     /// </summary>
     public async Task<bool> IsEnabledAsync(string clientId, CancellationToken cancellationToken)
     {
+        if (options.IsWhatsAppClassifier(clientId))
+        {
+            if (!await IsEnabledAsync(options.ClientId, cancellationToken))
+            {
+                return false;
+            }
+            var classifier = await applications.FindByClientIdAsync(clientId, cancellationToken);
+            return classifier is not null && await applications.HasPermissionAsync(
+                classifier, OpenIddictConstants.Permissions.GrantTypes.ClientCredentials, cancellationToken);
+        }
         if (!string.Equals(clientId, options.ClientId, StringComparison.Ordinal))
         {
             return false;

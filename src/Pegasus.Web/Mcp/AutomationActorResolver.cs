@@ -183,36 +183,48 @@ internal sealed class AutomationActorResolver(
         CancellationToken cancellationToken)
     {
         var scopes = AutomationToolScopes.ScopesOf(toolName);
-        if (scopes.Count == 1)
-        {
-            return await RequireScopeAsync(scopes[0], cancellationToken);
-        }
-
-        // A tool declared under several scopes is reached through any of them:
-        // the token names which, and with none the first is named in the refusal.
+        var scope = scopes[0];
         if (httpContextAccessor.HttpContext?.User is { } principal)
         {
-            foreach (var scope in scopes.Skip(1))
+            foreach (var candidate in scopes.Skip(1))
             {
-                if (principal.HasScope(scope))
+                if (principal.HasScope(candidate))
                 {
-                    return await RequireScopeAsync(scope, cancellationToken);
+                    scope = candidate;
+                    break;
                 }
             }
         }
-
-        return await RequireScopeAsync(scopes[0], cancellationToken);
+        var context = await RequireScopeAsync(scope, cancellationToken);
+        await RequireClassifierToolAsync(context, toolName, cancellationToken);
+        return context;
     }
 
-    /// <summary>
-    /// The edit-lease tools, whose call takes the scope of the record kind:
-    /// <paramref name="recordScope"/> must be one its table row lists.
-    /// </summary>
-    public Task<AutomationActorContext> RequireAsync(
+    /// <summary>The edit-lease tool's scope follows the record kind.</summary>
+    public async Task<AutomationActorContext> RequireAsync(
         string toolName,
         string recordScope,
-        CancellationToken cancellationToken) =>
-        RequireScopeAsync(AutomationToolScopes.RequiredScope(toolName, recordScope), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var context = await RequireScopeAsync(AutomationToolScopes.RequiredScope(toolName, recordScope), cancellationToken);
+        await RequireClassifierToolAsync(context, toolName, cancellationToken);
+        return context;
+    }
+
+    private async Task RequireClassifierToolAsync(
+        AutomationActorContext context, string toolName, CancellationToken cancellationToken)
+    {
+        if (!context.IsStaff && options.IsWhatsAppClassifier(context.Actor.SubjectId)
+            && !WhatsAppClassifierTools.Allows(toolName))
+        {
+            var httpContext = httpContextAccessor.HttpContext
+                ?? throw new McpException("The automation request context is unavailable.");
+            await DenyAsync(httpContext, SecurityEventType.Token, context.Actor.SubjectId,
+                context.Actor, "automation_scope_denied", cancellationToken);
+            httpContext.Items[AutomationMcp.RefusalRecordedItem] = true;
+            throw new McpException("The automation authorization is not valid.");
+        }
+    }
 
     /// <summary>
     /// The gate itself. The two content routes, which are not tools, call it

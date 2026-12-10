@@ -196,6 +196,13 @@ public sealed record AutomationMcpOptions(
     IReadOnlyList<Uri> SigningCertificateSecretUris,
     IReadOnlyList<Uri> EncryptionCertificateSecretUris)
 {
+    public string? WhatsAppClassifierClientId { get; init; }
+    public string? WhatsAppClassifierClientSecret { get; init; }
+
+    public bool IsWhatsAppClassifier(string? clientId) =>
+        WhatsAppClassifierClientId is not null
+        && string.Equals(WhatsAppClassifierClientId, clientId, StringComparison.Ordinal);
+
     /// <summary>The server's RFC 8707 resource: <c>/mcp</c> on the public origin.</summary>
     public Uri ResourceUri => new(PublicOrigin, AutomationMcp.McpEndpointPath);
 
@@ -238,6 +245,20 @@ public sealed record AutomationMcpOptions(
         {
             throw new InvalidOperationException(
                 "AutomationMcp:ClientSecret is required and must be at least 32 characters.");
+        }
+
+        var classifierId = configuration["AutomationMcp:WhatsAppClassifierClientId"]?.Trim();
+        var classifierSecret = configuration["AutomationMcp:WhatsAppClassifierClientSecret"];
+        classifierId = string.IsNullOrWhiteSpace(classifierId) ? null : classifierId;
+        classifierSecret = string.IsNullOrWhiteSpace(classifierSecret) ? null : classifierSecret;
+        if ((classifierId is null) != (classifierSecret is null)
+            || (classifierId is not null && (classifierId.Length > 100
+                || string.Equals(classifierId, clientId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(classifierId, AutomationMcp.DesktopClientId, StringComparison.OrdinalIgnoreCase)))
+            || (classifierSecret is not null && (classifierSecret.Length < 32
+                || string.Equals(classifierSecret, clientSecret, StringComparison.Ordinal))))
+        {
+            throw new InvalidOperationException("The automation authorization is not valid.");
         }
 
         var configuredOrigin = configuration["AutomationMcp:PublicOrigin"];
@@ -344,7 +365,11 @@ public sealed record AutomationMcpOptions(
             desktopRedirectUris,
             useDevelopmentKeys,
             signingCertificates,
-            encryptionCertificates);
+            encryptionCertificates)
+        {
+            WhatsAppClassifierClientId = classifierId,
+            WhatsAppClassifierClientSecret = classifierSecret
+        };
     }
 
     private static readonly char[] UriSeparators = [',', ';'];

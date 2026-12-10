@@ -6,6 +6,21 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationMcpOptionsTests
 {
     [Fact]
+    public void WhatsAppClassifierCredentialsMustBeSeparateAndComplete()
+    {
+        var values = ProductionConfiguration();
+        values["AutomationMcp:WhatsAppClassifierClientId"] = "whatsapp-classifier";
+        Assert.Throws<InvalidOperationException>(() => AutomationMcpOptions.TryCreate(Configuration(values)));
+        values["AutomationMcp:WhatsAppClassifierClientSecret"] = "test-classifier-secret-with-more-than-32-characters";
+        var options = AutomationMcpOptions.TryCreate(Configuration(values));
+        Assert.NotNull(options);
+        Assert.True(options.IsWhatsAppClassifier("whatsapp-classifier"));
+        Assert.False(options.IsWhatsAppClassifier("other-client"));
+        values["AutomationMcp:WhatsAppClassifierClientId"] = values["AutomationMcp:ClientId"];
+        Assert.Throws<InvalidOperationException>(() => AutomationMcpOptions.TryCreate(Configuration(values)));
+    }
+
+    [Fact]
     public void ProductionRequiresSeparateVersionedSecretsFromConfiguredVault()
     {
         var values = BaseConfiguration();

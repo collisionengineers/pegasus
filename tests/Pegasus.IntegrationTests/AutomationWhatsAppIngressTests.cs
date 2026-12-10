@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Identity;
+using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -49,6 +51,90 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status"
     ];
+
+    private const string ClassifierClientId = "test-whatsapp-classifier";
+    private const string ClassifierClientSecret = "test-whatsapp-classifier-secret-0123456789";
+    private static readonly string[] ClassifierTools =
+    [
+        "pegasus_case_get", "pegasus_case_search", "pegasus_classifier_run_record",
+        "pegasus_whatsapp_chat_get", "pegasus_whatsapp_link_case", "pegasus_whatsapp_mark_no_case",
+        "pegasus_whatsapp_media_download", "pegasus_whatsapp_message_list", "pegasus_whatsapp_message_window"
+    ];
+
+    [Fact]
+    public async Task ClassifierCredentialListsOnlyItsToolsAndCannotBypassTheWriteGuards()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automation = WithAutomationMcp(factory);
+        using var classifier = automation.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("AutomationMcp:WhatsAppClassifierClientId", ClassifierClientId);
+            builder.UseSetting("AutomationMcp:WhatsAppClassifierClientSecret", ClassifierClientSecret);
+        });
+        using var client = classifier.CreateClient();
+        using var tokenResponse = await client.PostAsync("/connect/token", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = ClassifierClientId,
+                ["client_secret"] = ClassifierClientSecret,
+                ["scope"] = "automation.whatsapp automation.cases"
+            }));
+        var tokenBody = await tokenResponse.Content.ReadAsStringAsync();
+        Assert.True(tokenResponse.IsSuccessStatusCode, tokenBody);
+        using var tokenJson = JsonDocument.Parse(tokenBody);
+        var token = tokenJson.RootElement.GetProperty("access_token").GetString()!;
+        using var list = await PostMcpAsync(client, token, ToolsListPayload(1));
+        using var listed = await ReadJsonRpcAsync(list);
+        var tools = listed.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(item => item.GetProperty("name").GetString()!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(ClassifierTools, tools);
+        using var allowedRead = await PostMcpAsync(client, token,
+            ToolCallPayload(6, "pegasus_whatsapp_message_list", new { undecidedOnly = true }));
+        _ = await ReadStructuredContentAsync(allowedRead);
+
+        using var refusedSession = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_session_get", new { }));
+        Assert.Contains("authorization", await ReadErrorTextAsync(refusedSession), StringComparison.OrdinalIgnoreCase);
+        using var refusedTool = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_status", new { }));
+        Assert.Contains("authorization", await ReadErrorTextAsync(refusedTool), StringComparison.OrdinalIgnoreCase);
+        var id = Guid.NewGuid();
+        using var link = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-link"
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(link), StringComparison.Ordinal);
+        using var linkWithoutVersions = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-link-versions", eligibleOnly = true
+        }));
+        Assert.Contains("expectedVersions", await ReadErrorTextAsync(linkWithoutVersions), StringComparison.Ordinal);
+        using var linkWithFollowOn = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-follow-on",
+            eligibleOnly = true, recordChase = true
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(linkWithFollowOn), StringComparison.Ordinal);
+        using var mark = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { id }, decision = "NoCaseNeeded", operationKey = "mcp:classifier-mark"
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(mark), StringComparison.Ordinal);
+        using var missingVersions = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { id }, decision = "NoCaseNeeded", operationKey = "mcp:classifier-versions", eligibleOnly = true
+        }));
+        Assert.Contains("expectedVersions", await ReadErrorTextAsync(missingVersions), StringComparison.Ordinal);
+
+        using (var scope = classifier.Services.CreateScope())
+        {
+            var administrator = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var registry = scope.ServiceProvider.GetRequiredService<AutomationClientRegistry>();
+            await registry.SetEnabledAsync(false, administrator, "Integration-test stop", Guid.NewGuid().ToString("N"), CancellationToken.None);
+        }
+        using var stopped = await PostMcpAsync(client, token,
+            ToolCallPayload(8, "pegasus_whatsapp_message_list", new { undecidedOnly = true }));
+        Assert.Contains("disabled", await ReadErrorTextAsync(stopped), StringComparison.OrdinalIgnoreCase);
+    }
 
     [Fact]
     public async Task TheWhatsAppToolsNeedTheWhatsAppScope()
