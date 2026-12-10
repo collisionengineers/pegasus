@@ -1062,12 +1062,30 @@ public sealed class CaseReportGenerationTests
         var store = new FakeStore { FreezeOutcome = CaseReportFreezeOutcome.AlreadyConfirmed };
         var renderer = new RecordingRenderer();
         var custody = new RecordingCustody();
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AnAlreadyConfirmedArtifactIsReplayedWithoutRendering))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
+            Sample = static (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == scope.TraceId) spans.Add(activity);
+            },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
 
         var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
 
         Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
         Assert.Empty(renderer.Kinds);
         Assert.Equal(0, custody.Calls);
+        var artifact = Assert.Single(spans);
+        Assert.Equal("report.artifact", artifact.DisplayName);
+        Assert.Equal("AssessmentReport", artifact.GetTagItem("artifact.kind"));
+        Assert.Same(artifact, store.FreezeActivity);
     }
 
     [Fact]
@@ -1826,11 +1844,13 @@ public sealed class CaseReportGenerationTests
         public List<RecordCaseReportArtifactOutcomeRequest> Outcomes { get; } = [];
 
         public List<FreezeCaseReportGenerationRequest> Freezes { get; } = [];
+        public System.Diagnostics.Activity? FreezeActivity { get; private set; }
 
         public Task<CaseReportFreezeResult> FreezeAsync(
             FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken)
         {
             Sequence.Add("freeze");
+            FreezeActivity = System.Diagnostics.Activity.Current;
             Freezes.Add(request);
             if (Freeze is not null)
             {
