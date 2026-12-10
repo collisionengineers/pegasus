@@ -4159,7 +4159,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
     {
         Assert.NotNull(json);
         using var results = System.Text.Json.JsonDocument.Parse(json);
-        Assert.Equal(System.Text.Json.JsonValueKind.Null, results.RootElement.GetProperty("rejectedXml").ValueKind);
+        // The gateway's own writes omit an unset pointer; the test double's writes it as null.
+        Assert.True(
+            !results.RootElement.TryGetProperty("rejectedXml", out var pointer)
+            || pointer.ValueKind == System.Text.Json.JsonValueKind.Null);
         Assert.True(results.RootElement.GetProperty("relayConfirmed").GetBoolean());
         Assert.True(results.RootElement.TryGetProperty("callbackQueryDigest", out _));
     }
