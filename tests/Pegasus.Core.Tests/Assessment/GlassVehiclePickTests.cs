@@ -40,7 +40,7 @@ public sealed class GlassVehiclePickTests
 
     [Theory]
     [InlineData(GlassRepairEstimateSessionState.Active, null, ActorKind.Staff, true)]
-    [InlineData(GlassRepairEstimateSessionState.Active, "1979709", ActorKind.Staff, false)]
+    [InlineData(GlassRepairEstimateSessionState.Active, "1000001", ActorKind.Staff, false)]
     [InlineData(GlassRepairEstimateSessionState.Prepared, null, ActorKind.Staff, false)]
     [InlineData(GlassRepairEstimateSessionState.Active, null, ActorKind.Automation, false)]
     public void ASessionAwaitsItsVehicleWhileOpenWithNoEstimate(

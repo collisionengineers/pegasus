@@ -82,7 +82,7 @@
                             @foreach (var row in Model.Rows)
                             {
                                 var chosen = string.Equals(row.NatCode, Model.ChosenNatCode, StringComparison.Ordinal);
-                                <tr data-picker-row="@row.NatCode" aria-selected="@(chosen ? "true" : "false")">
+                                <tr data-picker-row="@row.NatCode">
                                     <td class="glass-picker-pick"><input type="radio" name="vehicle" value="@row.NatCode" required aria-label="@row.Derivative" checked="@(chosen ? "checked" : null)" /></td>
                                     <td class="glass-picker-derivative">@row.Derivative</td>
                                     <td>@OnSale(row)</td>

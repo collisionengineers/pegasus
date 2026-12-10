@@ -755,6 +755,9 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .glass-picker .table td.glass-picker-derivative{white-space:normal;min-width:150px}
 .glass-picker .table .glass-picker-pick{width:34px}
 .glass-picker .table td.glass-picker-pick input{width:1.125rem;height:1.125rem;min-height:0;margin:0}
+/* The checked radio is the chosen row, so the highlight follows the Engineer's click; the table's own selected look. */
+.glass-picker .table tr:has(td.glass-picker-pick input:checked) td{background:var(--navy-bg)}
+.glass-picker .table tr:has(td.glass-picker-pick input:checked) td:first-child{box-shadow:inset 3px 0 0 var(--red)}
 .glass-picker-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .auth-card.auth-card--wide .glass-picker-foot{margin-top:4px}
 .auth-card .glass-picker p.glass-picker-lead{margin:0;font-size:13.5px;color:var(--ink)}
