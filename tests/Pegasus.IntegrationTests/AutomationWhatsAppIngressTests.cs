@@ -84,6 +84,23 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.True(tokenResponse.IsSuccessStatusCode, tokenBody);
         using var tokenJson = JsonDocument.Parse(tokenBody);
         var token = tokenJson.RootElement.GetProperty("access_token").GetString()!;
+        using var excessScope = await client.PostAsync("/connect/token", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = ClassifierClientId,
+                ["client_secret"] = ClassifierClientSecret,
+                ["scope"] = "automation.whatsapp automation.cases openid"
+            }));
+        Assert.False(excessScope.IsSuccessStatusCode);
+        var ordinaryToken = await RequestTokenAsync(client, "automation.whatsapp automation.cases");
+        using var ordinaryList = await PostMcpAsync(client, ordinaryToken, ToolsListPayload(11));
+        using var ordinaryJson = await ReadJsonRpcAsync(ordinaryList);
+        var ordinaryTools = ordinaryJson.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(item => item.GetProperty("name").GetString()).ToArray();
+        Assert.Contains("pegasus_whatsapp_status", ordinaryTools);
+        Assert.Contains("pegasus_case_update_details", ordinaryTools);
+
         using var list = await PostMcpAsync(client, token, ToolsListPayload(1));
         using var listed = await ReadJsonRpcAsync(list);
         var tools = listed.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()

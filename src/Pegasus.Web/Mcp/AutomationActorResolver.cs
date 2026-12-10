@@ -265,6 +265,13 @@ internal sealed class AutomationActorResolver(
         string requiredScope,
         CancellationToken cancellationToken)
     {
+        if (WhatsAppClassifierTools.IsIssuedClassifier(principal) && !options.IsWhatsAppClassifier(clientId))
+        {
+            await DenyAsync(httpContext, SecurityEventType.Token, clientId,
+                ActionActor.Automation(clientId), "automation_token_rejected", cancellationToken);
+            httpContext.Items[AutomationMcp.RefusalRecordedItem] = true;
+            throw new McpException("The automation authorization is not valid.");
+        }
         if (!await registry.IsEnabledAsync(clientId, cancellationToken))
         {
             await DenyAsync(

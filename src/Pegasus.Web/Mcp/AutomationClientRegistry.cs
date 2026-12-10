@@ -145,6 +145,8 @@ public sealed class AutomationClientRegistry(
         options.DesktopSignInEnabled
         && string.Equals(clientId, AutomationMcp.DesktopClientId, StringComparison.Ordinal);
 
+    public bool IsWhatsAppClassifier(string? clientId) => options.IsWhatsAppClassifier(clientId);
+
     /// <summary>
     /// The per-request kill-switch check. Unknown client identities are
     /// disabled; the result is cached only for the configured seconds.

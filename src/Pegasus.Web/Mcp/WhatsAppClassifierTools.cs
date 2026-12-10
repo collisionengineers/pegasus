@@ -6,6 +6,8 @@ namespace Pegasus.Web.Mcp;
 
 internal static class WhatsAppClassifierTools
 {
+    public const string Claim = "pegasus_whatsapp_classifier";
+
     private static readonly FrozenSet<string> Allowed = new[]
     {
         "pegasus_case_get", "pegasus_case_search", "pegasus_whatsapp_chat_get",
@@ -14,10 +16,14 @@ internal static class WhatsAppClassifierTools
         "pegasus_whatsapp_link_case", "pegasus_whatsapp_mark_no_case"
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    public static bool IsIssuedClassifier(ClaimsPrincipal principal) =>
+        string.Equals(principal.GetClaim(Claim), "true", StringComparison.Ordinal);
+
     public static bool IsClassifier(ClaimsPrincipal? principal, AutomationMcpOptions options) =>
         principal is not null && !StaffGrantPrincipal.NamesStaff(principal)
-        && options.IsWhatsAppClassifier(principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
-            ?? principal.GetClaim(OpenIddictConstants.Claims.Subject));
+        && (IsIssuedClassifier(principal)
+            || !string.Equals(options.ClientId, principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? principal.GetClaim(OpenIddictConstants.Claims.Subject), StringComparison.Ordinal));
 
     public static bool Allows(string toolName) => Allowed.Contains(toolName);
 }

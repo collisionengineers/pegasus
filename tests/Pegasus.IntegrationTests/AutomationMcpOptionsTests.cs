@@ -21,6 +21,24 @@ public sealed class AutomationMcpOptionsTests
     }
 
     [Fact]
+    public void RetiredClassifierTokenRemainsRestrictedWhenClientConfigurationChanges()
+    {
+        var values = ProductionConfiguration();
+        values["AutomationMcp:WhatsAppClassifierClientId"] = "classifier-before";
+        values["AutomationMcp:WhatsAppClassifierClientSecret"] = "classifier-secret-more-than-32-characters";
+        var options = AutomationMcpOptions.TryCreate(Configuration(values));
+        Assert.NotNull(options);
+        var scopes = new List<string> { AutomationMcp.CasesScope, AutomationMcp.WhatsAppScope };
+        var classifier = AutomationPrincipal.Create("classifier-before", scopes, whatsappClassifier: true);
+        var regular = AutomationPrincipal.Create(options.ClientId, scopes);
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { WhatsAppClassifierClientId = null }));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { WhatsAppClassifierClientId = "classifier-after" }));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { ClientId = "classifier-before", WhatsAppClassifierClientId = "classifier-after" }));
+        Assert.False(WhatsAppClassifierTools.IsClassifier(regular, options));
+    }
+
+    [Fact]
     public void ProductionRequiresSeparateVersionedSecretsFromConfiguredVault()
     {
         var values = BaseConfiguration();
