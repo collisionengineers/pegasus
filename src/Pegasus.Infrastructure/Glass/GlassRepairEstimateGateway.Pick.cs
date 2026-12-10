@@ -297,7 +297,7 @@ public sealed partial class GlassRepairEstimateGateway
     private static GlassTreeFilterView Filter(IReadOnlyList<GlassTreeOption> options, string? value, string? fromCase) =>
         new(options, value, value is not null && value == fromCase ? GlassPresetSource.Case : GlassPresetSource.None);
 
-    private IReadOnlyList<GlassTreeOption> PlateYears()
+    private GlassTreeOption[] PlateYears()
     {
         var current = timeProvider.GetUtcNow().Year;
         return Enumerable.Range(EarliestPlateYear, current - EarliestPlateYear + 1)
