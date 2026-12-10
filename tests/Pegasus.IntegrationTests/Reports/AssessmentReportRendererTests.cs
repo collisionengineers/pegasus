@@ -1044,8 +1044,7 @@ public sealed partial class AssessmentReportRendererTests
     /// <summary>
     /// A render is timed in two phases besides the one-off font start, each
     /// wrapping only its own call: the photo preparation and QuestPDF's
-    /// GeneratePdf. They are allowlisted names with no tags, so nothing about
-    /// the Case or the images leaves the process.
+    /// GeneratePdf. The photo phase carries only bounded counts.
     /// </summary>
     [Fact]
     public async Task ARenderEmitsItsTwoAllowlistedPhasesInOrder()
@@ -1074,7 +1073,10 @@ public sealed partial class AssessmentReportRendererTests
         };
         System.Diagnostics.ActivitySource.AddActivityListener(listener);
 
-        await renderer.RenderAsync(ReadySnapshot(), CaseReportArtifactKind.AssessmentReport);
+        using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+        {
+            await renderer.RenderAsync(ReadySnapshot(), CaseReportArtifactKind.AssessmentReport);
+        }
 
         string[] phases;
         lock (stopped)
@@ -1085,11 +1087,46 @@ public sealed partial class AssessmentReportRendererTests
                 .ToArray();
         }
 
-        Assert.Equal(["report.photos.prepare", "report.pdf.generate"], phases);
+        Assert.Equal(["report.gate.wait", "report.photos.prepare", "report.pdf.generate", "report.artifact"], phases);
         Assert.All(phases, phase => Assert.True(DocumentReadTelemetry.IsAllowedPhase(phase)));
         lock (stopped)
         {
-            Assert.All(stopped, activity => Assert.Empty(activity.TagObjects));
+            var photos = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
+            Assert.Equal(1, photos.GetTagItem("photo.count"));
+            Assert.Equal(0, photos.GetTagItem("photo.cache_hits"));
+            Assert.Equal(0, photos.GetTagItem("photo.cache_misses"));
+            Assert.All(stopped.Where(activity => activity.DisplayName != "report.renderer.initialize"), activity =>
+                Assert.Equal("AssessmentReport", activity.GetTagItem("artifact.kind")));
+            stopped.Clear();
+        }
+
+        var brokenBytes = new byte[] { 1, 2, 3 };
+        var broken = new ReportImageEvidence(
+            "broken.jpg", "image/jpeg", ReportImageContent.Opened(_ => Task.FromResult(brokenBytes)),
+            Convert.ToHexStringLower(SHA256.HashData(brokenBytes)));
+        using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+        {
+            await Assert.ThrowsAsync<ReportRenderRejectedException>(() => renderer.RenderAsync(
+                ReadySnapshot() with { Photos = [broken] }, CaseReportArtifactKind.AssessmentReport));
+        }
+        lock (stopped)
+        {
+            var failed = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
+            Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, failed.Status);
+            stopped.Clear();
+        }
+        using (var workspace = DocumentReadTelemetry.Start("web.case.resource"))
+        {
+            await renderer.RenderAsync(ReadySnapshot(), CaseReportArtifactKind.AssessmentReport);
+            Assert.Same(workspace, System.Diagnostics.Activity.Current);
+        }
+        lock (stopped)
+        {
+            var previewPhotos = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
+            var previewPdf = Assert.Single(stopped, activity => activity.DisplayName == "report.pdf.generate");
+            Assert.Null(previewPhotos.GetTagItem("artifact.kind"));
+            Assert.Null(previewPdf.GetTagItem("artifact.kind"));
+            Assert.DoesNotContain(stopped, activity => activity.DisplayName == "report.artifact");
         }
     }
 

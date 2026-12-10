@@ -238,9 +238,11 @@ internal sealed partial class CachedDocumentContentStore(
         if (cached is not null)
         {
             metrics?.RecordHit();
+            DocumentReadTelemetry.RecordPhotoCache(hit: true);
             return Result(request, source, cached);
         }
         metrics?.RecordMiss();
+        DocumentReadTelemetry.RecordPhotoCache(hit: false);
 
         // A cache miss is a Box read, so it takes the same gate and
         // the same 429/5xx retry as every other managed read rather than

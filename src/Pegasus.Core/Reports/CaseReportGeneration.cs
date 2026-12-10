@@ -1075,6 +1075,28 @@ public sealed class GenerateCaseReport(
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Reason);
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
 
+        using var artifactTiming = DocumentReadTelemetry.StartReportArtifact(request.Kind.ToString());
+        try
+        {
+            var result = await ExecuteArtifactAsync(request, cancellationToken).ConfigureAwait(false);
+            if (artifactTiming is not null)
+            {
+                System.Diagnostics.Activity.Current?.SetStatus(
+                    result.Outcome == CaseReportGenerationOutcome.Generated
+                        ? System.Diagnostics.ActivityStatusCode.Ok : System.Diagnostics.ActivityStatusCode.Error);
+            }
+            return result;
+        }
+        catch
+        {
+            if (artifactTiming is not null) System.Diagnostics.Activity.Current?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+            throw;
+        }
+    }
+
+    private async Task<CaseReportGenerationResult> ExecuteArtifactAsync(
+        GenerateCaseReportRequest request, CancellationToken cancellationToken)
+    {
         var frozen = await store.FreezeAsync(
             new FreezeCaseReportGenerationRequest(
                 request.Actor,
