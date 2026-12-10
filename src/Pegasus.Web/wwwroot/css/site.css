@@ -744,6 +744,23 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .auth-card .glass-wait .icon{color:var(--muted)}
 .auth-card .glass-wait+p{margin:14px 0 0}
 .auth-card .glass-case{margin:-24px 0 24px}
+/* The vehicle picker a plate Glass's does not know opens on (round v65). */
+.glass-picker{display:grid;gap:12px;min-width:0}
+.glass-picker .filter-bar.glass-picker-filters{margin:0}
+.glass-picker .glass-picker-filters .field{flex:1 1 145px}
+.glass-picker .glass-picker-filters .field>label{display:flex;align-items:center;gap:6px;min-height:18px}
+.glass-picker .glass-picker-count{margin:0;font-size:12px;color:var(--muted)}
+.glass-picker .table-wrap{max-height:330px}
+.glass-picker .table td,.glass-picker .table th{white-space:nowrap}
+.glass-picker .table td.glass-picker-derivative{white-space:normal;min-width:150px}
+.glass-picker .table .glass-picker-pick{width:34px}
+.glass-picker .table td.glass-picker-pick input{width:1.125rem;height:1.125rem;min-height:0;margin:0}
+/* The checked radio is the chosen row, so the highlight follows the Engineer's click; the table's own selected look. */
+.glass-picker .table tr:has(td.glass-picker-pick input:checked) td{background:var(--navy-bg)}
+.glass-picker .table tr:has(td.glass-picker-pick input:checked) td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+.glass-picker-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.auth-card.auth-card--wide .glass-picker-foot{margin-top:4px}
+.auth-card .glass-picker p.glass-picker-lead{margin:0;font-size:13.5px;color:var(--ink)}
 .auth-notice{margin-bottom:24px;font-size:12px;color:var(--danger)}
 .auth-notice:focus{outline:2px solid var(--focus);outline-offset:3px}
 .password-control{position:relative}

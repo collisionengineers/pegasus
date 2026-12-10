@@ -1691,6 +1691,43 @@ public static class CaseWorkspaceLabels
         public const string KeepOpen = "Keep this window open.";
 
         /// <summary>
+        /// The vehicle picker a plate Glass's does not know opens on (round
+        /// v65, operator, 10 December 2026: J and B approved as drawn).
+        /// </summary>
+        public static string PickerLead(string registration) =>
+            $"Glass's does not know {registration}. Choose the vehicle.";
+
+        public const string PlateYear = "Plate year";
+        public const string PlateMonth = "Plate month";
+        public const string Doors = "Doors";
+        public const string Derivative = "Derivative";
+
+        /// <summary>The picker's filter button for a browser without script.</summary>
+        public const string Apply = "Apply";
+        public const string OnSale = "On sale";
+        public const string Power = "Power";
+        public const string Any = "Any";
+        public const string Car = "Car";
+        public const string Selected = "Selected";
+
+        /// <summary>The source word beside a filter the Case's own facts set.</summary>
+        public const string FromCase = "Case";
+
+        public static string VehicleCount(long count) =>
+            count == 1 ? "1 vehicle" : $"{count.ToString(System.Globalization.CultureInfo.InvariantCulture)} vehicles";
+
+        public const string UseVehicle = "Use this vehicle";
+        public const string OpenBlank = "Open on a blank vehicle";
+        public const string NoVehicle = "No vehicle matches these choices.";
+        public const string TooManyVehicles = "More than 200 vehicles match. Narrow the choices.";
+        public const string MonthNeeded = "Choose the plate month to list the vehicles.";
+        public const string YearNeeded = "Choose the plate year to list the vehicles.";
+
+        /// <summary>The plate months as the picker names them, January first.</summary>
+        public static IReadOnlyList<string> MonthNames { get; } =
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+        /// <summary>
         /// The Case a Glass's window belongs to, as the ribbon names it: its
         /// reference, then its registration when it has one (v52 F).
         /// </summary>

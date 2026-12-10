@@ -65,13 +65,17 @@ public static class GlassSessionHelpPolicy
 
     /// <summary>
     /// Why the Automation may not act in a member of staff's session now:
-    /// <see cref="NotActiveCode"/> once it has left <c>Active</c>; null when
-    /// it may.
+    /// <see cref="NotActiveCode"/> once it has left <c>Active</c>, and while it
+    /// waits for its vehicle to be chosen, with no estimate open; null when it
+    /// may.
     /// </summary>
     public static string? RefusalOf(GlassRepairEstimateSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return session.State == GlassRepairEstimateSessionState.Active ? null : NotActiveCode;
+        return session.State == GlassRepairEstimateSessionState.Active
+            && !GlassVehiclePick.AwaitsVehiclePick(session)
+                ? null
+                : NotActiveCode;
     }
 
     /// <summary>

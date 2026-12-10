@@ -255,6 +255,25 @@ internal sealed class GlassRepairEstimateSessionEntity : IApplicationManagedConc
     public Guid ConcurrencyToken { get; set; }
 }
 
+/// <summary>
+/// The Glass's vehicle last chosen for a Case in the picker a plate Glass's
+/// does not know opens on: one row per Case, kept for the Case's next new
+/// estimate while it records the same registration (operator, 10 December
+/// 2026). It is kept apart from the sessions, which go with their staff
+/// account.
+/// </summary>
+internal sealed class GlassVehicleChoiceEntity
+{
+    public Guid CaseId { get; set; }
+    // The Case registration the choice was made for; another plate starts the picker from the Case's facts.
+    public required string Registration { get; set; }
+    // The chosen tree row and the filters it was listed under, as JSON.
+    public required string ChoiceJson { get; set; }
+    // Who chose; no key to the staff accounts, so the choice outlives a removed account.
+    public Guid ChosenByUserId { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}
+
 /// <summary>The values of <see cref="GlassRepairEstimateSessionEntity.OwnerKind"/>.</summary>
 internal static class GlassSessionOwner
 {

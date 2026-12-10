@@ -1531,8 +1531,8 @@ public sealed class GlassRepairEstimatePersistenceTests
             return userId;
         }
 
-        private static async Task<Guid> SeedCaseAsync(
-            PooledDbContextFactory<PegasusDbContext> factory,
+        internal static async Task<Guid> SeedCaseAsync(
+            IDbContextFactory<PegasusDbContext> factory,
             string reference,
             int sequence,
             DateTimeOffset occurredAtUtc)

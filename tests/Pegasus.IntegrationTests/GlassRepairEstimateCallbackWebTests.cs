@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
@@ -49,6 +53,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
     private const string PegasusOrigin = "https://localhost:7139/";
     internal const string CallbackRoute = "/Integrations/Glass/Callback/";
     internal const string OpeningRoute = "/Integrations/Glass/Opening/";
+    internal const string VehicleRoute = "/Integrations/Glass/Vehicle/";
     private const string FixtureAccount = "glass-fixture-account";
 
     /// <summary>The Glass's login of a colleague whose connector runs a session: a made-up username.</summary>
@@ -832,16 +837,60 @@ public sealed class GlassRepairEstimateCallbackWebTests
     /// as a rejected export, and the Estimate section offers to fetch the same
     /// estimate again beside a new launch. Fetching it after the export is
     /// readable lands the repair spec without a second vehicle or estimate.
+    /// A legacy session-wide occurrence already retained before deployment is
+    /// replayed as-is when the exact refused export is delivered.
     /// </summary>
-    [Fact]
-    public async Task AnUnreadableExportOffersAFetchAgainThatLandsTheSameEstimate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableExportReplaysLegacyCustodyOrKeepsARemovedArtifactRemoved(bool removeBeforeReturn)
     {
         await using var workspace = await Workspace.CreateAsync(role: StaffRoleNames.User);
         await workspace.SetStandardRateAsync(80m);
         await workspace.ClaimLeaseAsync();
         var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var launch = Assert.Single(await workspace.SessionsAsync());
+        const string rejectedXml = "<Estimation><GlobalSetting /></Estimation>";
+        var rejectedBytes = Encoding.UTF8.GetBytes(rejectedXml);
+        var rejectedSha256 = Convert.ToHexStringLower(SHA256.HashData(rejectedBytes));
+        var rejectedOperationKey =
+            $"{launch.OperationKey}:rejected-xml:{rejectedSha256[..16]}";
+        var legacyOccurrenceIdentity = $"glass-estimate:{launch.Id:D}:rejected-xml";
         workspace.Mva.Set("GET /ndp_download/", new(
-            HttpStatusCode.OK, "<Estimation><GlobalSetting /></Estimation>", ContentType: "application/xml"));
+            HttpStatusCode.OK, rejectedXml, ContentType: "application/xml"));
+
+        CaseArtifactCustodyResult original;
+        await using (var scope = workspace.CreateScope())
+        {
+            original = await scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>().RetainAsync(
+                new CaseArtifactCustodyRequest(
+                    ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                    workspace.CaseId,
+                    IntakeReceiptId: null,
+                    OccurrenceIdentity: legacyOccurrenceIdentity,
+                    OperationKey: rejectedOperationKey,
+                    FileName: $"glass-estimate-{launch.ProviderEstimateId}-rejected.xml",
+                    MediaType: "application/xml",
+                    ContentLength: rejectedBytes.LongLength,
+                    Sha256: rejectedSha256,
+                    Content: new MemoryStream(rejectedBytes, writable: false),
+                    SemanticRole: DocumentSemanticRole.CeEstimate,
+                    SeriesIdentity: GlassRepairEstimateGateway.SeriesIdentity(
+                        launch.ProviderEstimateId!, "rejected-xml")),
+                CancellationToken.None);
+        }
+
+        if (removeBeforeReturn)
+        {
+            await using var scope = workspace.CreateScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == original.VersionId);
+            version.IsLogicallyRemoved = true;
+            await context.SaveChangesAsync();
+        }
 
         using var returned = await workspace.ReturnAsync(correlation);
 
@@ -850,7 +899,49 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
         Assert.Equal("glass.export.unreadable", failed.FailureCode);
         Assert.Empty(await workspace.EstimatesAsync());
-        Assert.Equal("application/xml", Assert.Single(await workspace.RetainedMediaTypesAsync()));
+        if (!removeBeforeReturn)
+        {
+            Assert.Equal("application/xml", Assert.Single(await workspace.RetainedMediaTypesAsync()));
+        }
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var retained = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join document in context.Set<CaseDocumentEntity>().AsNoTracking()
+                    on occurrence.DocumentId equals document.Id
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == workspace.CaseId
+                    && occurrence.OperationKey == rejectedOperationKey
+                select new { Occurrence = occurrence, Document = document, Version = version })
+                .SingleAsync();
+            Assert.Equal(legacyOccurrenceIdentity, retained.Occurrence.SourceOccurrenceIdentity);
+            Assert.Equal(original.DocumentId, retained.Document.Id);
+            Assert.Equal(original.VersionId, retained.Version.Id);
+            Assert.Equal(original.OccurrenceId, retained.Occurrence.Id);
+            Assert.Equal(rejectedSha256, retained.Version.Sha256);
+            Assert.Equal(removeBeforeReturn, retained.Version.IsLogicallyRemoved);
+
+            var resultArtifacts = await context.Set<GlassRepairEstimateSessionEntity>()
+                .Where(item => item.Id == launch.Id)
+                .Select(item => item.ResultArtifactsJson)
+                .SingleAsync();
+            using var resultJson = JsonDocument.Parse(resultArtifacts!);
+            if (removeBeforeReturn)
+            {
+                Assert.False(resultJson.RootElement.TryGetProperty("rejectedXml", out _));
+            }
+            else
+            {
+                var rejected = resultJson.RootElement.GetProperty("rejectedXml");
+                Assert.Equal(original.DocumentId, rejected.GetProperty("documentId").GetGuid());
+                Assert.Equal(original.VersionId, rejected.GetProperty("versionId").GetGuid());
+                Assert.Equal(original.OccurrenceId, rejected.GetProperty("occurrenceId").GetGuid());
+            }
+        }
         var html = await workspace.CaseHtmlAsync();
         Assert.Contains("Fetch again", html, StringComparison.Ordinal);
         Assert.Contains("handler=LaunchGlass", html, StringComparison.Ordinal);
@@ -868,6 +959,116 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal(1, workspace.Mva.Count("GET /index/create-new-vehicle"));
         Assert.Equal(1, workspace.Mva.Count("POST /ere/start-ere"));
         Assert.DoesNotContain("Fetch again", await workspace.CaseHtmlAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RefusedPlaceholderSheetGenerationsAndExactReplayUseRealCaseCustody()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var workspace = await Workspace.CreateAsync(logs: logs);
+        await workspace.SetStandardRateAsync(80m);
+        await workspace.ClaimLeaseAsync();
+        GlassProviderFixture.ScriptUnknownPlate(workspace.Mva);
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK, string.Empty));
+
+        var sheetA = "%PDF-1.4\nrefused render A"u8.ToArray();
+        var sheetB = "%PDF-1.4\nrefused render B"u8.ToArray();
+        GlassProviderFixture.ScriptEstimator(workspace.Mva, sheetA);
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+
+        var firstFailure = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, firstFailure.State);
+        Assert.Equal("glass.export.unreadable", firstFailure.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        var html = await workspace.CaseHtmlAsync();
+        Assert.Contains("Fetch again", html, StringComparison.Ordinal);
+
+        GlassProviderFixture.ScriptEstimator(workspace.Mva, sheetB);
+        using (var second = await workspace.PostGlassAsync("ResumeGlass", FormFor(html, "ResumeGlass")))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(second, workspace.CaseId);
+        }
+
+        var secondFailure = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, secondFailure.State);
+        Assert.Equal("glass.export.unreadable", secondFailure.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        html = await workspace.CaseHtmlAsync();
+
+        var generations = new List<(DocumentOccurrenceEntity Occurrence, CaseDocumentEntity Document, DocumentVersionEntity Version)>();
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var rows = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join document in context.Set<CaseDocumentEntity>().AsNoTracking()
+                    on occurrence.DocumentId equals document.Id
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == workspace.CaseId
+                    && occurrence.OperationKey.StartsWith($"{firstFailure.OperationKey}:rejected-pdf:")
+                select new { Occurrence = occurrence, Document = document, Version = version })
+                .ToListAsync();
+            generations.AddRange(rows.Select(item => (item.Occurrence, item.Document, item.Version)));
+        }
+
+        Assert.Equal(2, generations.Count);
+        var operationA = $"{firstFailure.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheetA))[..16]}";
+        var operationB = $"{firstFailure.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheetB))[..16]}";
+        var firstGeneration = Assert.Single(generations, item => item.Occurrence.OperationKey == operationA);
+        var secondGeneration = Assert.Single(generations, item => item.Occurrence.OperationKey == operationB);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(
+            GlassProviderFixture.EreId, "rejected-pdf"), firstGeneration.Document.SeriesIdentity);
+        Assert.Equal(firstGeneration.Document.SeriesIdentity, secondGeneration.Document.SeriesIdentity);
+        Assert.NotEqual(firstGeneration.Document.Id, secondGeneration.Document.Id);
+        Assert.NotEqual(firstGeneration.Version.Id, secondGeneration.Version.Id);
+        Assert.NotEqual(firstGeneration.Occurrence.SourceOccurrenceIdentity,
+            secondGeneration.Occurrence.SourceOccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                firstFailure.Id, Convert.ToHexStringLower(SHA256.HashData(sheetA))),
+            firstGeneration.Occurrence.SourceOccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                firstFailure.Id, Convert.ToHexStringLower(SHA256.HashData(sheetB))),
+            secondGeneration.Occurrence.SourceOccurrenceIdentity);
+        using (var replay = await workspace.PostGlassAsync("ResumeGlass", FormFor(html, "ResumeGlass")))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(replay, workspace.CaseId);
+        }
+
+        var replayed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, replayed.State);
+        Assert.Equal("glass.export.unreadable", replayed.FailureCode);
+        Assert.Empty(await workspace.EstimatesAsync());
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            Assert.Equal(2, await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .CountAsync(item => item.CaseId == workspace.CaseId
+                    && item.OperationKey.StartsWith($"{firstFailure.OperationKey}:rejected-pdf:")));
+            var results = await context.Set<GlassRepairEstimateSessionEntity>()
+                .Where(item => item.Id == firstFailure.Id)
+                .Select(item => item.ResultArtifactsJson)
+                .SingleAsync();
+            using var json = JsonDocument.Parse(results!);
+            var rejected = json.RootElement.GetProperty("rejectedPdf");
+            Assert.Equal(secondGeneration.Document.Id, rejected.GetProperty("documentId").GetGuid());
+            Assert.Equal(secondGeneration.Version.Id, rejected.GetProperty("versionId").GetGuid());
+            Assert.Equal(secondGeneration.Occurrence.Id, rejected.GetProperty("occurrenceId").GetGuid());
+        }
+        Assert.DoesNotContain(logs.Entries, entry =>
+            entry.Message.Contains("could not retain an export in custody", StringComparison.Ordinal));
+        Assert.Equal(1, workspace.Mva.Count("POST /index/unqualified-vehicle-insert"));
     }
 
     /// <summary>
@@ -946,6 +1147,177 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Single(await workspace.EstimatesAsync());
         Assert.Equal(2, (await workspace.RetainedMediaTypesAsync()).Count);
         Assert.Equal(completedVersion, await workspace.CaseVersionAsync());
+    }
+
+    [Fact]
+    public async Task RefusedReturnReopensSameVehicleAndEstimateUntilItsSuccessfulImportLinksTheSpec()
+    {
+        var clock = new GlassRepairEstimateGatewayTests.TestClock(FixedUtcNow);
+        await using var workspace = await Workspace.CreateAsync(clock: clock);
+        await workspace.ClaimLeaseAsync();
+
+        var firstCorrelation = await workspace.LaunchAndReadCorrelationAsync();
+        var first = Assert.Single(await workspace.SessionsAsync());
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(firstCorrelation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, (await workspace.SessionsAsync()).Single().State);
+        Assert.Empty(await workspace.EstimatesAsync());
+        var vehicleCreations = workspace.Mva.Count("GET /index/create-new-vehicle");
+
+        using var firstReopen = await workspace.PostGlassAsync(
+            "LaunchGlass", FormFor(await workspace.CaseHtmlAsync(), "LaunchGlass"));
+        var firstReopenEstimator = ReadEstimator(firstReopen);
+        var second = Assert.Single(await workspace.SessionsAsync(), item => item.Id != first.Id);
+        Assert.Equal(first.ProviderVehicleId, second.ProviderVehicleId);
+        Assert.Equal(first.ProviderEstimateId, second.ProviderEstimateId);
+        Assert.Equal(vehicleCreations, workspace.Mva.Count("GET /index/create-new-vehicle"));
+
+        var secondCorrelation = new Uri(Query(firstReopenEstimator.Query)["caller"], UriKind.Absolute)
+            .Segments[^1];
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        clock.Offset = TimeSpan.FromSeconds(1);
+        using (var secondRefusal = await workspace.ReturnAsync(secondCorrelation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(secondRefusal, workspace.CaseId);
+        }
+        Assert.Equal(GlassRepairEstimateSessionState.Failed,
+            (await workspace.SessionsAsync()).Single(item => item.Id == second.Id).State);
+
+        using var repeatedReopen = await workspace.PostGlassAsync(
+            "LaunchGlass", FormFor(await workspace.CaseHtmlAsync(), "LaunchGlass"));
+        var repeatedEstimator = ReadEstimator(repeatedReopen);
+        var third = Assert.Single(await workspace.SessionsAsync(), item => item.Id != first.Id && item.Id != second.Id);
+        Assert.Equal(first.ProviderVehicleId, third.ProviderVehicleId);
+        Assert.Equal(first.ProviderEstimateId, third.ProviderEstimateId);
+        Assert.Equal(vehicleCreations, workspace.Mva.Count("GET /index/create-new-vehicle"));
+
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK,
+            GlassEstimateXmlParserTests.GlassExport.BuildXml(), ContentType: "application/xml"));
+        var thirdCorrelation = new Uri(Query(repeatedEstimator.Query)["caller"], UriKind.Absolute)
+            .Segments[^1];
+        clock.Offset = TimeSpan.FromSeconds(2);
+        using (var returned = await workspace.ReturnAsync(thirdCorrelation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+
+        var completed = (await workspace.SessionsAsync()).Single(item => item.Id == third.Id);
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        var landedSpec = Assert.Single(await workspace.EstimatesAsync());
+        Assert.Equal(RepairSpecificationSourceRoute.Glasses, landedSpec.Source.Route);
+        await workspace.AssertGlassLinkAsync(landedSpec.SpecificationId, first.ProviderVehicleId!, first.ProviderEstimateId!);
+
+        var emptySpec = await workspace.SeedEmptySpecAsync();
+        using var afterImportPage = await workspace.Client.GetAsync(
+            $"/Cases/{workspace.CaseId:D}?section=estimate&estimate={emptySpec:D}");
+        var afterImportHtml = await afterImportPage.Content.ReadAsStringAsync();
+        var freshForm = FormFor(afterImportHtml, "LaunchGlass");
+        using var afterImport = await workspace.PostGlassAsync("LaunchGlass", freshForm);
+        var freshEstimator = ReadEstimator(afterImport);
+        var latest = Assert.Single(await workspace.SessionsAsync(), item => item.Id != first.Id
+            && item.Id != second.Id && item.Id != third.Id);
+        Assert.False((await workspace.ProviderStateAsync(latest.Id)).GetProperty("linked").GetBoolean());
+        Assert.Equal(vehicleCreations + 1, workspace.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.NotNull(freshEstimator);
+    }
+
+    [Fact]
+    public async Task RefusedReturnReopenSupersedesSameVehicleConnectorAndColleagueSessionsInSql()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        var connectorId = await workspace.SeedConnectorSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(FixtureAccount),
+            providerVehicleId: failed.ProviderVehicleId);
+        var colleagueId = await workspace.SeedColleagueAsync("glass-reopen-colleague");
+        var staffSessionId = await workspace.SeedStaffSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(ColleagueAccount),
+            failed.ProviderVehicleId!,
+            colleagueId);
+        var vehicleCreations = workspace.Mva.Count("GET /index/create-new-vehicle");
+
+        var reopened = await workspace.LaunchThroughGatewayAsync("sql-refused-takeover");
+
+        var sessions = await workspace.SessionsAsync();
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, Assert.Single(sessions, item => item.Id == connectorId).State);
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, Assert.Single(sessions, item => item.Id == staffSessionId).State);
+        Assert.Equal(failed.ProviderVehicleId, reopened.ProviderVehicleId);
+        Assert.Equal(failed.ProviderEstimateId, reopened.ProviderEstimateId);
+        Assert.Equal(vehicleCreations, workspace.Mva.Count("GET /index/create-new-vehicle"));
+    }
+
+    [Fact]
+    public async Task RefusedReturnReopenRefusesSameVehicleConnectorMidImportBeforeSqlLaunchOrGlassContact()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        var connectorId = await workspace.SeedConnectorSessionAsync(
+            workspace.CaseId,
+            GlassAccountKey.Of(FixtureAccount),
+            GlassRepairEstimateSessionState.Importing,
+            providerVehicleId: failed.ProviderVehicleId);
+        var requestsBefore = workspace.Mva.Requests.Count;
+
+        var conflict = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(
+            () => workspace.LaunchThroughGatewayAsync("sql-refused-importing-takeover"));
+
+        Assert.Equal(GlassRepairEstimateSessionConflict.Importing, conflict.Conflict);
+        Assert.Equal(requestsBefore, workspace.Mva.Requests.Count);
+        var sessions = await workspace.SessionsAsync();
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(GlassRepairEstimateSessionState.Importing, Assert.Single(sessions, item => item.Id == connectorId).State);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, Assert.Single(sessions, item => item.Id == failed.Id).State);
+    }
+
+    [Fact]
+    public async Task RefusedRealVehicleReopenWithChangedCaseRegistrationStopsBeforeSqlLaunchOrGlassContact()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var refusedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "ZZ99ZZZ");
+        workspace.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, refusedXml, ContentType: "application/xml"));
+        using (var refused = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(refused, workspace.CaseId);
+        }
+        var failed = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.False((await workspace.ProviderStateAsync(failed.Id)).GetProperty("placeholder").GetBoolean());
+        await workspace.ChangeRegistrationAsync("XY65ZZZ");
+        var requestsBefore = workspace.Mva.Requests.Count;
+
+        var refusal = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(
+            () => workspace.LaunchThroughGatewayAsync("sql-refused-changed-registration"));
+
+        Assert.Contains("registration has changed", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(requestsBefore, workspace.Mva.Requests.Count);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed,
+            Assert.Single(await workspace.SessionsAsync()).State);
     }
 
     /// <summary>
@@ -1282,6 +1654,31 @@ public sealed class GlassRepairEstimateCallbackWebTests
     }
 
     [Fact]
+    public async Task NewRepairSpecIntentSurvivesTheRenderedLaunchFormAndControlsRefresh()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        using var page = await workspace.Client.GetAsync(
+            $"/Cases/{workspace.CaseId:D}?section=estimate&estimate=new");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var initialHtml = await page.Content.ReadAsStringAsync();
+        var initialForm = FormFor(initialHtml, "LaunchGlass");
+        Assert.Equal("new", initialForm["estimate"]);
+        Assert.Contains("estimate=new", initialHtml, StringComparison.Ordinal);
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, $"/Cases/{workspace.CaseId:D}?handler=GlassSession&estimate=new");
+        request.Headers.Add("X-Pegasus-Edit-Lease", initialForm["editLeaseToken"]);
+        using var refreshed = await workspace.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        var refreshedHtml = await refreshed.Content.ReadAsStringAsync();
+        Assert.Equal("new", FormFor(refreshedHtml, "LaunchGlass")["estimate"]);
+        Assert.Contains("estimate=new", refreshedHtml, StringComparison.Ordinal);
+        Assert.Empty(workspace.Mva.Requests);
+    }
+
+    [Fact]
     public async Task StaleClosePreservesTheHoldAndRequiresFreshConfirmation()
     {
         await using var workspace = await Workspace.CreateAsync();
@@ -1427,6 +1824,37 @@ public sealed class GlassRepairEstimateCallbackWebTests
         public bool Armed { get; set; }
     }
 
+    private sealed record CapturedLog(string Category, Microsoft.Extensions.Logging.LogLevel Level, string Message);
+
+    private sealed class CapturingLoggerProvider : Microsoft.Extensions.Logging.ILoggerProvider
+    {
+        private readonly ConcurrentQueue<CapturedLog> entries = new();
+
+        public IReadOnlyList<CapturedLog> Entries => [.. entries];
+
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) =>
+            new CapturingLogger(categoryName, entries);
+
+        public void Dispose() { }
+
+        private sealed class CapturingLogger(
+            string category, ConcurrentQueue<CapturedLog> entries) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                Microsoft.Extensions.Logging.LogLevel logLevel,
+                Microsoft.Extensions.Logging.EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue(new(category, logLevel, formatter(state, exception)));
+        }
+    }
+
     /// <summary>The host's own Case header read, faulting while the switch is armed.</summary>
     private sealed class FaultingCaseHeaders(IGetCaseHeader inner, CaseReadFault fault) : IGetCaseHeader
     {
@@ -1480,6 +1908,14 @@ public sealed class GlassRepairEstimateCallbackWebTests
             fault.ResumeFailure is { } failure
                 ? Task.FromException<GlassRepairEstimateStep>(failure)
                 : inner.PrepareResumeAsync(request, cancellationToken);
+
+        public Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
+            ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken) =>
+            inner.ReadVehiclePickerAsync(actor, sessionId, query, cancellationToken);
+
+        public Task<GlassRepairEstimateStep> PrepareVehiclePickAsync(
+            GlassVehiclePickRequest request, CancellationToken cancellationToken) =>
+            inner.PrepareVehiclePickAsync(request, cancellationToken);
 
         public Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
             Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
@@ -1693,6 +2129,44 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 "name=\"editLeaseToken\"", await CaseHtmlAsync(), StringComparison.Ordinal);
         }
 
+        public async Task ChangeRegistrationAsync(string registration)
+        {
+            var leaseToken = FormFor(await CaseHtmlAsync(), "LaunchGlass")["editLeaseToken"];
+            var actor = ActionActor.Staff(
+                DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var page = await scope.ServiceProvider.GetRequiredService<IGetCasePageFrame>()
+                .ExecuteAsync(new(CaseId, actor, Work: CaseWorkSelector.Current), CancellationToken.None)
+                ?? throw new InvalidOperationException("The test Case page was not available.");
+            var vehicle = page.Data.Vehicle;
+            var mileage = vehicle.Mileage.Current?.Value
+                ?? throw new InvalidOperationException("The test Case has no mileage.");
+            if (!CaseOdometer.TryParseUnit(vehicle.MileageUnit.Current?.Value, out var mileageUnit))
+            {
+                throw new InvalidOperationException("The test Case has no mileage unit.");
+            }
+
+            await scope.ServiceProvider.GetRequiredService<ISaveCaseWorkspace>().ExecuteAsync(
+                new SaveCaseWorkspaceRequest(
+                    CaseId,
+                    page.Data.Version,
+                    actor,
+                    $"change-registration-{Guid.NewGuid():N}",
+                    null,
+                    leaseToken)
+                {
+                    Vehicle = new(
+                        registration,
+                        vehicle.Make.Current?.Value,
+                        vehicle.Model.Current?.Value,
+                        new(mileage, mileageUnit, page.Data.Workspace?.VehicleMileageDisplayUnit),
+                        null,
+                        vehicle.Year.Current?.Value),
+                },
+                CancellationToken.None);
+            await ClaimLeaseAsync();
+        }
+
         public async Task<GlassRepairEstimateCaseFacts> RequireCaseAuthorityAsync(
             long expectedVersion,
             string leaseToken)
@@ -1781,6 +2255,27 @@ public sealed class GlassRepairEstimateCallbackWebTests
         public async Task<HttpResponseMessage> LaunchAsync() =>
             await PostGlassAsync("LaunchGlass", await LaunchFormAsync());
 
+        public async Task<GlassRepairEstimateSession> LaunchThroughGatewayAsync(string operationKey)
+        {
+            var leaseToken = FormFor(await CaseHtmlAsync(), "ReleaseLease")["editLeaseToken"];
+            var actor = ActionActor.Staff(
+                DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var gateway = scope.ServiceProvider.GetRequiredService<IGlassRepairEstimateGateway>();
+            var step = await gateway.PrepareLaunchAsync(
+                new GlassRepairEstimateLaunchRequest(
+                    actor,
+                    CaseId,
+                    await CaseVersionAsync(),
+                    leaseToken,
+                    operationKey,
+                    Guid.NewGuid()),
+                CancellationToken.None);
+            return step.Continuation == GlassRepairEstimateContinuation.Launch
+                ? await gateway.ContinueLaunchAsync(new(actor, step.Session.Id), CancellationToken.None)
+                : step.Session;
+        }
+
         /// <summary>
         /// The one-use token the provider will return with, read where the
         /// operator's browser reads it: out of the address they were sent to.
@@ -1826,8 +2321,30 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 Assert.Equal(HttpStatusCode.OK, page.StatusCode);
             }
 
-            return await FollowAsync(opening);
+            var went = await FollowAsync(opening);
+            if (!AnswerPickerBlank
+                || went.StatusCode != HttpStatusCode.Redirect
+                || went.Headers.Location?.OriginalString is not { } picker
+                || !picker.StartsWith(VehicleRoute, StringComparison.Ordinal))
+            {
+                return went;
+            }
+
+            // A plate Glass's does not know waits for the vehicle (round v65):
+            // Open on a blank vehicle reaches the placeholder these checks
+            // were written for.
+            went.Dispose();
+            using var page2 = await Client.GetAsync(picker);
+            Assert.Equal(HttpStatusCode.OK, page2.StatusCode);
+            var blank = FormFor(await page2.Content.ReadAsStringAsync(), "Blank");
+            return await SettleAsync(await Client.PostAsync(picker + "?handler=Blank", new FormUrlEncodedContent(blank)));
         }
+
+        /// <summary>
+        /// Whether a launch that meets the vehicle picker answers it with Open
+        /// on a blank vehicle; the picker's own checks turn this off.
+        /// </summary>
+        public bool AnswerPickerBlank { get; set; } = true;
 
         /// <summary>Whether the Glass's window still waits on background work, as its script asks.</summary>
         public async Task<bool> PendingAsync(string opening)
@@ -2004,6 +2521,67 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 .ExecuteAsync(CaseId, CaseWorkSelector.Current, CancellationToken.None);
         }
 
+        public async Task<System.Text.Json.JsonElement> ProviderStateAsync(Guid sessionId)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var protectedState = await context.Set<GlassRepairEstimateSessionEntity>()
+                .Where(item => item.Id == sessionId)
+                .Select(item => item.ProtectedSession)
+                .SingleAsync();
+            var protector = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector(GlassRepairEstimateGateway.ProtectionPurpose);
+            using var document = System.Text.Json.JsonDocument.Parse(protector.Unprotect(protectedState));
+            return document.RootElement.Clone();
+        }
+
+        public async Task AssertGlassLinkAsync(Guid specificationId, string vehicleId, string estimateId)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var specification = await context.Set<CaseRepairSpecificationEntity>()
+                .SingleAsync(item => item.Id == specificationId && item.WorkId == CaseId);
+            Assert.Equal(vehicleId, specification.GlassVehicleId);
+            Assert.Equal(estimateId, specification.GlassEstimateId);
+        }
+
+        public async Task<Guid> SeedEmptySpecAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var existing = await context.Set<CaseRepairSpecificationEntity>()
+                .Where(item => item.WorkId == CaseId)
+                .ToArrayAsync();
+            foreach (var current in existing.Where(item => item.IsCurrent))
+            {
+                current.IsCurrent = false;
+            }
+
+            var specification = new CaseRepairSpecificationEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = CaseId,
+                Version = existing.Select(item => item.Version).DefaultIfEmpty(0).Max() + 1,
+                State = nameof(RepairSpecificationState.Draft),
+                SourceRoute = nameof(RepairSpecificationSourceRoute.Manual),
+                CreatedBy = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                CreationOperationKey = $"empty-estimate:{Guid.NewGuid():N}",
+                CreatedAtUtc = FixedUtcNow.AddSeconds(1),
+                Name = "Empty",
+                VatPercent = 20m,
+                IsCurrent = true,
+            };
+            context.Add(specification);
+            await context.SaveChangesAsync();
+            return specification.Id;
+        }
+
         /// <summary>Every confirmed document the Case now holds, in a stable order.</summary>
         public async Task<IReadOnlyList<string>> RetainedMediaTypesAsync()
         {
@@ -2073,7 +2651,8 @@ public sealed class GlassRepairEstimateCallbackWebTests
             string accountKey,
             GlassRepairEstimateSessionState state = GlassRepairEstimateSessionState.Active,
             Guid? pegasusUserId = null,
-            int createdMinutesLater = 0)
+            int createdMinutesLater = 0,
+            string? providerVehicleId = null)
         {
             var sessionId = Guid.NewGuid();
             await using var scope = factory.Services.CreateAsyncScope();
@@ -2089,12 +2668,38 @@ public sealed class GlassRepairEstimateCallbackWebTests
                         Version: 0,
                         OperationKey: "mcp:" + Guid.NewGuid().ToString("N"),
                         FixedUtcNow.AddMinutes(createdMinutesLater),
-                        ProviderVehicleId: null,
+                        ProviderVehicleId: providerVehicleId,
                         ProviderEstimateId: null,
                         FailureCode: null)
                     {
                         OwnerKind = ActorKind.Automation,
                     },
+                    protectedProviderState: "protected:fixture:not-a-secret",
+                    GlassRepairEstimateGateway.CallbackDigestOf(NewCorrelation())),
+                CancellationToken.None);
+            return sessionId;
+        }
+
+        public async Task<Guid> SeedStaffSessionAsync(
+            Guid caseId, string accountKey, string providerVehicleId, Guid staffId)
+        {
+            var sessionId = Guid.NewGuid();
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IGlassRepairEstimateSessionStore>().CreateAsync(
+                new GlassRepairEstimateSessionMaterial(
+                    new GlassRepairEstimateSession(
+                        sessionId,
+                        caseId,
+                        staffId,
+                        CredentialGeneration: 1,
+                        accountKey,
+                        GlassRepairEstimateSessionState.Active,
+                        Version: 0,
+                        OperationKey: "staff:" + Guid.NewGuid().ToString("N"),
+                        FixedUtcNow,
+                        ProviderVehicleId: providerVehicleId,
+                        ProviderEstimateId: null,
+                        FailureCode: null),
                     protectedProviderState: "protected:fixture:not-a-secret",
                     GlassRepairEstimateGateway.CallbackDigestOf(NewCorrelation())),
                 CancellationToken.None);

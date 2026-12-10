@@ -60,6 +60,10 @@ internal static class GlassFailure
     public const string LoginLanding = "glass.login.landing";
     public const string LookupRequest = "glass.lookup.request";
     public const string LookupNotFound = "glass.lookup.notfound";
+    /// <summary>Glass's search tree could not be read for the vehicle picker (round v65, K).</summary>
+    public const string TreeRequest = "glass.tree.request";
+    /// <summary>The vehicle made from a tree row did not answer a usable stock id.</summary>
+    public const string TreeIdentity = "glass.tree.identity";
     public const string CandidatesRequest = "glass.candidates.request";
     public const string CandidatesRefused = "glass.candidates.refused";
     public const string CandidatesNone = "glass.candidates.none";
@@ -100,10 +104,10 @@ internal static class GlassFailure
     public const string DownloadRequest = GlassRepairEstimateSessionPolicy.DownloadRequestFailureCode;
     public const string DownloadOversize = GlassRepairEstimateSessionPolicy.DownloadOversizeFailureCode;
     public const string ExportUnreadable = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode;
-    public const string ExportEmpty = "glass.export.empty";
-    public const string IdentityRegistration = "glass.identity.registration";
-    public const string IdentityMileage = "glass.identity.mileage";
-    public const string IdentityNatCode = "glass.identity.natcode";
+    public const string ExportEmpty = GlassRepairEstimateSessionPolicy.ExportEmptyFailureCode;
+    public const string IdentityRegistration = GlassRepairEstimateSessionPolicy.IdentityRegistrationFailureCode;
+    public const string IdentityMileage = GlassRepairEstimateSessionPolicy.IdentityMileageFailureCode;
+    public const string IdentityNatCode = GlassRepairEstimateSessionPolicy.IdentityTypeFailureCode;
     public const string CallbackNotSaved = "glass.callback.not_saved";
     public const string CallbackExpired = "glass.callback.expired";
     public const string CustodyFailed = "glass.custody.failed";

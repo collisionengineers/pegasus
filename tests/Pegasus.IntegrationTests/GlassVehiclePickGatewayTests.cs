@@ -1,0 +1,923 @@
+using System.Net;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Assessment;
+using Pegasus.Core.Identity;
+using Pegasus.Infrastructure.Glass;
+using Pegasus.Infrastructure.Persistence;
+using static Pegasus.IntegrationTests.GlassProviderFixture;
+
+namespace Pegasus.IntegrationTests;
+
+/// <summary>
+/// The vehicle picker a plate Glass's does not know opens on (round v65,
+/// operator, 10 December 2026): the launch waits, Active and holding the
+/// account, with nothing made at Glass's; the Engineer's pick is read again
+/// from Glass's tree and claimed once; the chosen row's vehicle is made at the
+/// Case's mileage and proved as a placeholder is. Glass's tree answers here
+/// are synthetic, of the shape the fourth read recorded.
+/// </summary>
+public sealed partial class GlassRepairEstimateGatewayTests
+{
+    private static readonly DateOnly FirstUsedOn = new(2009, 6, 15);
+
+    private const string PlateSearch = "GET /index/search-vrm/";
+
+    /// <summary>What a Case records about a car Glass's plate search does not know.</summary>
+    private static GlassVehicleFacts CaseVehicle(GlassVehicleChoice? kept = null, DateOnly? firstUsed = null, string? year = "2009") =>
+        new(Registration, "car", year, "PEUGEOT", "207 CC GT", "PETROL", "Convertible", "manual", firstUsed, kept);
+
+    private static readonly GlassTreeQuery Listed =
+        new(GlassVehiclePick.CarVehicleType, 2009, 6, TreeMakeKey, TreeModelKey, null, null, null, null, null);
+
+    private static Harness PickerHarness(CapturingLogger? logger = null, DateOnly? firstUsed = null)
+    {
+        var harness = Harness.Create(logger: logger);
+        ScriptUnknownPlate(harness.Mva);
+        ScriptTreeVehicle(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: firstUsed ?? FirstUsedOn);
+        return harness;
+    }
+
+    /// <summary>
+    /// A member of staff's new estimate on a plate Glass's does not know
+    /// waits for its vehicle: Active, holding the account, with no vehicle
+    /// and no estimate, and nothing inserted or created.
+    /// </summary>
+    [Fact]
+    public async Task AStaffLaunchOnAPlateGlassDoesNotKnowWaitsForItsVehicle()
+    {
+        var logger = new CapturingLogger();
+        var harness = PickerHarness(logger);
+
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, session.State);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(session));
+        Assert.Null(session.ProviderVehicleId);
+        Assert.Null(session.ProviderEstimateId);
+        Assert.Null(session.FailureCode);
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Equal(0, harness.Mva.Count("POST /ere/start-ere"));
+        Assert.True(harness.Mva.Count(TreeFill) > 0);
+        Assert.Null(await harness.Gateway.GetEstimatorUrlAsync(harness.Engineer, session.Id, CancellationToken.None));
+        // The account stays held: a second launch is refused.
+        await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            harness.LaunchAsync(operationKey: "glass-launch-2", answerPickerBlank: false));
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("waits for its vehicle to be chosen after lookup", StringComparison.Ordinal));
+        var state = await harness.ProviderStateAsync(session.Id);
+        Assert.True(state.GetProperty("awaitingPick").GetBoolean());
+        Assert.False(state.GetProperty("placeholder").GetBoolean());
+    }
+
+    /// <summary>
+    /// Only a car, or a Case with no vehicle type yet, gets the picker; any
+    /// other type opens on a blank vehicle exactly as before it, with no tree
+    /// read ("Blank vehicle as today", operator, 10 December 2026).
+    /// </summary>
+    [Theory]
+    [InlineData("van", false)]
+    [InlineData("motorcycle", false)]
+    [InlineData("trailer", false)]
+    [InlineData("car", true)]
+    [InlineData(null, true)]
+    public async Task OnlyACarOrAnUnrecordedTypeGetsThePicker(string? vehicleType, bool picks)
+    {
+        // The placeholder's own detail form, which a blank vehicle is proved by.
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = vehicleType };
+
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(picks, GlassVehiclePick.AwaitsVehiclePick(session));
+        Assert.Equal(picks ? 0 : 1, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(picks, harness.Mva.Count(TreeFill) > 0);
+        if (!picks)
+        {
+            Assert.Equal(PlaceholderVehicleId, session.ProviderVehicleId);
+            Assert.Equal(EreId, session.ProviderEstimateId);
+        }
+    }
+
+    /// <summary>Operator, 10 December 2026 (K): a tree Glass's will not answer fails the launch and frees the account.</summary>
+    [Fact]
+    public async Task ATreeGlassWillNotAnswerFailsTheLaunchAndFreesTheAccount()
+    {
+        var harness = PickerHarness();
+        harness.Mva.Respond(TreeFill, _ => new(HttpStatusCode.InternalServerError, string.Empty));
+
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, session.State);
+        Assert.Equal(GlassFailure.TreeRequest, session.FailureCode);
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Null(await harness.Store.FindLiveForAccountAsync(session.NormalizedExternalAccountKey, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The picker starts from the Case: plate year and month from the lookup's
+    /// first-use date, make ignoring case, the longest Glass's model that
+    /// starts the Case's at a word break, and fuel and body type in Glass's
+    /// own words. Transmission is left at Any when the Case's word is not
+    /// Glass's, and engine is never preset. Every filter is sent by the name
+    /// Glass's narrows by.
+    /// </summary>
+    [Fact]
+    public async Task ThePickerStartsFromTheCaseAndAsksGlassWithEveryFilter()
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        var requestsBefore = harness.Mva.Requests.Count;
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(new GlassTreeQuery(
+            GlassVehiclePick.CarVehicleType, 2009, 6, TreeMakeKey, TreeModelKey, "00010003", null, "00100001", null, null),
+            picker.Query);
+        Assert.Equal(GlassPresetSource.Case, picker.VehicleType.Source);
+        Assert.Equal(GlassPresetSource.Lookup, picker.PlateYear.Source);
+        Assert.Equal(GlassPresetSource.Lookup, picker.PlateMonth.Source);
+        Assert.Equal(GlassPresetSource.Case, picker.Make.Source);
+        Assert.Equal(GlassPresetSource.Case, picker.Model.Source);
+        Assert.Equal(GlassPresetSource.Case, picker.BodyType.Source);
+        Assert.Equal(GlassPresetSource.Case, picker.Fuel.Source);
+        Assert.Equal(GlassPresetSource.None, picker.Transmission.Source);
+        Assert.Null(picker.EngineSize.Value);
+        Assert.Equal(GlassTreeAnswer.List, picker.Answer);
+        Assert.Equal(2, picker.Rows.Count);
+        Assert.Null(picker.ChosenNatCode);
+        Assert.Equal(session.Version, picker.SessionVersion);
+
+        var count = harness.Mva.Requests.Skip(requestsBefore).Last(request => request.Path == "/etg/search-tree");
+        Assert.Equal("count", QueryText(count.Query, "mode"));
+        Assert.Equal("00010003", QueryText(count.Query, GlassMvaClient.TreeParameter.BodyType));
+        Assert.Equal("00100001", QueryText(count.Query, GlassMvaClient.TreeParameter.Fuel));
+        Assert.Equal(TreeModelKey, QueryText(count.Query, "model_id"));
+        Assert.Equal("6", QueryText(count.Query, "tree_search_plate_month"));
+        Assert.DoesNotContain("&fuel=", count.Query, StringComparison.Ordinal);
+        // A read writes nothing.
+        Assert.Equal(session.Version, harness.Store.Material(session.Id).Session.Version);
+    }
+
+    /// <summary>
+    /// Without a first-use date the year is the Case's Year and the month is
+    /// the Engineer's: the picker asks for it and counts nothing.
+    /// </summary>
+    [Fact]
+    public async Task WithoutAFirstUseDateThePickerAsksForThePlateMonth()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: null);
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        var counted = harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree");
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(GlassTreeAnswer.MonthNeeded, picker.Answer);
+        Assert.Equal(2009, picker.Query.PlateYear);
+        Assert.Equal(GlassPresetSource.Case, picker.PlateYear.Source);
+        Assert.Null(picker.Query.PlateMonth);
+        Assert.Empty(picker.Rows);
+        Assert.Equal(counted, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
+    }
+
+    /// <summary>
+    /// Plate years run from 1999, where Glass's tree starts answering, to the
+    /// current year by the gateway's clock (lead's ruling, 10 December 2026);
+    /// a first-use year outside them leaves the year, and so the list, unset.
+    /// </summary>
+    [Theory]
+    [InlineData(1998, false)]
+    [InlineData(1999, true)]
+    [InlineData(2032, false)]
+    public async Task PlateYearsRunFrom1999ToTheCurrentYear(int firstUsedYear, bool kept)
+    {
+        var harness = PickerHarness(firstUsed: new DateOnly(firstUsedYear, 6, 15));
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        var current = harness.Clock.GetUtcNow().Year;
+        Assert.Equal(
+            Enumerable.Range(1999, current - 1999 + 1).Select(year => year.ToString(System.Globalization.CultureInfo.InvariantCulture)).OrderDescending(),
+            picker.PlateYear.Options.Select(option => option.Key));
+        Assert.Equal(kept ? firstUsedYear : (int?)null, picker.Query.PlateYear);
+        Assert.Equal(kept ? GlassTreeAnswer.List : GlassTreeAnswer.YearNeeded, picker.Answer);
+    }
+
+    public static TheoryData<long, GlassTreeAnswer> TreeCounts() => new()
+    {
+        { 0, GlassTreeAnswer.None },
+        { 200, GlassTreeAnswer.List },
+        { 201, GlassTreeAnswer.TooMany },
+    };
+
+    /// <summary>
+    /// No count when nothing matches (Glass's answers its page-context object),
+    /// a list up to Pegasus's 200, and "narrow" above it with no rows asked for:
+    /// Glass's itself would list them all.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TreeCounts))]
+    public async Task TheCountDecidesWhetherRowsAreListed(long count, GlassTreeAnswer expected)
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        ScriptTree(harness.Mva, count);
+        var rowsBefore = harness.Mva.Count(TreeRowsRoute);
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, Listed, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(expected, picker.Answer);
+        Assert.Equal(count == 0 ? (long?)null : count, picker.Count);
+        Assert.Equal(expected == GlassTreeAnswer.List ? rowsBefore + 1 : rowsBefore, harness.Mva.Count(TreeRowsRoute));
+    }
+
+    /// <summary>
+    /// A sign-in page where the count should be is not "no vehicle": Glass's
+    /// own session ended, so the picker signs in again, in memory, and reads
+    /// once more; a second unreadable count fails the session as any tree read
+    /// Glass's will not answer does.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASignInPageAtTheCountSignsInAgainAndNeverReadsAsNoVehicle(bool twice)
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        const string SignInPage = "<html><body><form action=\"/login/index\"></form></body></html>";
+        harness.Mva.Enqueue(TreeCount, new Reply(HttpStatusCode.OK, SignInPage));
+        if (twice)
+        {
+            harness.Mva.Enqueue(TreeCount, new Reply(HttpStatusCode.OK, SignInPage));
+        }
+        var signedIn = harness.Mva.Count("POST /login/index");
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, Listed, CancellationToken.None);
+
+        Assert.Equal(signedIn + 1, harness.Mva.Count("POST /login/index"));
+        var stored = harness.Store.Material(waiting.Id).Session;
+        if (twice)
+        {
+            Assert.Null(picker);
+            Assert.Equal(GlassRepairEstimateSessionState.Failed, stored.State);
+            Assert.Equal(GlassFailure.TreeRequest, stored.FailureCode);
+        }
+        else
+        {
+            Assert.NotNull(picker);
+            Assert.Equal(GlassTreeAnswer.List, picker.Answer);
+            Assert.Equal(2, picker.Rows.Count);
+            // A read that succeeds writes nothing, not even the new sign-in.
+            Assert.Equal(waiting.Version, stored.Version);
+        }
+    }
+
+    /// <summary>
+    /// Glass's counts and lists only with a make and a model, so with either
+    /// at Any the picker asks for neither and says to narrow the choices, as
+    /// the approved mockup draws Model at Any.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithMakeOrModelAtAnyThePickerAsksNoCount(bool makeToo)
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        var counted = harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree");
+        var listed = harness.Mva.Count(TreeRowsRoute);
+        var asked = makeToo ? Listed with { Make = null, Model = null } : Listed with { Model = null };
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, asked, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(GlassTreeAnswer.TooMany, picker.Answer);
+        Assert.Null(picker.Count);
+        Assert.Empty(picker.Rows);
+        Assert.Equal(counted, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
+        Assert.Equal(listed, harness.Mva.Count(TreeRowsRoute));
+    }
+
+    /// <summary>A make Glass's does not know answers its models as an empty array: no models, Model at Any.</summary>
+    [Fact]
+    public async Task AMakeWithNoModelsLeavesModelAtAny()
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        harness.Mva.Respond(TreeFill, request => new(
+            HttpStatusCode.OK,
+            QueryText(request.Query, "field") == "model" ? "[]" : TreeOptions(QueryText(request.Query, "field"))));
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Empty(picker.Model.Options);
+        Assert.Null(picker.Query.Model);
+        Assert.Equal(TreeMakeKey, picker.Query.Make);
+        Assert.Equal(GlassTreeAnswer.TooMany, picker.Answer);
+    }
+
+    /// <summary>
+    /// The kept vehicle is chosen when the list holds it and the Case still
+    /// records the plate it was chosen for; after a plate change the picker
+    /// starts from the Case's facts with nothing chosen.
+    /// </summary>
+    [Theory]
+    [InlineData(Registration, true)]
+    [InlineData("ab12 cde", true)]
+    [InlineData("XY99ZZZ", false)]
+    public async Task TheKeptVehicleIsChosenOnlyForTheSamePlate(string keptFor, bool chosen)
+    {
+        var harness = PickerHarness();
+        var kept = new GlassVehicleChoice(keptFor, TreeOtherNatCode, TreeOtherTypeId, Listed);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(kept, FirstUsedOn);
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(chosen ? TreeOtherNatCode : null, picker.ChosenNatCode);
+        Assert.Equal(chosen ? null : "00010003", picker.Query.BodyType);
+    }
+
+    /// <summary>
+    /// Use this vehicle: the row is read again from Glass's, the vehicle is
+    /// made from its type id at the Case's mileage with the condition Glass's
+    /// marked, proved by the placeholder rule under the row's type number,
+    /// selected and started. The Case keeps the choice.
+    /// </summary>
+    [Fact]
+    public async Task UseMakesTheChosenVehicleAtTheCaseMileageAndOpensTheEstimator()
+    {
+        var logger = new CapturingLogger();
+        var harness = PickerHarness(logger);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var searched = harness.Mva.Count(PlateSearch);
+
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, session.State);
+        Assert.False(GlassVehiclePick.AwaitsVehiclePick(session));
+        Assert.Equal(TreeVehicleId, session.ProviderVehicleId);
+        Assert.Equal(EreId, session.ProviderEstimateId);
+        var valuation = Assert.Single(harness.Mva.Requests, request => request.Path.StartsWith("/three-phase-vehicle/get-vehicles/source//value/", StringComparison.Ordinal));
+        Assert.Equal(
+            $"/three-phase-vehicle/get-vehicles/source//value/{TreeTypeId}/force/1/valdate/0/mileage/{MileageMiles}/postcode/",
+            valuation.Path);
+        Assert.Equal(1, harness.Mva.Count(TreeValues + "/condition/" + TreeCondition));
+        Assert.Equal(1, harness.Mva.Count(TreeCreate + TreeCondition));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(1, harness.Mva.Count("GET /index/update-vehicle-select/grid/stocklistGrid/id/" + TreeVehicleId + "/select/true"));
+        Assert.Equal(1, harness.Mva.Count("POST /ere/start-ere"));
+        // The plate is never searched again.
+        Assert.Equal(searched, harness.Mva.Count(PlateSearch));
+
+        var state = await harness.ProviderStateAsync(session.Id);
+        Assert.True(state.GetProperty("placeholder").GetBoolean());
+        Assert.Equal(TreeNatCode, state.GetProperty("natCode").GetString());
+        Assert.False(state.GetProperty("awaitingPick").GetBoolean());
+        var (choice, chosenBy) = harness.Store.Choices[harness.CaseId];
+        Assert.Equal(new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed), choice);
+        Assert.Equal(harness.EngineerId, chosenBy);
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("continues on the chosen vehicle " + TreeNatCode, StringComparison.Ordinal));
+    }
+
+    /// <summary>Open on a blank vehicle inserts a placeholder as before the picker, and keeps no choice.</summary>
+    [Fact]
+    public async Task BlankInsertsAPlaceholderAndKeepsNoChoice()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+
+        var session = await harness.PickAsync(waiting, natCode: null);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, session.State);
+        Assert.Equal(PlaceholderVehicleId, session.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Empty(harness.Store.Choices);
+    }
+
+    public static TheoryData<string, long> PicksGlassDoesNotList() => new()
+    {
+        { "a-type-number-not-listed", 2 },
+        { "more-than-pegasus-lists", 201 },
+        { "no-vehicle-matches", 0 },
+    };
+
+    /// <summary>
+    /// The row is Glass's, not the page's: a type number the tree does not
+    /// list for the pick's filters claims nothing and the session still waits.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PicksGlassDoesNotList))]
+    public async Task APickGlassDoesNotListClaimsNothingAndTheSessionStillWaits(string name, long count)
+    {
+        Assert.NotEmpty(name);
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        ScriptTree(harness.Mva, count);
+
+        var step = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, count == 2 ? "999999999" : TreeNatCode),
+            CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
+        var stored = harness.Store.Material(waiting.Id).Session;
+        Assert.Equal(waiting.Version, stored.Version);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(stored));
+        Assert.Empty(harness.Store.Choices);
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+    }
+
+    public static TheoryData<string, bool> LostAuthority() => new()
+    {
+        { "case-moved-on-use", false },
+        { "case-moved-on-blank", true },
+        { "lease-taken-over-use", false },
+        { "lease-lapsed-blank", true },
+    };
+
+    /// <summary>
+    /// A pick proves the Case version and lease the session recorded before
+    /// Glass's is asked or anything is claimed (design, round v65): a picker
+    /// left open after the Case moved on, or after its lease lapsed or was taken
+    /// over, keeps nothing, claims nothing and makes nothing, and the session
+    /// still waits for the next press.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LostAuthority))]
+    public async Task APickWithoutTheRecordedAuthorityMakesNothing(string name, bool blank)
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var treeReads = harness.Mva.Requests.Count;
+        harness.CaseAuthority.Proofs.Clear();
+        Exception refusal = name switch
+        {
+            "case-moved-on-use" or "case-moved-on-blank" =>
+                new Pegasus.Core.Workflow.CaseVersionConflictException(harness.CaseId, Harness.CaseVersion, Harness.CaseVersion + 1),
+            "lease-taken-over-use" => new Pegasus.Core.Workflow.CaseEditLeaseConflictException(harness.CaseId, Harness.CaseVersion),
+            _ => new Pegasus.Core.Workflow.CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion),
+        };
+        harness.CaseAuthority.Refusal = refusal;
+
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, blank ? null : TreeNatCode),
+            CancellationToken.None));
+
+        Assert.Same(refusal, thrown);
+        Assert.Equal((Harness.CaseVersion, Harness.LeaseToken), Assert.Single(harness.CaseAuthority.Proofs));
+        Assert.Equal(treeReads, harness.Mva.Requests.Count);
+        var stored = harness.Store.Material(waiting.Id).Session;
+        Assert.Equal(waiting.Version, stored.Version);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(stored));
+        Assert.Empty(harness.Store.Choices);
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+    }
+
+    /// <summary>A second answer to the same picker (a double submit, or Blank racing Use) makes nothing.</summary>
+    [Fact]
+    public async Task ASecondAnswerToThePickerMakesNothing()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            harness.PickAsync(waiting, natCode: null));
+
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+    }
+
+    /// <summary>
+    /// The create changes the account, so a lost answer is Unknown and a later
+    /// press never sends a second create.
+    /// </summary>
+    [Fact]
+    public async Task ALostCreateIsUnknownAndNeverSentAgain()
+    {
+        var harness = PickerHarness();
+        harness.Mva.Set(TreeCreate, new(HttpStatusCode.InternalServerError, string.Empty));
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, session.State);
+        Assert.Equal(GlassFailure.VehicleRequest, session.FailureCode);
+        var resumed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, session.Version, Harness.CaseVersion, Harness.LeaseToken));
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, resumed.State);
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+    }
+
+    /// <summary>
+    /// A host that stopped after the pick but before the create leaves the
+    /// session Prepared: the next press continues as a launch and makes the
+    /// chosen vehicle once.
+    /// </summary>
+    [Fact]
+    public async Task APickTheHostStoppedBeforeTheCreateContinuesOnTheNextPress()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var picked = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, TreeNatCode),
+            CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateSessionState.Prepared, picked.Session.State);
+        Assert.Equal(GlassRepairEstimateContinuation.Launch, picked.Continuation);
+
+        var resumed = await harness.ResumeAsync(
+            new(harness.Engineer, picked.Session.Id, picked.Session.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, resumed.State);
+        Assert.Equal(TreeVehicleId, resumed.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+    }
+
+    /// <summary>
+    /// A build's pick the host stopped before the create resumes as a launch,
+    /// as any Prepared build does: the build is marked interrupted and not
+    /// taken up again, the chosen vehicle is made once, and the Engineer gets
+    /// the empty estimate a launch gives with nothing posted to it.
+    /// </summary>
+    [Fact]
+    public async Task ABuildsPickTheHostStoppedBeforeTheCreateResumesAsALaunch()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.BuildAsync(Outside(OutsideLine(1, "specialist_fixed", Charge, price: 176.96m)));
+        var picked = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, TreeNatCode),
+            CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateContinuation.Build, picked.Continuation);
+
+        var resumed = await harness.ResumeAsync(
+            new(harness.Engineer, picked.Session.Id, picked.Session.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Active, resumed.State);
+        Assert.Equal(TreeVehicleId, resumed.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(GlassEstimateBuildPolicy.InterruptedCode, resumed.Build!.StoppedAt);
+        Assert.Equal(0, harness.Mva.Count("GET /ere/aco/part.php"));
+    }
+
+    /// <summary>
+    /// A press, or a continued launch, while the picker waits changes nothing
+    /// at Glass's: the session is not uncertain and goes back to the picker.
+    /// </summary>
+    [Fact]
+    public async Task APressWhileThePickerWaitsGoesBackToIt()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var requests = harness.Mva.Requests.Count;
+
+        var step = await harness.Gateway.PrepareResumeAsync(
+            new(harness.Engineer, waiting.Id, waiting.Version, Harness.CaseVersion, Harness.LeaseToken),
+            CancellationToken.None);
+        var continued = await harness.Gateway.ContinueLaunchAsync(new(harness.Engineer, waiting.Id), CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
+        Assert.Equal(GlassRepairEstimateSessionState.Active, step.Session.State);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(step.Session));
+        Assert.Equal(step.Session.Version, continued.Version);
+        Assert.Equal(requests, harness.Mva.Requests.Count);
+        Assert.True((await harness.ProviderStateAsync(waiting.Id)).GetProperty("awaitingPick").GetBoolean());
+    }
+
+    /// <summary>A return delivered to a session that has started no estimate is refused and changes nothing.</summary>
+    [Fact]
+    public async Task AReturnToASessionWaitingForItsVehicleIsRefused()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var state = await harness.ProviderStateAsync(waiting.Id);
+        var correlation = new Uri(state.GetProperty("pegasusCallback").GetString()!).Segments[^1];
+
+        var refused = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            harness.Gateway.AcceptCallbackAsync(
+                new GlassRepairEstimateCallback(harness.Engineer, waiting.Id, waiting.Version, correlation, SavedQuery),
+                CancellationToken.None));
+
+        Assert.Equal(GlassRepairEstimateSessionConflict.Callback, refused.Conflict);
+        Assert.Equal(waiting.Version, harness.Store.Material(waiting.Id).Session.Version);
+    }
+
+    /// <summary>
+    /// A filter change whose tree read fails settles the session Failed and
+    /// frees the account, but only while it still waits at the version read: a
+    /// read racing an accepted pick writes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedFilterReadFailsTheSessionOnlyWhileItStillWaits(bool pickedMeanwhile)
+    {
+        Harness? harness = null;
+        GlassRepairEstimateSession? waiting = null;
+        var meanwhile = new MeanwhileProvider(TreeFill["GET ".Length..], async () =>
+        {
+            if (pickedMeanwhile)
+            {
+                // Another request's Blank lands while this read is at Glass's.
+                await harness!.Gateway.PrepareVehiclePickAsync(
+                    new GlassVehiclePickRequest(harness.Engineer, waiting!.Id, waiting.Version, Listed, null),
+                    CancellationToken.None);
+            }
+        });
+        harness = Harness.Create(transport: inner => meanwhile.Over(inner));
+        ScriptUnknownPlate(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        harness.Mva.Respond(TreeFill, _ => new(HttpStatusCode.InternalServerError, string.Empty));
+        meanwhile.Armed = true;
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, Listed, CancellationToken.None);
+
+        Assert.Null(picker);
+        var stored = harness.Store.Material(waiting.Id).Session;
+        if (pickedMeanwhile)
+        {
+            Assert.Equal(GlassRepairEstimateSessionState.Prepared, stored.State);
+            Assert.Null(stored.FailureCode);
+        }
+        else
+        {
+            Assert.Equal(GlassRepairEstimateSessionState.Failed, stored.State);
+            Assert.Equal(GlassFailure.TreeRequest, stored.FailureCode);
+        }
+    }
+
+    /// <summary>Runs another request's work once, while the first armed request to the path is at Glass's.</summary>
+    private sealed class MeanwhileProvider(string path, Func<Task> meanwhile)
+    {
+        private readonly string path = path;
+        private readonly Func<Task> meanwhile = meanwhile;
+        private bool ran;
+
+        public bool Armed { get; set; }
+
+        public HttpMessageHandler Over(HttpMessageHandler inner) => new Handler(inner, this);
+
+        private sealed class Handler(HttpMessageHandler inner, MeanwhileProvider owner) : DelegatingHandler(inner)
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(
+                HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (owner.Armed && !owner.ran
+                    && request.RequestUri!.AbsolutePath.StartsWith(owner.path, StringComparison.Ordinal))
+                {
+                    owner.ran = true;
+                    await owner.meanwhile();
+                }
+                return await base.SendAsync(request, cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Import and open on a plate Glass's does not know: the build waits for
+    /// the vehicle without being marked interrupted, posts nothing before the
+    /// estimate starts, and the pick continues it as a build.
+    /// </summary>
+    [Fact]
+    public async Task ABuildWaitsForItsVehicleAndThePickContinuesItAsABuild()
+    {
+        var harness = PickerHarness();
+        var outside = Outside(
+            OutsideLine(1, "specialist_fixed", "Valet", price: 40m),
+            OutsideLine(2, "specialist_fixed", Charge, price: 176.96m));
+
+        var waiting = await harness.BuildAsync(outside);
+
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.True(waiting.Build is { Running: true, StoppedAt: null });
+        Assert.Equal(0, harness.Mva.Count("POST /ere/start-ere"));
+        var continued = await harness.Gateway.ContinueLaunchAsync(new(harness.Engineer, waiting.Id), CancellationToken.None);
+        Assert.True(continued.Build is { Running: true, StoppedAt: null });
+
+        var step = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version, Listed, TreeNatCode),
+            CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateContinuation.Build, step.Continuation);
+        Assert.Equal(GlassRepairEstimateSessionState.Prepared, step.Session.State);
+        Assert.Equal(0, harness.Mva.Count("GET /ere/aco/part.php"));
+
+        // The build's own work then makes the chosen vehicle, starts the
+        // estimate on it and builds the lines there, as after any launch.
+        var built = await harness.ContinueAsync(harness.Engineer, step, CancellationToken.None);
+
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(TreeVehicleId, built.ProviderVehicleId);
+        var started = harness.Mva.Requests.FindIndex(request => request.Path == "/ere/start-ere");
+        var firstAct = harness.Mva.Requests.FindIndex(request => request.Path == "/ere/aco/part.php");
+        Assert.True(started >= 0 && firstAct > started, "Nothing is posted before the estimate starts.");
+        Assert.Equal(GlassEstimateBuildOutcome.LeftOff, built.Build!.Acts[0].Outcome);
+        Assert.Equal(GlassEstimateBuildPolicy.NoRowCode, built.Build.Acts[0].ReasonCode);
+        Assert.Equal(GlassEstimateBuildOutcome.Added, built.Build.Acts[1].Outcome);
+    }
+
+    /// <summary>
+    /// The return of a vehicle made from the picker is checked as a blank
+    /// vehicle's (lead's ruling, 10 December 2026): no plate or the Case's,
+    /// mileage 0 or the Case's, and the type number recorded, not compared,
+    /// so a wrong trim is corrected inside the estimator.
+    /// </summary>
+    [Theory]
+    [InlineData("", "0", "987654321")]
+    [InlineData(Registration, "33000", TreeNatCode)]
+    public async Task AChosenVehiclesReturnIsAcceptedAsABlankVehiclesIs(string plate, string mileage, string typeNumber)
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+        harness.Mva.Set("GET /ndp_download/", new(
+            HttpStatusCode.OK,
+            GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: plate, mileage: mileage, typeNumber: typeNumber),
+            ContentType: "application/xml"));
+
+        var completed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Equal(typeNumber, (await harness.ProviderStateAsync(session.Id)).GetProperty("returnedTypeNumber").GetString());
+        Assert.True(Assert.Single(harness.Import.Requests).GlassEstimate!.Placeholder);
+    }
+
+    /// <summary>
+    /// Another plate, another mileage and an estimate saved with nothing
+    /// priced are refused for a chosen vehicle as for a blank one.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PlaceholderExportsOfAnotherVehicle))]
+    public async Task AChosenVehiclesReturnOfAnotherVehicleOrNothingPricedIsRefused(string xml, string expectedFailure)
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, xml, ContentType: "application/xml"));
+
+        var refused = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, refused.State);
+        Assert.Equal(expectedFailure, refused.FailureCode);
+        Assert.Empty(harness.Import.Requests);
+    }
+
+    /// <summary>
+    /// A chosen vehicle's return with no export in the grid falls to the
+    /// estimator's calculation sheet, as a blank vehicle's does: the grid is
+    /// asked once, the sheet is read, retained and imported as a blank
+    /// vehicle's estimate, on the vehicle made from the row.
+    /// </summary>
+    [Fact]
+    public async Task AChosenVehiclesReturnWithNoExportLandsTheCalculationSheet()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var session = await harness.PickAsync(waiting, TreeNatCode, Listed);
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        var sheet = CalculationSheet();
+        ScriptEstimator(harness.Mva, sheet);
+
+        var completed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Equal(1, harness.Mva.Count(ExportGrid));
+        Assert.Equal(1, harness.Mva.Count(TreeCreate));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        var retained = Assert.Single(harness.Custody.Retained);
+        Assert.Equal("application/pdf", retained.MediaType);
+        Assert.Equal(sheet, retained.Content);
+        var imported = Assert.Single(harness.Import.Requests);
+        Assert.Equal(retained.Sha256, imported.Sha256);
+        Assert.True(imported.GlassEstimate!.Placeholder);
+        Assert.Equal(TreeVehicleId, imported.GlassEstimate.VehicleId);
+    }
+
+    /// <summary>
+    /// The real store keeps one chosen vehicle per Case, written in the same
+    /// transaction as the pick's claim, and reads it back as the Case's kept
+    /// vehicle. A write at a version the session has moved past is refused
+    /// before anything is written, so it changes neither the session nor the
+    /// kept vehicle (a write that loses at the save itself is the one
+    /// transaction's to undo and is not raced here). A later pick replaces it.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "SqlServer")]
+    public async Task TheRealStoreKeepsOneChosenVehiclePerCase()
+    {
+        await using var database = await GlassRepairEstimatePersistenceTests.Harness.CreateAsync();
+        var store = new EfGlassRepairEstimateSessionStore(database.Factory, TimeProvider.System);
+        var harness = Harness.Create(
+            store: store,
+            caseId: database.CaseId,
+            engineerId: database.UserId,
+            otherEngineerId: database.OtherUserId);
+        ScriptUnknownPlate(harness.Mva);
+        ScriptTreeVehicle(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var picked = await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        var authority = new EfGlassRepairEstimateCaseAuthority(database.Factory, TimeProvider.System);
+        var chosen = new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(database.UserId, (await ChoiceRowAsync()).ChosenByUserId);
+
+        // A claim that lost its version keeps nothing.
+        var current = (await store.GetAsync(picked.Id, CancellationToken.None))!;
+        var other = new GlassVehicleChoice(Registration, TreeOtherNatCode, TreeOtherTypeId, Listed);
+        await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            store.SavePickAsync(current, waiting.Version, other, database.OtherUserId, CancellationToken.None));
+        Assert.Equal(current.Session.Version, (await store.GetAsync(picked.Id, CancellationToken.None))!.Session.Version);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+
+        // A later pick replaces it.
+        await store.SavePickAsync(current, current.Session.Version, other, database.OtherUserId, CancellationToken.None);
+        Assert.Equal(other, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(database.OtherUserId, (await ChoiceRowAsync()).ChosenByUserId);
+
+        await using var context = await database.Factory.CreateDbContextAsync();
+        Assert.Equal(1, await context.Set<GlassVehicleChoiceEntity>().CountAsync(item => item.CaseId == database.CaseId));
+        var references = await context.Database
+            .SqlQueryRaw<string>(
+                "SELECT OBJECT_NAME(referenced_object_id) AS [Value] FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'GlassVehicleChoices')")
+            .ToListAsync();
+        Assert.Equal("Cases", Assert.Single(references));
+
+        async Task<GlassVehicleChoiceEntity> ChoiceRowAsync()
+        {
+            await using var read = await database.Factory.CreateDbContextAsync();
+            return await read.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == database.CaseId);
+        }
+    }
+
+    /// <summary>
+    /// The Case's chosen vehicle is the Case's, not the account's: deleting
+    /// the staff account that chose it, through the administration route that
+    /// removes the account's Glass's sessions, leaves it kept and pre-chosen.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "SqlServer")]
+    public async Task TheChosenVehicleOutlivesTheStaffAccountThatChoseIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureServices: IdentityPersistenceTestServices.Configure);
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var factory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var users = services.GetRequiredService<UserManager<PegasusIdentityUser>>();
+        var administrator = await StaffAsync("picker-administrator", StaffRole.Administrator);
+        var engineer = await StaffAsync("picker-engineer", StaffRole.Engineer);
+        var caseId = await GlassRepairEstimatePersistenceTests.Harness.SeedCaseAsync(
+            factory, "GLAS31009", 9, GlassRepairEstimatePersistenceTests.Harness.StartUtc);
+        var harness = Harness.Create(
+            store: new EfGlassRepairEstimateSessionStore(factory, TimeProvider.System),
+            caseId: caseId,
+            engineerId: engineer,
+            otherEngineerId: administrator);
+        ScriptUnknownPlate(harness.Mva);
+        ScriptTreeVehicle(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        await harness.PickAsync(waiting, TreeNatCode, Listed);
+
+        var version = (await services.GetRequiredService<IStaffAccountQueries>().GetAsync(engineer, default))!.Version;
+        await services.GetRequiredService<IDeleteStaffAccountStore>().DeleteAsync(
+            new(ActionActor.Staff(administrator, [StaffRole.Administrator]), engineer, null, "picker-delete", version),
+            default);
+
+        await using var context = await factory.CreateDbContextAsync();
+        Assert.False(await context.Set<GlassRepairEstimateSessionEntity>().AnyAsync(item => item.Id == waiting.Id));
+        var kept = await context.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == caseId);
+        Assert.Equal(engineer, kept.ChosenByUserId);
+        var facts = await new EfGlassRepairEstimateCaseAuthority(factory, TimeProvider.System)
+            .ReadVehicleFactsAsync(caseId, Registration, CancellationToken.None);
+        Assert.Equal(new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed), facts.Kept);
+
+        async Task<Guid> StaffAsync(string userName, StaffRole role)
+        {
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = userName };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, role.ToString())).Succeeded);
+            return user.Id;
+        }
+    }
+}

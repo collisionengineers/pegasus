@@ -125,6 +125,17 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return entity is null ? null : ToMaterial(entity);
     }
 
+    public async Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
+        Guid caseId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await context.Set<GlassRepairEstimateSessionEntity>()
+            .AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .ToListAsync(cancellationToken);
+        return rows.Select(ToReturnFact).ToArray();
+    }
+
     /// <summary>
     /// The staff member's own newest session for a Case in the Glass's window. Ordered by the row's own
     /// <c>CreatedAtUtc</c> and then its id, so a Case they have launched
@@ -419,8 +430,18 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return new(ToMaterial(entity), Created: true);
     }
 
-    public async Task SaveAsync(
-        GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken)
+    public Task SaveAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken) =>
+        SaveCoreAsync(material, expectedVersion, null, Guid.Empty, cancellationToken);
+
+    public Task SavePickAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken) =>
+        SaveCoreAsync(material, expectedVersion, choice, chosenByUserId, cancellationToken);
+
+    private async Task SaveCoreAsync(
+        GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(material);
         var session = material.Session;
@@ -476,6 +497,28 @@ public sealed class EfGlassRepairEstimateSessionStore(
             && entity.CallbackConsumedAtUtc is null)
         {
             entity.CallbackConsumedAtUtc = now;
+        }
+
+        if (choice is not null)
+        {
+            // The Case's kept vehicle is replaced with the session's own claim,
+            // so a pick that loses its claim keeps nothing.
+            var kept = await context.Set<GlassVehicleChoiceEntity>()
+                .SingleOrDefaultAsync(item => item.CaseId == session.CaseId, cancellationToken);
+            if (kept is null)
+            {
+                kept = new GlassVehicleChoiceEntity
+                {
+                    CaseId = session.CaseId,
+                    Registration = choice.Registration,
+                    ChoiceJson = GlassVehicleChoiceJson.Write(choice),
+                };
+                context.Add(kept);
+            }
+            kept.Registration = choice.Registration;
+            kept.ChoiceJson = GlassVehicleChoiceJson.Write(choice);
+            kept.ChosenByUserId = chosenByUserId;
+            kept.UpdatedAtUtc = now;
         }
 
         try
@@ -662,6 +705,26 @@ public sealed class EfGlassRepairEstimateSessionStore(
         using var document = JsonDocument.Parse(json);
         return document.RootElement.TryGetProperty("gaveUpWaiting", out var value)
             && value.ValueKind == JsonValueKind.True;
+    }
+
+    private static GlassRepairEstimateReturnFact ToReturnFact(GlassRepairEstimateSessionEntity entity)
+    {
+        var session = ToSession(entity);
+        if (string.IsNullOrWhiteSpace(entity.ResultArtifactsJson))
+        {
+            return new(session, false, null);
+        }
+
+        using var document = JsonDocument.Parse(entity.ResultArtifactsJson);
+        var root = document.RootElement;
+        var relayConfirmed = root.TryGetProperty("relayConfirmed", out var relay)
+            && relay.ValueKind == JsonValueKind.True;
+        Guid? importedEstimateId = root.TryGetProperty("importedEstimateId", out var imported)
+            && imported.ValueKind == JsonValueKind.String
+            && imported.TryGetGuid(out var estimateId)
+                ? estimateId
+                : null;
+        return new(session, relayConfirmed, importedEstimateId);
     }
 
     /// <summary>The stored owner kind: Staff for the Glass's window, Automation for a connector.</summary>

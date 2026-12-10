@@ -115,20 +115,22 @@ public sealed partial class GlassRepairEstimateGateway(
     public static string XmlOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:xml";
 
     /// <summary>
-    /// The custody occurrence of an export Pegasus's reader refused. It is kept
-    /// on the Case as a rejected Glass's export, not as a Draft's source.
+    /// The custody occurrence of one fetched export Pegasus's reader refused.
+    /// Its content digest distinguishes a fresh retrieval from an exact replay.
     /// </summary>
-    public static string RejectedXmlOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:rejected-xml";
+    public static string RejectedXmlOccurrenceIdentity(Guid sessionId, string sha256) =>
+        $"glass-estimate:{sessionId:D}:rejected-xml:{sha256}";
 
     /// <summary>The embedded calculation sheet's custody occurrence on the Case.</summary>
     public static string PdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:pdf";
 
     /// <summary>
-    /// The custody occurrence of a calculation sheet Pegasus's reader refused.
-    /// It is kept on the Case as a rejected Glass's calculation sheet, not as a
-    /// Draft's source.
+    /// The custody occurrence of one calculation sheet Pegasus's reader refused.
+    /// Its content digest distinguishes a fresh retrieval from an exact replay;
+    /// it is kept on the Case, not as a Draft's source.
     /// </summary>
-    public static string RejectedPdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:rejected-pdf";
+    public static string RejectedPdfOccurrenceIdentity(Guid sessionId, string sha256) =>
+        $"glass-estimate:{sessionId:D}:rejected-pdf:{sha256}";
 
     /// <summary>
     /// The series one kind of file of one Glass's estimate belongs to. A later
@@ -189,9 +191,53 @@ public sealed partial class GlassRepairEstimateGateway(
         // same vehicle ends here, before the account is asked: staff who share
         // one Glass's login share its one live slot, and that session may be
         // the one holding it.
-        var link = request.SpecificationId is { } specificationId
+        var linkedSpec = !request.NewRepairSpec && request.SpecificationId is { } specificationId
             ? await caseAuthority.FindEstimateAsync(facts.WorkId, specificationId, cancellationToken)
             : null;
+        var outside = linkedSpec is null && !request.NewRepairSpec && request.SpecificationId is { } source
+            ? await caseAuthority.FindBuildSourceAsync(facts.WorkId, source, cancellationToken)
+            : null;
+        var link = linkedSpec;
+        ProviderState? refusedProvider = null;
+        var opensOutsideEstimateEmpty = outside is { Lines.Count: > 0 } && !request.Build;
+        var mayReopenRefusedReturn = request.SpecificationId is null || outside is { Lines.Count: 0 };
+        if (link is null && !request.Actor.ViaConnector && !request.NewRepairSpec && !request.Build
+            && !opensOutsideEstimateEmpty && mayReopenRefusedReturn)
+        {
+            var refused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+                await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+            if (refused is not null)
+            {
+                var prior = await store.GetAsync(refused.Session.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("The refused Glass's return is no longer available.");
+                var currentRefused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+                    await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+                if (prior.Session.Version != refused.Session.Version
+                    || currentRefused is null
+                    || currentRefused.Session.Id != refused.Session.Id
+                    || currentRefused.Session.Version != prior.Session.Version)
+                {
+                    throw Conflict(
+                        GlassRepairEstimateSessionConflict.Version,
+                        refused.Session.Id,
+                        "The refused Glass's return changed before it could be reopened.");
+                }
+                refusedProvider = Unprotect(prior.ProtectedProviderState);
+                if (string.IsNullOrWhiteSpace(refusedProvider.MvaVehicleId)
+                    || string.IsNullOrWhiteSpace(refusedProvider.EreId)
+                    || string.IsNullOrWhiteSpace(refusedProvider.NatCode))
+                {
+                    throw new InvalidOperationException("The refused Glass's return has incomplete vehicle facts.");
+                }
+                link = new GlassEstimateLink(
+                    refusedProvider.MvaVehicleId,
+                    refusedProvider.EreId,
+                    refusedProvider.NatCode,
+                    refusedProvider.Placeholder,
+                    refusedProvider.Registration,
+                    refusedProvider.MileageMiles);
+            }
+        }
         var vehicle = (facts.Registration, facts.MileageMiles);
         if (link is not null)
         {
@@ -200,16 +246,12 @@ public sealed partial class GlassRepairEstimateGateway(
             await store.SupersedeAsync(request.CaseId, link.VehicleId, request.Actor, cancellationToken);
         }
 
-        // Import and open: a spec with
-        // lines that belongs to no Glass's estimate is planned for a build.
-        // A spec that belongs to one reopens it, and a spec with no lines
-        // starts a new estimate, whatever was chosen. The outside estimate's
-        // vehicle is not checked against the Case: Glass's starts on the
-        // Case's vehicle as any launch does.
-        var build = request.Build && link is null && request.SpecificationId is { } source
-            && await caseAuthority.FindBuildSourceAsync(facts.WorkId, source, cancellationToken) is { } outside
-                ? GlassEstimateBuildPolicy.Plan(outside)
-                : null;
+        // Import and open is still the outside spec's explicit first action.
+        // Its Open an empty estimate answer remains fresh. A line-less outside
+        // spec and no spec may reopen the latest refused return instead.
+        var build = request.Build && linkedSpec is null && outside is not null
+            ? GlassEstimateBuildPolicy.Plan(outside)
+            : null;
 
         // The account holds one live session. Asking first makes the ordinary
         // refusal a read that names the session in the way; the store's index
@@ -234,15 +276,30 @@ public sealed partial class GlassRepairEstimateGateway(
             CaseVersion = request.ExpectedCaseVersion,
             LeaseToken = request.LeaseToken,
             PegasusCallback = options.CallbackFor(correlation).AbsoluteUri,
+            ReturnedTypeNumber = refusedProvider?.ReturnedTypeNumber,
         };
+        // Only a new estimate searches the plate, so only one may pick its vehicle.
+        provider.MayPick = link is null && GlassVehiclePick.MayPick(request.Actor, reopensEstimate: false);
         if (link is not null)
         {
-            provider.Linked = true;
+            provider.Linked = linkedSpec is not null;
             provider.NatCode = link.NatCode;
             provider.Placeholder = link.Placeholder;
             provider.MvaVehicleId = link.VehicleId;
             provider.EreId = link.EstimateId;
-            provider.EstimateIds.Add(link.EstimateId);
+            if (refusedProvider is not null)
+            {
+                provider.EstimateIds.AddRange(refusedProvider.EstimateIds);
+                if (refusedProvider.EreId is { } previousEstimateId
+                    && !provider.EstimateIds.Contains(previousEstimateId))
+                {
+                    provider.EstimateIds.Add(previousEstimateId);
+                }
+            }
+            if (!provider.EstimateIds.Contains(link.EstimateId))
+            {
+                provider.EstimateIds.Add(link.EstimateId);
+            }
         }
         var prepared = new GlassRepairEstimateSession(
             request.SessionId,
@@ -306,6 +363,14 @@ public sealed partial class GlassRepairEstimateGateway(
             return session;
         }
 
+        var provider = Unprotect(material.ProtectedProviderState);
+        // A session waiting for its vehicle owes no launch until the pick, and
+        // its build is not interrupted by waiting.
+        if (provider.AwaitingPick)
+        {
+            return session;
+        }
+
         // A build the host stopped before it saved is not taken up again:
         // continuing it is a launch's continuation, so no post is ever sent
         // twice, and the window and the Case say no build ran. The first
@@ -315,7 +380,6 @@ public sealed partial class GlassRepairEstimateGateway(
             session = session with { Build = unfinished with { StoppedAt = GlassEstimateBuildPolicy.InterruptedCode } };
         }
 
-        var provider = Unprotect(material.ProtectedProviderState);
         var credential = await AccountForAsync(request.Actor, session, cancellationToken);
         if (IsUncertain(session, provider))
         {
@@ -721,6 +785,22 @@ public sealed partial class GlassRepairEstimateGateway(
                 }
                 catch (GlassMvaStageException notFound) when (notFound.FailureCode == GlassFailure.LookupNotFound)
                 {
+                    if (provider.MayPick
+                        && GlassVehiclePick.PicksFor((await caseAuthority.ReadVehicleFactsAsync(
+                            session.CaseId, provider.Registration, cancellationToken)).VehicleType))
+                    {
+                        // A member of staff chooses a car from Glass's search
+                        // tree before anything is made (round v65, operator,
+                        // 10 December 2026). The tree is read once now, so a tree
+                        // Glass's will not answer fails the launch here; the
+                        // session then waits, Active and holding the account.
+                        await StageAsync(session, "Tree", () => PickerAsync(client, session, provider, null, cancellationToken));
+                        provider.AwaitingPick = true;
+                        LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
+                        return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
+                            null, provider, digest, null, CancellationToken.None);
+                    }
+
                     // The portal's own "vehicle details have not been found".
                     // The estimate is started on a placeholder vehicle and the
                     // Engineer identifies the real one inside the estimator
@@ -733,7 +813,12 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 session = await WriteAsync(session, GlassRepairEstimateSessionState.Launching,
                     null, provider, digest, null, cancellationToken);
-                provider.MvaVehicleId = provider.Placeholder
+                provider.MvaVehicleId = provider.PickTypeId is { } typeId
+                    // The chosen tree row's vehicle, at the Case's mileage; it
+                    // has no plate, so it is proved as a placeholder is.
+                    ? await StageAsync(session, "CreateTreeVehicle", () => client.CreateTreeVehicleAsync(
+                        typeId, provider.MileageMiles, cancellationToken))
+                    : provider.Placeholder
                     ? await StageAsync(session, "InsertPlaceholder", () => client.InsertPlaceholderAsync(
                         provider.Registration, cancellationToken))
                     : await StageAsync(session, "CreateVehicle", () => client.CreateVehicleAsync(
@@ -1790,6 +1875,16 @@ public sealed partial class GlassRepairEstimateGateway(
                 "This Glass's session carries no accepted return to fetch the export for again.");
         }
 
+        // A session waiting for its vehicle made nothing at Glass's: the press
+        // records the proved authority, which the pick is proved against, and
+        // the window goes back to the picker.
+        if (provider.AwaitingPick)
+        {
+            return new(
+                await WriteAsync(session, session.State, null, provider, material.CallbackDigest, null, cancellationToken),
+                GlassRepairEstimateContinuation.None);
+        }
+
         // A host may have stopped after the provider acted but before the ID
         // was recorded. A retry cannot prove it closed.
         if (IsUncertain(session, provider))
@@ -1868,6 +1963,13 @@ public sealed partial class GlassRepairEstimateGateway(
                 GlassRepairEstimateSessionConflict.Callback,
                 session.Id,
                 "This Glass's session is not waiting for a callback.");
+        }
+        if (provider.AwaitingPick)
+        {
+            throw Conflict(
+                GlassRepairEstimateSessionConflict.Callback,
+                session.Id,
+                "This Glass's session is waiting for its vehicle to be chosen, so it has started no estimate.");
         }
         GlassRepairEstimateSessionPolicy.RequireActor(callback.Actor, session);
         if (provider.EreId is null || provider.OriginalCallback is null)
@@ -2172,7 +2274,9 @@ public sealed partial class GlassRepairEstimateGateway(
     /// </summary>
     private static bool IsUncertain(GlassRepairEstimateSession session, ProviderState provider) =>
         session.State != GlassRepairEstimateSessionState.Prepared
-        && provider.MvaVehicleId is null;
+        && provider.MvaVehicleId is null
+        // A session waiting for its vehicle has made nothing.
+        && !provider.AwaitingPick;
 
     private static (string VehicleId, string EreId) RequireReopenable(ProviderState provider) =>
         provider is { MvaVehicleId: { } vehicleId, EreId: { } ereId }
@@ -2492,7 +2596,7 @@ public sealed partial class GlassRepairEstimateGateway(
         KeepRejectedAsync(
             actor,
             session,
-            RejectedXmlOccurrenceIdentity(session.Id),
+            RejectedXmlOccurrenceIdentity(session.Id, Convert.ToHexStringLower(SHA256.HashData(exported))),
             $"{session.OperationKey}:rejected-xml:{Convert.ToHexStringLower(SHA256.HashData(exported))[..16]}",
             $"glass-estimate-{ereId}-rejected.xml",
             "application/xml",
@@ -2513,7 +2617,7 @@ public sealed partial class GlassRepairEstimateGateway(
         KeepRejectedAsync(
             actor,
             session,
-            RejectedPdfOccurrenceIdentity(session.Id),
+            RejectedPdfOccurrenceIdentity(session.Id, Convert.ToHexStringLower(SHA256.HashData(sheet))),
             $"{session.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheet))[..16]}",
             $"glass-estimate-{ereId}-rejected.pdf",
             "application/pdf",
@@ -2534,7 +2638,7 @@ public sealed partial class GlassRepairEstimateGateway(
     {
         try
         {
-            return await StageAsync(session, "RetainRejectedExport", () => RetainAsync(
+            return await StageAsync(session, "RetainRejectedExport", () => RetainRejectedArtifactAsync(
                 actor,
                 session,
                 occurrenceIdentity,
@@ -2550,6 +2654,53 @@ public sealed partial class GlassRepairEstimateGateway(
             LogCustodyFailed(logger, session.Id, session.CaseId, failure);
             return null;
         }
+    }
+
+    /// <summary>
+    /// A refused artifact retained before per-generation occurrence identities
+    /// were introduced has the same operation key but its former session-wide
+    /// occurrence identity. Resolve that accepted intent before offering the
+    /// bytes to custody again; an exact operation replay keeps its original
+    /// document and occurrence. A fresh rendering has a new operation key and
+    /// is retained as the next document in the existing series.
+    /// </summary>
+    private async Task<Artifact> RetainRejectedArtifactAsync(
+        ActionActor actor,
+        GlassRepairEstimateSession session,
+        string occurrenceIdentity,
+        string operationKey,
+        string fileName,
+        string mediaType,
+        byte[] content,
+        string seriesIdentity,
+        CancellationToken cancellationToken)
+    {
+        var existing = await custodyStatus.FindByOperationKeyAsync(
+            actor, session.CaseId, operationKey, cancellationToken);
+        if (existing is not null)
+        {
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
+            if (!string.Equals(existing.Sha256, sha256, StringComparison.OrdinalIgnoreCase)
+                || existing.ContentLength != content.LongLength
+                || !string.Equals(existing.MediaType, mediaType, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    "The retained refused export does not match the accepted custody operation.");
+            }
+
+            return Artifact.From(existing, fileName, mediaType, content.LongLength);
+        }
+
+        return await RetainAsync(
+            actor,
+            session,
+            occurrenceIdentity,
+            operationKey,
+            fileName,
+            mediaType,
+            content,
+            seriesIdentity,
+            cancellationToken);
     }
 
     /// <summary>
@@ -3198,6 +3349,27 @@ public sealed partial class GlassRepairEstimateGateway(
         /// stock vehicle can be re-proved by it.
         /// </summary>
         public string? ReturnedTypeNumber { get; set; }
+
+        /// <summary>
+        /// A member of staff's launch of a new estimate: a plate Glass's does
+        /// not know opens the vehicle picker rather than a blank vehicle
+        /// (<see cref="GlassVehiclePick.MayPick"/>, round v65). Absent from
+        /// state protected before it existed, which reads as false.
+        /// </summary>
+        public bool MayPick { get; set; }
+
+        /// <summary>
+        /// The session waits, Active and holding the account, for the
+        /// Engineer to choose the vehicle; nothing has been made at Glass's.
+        /// </summary>
+        public bool AwaitingPick { get; set; }
+
+        /// <summary>
+        /// The tree row the Engineer chose, by Glass's type id, which the
+        /// launch makes the stock vehicle from; null for a blank vehicle and
+        /// for every vehicle the plate search found.
+        /// </summary>
+        public string? PickTypeId { get; set; }
 
         public string? PegasusCallback { get; set; }
 
