@@ -67,6 +67,22 @@ public sealed class GlassTreeContractTests
             options);
     }
 
+    /// <summary>
+    /// Glass's lists an electric car's engine size with no key; asked for by
+    /// its words it narrows to those cars (sixth read, 10 December 2026).
+    /// </summary>
+    [Fact]
+    public void AnOptionWithNoKeyIsAskedForByItsWords()
+    {
+        using var answer = JsonDocument.Parse("{\"\":\"0.0\",\"1.2\":\"1.2\",\"1.25\":\"1.2\",\"1.5\":\"1.5\"}");
+
+        var options = GlassMvaClient.TreeOptionsOf(answer.RootElement);
+
+        Assert.Equal(
+            new GlassTreeOption[] { new("0.0", "0.0"), new("1.2", "1.2"), new("1.25", "1.2"), new("1.5", "1.5") },
+            options);
+    }
+
     [Theory]
     [InlineData("[\"Petrol\"]")]
     [InlineData("[{\"__className\":\"stdClass\",\"value\":\"112007001\",\"desc\":\"207\"}]")]
