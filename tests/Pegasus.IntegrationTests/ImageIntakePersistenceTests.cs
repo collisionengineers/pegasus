@@ -891,6 +891,33 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(2, pairedEvent.AfterVersion);
         Assert.Equal(2, await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == laterCase).Select(item => item.Version).SingleAsync());
+
+        // The greater workflow version is later even if its event instant is earlier.
+        var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == laterCase);
+        workflow.Version = pairedEvent.AfterVersion + 1;
+        workflow.ConcurrencyToken = Guid.NewGuid();
+        context.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = laterCase,
+            Workflow = workflow,
+            EventType = "image_initiated_case_merged",
+            OperationKey = "manual-pairing-second-merge",
+            RequestHash = new string('b', 64),
+            ActorKind = nameof(ActorKind.SystemWorker),
+            ActorSubjectId = ImageIntakeAutomation.ActorId,
+            ActorRolesJson = "[]",
+            OccurredAtUtc = pairedEvent.OccurredAtUtc.AddSeconds(-1),
+            BeforeVersion = pairedEvent.AfterVersion,
+            AfterVersion = pairedEvent.AfterVersion + 1
+        });
+        await context.SaveChangesAsync();
+        var latestMergeEvent = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == laterCase && item.EventType == "image_initiated_case_merged")
+            .OrderByDescending(item => item.AfterVersion)
+            .FirstAsync();
+        Assert.True(latestMergeEvent.OccurredAtUtc < pairedEvent.OccurredAtUtc);
+        Assert.Equal(3, latestMergeEvent.AfterVersion);
         Assert.Contains(
             await services.GetRequiredService<ICaseQueryStore>().ListHistoryAsync(laterCase, CancellationToken.None),
             entry => entry.EventType == "image_initiated_case_merged");
@@ -899,7 +926,7 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(laterCase, paired.CaseId);
         Assert.Equal("IMG26022", paired.Reference);
         Assert.Equal("AB12CDE-01", paired.ImageReference);
-        Assert.Equal(pairedEvent.OccurredAtUtc, paired.PairedAtUtc);
+        Assert.Equal(latestMergeEvent.OccurredAtUtc, paired.PairedAtUtc);
         Assert.Equal(registered.RegisteredAtUtc, paired.ImagesRegisteredAtUtc);
 
         // A note moves no version: the pairing still needs attention.
@@ -909,8 +936,90 @@ public sealed class ImageIntakePersistenceTests
 
         var lease = await ClaimLeaseAsync(services, laterCase, StaffActor(), "hold-after-pairing-lease");
         await services.GetRequiredService<IPutCaseOnHold>().ExecuteAsync(
-            new(laterCase, 2, StaffActor(), "hold-after-pairing", "Waiting for the repairer.", lease.Token),
+            new(laterCase, 3, StaffActor(), "hold-after-pairing", "Waiting for the repairer.", lease.Token),
             CancellationToken.None);
+        Assert.Empty(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SentAndArchivedCasesAreRemovedFromPairedImageAttention()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var sentImageReceipt = await UploadImageAsync(factory, client);
+        var archivedImageReceipt = await UploadImageAsync(factory, client);
+        var sentOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-SENT");
+        var archivedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-ARCHIVED");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, sentImageReceipt, "AB12CDE", "sent-paired-image");
+        await RegisterAsync(services, archivedImageReceipt, "XY34ZZZ", "archived-paired-image");
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var sentRegistration = await store.GetByOriginReceiptAsync(sentImageReceipt, CancellationToken.None);
+        var archivedRegistration = await store.GetByOriginReceiptAsync(archivedImageReceipt, CancellationToken.None);
+        var sentCase = await SeedCaseAsync(services, sentOrigin, "IMG26110",
+            nameof(CaseLifecycleState.Review), "AB12CDE", sentRegistration!.RegisteredAtUtc.AddMinutes(1));
+        var archivedCase = await SeedCaseAsync(services, archivedOrigin, "IMG26111",
+            nameof(CaseLifecycleState.Review), "XY34ZZZ", archivedRegistration!.RegisteredAtUtc.AddMinutes(1));
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await StagedArtifactReconciliationFunctionIntegrationTests.RunPairingTimerAsync(
+            services.GetRequiredService<IImageIntakeCasePairing>(), contextFactory);
+        var dashboard = services.GetRequiredService<Pegasus.Core.Operations.IDashboardQueries>();
+        var twoQualifyingCases = await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None);
+        Assert.Equal(2, twoQualifyingCases.Count);
+        Assert.Contains(twoQualifyingCases, item => item.CaseId == sentCase);
+        Assert.Contains(twoQualifyingCases, item => item.CaseId == archivedCase);
+
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var now = IntakeWebApplicationFactory.FixedUtcNow;
+            var sentEvidenceId = Guid.NewGuid();
+            context.CaseReportSentEvidence.Add(new CaseReportSentEvidenceEntity
+            {
+                Id = sentEvidenceId,
+                CaseId = sentCase,
+                MailboxIdentity = "paired-image-test",
+                SentFolderIdentity = "sent",
+                ImmutableItemIdentity = "paired-image-sent-item",
+                InternetMessageIdentity = "<paired-image-sent@test.invalid>",
+                ConversationIdentity = "paired-image-conversation",
+                ReplyChainIdentity = "paired-image-reply-chain",
+                SourceOccurrenceIdentity = "paired-image-sent-occurrence",
+                SourceSha256 = new string('a', 64),
+                MimeSha256 = new string('b', 64),
+                SentAtUtc = now,
+                DiscoveredAtUtc = now,
+                DiscoveredByKind = nameof(ActorKind.SystemWorker),
+                DiscoveredBySubjectId = "paired-image-test-worker",
+                RetentionOperationKey = "paired-image-sent-evidence",
+                RetentionRequestHash = new string('c', 64),
+                LinkedAtUtc = now,
+                LinkedByKind = nameof(ActorKind.SystemWorker),
+                LinkedBySubjectId = "paired-image-test-worker",
+                LinkedByRolesJson = "[]"
+            });
+            var sentWorkflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == sentCase);
+            sentWorkflow.State = nameof(CaseLifecycleState.ReportSent);
+            sentWorkflow.ReportSentEvidenceId = sentEvidenceId;
+            await context.SaveChangesAsync();
+        }
+
+        var remaining = Assert.Single(
+            await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
+        Assert.Equal(archivedCase, remaining.CaseId);
+
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == archivedCase);
+            workflow.ArchivedAtUtc = IntakeWebApplicationFactory.FixedUtcNow;
+            workflow.ArchivedByKind = nameof(ActorKind.Staff);
+            workflow.ArchivedBySubjectId = StaffActor().SubjectId;
+            workflow.ArchivedByRolesJson = "[\"Administrator\"]";
+            workflow.ArchiveReason = "Archived for the paired-image test.";
+            await context.SaveChangesAsync();
+        }
+
         Assert.Empty(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
     }
 

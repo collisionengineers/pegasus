@@ -1,3 +1,5 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -124,37 +126,50 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
         const string pairedEvent = "image_initiated_case_merged";
         var staff = nameof(ActorKind.Staff);
         var eligibleStates = EfImageIntakeCaseCandidates.EligibleStates;
+        string EligibleState(string state) => eligibleStates.Single(candidate => candidate == state);
         // The pairing is the Case's latest merge event; any staff change that
         // moved the Case version past it means someone has taken the Case up.
         // Notes, previews and downloads move no version and system work is
         // not staff, so neither clears it. Versions order a Case's changes
         // exactly, where two events can share an instant.
-        var cases = await (
-            from workflow in context.CaseWorkflows.AsNoTracking()
-            join caseEntity in context.Cases.AsNoTracking() on workflow.CaseId equals caseEntity.Id
-            let pairedVersion = context.CaseWorkflowEvents
-                .Where(item => item.CaseId == workflow.CaseId && item.EventType == pairedEvent)
-                .Max(item => (long?)item.AfterVersion)
-            let pairedAt = context.CaseWorkflowEvents
-                .Where(item => item.CaseId == workflow.CaseId && item.EventType == pairedEvent
-                    && item.AfterVersion == pairedVersion)
-                .Max(item => (DateTimeOffset?)item.OccurredAtUtc)
-            where eligibleStates.Contains(workflow.State)
-                && workflow.ReportSentEvidenceId == null
-                && workflow.ArchivedAtUtc == null
-                && pairedAt != null
-                && !context.CaseWorkflowEvents.Any(item => item.CaseId == workflow.CaseId
-                    && item.ActorKind == staff
-                    && item.AfterVersion > item.BeforeVersion
-                    && item.AfterVersion > pairedVersion)
-            select new
-            {
-                workflow.CaseId,
-                caseEntity.Reference,
-                Principal = caseEntity.Principal.Code,
-                workflow.AssignedEngineerId,
-                PairedAtUtc = pairedAt!.Value
-            }).ToArrayAsync(cancellationToken);
+        // One APPLY supplies both the displayed merge time and the staff-version cutoff.
+        const string pairedCasesSql =
+            "SELECT [workflow].[CaseId], [caseEntity].[Reference], [principal].[Code] AS [Principal], "
+            + "[workflow].[AssignedEngineerId], [pair].[OccurredAtUtc] AS [PairedAtUtc] "
+            + "FROM [CaseWorkflows] AS [workflow] "
+            + "INNER JOIN [Cases] AS [caseEntity] ON [workflow].[CaseId] = [caseEntity].[Id] "
+            + "INNER JOIN [Principals] AS [principal] ON [caseEntity].[PrincipalId] = [principal].[Id] "
+            + "CROSS APPLY (SELECT TOP (1) [candidate].[AfterVersion], [candidate].[OccurredAtUtc] "
+            + "FROM [CaseWorkflowEvents] AS [candidate] "
+            + "WHERE [candidate].[CaseId] = [workflow].[CaseId] AND [candidate].[EventType] = @pairedEvent "
+            + "ORDER BY [candidate].[AfterVersion] DESC) AS [pair] "
+            + "WHERE [workflow].[State] IN (@stateNotReady, @stateHeld, @stateReview, @stateReportPreparation) "
+            + "AND [workflow].[ReportSentEvidenceId] IS NULL AND [workflow].[ArchivedAtUtc] IS NULL "
+            + "AND NOT EXISTS (SELECT 1 FROM [CaseWorkflowEvents] AS [staffEvent] "
+            + "WHERE [staffEvent].[CaseId] = [workflow].[CaseId] AND [staffEvent].[ActorKind] = @staff "
+            + "AND [staffEvent].[AfterVersion] > [staffEvent].[BeforeVersion] "
+            + "AND [staffEvent].[AfterVersion] > [pair].[AfterVersion])";
+        var cases = await context.Database.SqlQueryRaw<PairedVehicleImageCaseRow>(
+                pairedCasesSql,
+                new SqlParameter("@pairedEvent", SqlDbType.NVarChar, 100) { Value = pairedEvent },
+                new SqlParameter("@stateNotReady", SqlDbType.NVarChar, 40)
+                {
+                    Value = EligibleState(nameof(CaseLifecycleState.NotReady))
+                },
+                new SqlParameter("@stateHeld", SqlDbType.NVarChar, 40)
+                {
+                    Value = EligibleState(nameof(CaseLifecycleState.Held))
+                },
+                new SqlParameter("@stateReview", SqlDbType.NVarChar, 40)
+                {
+                    Value = EligibleState(nameof(CaseLifecycleState.Review))
+                },
+                new SqlParameter("@stateReportPreparation", SqlDbType.NVarChar, 40)
+                {
+                    Value = EligibleState(nameof(CaseLifecycleState.ReportPreparation))
+                },
+                new SqlParameter("@staff", SqlDbType.NVarChar, 40) { Value = staff })
+            .ToArrayAsync(cancellationToken);
         if (cases.Length == 0)
         {
             return [];
@@ -190,6 +205,19 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 item.PairedAtUtc,
                 latest[item.CaseId].CreatedAtUtc))
             .ToArray();
+    }
+
+    private sealed class PairedVehicleImageCaseRow
+    {
+        public Guid CaseId { get; set; }
+
+        public string Reference { get; set; } = string.Empty;
+
+        public string Principal { get; set; } = string.Empty;
+
+        public Guid? AssignedEngineerId { get; set; }
+
+        public DateTimeOffset PairedAtUtc { get; set; }
     }
 
     public async Task<IReadOnlyList<OpenCaseTask>> ListOpenCaseTasksAsync(CancellationToken cancellationToken)
