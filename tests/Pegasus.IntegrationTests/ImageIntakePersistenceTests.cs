@@ -845,8 +845,9 @@ public sealed class ImageIntakePersistenceTests
     [Fact]
     public async Task ManualUploadPairsOnlyWithACaseCreatedAfterItRegisteredAndRaisesAttention()
     {
+        var statements = new SqlStatementCounter();
         using var factory = new IntakeWebApplicationFactory("Development", true,
-            recognitionEngine: new FakeVrmRecognitionEngine());
+            recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: statements);
         using var client = IntakeWebDriver.CreateClient(factory);
         var imageReceipt = await UploadImageAsync(factory, client);
         var olderOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-01");
@@ -895,12 +896,44 @@ public sealed class ImageIntakePersistenceTests
             await services.GetRequiredService<ICaseQueryStore>().ListHistoryAsync(laterCase, CancellationToken.None),
             entry => entry.EventType == "image_initiated_case_merged");
 
+        // A later version wins even when its event time is earlier. The
+        // filtered unique index permits only one version-advancing event at
+        // each AfterVersion, so this is a valid synthetic ordering edge.
+        var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == laterCase);
+        workflow.Version = 3;
+        var laterVersionPairedAt = pairedEvent.OccurredAtUtc.AddMinutes(-1);
+        context.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = laterCase,
+            Workflow = workflow,
+            EventType = "image_initiated_case_merged",
+            OperationKey = "synthetic-later-pair-version",
+            RequestHash = new string('0', 64),
+            ActorKind = nameof(ActorKind.SystemWorker),
+            ActorSubjectId = ImageIntakeAutomation.ActorId,
+            ActorRolesJson = "[]",
+            Reason = "Synthetic later pairing event for query-shape coverage.",
+            OccurredAtUtc = laterVersionPairedAt,
+            BeforeVersion = 2,
+            AfterVersion = 3
+        });
+        await context.SaveChangesAsync();
+
+        statements.Reset();
         var paired = Assert.Single(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
         Assert.Equal(laterCase, paired.CaseId);
         Assert.Equal("IMG26022", paired.Reference);
         Assert.Equal("AB12CDE-01", paired.ImageReference);
-        Assert.Equal(pairedEvent.OccurredAtUtc, paired.PairedAtUtc);
+        Assert.Equal(laterVersionPairedAt, paired.PairedAtUtc);
         Assert.Equal(registered.RegisteredAtUtc, paired.ImagesRegisteredAtUtc);
+        Assert.Equal(2, statements.Count);
+        var candidateRead = Assert.Single(statements.Reads.Where(read =>
+            read.CommandText.Contains("[CaseWorkflows]", StringComparison.Ordinal)
+            && read.CommandText.Contains("[CaseWorkflowEvents]", StringComparison.Ordinal)));
+        Assert.Contains("CROSS APPLY", candidateRead.CommandText, StringComparison.Ordinal);
+        Assert.Contains("TOP (1)", candidateRead.CommandText, StringComparison.Ordinal);
+        Assert.DoesNotContain("MAX(", candidateRead.CommandText, StringComparison.Ordinal);
 
         // A note moves no version: the pairing still needs attention.
         await services.GetRequiredService<IAddCaseNote>().ExecuteAsync(
@@ -909,7 +942,7 @@ public sealed class ImageIntakePersistenceTests
 
         var lease = await ClaimLeaseAsync(services, laterCase, StaffActor(), "hold-after-pairing-lease");
         await services.GetRequiredService<IPutCaseOnHold>().ExecuteAsync(
-            new(laterCase, 2, StaffActor(), "hold-after-pairing", "Waiting for the repairer.", lease.Token),
+            new(laterCase, 3, StaffActor(), "hold-after-pairing", "Waiting for the repairer.", lease.Token),
             CancellationToken.None);
         Assert.Empty(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
     }
