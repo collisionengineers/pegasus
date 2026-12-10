@@ -3059,14 +3059,15 @@
 
 // --- Close case: the rejection's e-mail tick ----------------------------------
 // E-mail the Principal is offered only while the outcome it names is chosen:
-// each open of the dialog and each change of Outcome shows or hides it, and
-// hiding unticks it. Without script it stays in view, and the handler ignores it
-// for any other outcome. Ticked, the close is a plain post and not one the Case
+// each open of the dialog and each change of Outcome shows or hides it; when
+// shown, it starts ticked, and hiding unticks it. Without script it stays in
+// view, and the handler ignores it for any other outcome. Ticked, the close is
+// a plain post and not one the Case
 // page answers in place (case-workspace.js): the page it lands on opens the:
 // e-mail dialogue as it loads, which a page updated in place never does.
 (function () {
     'use strict';
-    function syncWithin(root) {
+    function syncWithin(root, resetOfferedTick) {
         root.querySelectorAll('[data-close-email-principal]').forEach(function (holder) {
             var form = holder.closest('form');
             var outcome = form ? form.querySelector('select[name="outcome"]') : null;
@@ -3075,17 +3076,23 @@
             var offered = outcome.value === holder.getAttribute('data-close-email-principal');
             holder.hidden = !offered;
             if (!offered) { tick.checked = false; }
+            else if (resetOfferedTick) { tick.checked = true; }
             form.toggleAttribute('data-no-inplace', tick.checked);
         });
     }
+    // The generic dialog binder may have opened a dialog from the URL already.
+    // Synchronise that first paint too; its open event preceded this listener.
+    syncWithin(document, true);
     document.addEventListener('pegasus:dialog-open', function (event) {
-        if (event.target instanceof Element) { syncWithin(event.target); }
+        if (event.target instanceof Element) { syncWithin(event.target, true); }
     });
     document.addEventListener('change', function (event) {
         var control = event.target;
-        var changed = (control instanceof HTMLSelectElement && control.name === 'outcome')
-            || (control instanceof HTMLInputElement && control.name === 'emailPrincipal');
-        if (changed && control.form) { syncWithin(control.form); }
+        if (control instanceof HTMLSelectElement && control.name === 'outcome' && control.form) {
+            syncWithin(control.form, true);
+        } else if (control instanceof HTMLInputElement && control.name === 'emailPrincipal' && control.form) {
+            syncWithin(control.form, false);
+        }
     });
 })();
 

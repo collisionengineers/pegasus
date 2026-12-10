@@ -341,10 +341,12 @@
                         @* The rejection's e-mail to the Principal: the Case
                            closes, then the e-mail dialogue opens on the Case
                            rejection template. Script shows the tick only
-                           while the outcome is the rejection; the handler
+                           while the outcome is the rejection; it starts ticked
+                           and returns to ticked when the outcome is restored.
+                           The handler
                            ignores it for any other. *@
                         <div data-close-email-principal="@CaseClosureOutcome.CollisionEngineersRejected">
-                            <label class="check"><input type="checkbox" name="emailPrincipal" value="true" /> @OperatorLabels.CaseWorkspace.EmailThePrincipal</label>
+                            <label class="check"><input type="checkbox" name="emailPrincipal" value="true" checked /> @OperatorLabels.CaseWorkspace.EmailThePrincipal</label>
                         </div>
                     }
                 </div>
