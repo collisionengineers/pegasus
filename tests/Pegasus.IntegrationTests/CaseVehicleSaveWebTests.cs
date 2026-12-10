@@ -5,13 +5,17 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Core.Vehicle;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
@@ -719,6 +723,72 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// </summary>
     private const int CommitAnswerCommands = 28;
 
+    [Theory]
+    [InlineData(1, HttpStatusCode.OK)]
+    [InlineData(2, HttpStatusCode.Redirect)]
+    public async Task ACommittedSaveSurvivesAConflictingReportRead(int conflicts, HttpStatusCode expected)
+    {
+        var fault = new ReportReadConflicts();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportSnapshotSource>();
+            services.AddScoped<ICaseReportSnapshotSource>(provider => new ConflictingReportSource(
+                provider.GetRequiredService<EfAssessmentReportProjectionSource>(), fault));
+        }));
+        var caseId = await AcceptCaseAsync(factory, "accept-commit-read-conflict", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var startVersion = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        fault.Remaining = conflicts;
+
+        var answer = await CommitAsync(
+            client, editing, caseId, CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"), script: true);
+
+        Assert.Equal(expected, answer.Status);
+        Assert.Equal(0, fault.Remaining);
+        if (expected == HttpStatusCode.Redirect)
+        {
+            Assert.NotNull(answer.Location);
+            var page = await GetHtmlAsync(client, answer.Location);
+            Assert.Equal(startVersion + 1, EditorCommit(page).Version);
+        }
+        else
+        {
+            Assert.Equal(startVersion + 1, EditorCommit(answer.Body).Version);
+            var next = await CommitAsync(client, editing, caseId,
+                WithAuthority(CurrentCaseSaveValues(editing, caseId, vehicleMake: "Another"), answer.Body), script: true);
+            Assert.Equal(HttpStatusCode.OK, next.Status);
+            Assert.Equal(startVersion + 2, EditorCommit(next.Body).Version);
+        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        var data = await scope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+            .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal(expected == HttpStatusCode.OK ? "Another" : "Example", data!.Vehicle.Make.Confirmed?.Value);
+    }
+
+    private sealed class ReportReadConflicts
+    {
+        public int Remaining { get; set; }
+    }
+
+    private sealed class ConflictingReportSource(
+        EfAssessmentReportProjectionSource inner, ReportReadConflicts fault) : ICaseReportSnapshotSource
+    {
+        public Task<CaseReportFreezeInputs?> GetAsync(
+            Guid caseId, ActionActor actor, CaseWorkSelector work, ReportProjectionReuse? reuse,
+            CancellationToken cancellationToken)
+        {
+            if (fault.Remaining > 0)
+            {
+                fault.Remaining--;
+                throw new CaseVersionConflictException(caseId, 1, 2);
+            }
+            return ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
+        }
+    }
+
     /// <summary>
     /// A save keeps the session's lease and issues its next token, so the token
     /// it was made under is spent. A commit that still sends that token, at the
@@ -1077,7 +1147,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     private static async Task<Guid> AcceptCaseAsync(
-        IntakeWebApplicationFactory factory,
+        WebApplicationFactory<Program> factory,
         string operationKey,
         bool withMileage)
     {

@@ -53,9 +53,30 @@ public sealed partial class DetailsModel
         SectionFilter = section;
         try
         {
-            if (!await LoadCommitResultAsync(id, actor, carriesPreparation, committedData, cancellationToken))
+            try
             {
-                return NotFound();
+                if (!await LoadCommitResultAsync(id, actor, carriesPreparation, committedData, cancellationToken))
+                {
+                    return NotFound();
+                }
+            }
+            catch (CaseVersionConflictException) when (heldEditorCommit is not null)
+            {
+                // The write landed. Re-read the entire answer without the
+                // save's now older data, retaining the report's version check.
+                try
+                {
+                    if (!await LoadCommitResultAsync(id, actor, carriesPreparation, null, cancellationToken))
+                    {
+                        return NotFound();
+                    }
+                }
+                catch (CaseVersionConflictException)
+                {
+                    TempData["CaseEditorCommit"] = heldEditorCommit;
+                    QueueHeldNotices();
+                    return redirect;
+                }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
