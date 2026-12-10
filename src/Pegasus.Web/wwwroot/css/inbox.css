@@ -86,7 +86,9 @@
   .inbox-row.inbox-ledger-row .inbox-row-actions { transition: none; }
 }
 @media (max-width: 1100px) {
-  .inbox-ledger-head { display: none; }
+  .inbox-ledger-head { grid-template-columns: minmax(0, 1fr); }
+  .inbox-ledger-head > :not(:nth-child(6)) { display: none; }
+  .inbox-ledger-head > span:nth-child(6) { text-align: left; }
   .inbox-row.inbox-ledger-row {
     grid-template-columns: 34px 150px 1fr auto;
     grid-template-areas:

@@ -57,6 +57,14 @@
             {
                 <input type="hidden" name="queue" value="@Model.QueueFilter" />
             }
+            @if (Model.SortRouteValue is { } sort)
+            {
+                <input type="hidden" name="sort" value="@sort" />
+            }
+            @if (Model.SortDirectionRouteValue is { } direction)
+            {
+                <input type="hidden" name="dir" value="@direction" />
+            }
             <div class="inbox-search-box">
                 <label class="sr-only" for="mail-search">Search</label>
                 <input id="mail-search" type="search" name="search" value="@Model.SearchTerm" maxlength="200" placeholder="Subject, sender, reference" />
@@ -102,18 +110,18 @@
         </form>
 
         <div class="inbox-ledger-head" data-auto-submit-results="mail-ledger-head">
-            <label class="inbox-row-tick" role="columnheader"><input type="checkbox" data-mail-tick-all aria-label="Select all" /></label>
-            <span role="columnheader">@OperatorLabels.Inbox.Case</span>
-            <span role="columnheader">@OperatorLabels.Inbox.Type</span>
-            <span role="columnheader">@OperatorLabels.CaseWorkspace.Subject</span>
-            <span role="columnheader">@OperatorLabels.CaseWorkspace.Sender</span>
-            <span role="columnheader" aria-sort="@Model.ReceivedSortState">
-                <a id="cases-sort-received" href="@Model.ReceivedSortHref">
+            <label class="inbox-row-tick"><input type="checkbox" data-mail-tick-all aria-label="Select all" /></label>
+            <span>@OperatorLabels.Inbox.Case</span>
+            <span>@OperatorLabels.Inbox.Type</span>
+            <span>@OperatorLabels.CaseWorkspace.Subject</span>
+            <span>@OperatorLabels.CaseWorkspace.Sender</span>
+            <span>
+                <a id="cases-sort-received" href="@Model.ReceivedSortHref" aria-label="@OperatorLabels.CaseWorkspace.Received @Model.ReceivedSortState">
                     <span>@OperatorLabels.CaseWorkspace.Received</span>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.OldestFirst ? "icon-arrow-up" : "icon-arrow-down")" /></svg>
                 </a>
             </span>
-            <span role="columnheader"></span>
+            <span></span>
         </div>
 
         <div class="pane-body pane-scroll" tabindex="0" data-auto-submit-results="mail-list">
@@ -252,6 +260,9 @@
                                        asp-route-principal="@Model.PrincipalFilter"
                                        asp-route-search="@Model.SearchTerm"
                                        asp-route-queue="@Model.QueueFilter"
+                                       asp-route-sort="@Model.SortRouteValue"
+                                       asp-route-dir="@Model.SortDirectionRouteValue"
+                                       asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)"
                                        title="@OperatorLabels.StaffMail.Reply" aria-label="@OperatorLabels.StaffMail.Reply @subject">
                                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
                                     </a>

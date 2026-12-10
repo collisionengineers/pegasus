@@ -1205,7 +1205,7 @@ public sealed class StaffCorrespondenceWebTests
             attachmentResolver: resolver);
         using var client = IntakeWebDriver.CreateClient(factory);
         // No unread scope: the v26 Inbox has no Unread filter (read state is not a queue).
-        var listContext = $"mailbox={seeded.MailboxId:D}&folder=inbox&pageNumber=2&sort=oldest";
+        var listContext = $"mailbox={seeded.MailboxId:D}&folder=inbox&pageNumber=2&sort=received&dir=asc";
         using var get = await client.GetAsync($"/Inbox/{seeded.MessageId:D}?compose=forward&{listContext}");
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
         var html = await get.Content.ReadAsStringAsync();
@@ -1220,6 +1220,7 @@ public sealed class StaffCorrespondenceWebTests
             ["search"] = InputValue(html, "search"),
             ["queue"] = InputValue(html, "queue"),
             ["sort"] = InputValue(html, "sort"),
+            ["dir"] = InputValue(html, "dir"),
             ["compose"] = InputValue(html, "compose"),
             ["CorrespondenceOperationKey"] = InputValue(html, "CorrespondenceOperationKey"),
             ["ExpectedCorrespondenceCaseVersion"] = InputValue(html, "ExpectedCorrespondenceCaseVersion"),
@@ -1264,7 +1265,8 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal("2", InputValue(selectedHtml, "pageNumber"));
         Assert.Equal(string.Empty, InputValue(selectedHtml, "search"));
         Assert.Equal(string.Empty, InputValue(selectedHtml, "queue"));
-        Assert.Equal("oldest", InputValue(selectedHtml, "sort"));
+        Assert.Equal("received", InputValue(selectedHtml, "sort"));
+        Assert.Equal("asc", InputValue(selectedHtml, "dir"));
         Assert.Equal(draft["CorrespondenceOperationKey"], InputValue(selectedHtml, "CorrespondenceOperationKey"));
         Assert.Equal("selected@example.invalid", InputValue(selectedHtml, "CorrespondenceTo"));
         Assert.Equal("copy@example.invalid", InputValue(selectedHtml, "CorrespondenceCc"));
@@ -1292,6 +1294,34 @@ public sealed class StaffCorrespondenceWebTests
         // The send read the Case's files once, for the options and the selection together.
         Assert.Equal(1, resolver.SelectCalls);
         Assert.Equal(0, resolver.ResolveCalls);
+    }
+
+    [Fact]
+    public async Task RowReplyCarriesTheSortedSecondPageContext()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var seeded = await SeedRetainedCorrespondenceAsync(
+            baseFactory, caseId: null, subject: "Sorted page message 0");
+        for (var index = 1; index < 30; index++)
+        {
+            await SeedRetainedCorrespondenceAsync(
+                baseFactory, caseId: null, subject: $"Sorted page message {index}");
+        }
+
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var html = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Inbox?mailbox={seeded.MailboxId:D}&sort=received&dir=asc&pageNumber=2"));
+
+        Assert.Contains("Page 2 of", html, StringComparison.Ordinal);
+        var reply = Regex.Match(html, "<a[^>]*data-mail-row-reply[^>]*>").Value;
+        Assert.NotEmpty(reply);
+        Assert.Contains("sort=received", reply, StringComparison.Ordinal);
+        Assert.Contains("dir=asc", reply, StringComparison.Ordinal);
+        Assert.Contains("pageNumber=2", reply, StringComparison.Ordinal);
+        Assert.Contains($"mailbox={seeded.MailboxId:D}", reply, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1848,21 +1848,28 @@ public sealed class MailWorkspaceWebTests
         Assert.Contains("aria-current=\"page\"", dismissed, StringComparison.Ordinal);
 
         // The Received heading uses the Cases list's sort and direction
-        // query keys, aria-sort state and sortable-heading link.
+        // query keys, exposes the current order on its link, and remains the
+        // only sortable heading in the compact grid.
         var oldest = await GetHtmlAsync(client, "/Inbox?sort=received&dir=asc");
         var newestIndex = oldest.IndexOf("Message 2 from instructions", StringComparison.Ordinal);
         var middleIndex = oldest.IndexOf("Message 1 from instructions", StringComparison.Ordinal);
         Assert.True(newestIndex > middleIndex, "dir=asc must list the newest message last.");
         var receivedHeading = Between(oldest, "id=\"cases-sort-received\"", "</a>");
         Assert.Contains("href=\"/Inbox#cases-sort-received\"", receivedHeading, StringComparison.Ordinal);
-        Assert.Contains("aria-sort=\"ascending\"", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Received ascending\"", receivedHeading, StringComparison.Ordinal);
+        Assert.DoesNotContain("role=\"columnheader\"", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-sort=", Between(oldest, "inbox-ledger-head", "</div>"), StringComparison.Ordinal);
         Assert.Contains("icon-arrow-up", receivedHeading, StringComparison.Ordinal);
         Assert.DoesNotContain("sort-toggle", oldest, StringComparison.Ordinal);
         var newest = await GetHtmlAsync(client, "/Inbox");
         var newestHeading = Between(newest, "inbox-ledger-head", "</div>");
-        Assert.Contains("aria-sort=\"descending\"", newestHeading, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Received descending\"", newestHeading, StringComparison.Ordinal);
         Assert.Contains("sort=received&amp;dir=asc#cases-sort-received", newestHeading, StringComparison.Ordinal);
         Assert.Contains("icon-arrow-down", newestHeading, StringComparison.Ordinal);
+
+        var filter = Between(oldest, "class=\"inbox-toolbar inbox-filter\"", "</form>");
+        Assert.Contains("name=\"sort\" value=\"received\"", filter, StringComparison.Ordinal);
+        Assert.Contains("name=\"dir\" value=\"asc\"", filter, StringComparison.Ordinal);
 
         // An unknown sort or folder value is refused.
         using var badSort = await client.GetAsync("/Inbox?sort=newest-first");
