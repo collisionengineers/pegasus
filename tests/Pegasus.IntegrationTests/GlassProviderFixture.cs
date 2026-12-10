@@ -623,7 +623,7 @@ internal static class GlassProviderFixture
     public static void ScriptTree(ScriptedGlass mva, long count = 2)
     {
         ArgumentNullException.ThrowIfNull(mva);
-        mva.Respond(TreeFill, request => new(HttpStatusCode.OK, TreeOptions(QueryValue(request.Query, "field"))));
+        mva.Respond(TreeFill, request => new(HttpStatusCode.OK, TreeOptions(QueryText(request.Query, "field"))));
         // A bare number then the mark when any vehicle matches; the
         // page-context object and a refusal when none does.
         mva.Set(TreeCount, new(
@@ -652,7 +652,7 @@ internal static class GlassProviderFixture
     }
 
     /// <summary>One query value of a recorded request, decoded; empty when absent.</summary>
-    public static string QueryValue(string query, string name)
+    public static string QueryText(string query, string name)
     {
         foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {

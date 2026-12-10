@@ -154,11 +154,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(session.Version, picker.SessionVersion);
 
         var count = harness.Mva.Requests.Skip(requestsBefore).Last(request => request.Path == "/etg/search-tree");
-        Assert.Equal("count", QueryValue(count.Query, "mode"));
-        Assert.Equal("00010003", QueryValue(count.Query, GlassMvaClient.TreeParameter.BodyType));
-        Assert.Equal("00100001", QueryValue(count.Query, GlassMvaClient.TreeParameter.Fuel));
-        Assert.Equal(TreeModelKey, QueryValue(count.Query, "model_id"));
-        Assert.Equal("6", QueryValue(count.Query, "tree_search_plate_month"));
+        Assert.Equal("count", QueryText(count.Query, "mode"));
+        Assert.Equal("00010003", QueryText(count.Query, GlassMvaClient.TreeParameter.BodyType));
+        Assert.Equal("00100001", QueryText(count.Query, GlassMvaClient.TreeParameter.Fuel));
+        Assert.Equal(TreeModelKey, QueryText(count.Query, "model_id"));
+        Assert.Equal("6", QueryText(count.Query, "tree_search_plate_month"));
         Assert.DoesNotContain("&fuel=", count.Query, StringComparison.Ordinal);
         // A read writes nothing.
         Assert.Equal(session.Version, harness.Store.Material(session.Id).Session.Version);
@@ -317,7 +317,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var session = await harness.LaunchAsync(answerPickerBlank: false);
         harness.Mva.Respond(TreeFill, request => new(
             HttpStatusCode.OK,
-            QueryValue(request.Query, "field") == "model" ? "[]" : TreeOptions(QueryValue(request.Query, "field"))));
+            QueryText(request.Query, "field") == "model" ? "[]" : TreeOptions(QueryText(request.Query, "field"))));
 
         var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
 
