@@ -275,31 +275,44 @@ Both routes land the same spec.
 
 - A sheet with priced rows uses its operation sections (Body, Mechanical,
   Electrical, Auxiliary work, Upholstery, Dent repair, Mechatronics, Special
-  work; at least one), Paint (required) and Additional costs, with included
+  work; at least one), Paint when present, and Additional costs, with included
   operations, guide codes, unambiguous part numbers, notes and printed
-  amounts. An unknown summary row refuses the import. An empty sheet with no
+  amounts. Paint may be absent only when no Paint section, rows, Summary row or
+  paint amounts print; any Paint section that prints must be complete and
+  reconcile. When Paint is absent, there is no Paint rate to compare. An
+  unknown summary row refuses the import. An empty sheet with no
   section rows and zero totals, ending its Summary with `Total repair costs`
   at zero, is read as empty and refused by the session as carrying no estimate
-  (`glass.export.empty`). A non-zero `Total repair costs`, or that row beside
-  section rows, is still refused. `Additional Fields` and `Part index` are
+  (`glass.export.empty`). Glass's `Selected criteria` heading may follow that
+  zero total. Until `Additional Fields`, its rows may contain text only in the
+  label column, not a Total, VAT, repair-cost, `Sundry items`, section or
+  `Part index` label; no criteria rows is also valid. A non-zero
+  `Total repair costs`, or that row beside section rows, is still refused.
+  `Additional Fields` and `Part index` are
   accepted only in the empty layout.
 - Sheet labour hours are already net of overlap and are not reduced again by
   the XML's gross-time rule. The sheet's time unit (`1 Hour` or N work units
   to the hour) converts every printed time to hours; the XML's `TimeUnit`
   does the same, 60 being the hour.
 - Parts and position appendices are evidence for existing rows, never extra
-  charges. Repeated charges and clipped text stay as printed.
+  charges. When no operation-section row is classified as Replace, Glass's
+  prints no parts table and the sheet is read without one. If any such row is
+  present and the parts table is absent, the sheet is refused. The Position
+  appendix stays required and complete. When the parts table is printed, its
+  existing joins and Total Parts reconciliation are required.
+  Repeated charges and clipped text stay as printed.
 - A `Sundry items (N %)` Summary row contributes its printed amount to the
   material-total reconciliation. An amount above zero becomes one parts line
   named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
   material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
-  must equal the printed rate × section hours, and the Body and Paint rates
-  must agree. Additional costs prints no rate, so its labour is checked at the
-  Body rate (else Paint's); its hours stay out of the Total Labour hours while
-  its cost is in. The document's Total Labour must equal either the sum of
-  the section labours or the one rate × total hours, rounded once, plus
-  Additional costs.
+  must equal the printed rate × section hours. When an Additional costs
+  section is present and both the Body and Paint rates are printed, the two
+  must agree: Additional costs prints no rate, so its labour is checked at
+  the Body rate (else Paint's), and without either rate its section cannot
+  reconcile. Its hours stay out of the Total Labour hours while its cost is
+  in. The document's Total Labour must equal either the sum of the section
+  labours or the one rate × total hours, rounded once, plus Additional costs.
 - An additional operation (the XML's Extra costs, Glass's own set-up time
   included; the sheet's Auxiliary work or Additional costs `EC` row) is a
   Specialist line: priced by hours at the spec's rate, or a fixed sum when it

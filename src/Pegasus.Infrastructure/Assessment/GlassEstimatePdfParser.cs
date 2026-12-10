@@ -8,12 +8,13 @@ namespace Pegasus.Infrastructure.Assessment;
 
 /// <summary>
 /// Reads Glass's printed calculation tables, not flattened text. Included work
-/// and the two appendices remain evidence; only the main rows carry charges.
+/// and any printed appendices remain evidence; only the main rows carry charges.
 /// A sheet prints any of the operation sections Glass's defines (Body,
 /// Mechanical, Electrical, Auxiliary work, Upholstery, Dent repair,
 /// Mechatronics, Special work), each in the Body column layout, then Paint,
 /// then Additional costs; a priced sheet needs at least one operation section
-/// and Paint, and every section a sheet prints must reconcile. Glass's empty
+/// and may omit Paint only when no Paint section, rows, Summary row or paint
+/// amounts print. Every section a sheet prints must reconcile. Glass's empty
 /// sheet layout is accepted only with its zero summary and complete identity.
 /// Every printed operation code lands as <see cref="GlassOperations"/> maps
 /// it, the same table the XML reader maps its repair kind with: RP and RN are
@@ -183,12 +184,14 @@ internal static class GlassEstimatePdfParser
         private readonly List<(string Description, string Part, decimal Amount)> parts = [];
         private readonly HashSet<Row> positioned = [];
         private Section section;
+        private bool partsTableStarted;
         private Row? parent;
         private bool annotation;
         private string? registration, vin, date, database, typeNumber, mileage;
         private decimal? unitDivisor;
         private bool pounds;
         private bool emptyEstimate;
+        private bool emptySelectedCriteria;
         private bool emptyAdditionalFields;
         private bool emptyPartIndex;
         private decimal? sundryItems;
@@ -226,6 +229,7 @@ internal static class GlassEstimatePdfParser
             {
                 FlushPosition();
                 section = text.Contains("Previous part no.", StringComparison.Ordinal) ? Section.Parts : Section.Positions;
+                if (section == Section.Parts) partsTableStarted = true;
                 partNumberColumnX = section == Section.Parts ? PartNumberColumnX(row) : null;
                 return;
             }
@@ -399,10 +403,30 @@ internal static class GlassEstimatePdfParser
 
         private void ReadSummary(VisualRow row, string text)
         {
+            if (emptyEstimate && text == "Selected criteria")
+            {
+                if (emptySelectedCriteria) throw Reject("An empty summary row is repeated");
+                if (emptyAdditionalFields || emptyPartIndex) throw Reject("An unknown summary row was found");
+                emptySelectedCriteria = true;
+                return;
+            }
             if (emptyEstimate && text.StartsWith("Additional Fields", StringComparison.Ordinal))
             {
+                if (Cell(row, 0, 225) != "Additional Fields" || Cell(row, 225, 580).Length != 0)
+                    throw Reject("An unknown summary row was found");
                 if (emptyAdditionalFields || emptyPartIndex) throw Reject("An empty summary row is repeated");
                 emptyAdditionalFields = true;
+                return;
+            }
+            if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields
+                && text.StartsWith("Part index", StringComparison.Ordinal))
+                throw Reject("An unknown summary row was found");
+            if (emptyEstimate && emptySelectedCriteria && !emptyAdditionalFields && !emptyPartIndex)
+            {
+                var criteria = Cell(row, 0, 225);
+                if (criteria.Length == 0 || Cell(row, 225, 580).Length != 0
+                    || IsKnownEmptySummaryLabel(criteria))
+                    throw Reject("An unknown summary row was found");
                 return;
             }
             if (emptyEstimate && text.StartsWith("Part index", StringComparison.Ordinal))
@@ -474,6 +498,16 @@ internal static class GlassEstimatePdfParser
             }
             else throw Reject("An unknown summary row was found");
         }
+
+        private static bool IsKnownEmptySummaryLabel(string text) =>
+            text == "Total" || text.StartsWith("Total ", StringComparison.Ordinal)
+            || text == "VAT" || text.StartsWith("VAT ", StringComparison.Ordinal)
+            || text == "Repair costs" || text.StartsWith("Repair costs ", StringComparison.Ordinal)
+            || text == "Sundry items" || text.StartsWith("Sundry items ", StringComparison.Ordinal)
+            || text == "Part index" || text.StartsWith("Part index ", StringComparison.Ordinal)
+            || text == "Additional Fields" || text.StartsWith("Additional Fields ", StringComparison.Ordinal)
+            || SectionLabels.Any(entry => text == entry.Label
+                || text.StartsWith(entry.Label + " ", StringComparison.Ordinal));
 
         private void ReadParts(VisualRow row, string text)
         {
@@ -714,8 +748,7 @@ internal static class GlassEstimatePdfParser
             }
             if (registration is null || vin is null || date is null || database is null || unitDivisor is not { } divisor || !pounds
                 || rows.Count == 0 || rows.Count + (sundryItems is > 0m ? 1 : 0) > AssessmentPolicy.MaximumEstimateLines
-                || section != Section.End
-                || !totals.ContainsKey(Section.Paint) || !totals.Keys.Any(IsOperationSection))
+                || section != Section.End || !totals.Keys.Any(IsOperationSection))
                 throw Reject("The source identity, units or complete tables are missing");
 
             // Additional costs prints no rate: it is the Body rate, and Body and Paint must agree on it.
@@ -758,7 +791,10 @@ internal static class GlassEstimatePdfParser
                 || totalLabour + totalMaterial != net || net + vat != gross
                 || decimal.Round(net.Value * vatPercent.Value / 100, 2, MidpointRounding.AwayFromZero) != vat)
                 throw Reject("The document's printed totals do not reconcile");
-            if (partsTotal is null || parts.Sum(item => item.Amount) != partsTotal
+            var partsAppendixIncomplete = partsTableStarted
+                ? partsTotal is null || parts.Sum(item => item.Amount) != partsTotal
+                : MainRows().Any(item => OperationOf(item) == EstimateOperation.Replace);
+            if (partsAppendixIncomplete
                 || positioned.Count != MainRows().Count()) throw Reject("The source appendices are incomplete");
             JoinParts();
             // Rows the appendix does not name (included work, paint) keep every line they printed.

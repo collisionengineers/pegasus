@@ -1390,7 +1390,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         ScriptUnknownPlate(harness.Mva);
         var session = await harness.LaunchAsync();
         harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
-        var sheet = GlassEstimateEmptySheetParserTests.EmptySheetPdf();
+        var sheet = GlassEstimateEmptySheetParserTests.EmptySheetPdf(includeSelectedCriteria: true);
         ScriptEstimator(harness.Mva, sheet);
 
         var settled = await harness.CompleteAsync(session);
