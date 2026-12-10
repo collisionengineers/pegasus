@@ -112,7 +112,7 @@ public sealed record GlassVehiclePicker(
     GlassTreeFilterView Transmission,
     GlassTreeFilterView EngineSize,
     GlassTreeAnswer Answer,
-    long Count,
+    long? Count,
     IReadOnlyList<GlassTreeRow> Rows,
     string? ChosenNatCode);
 
@@ -135,7 +135,7 @@ public sealed record GlassVehiclePickRequest(
 /// </summary>
 public static class GlassVehiclePick
 {
-    /// <summary>The most rows Glass's own portal lists; above it Glass's refuses the list.</summary>
+    /// <summary>The most rows the picker lists. Pegasus's own limit: Glass's lists every row it has (fifth read).</summary>
     public const int TreeListLimit = 200;
 
     /// <summary>Glass's vehicle type for cars, the one type the tree has been read for.</summary>
@@ -308,22 +308,40 @@ public static class GlassVehiclePick
     }
 
     /// <summary>
-    /// What the picker shows for a count Glass's gave: no month asks for one,
-    /// none says so, and more than Glass's lists says to narrow the choices.
+    /// Whether Glass's tree can count and list for the filters: it answers
+    /// neither without a whole plate date, a make and a model (fifth read,
+    /// 10 December 2026).
     /// </summary>
-    public static GlassTreeAnswer Answer(GlassTreeQuery query, long count)
+    public static bool Countable(GlassTreeQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        // Glass's tree lists nothing without a whole plate date. The year is
-        // missing only when the Case records no Year and no lookup date.
+        return query.PlateYear is not null && query.PlateMonth is not null
+            && query.Make is not null && query.Model is not null;
+    }
+
+    /// <summary>
+    /// What the picker shows for the count Glass's gave, or null when it gave
+    /// none: no month asks for one; no make or model is drawn as too many, as
+    /// the approved mockup draws Model at "Any"; no count or none says no
+    /// vehicle matches; and more than Pegasus lists (Glass's has no cap) says
+    /// to narrow the choices.
+    /// </summary>
+    public static GlassTreeAnswer Answer(GlassTreeQuery query, long? count)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        // The year is missing only when the Case records no Year and no lookup date.
         if (query.PlateYear is null || query.PlateMonth is null)
         {
             return GlassTreeAnswer.MonthNeeded;
         }
+        if (query.Make is null || query.Model is null)
+        {
+            return GlassTreeAnswer.TooMany;
+        }
 
         return count switch
         {
-            <= 0 => GlassTreeAnswer.None,
+            null or <= 0 => GlassTreeAnswer.None,
             > TreeListLimit => GlassTreeAnswer.TooMany,
             _ => GlassTreeAnswer.List,
         };

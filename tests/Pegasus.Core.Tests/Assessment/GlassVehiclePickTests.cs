@@ -122,6 +122,22 @@ public sealed class GlassVehiclePickTests
         Assert.Equal(expected, GlassVehiclePick.Answer(Listed, count));
 
     [Fact]
+    public void NoCountFromGlassIsNoVehicle() =>
+        Assert.Equal(GlassTreeAnswer.None, GlassVehiclePick.Answer(Listed, null));
+
+    [Fact]
+    public void WithMakeOrModelAtAnyGlassCountsNothingAndThePickerSaysNarrow()
+    {
+        Assert.True(GlassVehiclePick.Countable(Listed));
+        Assert.False(GlassVehiclePick.Countable(Listed with { Model = null }));
+        Assert.False(GlassVehiclePick.Countable(Listed with { Make = null }));
+        Assert.False(GlassVehiclePick.Countable(Listed with { PlateMonth = null }));
+        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Model = null }, null));
+        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Make = null, Model = null }, null));
+        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { Model = null, PlateMonth = null }, null));
+    }
+
+    [Fact]
     public void NoPlateMonthOrYearAsksForTheMonth()
     {
         Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { PlateMonth = null }, 20));

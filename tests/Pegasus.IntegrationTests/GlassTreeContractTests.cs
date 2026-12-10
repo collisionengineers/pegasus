@@ -69,6 +69,7 @@ public sealed class GlassTreeContractTests
 
     [Theory]
     [InlineData("[\"Petrol\"]")]
+    [InlineData("[{\"__className\":\"stdClass\",\"value\":\"112007001\",\"desc\":\"207\"}]")]
     [InlineData("{\"1\":\"\"}")]
     [InlineData("{\"1\":{\"name\":\"Petrol\"}}")]
     public void AnOptionsAnswerOfAnotherShapeIsRefused(string body)
@@ -81,19 +82,33 @@ public sealed class GlassTreeContractTests
 
     [Theory]
     [InlineData("170", 170)]
-    [InlineData("﻿171﻿", 171)]
+    [InlineData("171\uFEFF", 171)]
     [InlineData("\"20\"", 20)]
     public void TheCountIsAWholeNumber(string body, long expected) =>
-        Assert.Equal(expected, GlassMvaClient.TreeCountOf(body));
+        Assert.Equal((long?)expected, GlassMvaClient.TreeCountOf(body));
 
+    /// <summary>With no match, no make or no model Glass's answers its page-context object: no count.</summary>
     [Theory]
     [InlineData("")]
-    [InlineData("<html>sign in</html>")]
+    [InlineData(GlassProviderFixture.TreeNoCount)]
     [InlineData("-1")]
-    public void ACountThatIsNotAWholeNumberIsRefused(string body)
+    public void AnythingButAWholeNumberIsNoCount(string body) =>
+        Assert.Null(GlassMvaClient.TreeCountOf(body));
+
+    [Fact]
+    public void AnEmptyArrayIsNoOptions()
     {
-        var refused = Assert.Throws<GlassMvaStageException>(() => GlassMvaClient.TreeCountOf(body));
-        Assert.Equal(GlassFailure.TreeRequest, refused.FailureCode);
+        using var answer = JsonDocument.Parse("[]");
+
+        Assert.Empty(GlassMvaClient.TreeOptionsOf(answer.RootElement));
+    }
+
+    [Fact]
+    public void TheListsRefusalIsNoRows()
+    {
+        using var answer = JsonDocument.Parse(GlassProviderFixture.TreeNoRows);
+
+        Assert.Empty(GlassMvaClient.TreeRowsOf(answer.RootElement));
     }
 
     [Fact]
@@ -113,6 +128,7 @@ public sealed class GlassTreeContractTests
 
     [Theory]
     [InlineData("{\"rows\":[]}")]
+    [InlineData("{\"success\":true,\"rows\":0}")]
     [InlineData("[{\"natcode\":false,\"typeId\":\"typeId_1\"}]")]
     [InlineData("[{\"natcode\":\"112007001\"}]")]
     public void ARowWithoutItsTypeNumberOrTypeIdIsRefused(string body)

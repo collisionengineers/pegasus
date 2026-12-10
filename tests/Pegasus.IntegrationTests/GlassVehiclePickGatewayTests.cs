@@ -163,7 +163,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
         { 201, GlassTreeAnswer.TooMany },
     };
 
-    /// <summary>None at nothing, a list up to the 200 Glass's lists, and "narrow" above it, with no rows asked for.</summary>
+    /// <summary>
+    /// No count when nothing matches (Glass's answers its page-context object),
+    /// a list up to Pegasus's 200, and "narrow" above it with no rows asked for:
+    /// Glass's itself would list them all.
+    /// </summary>
     [Theory]
     [MemberData(nameof(TreeCounts))]
     public async Task TheCountDecidesWhetherRowsAreListed(long count, GlassTreeAnswer expected)
@@ -177,8 +181,53 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         Assert.NotNull(picker);
         Assert.Equal(expected, picker.Answer);
-        Assert.Equal(count, picker.Count);
+        Assert.Equal(count == 0 ? (long?)null : count, picker.Count);
         Assert.Equal(expected == GlassTreeAnswer.List ? rowsBefore + 1 : rowsBefore, harness.Mva.Count(TreeRowsRoute));
+    }
+
+    /// <summary>
+    /// Glass's counts and lists only with a make and a model, so with either
+    /// at Any the picker asks for neither and says to narrow the choices, as
+    /// the approved mockup draws Model at Any.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithMakeOrModelAtAnyThePickerAsksNoCount(bool makeToo)
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        var counted = harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree");
+        var listed = harness.Mva.Count(TreeRowsRoute);
+        var asked = makeToo ? Listed with { Make = null, Model = null } : Listed with { Model = null };
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, asked, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Equal(GlassTreeAnswer.TooMany, picker.Answer);
+        Assert.Null(picker.Count);
+        Assert.Empty(picker.Rows);
+        Assert.Equal(counted, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
+        Assert.Equal(listed, harness.Mva.Count(TreeRowsRoute));
+    }
+
+    /// <summary>A make Glass's does not know answers its models as an empty array: no models, Model at Any.</summary>
+    [Fact]
+    public async Task AMakeWithNoModelsLeavesModelAtAny()
+    {
+        var harness = PickerHarness();
+        var session = await harness.LaunchAsync(answerPickerBlank: false);
+        harness.Mva.Respond(TreeFill, request => new(
+            HttpStatusCode.OK,
+            QueryValue(request.Query, "field") == "model" ? "[]" : TreeOptions(QueryValue(request.Query, "field"))));
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, session.Id, null, CancellationToken.None);
+
+        Assert.NotNull(picker);
+        Assert.Empty(picker.Model.Options);
+        Assert.Null(picker.Query.Model);
+        Assert.Equal(TreeMakeKey, picker.Query.Make);
+        Assert.Equal(GlassTreeAnswer.TooMany, picker.Answer);
     }
 
     /// <summary>

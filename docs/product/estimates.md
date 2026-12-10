@@ -621,9 +621,12 @@ not search the plate.
   transmission only when the Case records them in Glass's own words. Engine is
   never preset. A filter the Case set is tagged Case.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
+  Glass's counts and lists only with a make and a model, and lists every row
+  it has, so Pegasus asks for the count first and the rows only up to 200.
   With no plate month the picker says "Choose the plate month to list the
   vehicles."; with no match, "No vehicle matches these choices."; above 200,
-  "More than 200 vehicles match. Narrow the choices." Otherwise it counts
+  or with Make or Model at Any, "More than 200 vehicles match. Narrow the
+  choices." Otherwise it counts
   them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
   Engine, Power, Transmission and Fuel, one choice each. A single row is not
   chosen for the Engineer. Without script, Apply sends the filters.

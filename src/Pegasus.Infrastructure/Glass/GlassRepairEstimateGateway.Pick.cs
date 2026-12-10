@@ -238,16 +238,22 @@ public sealed partial class GlassRepairEstimateGateway
             EngineSize = GlassVehiclePick.Offered(engines, query.EngineSize),
         };
 
-        long count = 0;
+        // The count first: Glass's lists every row it has (557 for one model in
+        // the fifth read), so rows are asked for only up to Pegasus's limit.
+        long? count = null;
         IReadOnlyList<GlassTreeRow> rows = [];
-        var answer = GlassVehiclePick.Answer(query, 0);
-        if (answer != GlassTreeAnswer.MonthNeeded)
+        if (GlassVehiclePick.Countable(query))
         {
             count = await client.TreeCountAsync(query, cancellationToken);
-            answer = GlassVehiclePick.Answer(query, count);
-            if (answer == GlassTreeAnswer.List)
+        }
+        var answer = GlassVehiclePick.Answer(query, count);
+        if (answer == GlassTreeAnswer.List)
+        {
+            rows = await client.TreeRowsAsync(query, provider.MileageMiles, cancellationToken);
+            if (rows.Count == 0)
             {
-                rows = await client.TreeRowsAsync(query, provider.MileageMiles, cancellationToken);
+                // The tree changed between the count and the list.
+                answer = GlassTreeAnswer.None;
             }
         }
 

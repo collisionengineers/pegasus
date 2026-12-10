@@ -584,7 +584,7 @@ internal static class GlassProviderFixture
     public const string TreeCreate = "GET /index/create-new-vehicle/value/0/valuate/1/mileage/33000/condition/";
 
     /// <summary>One filter's options, keyed as Glass's keys them.</summary>
-    public static string TreeOptions(string field) => TreeMark + (field switch
+    public static string TreeOptions(string field) => field switch
     {
         "make" => "{\"6001\":\"Peugeot\",\"6002\":\"Renault\"}",
         "model" => "{\"7001\":\"207\",\"7002\":\"207 CC\",\"7003\":\"308\"}",
@@ -593,8 +593,8 @@ internal static class GlassProviderFixture
         "fuel" => "{\"00100001\":\"Petrol\",\"00100002\":\"Diesel\"}",
         "transmission" => "{\"00180001\":\"Manual gearbox\",\"00180002\":\"Automatic transmission\"}",
         "engine_size" => "{\"1.6\":\"1.6\"}",
-        _ => "{}",
-    }) + TreeMark;
+        _ => "[]",
+    };
 
     /// <summary>A tree row as Glass's lists it.</summary>
     public static string TreeRow(string natCode, string typeId, string derivative) =>
@@ -605,8 +605,16 @@ internal static class GlassProviderFixture
 
     /// <summary>The two rows the synthetic tree lists.</summary>
     public static string TreeRows() =>
-        TreeMark + "[" + TreeRow(TreeNatCode, TreeTypeId, "207 CC 1.6 Sport")
+        "[" + TreeRow(TreeNatCode, TreeTypeId, "207 CC 1.6 Sport")
         + "," + TreeRow(TreeOtherNatCode, TreeOtherTypeId, "207 CC 1.6 GT") + "]" + TreeMark;
+
+    /// <summary>
+    /// What the count and the list answer when no vehicle matches (fifth read):
+    /// the portal's page-context object, here with made-up values, and a refusal.
+    /// </summary>
+    public const string TreeNoCount = "{\"currentController\":\"etg\",\"currentAction\":\"search-tree\",\"currentUser\":[]}";
+
+    public const string TreeNoRows = "{\"success\":false,\"rows\":0}";
 
     /// <summary>
     /// The search tree: every filter's options, a count of
@@ -616,8 +624,12 @@ internal static class GlassProviderFixture
     {
         ArgumentNullException.ThrowIfNull(mva);
         mva.Respond(TreeFill, request => new(HttpStatusCode.OK, TreeOptions(QueryValue(request.Query, "field"))));
-        mva.Set(TreeCount, new(HttpStatusCode.OK, TreeMark + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + TreeMark));
-        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, TreeRows()));
+        // A bare number then the mark when any vehicle matches; the
+        // page-context object and a refusal when none does.
+        mva.Set(TreeCount, new(
+            HttpStatusCode.OK,
+            count > 0 ? count.ToString(System.Globalization.CultureInfo.InvariantCulture) + TreeMark : TreeNoCount));
+        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, count > 0 ? TreeRows() : TreeNoRows + TreeMark));
     }
 
     /// <summary>

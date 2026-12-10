@@ -63,8 +63,8 @@ internal sealed partial class GlassMvaClient
         return TreeOptionsOf(answer);
     }
 
-    /// <summary>How many vehicles the filters leave. A read.</summary>
-    public async Task<long> TreeCountAsync(GlassTreeQuery query, CancellationToken cancellationToken)
+    /// <summary>How many vehicles the filters leave, or null when Glass's gives no count. A read.</summary>
+    public async Task<long?> TreeCountAsync(GlassTreeQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         var body = await TextAsync(
@@ -79,7 +79,7 @@ internal sealed partial class GlassMvaClient
     /// <summary>
     /// The vehicles the filters leave, as Glass's lists them, valued at the
     /// Case's mileage as the portal values them. A read; call it only when
-    /// <see cref="TreeCountAsync"/> found no more than Glass's lists.
+    /// <see cref="TreeCountAsync"/> found no more than Pegasus lists.
     /// </summary>
     public async Task<IReadOnlyList<GlassTreeRow>> TreeRowsAsync(
         GlassTreeQuery query, long mileageMiles, CancellationToken cancellationToken)
@@ -197,11 +197,17 @@ internal sealed partial class GlassMvaClient
             $"{Uri.EscapeDataString(parameter.Name)}={Uri.EscapeDataString(parameter.Value)}"));
 
     /// <summary>
-    /// A filter's options: Glass's answers an object of option key to its
-    /// words. Anything else is not an answer this adapter knows.
+    /// A filter's options: Glass's answers one flat object of option key to its
+    /// words, or an empty array when there are none (a model list for a make
+    /// it does not know; fifth read). Anything else is not an answer this
+    /// adapter knows.
     /// </summary>
     internal static IReadOnlyList<GlassTreeOption> TreeOptionsOf(JsonElement answer)
     {
+        if (answer.ValueKind == JsonValueKind.Array && answer.GetArrayLength() == 0)
+        {
+            return [];
+        }
         if (answer.ValueKind != JsonValueKind.Object)
         {
             throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: $"options={answer.ValueKind}");
@@ -226,13 +232,18 @@ internal sealed partial class GlassMvaClient
         return options;
     }
 
-    /// <summary>The tree's count: a whole number, with or without the byte-order mark and quotes.</summary>
-    internal static long TreeCountOf(string body)
+    /// <summary>
+    /// The tree's count: a whole number followed by a byte-order mark when
+    /// any vehicle matches. With none, or without a make or model, Glass's
+    /// answers its page-context object instead, and the portal shows no count
+    /// (fifth read): anything but a whole number is no count.
+    /// </summary>
+    internal static long? TreeCountOf(string body)
     {
         var text = (body ?? string.Empty).Trim('﻿', ' ', '\r', '\n', '\t', '"');
         return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
             ? count
-            : throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: $"count=unreadable length={text.Length}");
+            : null;
     }
 
     /// <summary>
@@ -241,6 +252,12 @@ internal sealed partial class GlassMvaClient
     /// </summary>
     internal static IReadOnlyList<GlassTreeRow> TreeRowsOf(JsonElement answer)
     {
+        // No match answers {"success":false,"rows":0} (fifth read).
+        if (answer.ValueKind == JsonValueKind.Object
+            && answer.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+        {
+            return [];
+        }
         if (answer.ValueKind != JsonValueKind.Array)
         {
             throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: $"rows={answer.ValueKind}");
