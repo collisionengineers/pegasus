@@ -121,7 +121,17 @@ public static class KnownGraphics
         new("ULA Bodyshop Pricing Guide page 1, attached", 0x948a25602800a80aUL, 4, 535, 670),
         new("ULA Bodyshop Pricing Guide page 1, inline", 0x90a025602800a80aUL, 4, 428, 536),
         new("ULA Bodyshop Pricing Guide page 2, attached", 0x8808282828082228UL, 4, 543, 726),
-        new("ULA Bodyshop Pricing Guide page 2, inline", 0x9a08282828282028UL, 4, 428, 572)
+        new("ULA Bodyshop Pricing Guide page 2, inline", 0x9a08282828282028UL, 4, 428, 572),
+        // PCH's Engineering IQ PDFs, e.g. a.PCH26055-p's, carry the provider's
+        // logo and a top-down car outline with a numbered damage marker as
+        // embedded PNGs. Measured on 10 December 2026 with the reader's own
+        // fingerprint over production's intake assets (8,127): no other image
+        // there is 453x363 or 611x303.
+        // 7 receipts, one byte-identical encoding; spread 0.
+        new("Engineering IQ logo", 0x7068cccc6870966dUL, 4, 453, 363),
+        // 7 receipts, 7 encodings in 5 fingerprints, as the marker moves;
+        // spread 2.
+        new("Engineering IQ damage diagram", 0xed966262627296ccUL, 6, 611, 303)
     ];
 
     /// <summary>Whether a candidate image is one of the named graphics.</summary>
