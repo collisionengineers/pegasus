@@ -25,7 +25,7 @@
     <form method="post" asp-page="/Cases/Details" asp-page-handler="Save"
           asp-route-id="@workflow.CaseId" id="case-edit-form" data-edit-save>
         <input type="hidden" name="id" value="@workflow.CaseId" />
-        <input type="hidden" name="expectedVersion" value="@Model.AnsweredCaseVersion" data-carry-forward />
+        <input type="hidden" name="expectedVersion" value="@workflow.Version" data-carry-forward />
         <input type="hidden" name="operationKey" value="@CaseMutationPageModel.NewOperationKey()" data-carry-forward />
         <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" data-carry-forward />
         <input type="hidden" name="section" value="@Model.Section" data-case-section-field />
