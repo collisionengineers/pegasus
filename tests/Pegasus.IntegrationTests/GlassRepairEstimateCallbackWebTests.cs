@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
@@ -832,6 +834,8 @@ public sealed class GlassRepairEstimateCallbackWebTests
     /// as a rejected export, and the Estimate section offers to fetch the same
     /// estimate again beside a new launch. Fetching it after the export is
     /// readable lands the repair spec without a second vehicle or estimate.
+    /// A legacy session-wide occurrence already retained before deployment is
+    /// replayed as-is when the exact refused export is delivered.
     /// </summary>
     [Fact]
     public async Task AnUnreadableExportOffersAFetchAgainThatLandsTheSameEstimate()
@@ -840,8 +844,36 @@ public sealed class GlassRepairEstimateCallbackWebTests
         await workspace.SetStandardRateAsync(80m);
         await workspace.ClaimLeaseAsync();
         var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        var launch = Assert.Single(await workspace.SessionsAsync());
+        const string rejectedXml = "<Estimation><GlobalSetting /></Estimation>";
+        var rejectedBytes = Encoding.UTF8.GetBytes(rejectedXml);
+        var rejectedSha256 = Convert.ToHexStringLower(SHA256.HashData(rejectedBytes));
+        var rejectedOperationKey =
+            $"{launch.OperationKey}:rejected-xml:{rejectedSha256[..16]}";
+        var legacyOccurrenceIdentity = $"glass-estimate:{launch.Id:D}:rejected-xml";
         workspace.Mva.Set("GET /ndp_download/", new(
-            HttpStatusCode.OK, "<Estimation><GlobalSetting /></Estimation>", ContentType: "application/xml"));
+            HttpStatusCode.OK, rejectedXml, ContentType: "application/xml"));
+
+        CaseArtifactCustodyResult original;
+        await using (var scope = workspace.CreateScope())
+        {
+            original = await scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>().RetainAsync(
+                new CaseArtifactCustodyRequest(
+                    ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                    workspace.CaseId,
+                    IntakeReceiptId: null,
+                    OccurrenceIdentity: legacyOccurrenceIdentity,
+                    OperationKey: rejectedOperationKey,
+                    FileName: $"glass-estimate-{launch.ProviderEstimateId}-rejected.xml",
+                    MediaType: "application/xml",
+                    ContentLength: rejectedBytes.LongLength,
+                    Sha256: rejectedSha256,
+                    Content: new MemoryStream(rejectedBytes, writable: false),
+                    SemanticRole: DocumentSemanticRole.CeEstimate,
+                    SeriesIdentity: GlassRepairEstimateGateway.SeriesIdentity(
+                        launch.ProviderEstimateId!, "rejected-xml")),
+                CancellationToken.None);
+        }
 
         using var returned = await workspace.ReturnAsync(correlation);
 
@@ -851,6 +883,37 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal("glass.export.unreadable", failed.FailureCode);
         Assert.Empty(await workspace.EstimatesAsync());
         Assert.Equal("application/xml", Assert.Single(await workspace.RetainedMediaTypesAsync()));
+        await using (var scope = workspace.CreateScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var retained = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join document in context.Set<CaseDocumentEntity>().AsNoTracking()
+                    on occurrence.DocumentId equals document.Id
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == workspace.CaseId
+                    && occurrence.OperationKey == rejectedOperationKey
+                select new { Occurrence = occurrence, Document = document, Version = version })
+                .SingleAsync();
+            Assert.Equal(legacyOccurrenceIdentity, retained.Occurrence.SourceOccurrenceIdentity);
+            Assert.Equal(original.DocumentId, retained.Document.Id);
+            Assert.Equal(original.VersionId, retained.Version.Id);
+            Assert.Equal(original.OccurrenceId, retained.Occurrence.Id);
+            Assert.Equal(rejectedSha256, retained.Version.Sha256);
+
+            var resultArtifacts = await context.Set<GlassRepairEstimateSessionEntity>()
+                .Where(item => item.Id == launch.Id)
+                .Select(item => item.ResultArtifactsJson)
+                .SingleAsync();
+            using var resultJson = JsonDocument.Parse(resultArtifacts!);
+            var rejected = resultJson.RootElement.GetProperty("rejectedXml");
+            Assert.Equal(original.DocumentId, rejected.GetProperty("documentId").GetGuid());
+            Assert.Equal(original.VersionId, rejected.GetProperty("versionId").GetGuid());
+            Assert.Equal(original.OccurrenceId, rejected.GetProperty("occurrenceId").GetGuid());
+        }
         var html = await workspace.CaseHtmlAsync();
         Assert.Contains("Fetch again", html, StringComparison.Ordinal);
         Assert.Contains("handler=LaunchGlass", html, StringComparison.Ordinal);

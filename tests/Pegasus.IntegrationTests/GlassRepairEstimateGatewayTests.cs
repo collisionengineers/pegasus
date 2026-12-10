@@ -1400,7 +1400,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
         Assert.Empty(harness.Import.Requests);
         var kept = Assert.Single(harness.Custody.Retained);
-        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                session.Id, Convert.ToHexStringLower(SHA256.HashData(sheet))),
+            kept.OccurrenceIdentity);
         Assert.Equal(sheet, kept.Content);
     }
 
@@ -1559,7 +1562,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
         Assert.Empty(harness.Import.Requests);
         var kept = Assert.Single(harness.Custody.Retained);
-        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                session.Id, Convert.ToHexStringLower(SHA256.HashData(sheet))),
+            kept.OccurrenceIdentity);
         Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
         Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
         Assert.Equal("application/pdf", kept.MediaType);
@@ -1611,7 +1617,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         if (name == "sheet-not-glass")
         {
             var kept = Assert.Single(harness.Custody.Retained);
-            Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+            Assert.Equal(
+                GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                    session.Id, Convert.ToHexStringLower(SHA256.HashData(Encoding.Latin1.GetBytes(body)))),
+                kept.OccurrenceIdentity);
             Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
             Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
             Assert.Equal("application/pdf", kept.MediaType);
@@ -1648,7 +1657,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassFailure.ExportUnreadable, failed.FailureCode);
         Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(failed.State, failed.FailureCode));
         var kept = Assert.Single(harness.Custody.Retained);
-        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(
+                session.Id, Convert.ToHexStringLower(SHA256.HashData(rejectedSheet))),
+            kept.OccurrenceIdentity);
         Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
         Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
         Assert.Equal("application/pdf", kept.MediaType);
@@ -1728,7 +1740,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(failed3.State, failed3.FailureCode));
         Assert.Equal(2, harness.Custody.Retained.Count);
         var second = harness.Custody.Retained[1];
-        Assert.Equal(first.OccurrenceIdentity, second.OccurrenceIdentity);
+        Assert.NotEqual(first.OccurrenceIdentity, second.OccurrenceIdentity);
         Assert.Equal(first.SeriesIdentity, second.SeriesIdentity);
         Assert.NotEqual(first.OperationKey, second.OperationKey);
         Assert.NotEqual(first.Result.DocumentId, second.Result.DocumentId);
@@ -2471,7 +2483,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         // are not offered a Fetch again: the export is not this session's
         // vehicle, or carries no estimate.
         var kept = Assert.Single(harness.Custody.Retained);
-        Assert.Equal(GlassRepairEstimateGateway.RejectedXmlOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedXmlOccurrenceIdentity(
+                session.Id, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(xml)))),
+            kept.OccurrenceIdentity);
         Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-xml"), kept.SeriesIdentity);
         Assert.EndsWith("-rejected.xml", kept.FileName, StringComparison.Ordinal);
         Assert.Equal(Encoding.UTF8.GetBytes(xml), kept.Content);
@@ -2547,7 +2562,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassFailure.ExportUnreadable, settled.FailureCode);
         Assert.Empty(harness.Import.Requests);
         var kept = Assert.Single(harness.Custody.Retained);
-        Assert.Equal(GlassRepairEstimateGateway.RejectedXmlOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(
+            GlassRepairEstimateGateway.RejectedXmlOccurrenceIdentity(
+                session.Id, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rejected)))),
+            kept.OccurrenceIdentity);
         Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-xml"), kept.SeriesIdentity);
         Assert.EndsWith("-rejected.xml", kept.FileName, StringComparison.Ordinal);
         Assert.Equal("application/xml", kept.MediaType);
@@ -2594,6 +2612,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassFailure.ExportUnreadable, changed.FailureCode);
         Assert.Equal(2, harness.Custody.Retained.Count);
         Assert.NotEqual(harness.Custody.Retained[0].OperationKey, harness.Custody.Retained[1].OperationKey);
+        Assert.NotEqual(harness.Custody.Retained[0].OccurrenceIdentity, harness.Custody.Retained[1].OccurrenceIdentity);
         Assert.All(harness.Custody.Retained, retention =>
             Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-xml"), retention.SeriesIdentity));
     }
@@ -4405,7 +4424,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         public Task<CaseArtifactCustodyResult?> FindByOperationKeyAsync(
             ActionActor actor, Guid caseId, string operationKey, CancellationToken cancellationToken) =>
-            Task.FromResult<CaseArtifactCustodyResult?>(null);
+            Task.FromResult(byOperationKey.TryGetValue((caseId, operationKey), out var prior)
+                ? prior.Result
+                : null);
 
         private static CaseArtifactCustodyResult Result(
             (Guid Document, Guid Version, Guid Occurrence) identity,

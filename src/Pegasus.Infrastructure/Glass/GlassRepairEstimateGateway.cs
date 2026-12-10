@@ -115,20 +115,22 @@ public sealed partial class GlassRepairEstimateGateway(
     public static string XmlOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:xml";
 
     /// <summary>
-    /// The custody occurrence of an export Pegasus's reader refused. It is kept
-    /// on the Case as a rejected Glass's export, not as a Draft's source.
+    /// The custody occurrence of one fetched export Pegasus's reader refused.
+    /// Its content digest distinguishes a fresh retrieval from an exact replay.
     /// </summary>
-    public static string RejectedXmlOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:rejected-xml";
+    public static string RejectedXmlOccurrenceIdentity(Guid sessionId, string sha256) =>
+        $"glass-estimate:{sessionId:D}:rejected-xml:{sha256}";
 
     /// <summary>The embedded calculation sheet's custody occurrence on the Case.</summary>
     public static string PdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:pdf";
 
     /// <summary>
-    /// The custody occurrence of a calculation sheet Pegasus's reader refused.
-    /// It is kept on the Case as a rejected Glass's calculation sheet, not as a
-    /// Draft's source.
+    /// The custody occurrence of one calculation sheet Pegasus's reader refused.
+    /// Its content digest distinguishes a fresh retrieval from an exact replay;
+    /// it is kept on the Case, not as a Draft's source.
     /// </summary>
-    public static string RejectedPdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:rejected-pdf";
+    public static string RejectedPdfOccurrenceIdentity(Guid sessionId, string sha256) =>
+        $"glass-estimate:{sessionId:D}:rejected-pdf:{sha256}";
 
     /// <summary>
     /// The series one kind of file of one Glass's estimate belongs to. A later
@@ -2492,7 +2494,7 @@ public sealed partial class GlassRepairEstimateGateway(
         KeepRejectedAsync(
             actor,
             session,
-            RejectedXmlOccurrenceIdentity(session.Id),
+            RejectedXmlOccurrenceIdentity(session.Id, Convert.ToHexStringLower(SHA256.HashData(exported))),
             $"{session.OperationKey}:rejected-xml:{Convert.ToHexStringLower(SHA256.HashData(exported))[..16]}",
             $"glass-estimate-{ereId}-rejected.xml",
             "application/xml",
@@ -2513,7 +2515,7 @@ public sealed partial class GlassRepairEstimateGateway(
         KeepRejectedAsync(
             actor,
             session,
-            RejectedPdfOccurrenceIdentity(session.Id),
+            RejectedPdfOccurrenceIdentity(session.Id, Convert.ToHexStringLower(SHA256.HashData(sheet))),
             $"{session.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheet))[..16]}",
             $"glass-estimate-{ereId}-rejected.pdf",
             "application/pdf",
@@ -2534,7 +2536,7 @@ public sealed partial class GlassRepairEstimateGateway(
     {
         try
         {
-            return await StageAsync(session, "RetainRejectedExport", () => RetainAsync(
+            return await StageAsync(session, "RetainRejectedExport", () => RetainRejectedArtifactAsync(
                 actor,
                 session,
                 occurrenceIdentity,
@@ -2550,6 +2552,53 @@ public sealed partial class GlassRepairEstimateGateway(
             LogCustodyFailed(logger, session.Id, session.CaseId, failure);
             return null;
         }
+    }
+
+    /// <summary>
+    /// A refused artifact retained before per-generation occurrence identities
+    /// were introduced has the same operation key but its former session-wide
+    /// occurrence identity. Resolve that accepted intent before offering the
+    /// bytes to custody again; an exact operation replay keeps its original
+    /// document and occurrence. A fresh rendering has a new operation key and
+    /// is retained as the next document in the existing series.
+    /// </summary>
+    private async Task<Artifact> RetainRejectedArtifactAsync(
+        ActionActor actor,
+        GlassRepairEstimateSession session,
+        string occurrenceIdentity,
+        string operationKey,
+        string fileName,
+        string mediaType,
+        byte[] content,
+        string seriesIdentity,
+        CancellationToken cancellationToken)
+    {
+        var existing = await custodyStatus.FindByOperationKeyAsync(
+            actor, session.CaseId, operationKey, cancellationToken);
+        if (existing is not null)
+        {
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
+            if (!string.Equals(existing.Sha256, sha256, StringComparison.OrdinalIgnoreCase)
+                || existing.ContentLength != content.LongLength
+                || !string.Equals(existing.MediaType, mediaType, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    "The retained refused export does not match the accepted custody operation.");
+            }
+
+            return Artifact.From(existing, fileName, mediaType, content.LongLength);
+        }
+
+        return await RetainAsync(
+            actor,
+            session,
+            occurrenceIdentity,
+            operationKey,
+            fileName,
+            mediaType,
+            content,
+            seriesIdentity,
+            cancellationToken);
     }
 
     /// <summary>
