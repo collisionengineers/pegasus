@@ -754,9 +754,8 @@ public sealed class AutomationCaseLifecycleIngressTests
             var tasksAfterLockedReplay = await db.CaseTasks.AsNoTracking()
                 .Where(item => item.CaseId == caseId)
                 .Select(item => item.Id)
-                .Order()
                 .ToArrayAsync();
-            Assert.Equal(tasksAfterMark, tasksAfterLockedReplay);
+            Assert.Equal(tasksAfterMark, tasksAfterLockedReplay.Order().ToArray());
         }
         using (var replayAfterReturn = await PostMcpAsync(client, token, ToolCallPayload(79, "pegasus_report_action", new
         {
