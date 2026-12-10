@@ -22,7 +22,6 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Vehicle;
-using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Email;
 using EstimateVatLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.EstimateVat;
