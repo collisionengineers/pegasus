@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
@@ -41,7 +40,18 @@ internal sealed class EfWorkCentreDismissalStore(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // The record's row, or the gap its first dismissal would fill, is the
+        // first lock, so dismissals of one record queue here and each finds the
+        // row the one before it wrote: a re-dismissal never sends an insert
+        // that its key refuses.
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [WorkCentreDismissals] WITH (UPDLOCK, HOLDLOCK) WHERE [RecordId] = {recordId}",
+            cancellationToken);
+        var row = await context.Set<WorkCentreDismissalEntity>()
+            .SingleOrDefaultAsync(item => item.RecordId == recordId, cancellationToken);
+        if (row is null)
         {
             context.Set<WorkCentreDismissalEntity>().Add(new WorkCentreDismissalEntity
             {
@@ -49,25 +59,15 @@ internal sealed class EfWorkCentreDismissalStore(
                 DismissedAtUtc = dismissedAtUtc,
                 DismissedBySubjectId = actor.SubjectId
             });
-            try
-            {
-                await context.SaveChangesAsync(cancellationToken);
-                return;
-            }
-            catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
-            {
-                // Dismissed before: the instant moves on below.
-            }
+        }
+        else if (row.DismissedAtUtc < dismissedAtUtc)
+        {
+            row.DismissedAtUtc = dismissedAtUtc;
+            row.DismissedBySubjectId = actor.SubjectId;
         }
 
-        await using var retry = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await retry.Set<WorkCentreDismissalEntity>()
-            .Where(item => item.RecordId == recordId && item.DismissedAtUtc < dismissedAtUtc)
-            .ExecuteUpdateAsync(
-                set => set
-                    .SetProperty(item => item.DismissedAtUtc, dismissedAtUtc)
-                    .SetProperty(item => item.DismissedBySubjectId, actor.SubjectId),
-                cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyDictionary<Guid, DateTimeOffset>> ListAsync(
