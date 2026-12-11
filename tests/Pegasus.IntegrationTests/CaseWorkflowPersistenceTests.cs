@@ -701,10 +701,13 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
     public async Task PairedEvidenceWaitsForStaffAcrossAnAuditMarkAndKeepsFirstLinkAttribution(
-        bool auditGenerationFirst)
+        bool auditGenerationFirst,
+        bool staffLinkAuditFirst)
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
@@ -814,24 +817,55 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 Guid.Empty,
                 markedAudit.DeclarationId),
             default);
-        var replacementLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, removedAudit.Version, staff, "claim-replace-paired-audit-mark"), default);
-        var replacedAudit = await harness.Store.MarkReportSentAsync(
-            new MarkReportSentRequest(
-                harness.CaseId,
-                removedAudit.Version,
-                staff,
-                "replace-paired-audit-mark",
-                string.Empty,
-                replacementLease.Token,
-                CaseWorkSelector.Current,
-                auditGenerationId,
-                ReportSendChannel.Email,
-                mailboxId,
-                evidence.EvidenceId),
-            default);
-        Assert.Equal(CaseLifecycleState.ReportSent, replacedAudit.Workflow.State);
-        Assert.Empty(replacedAudit.TasksCreated);
+        var inspectionLinkActor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+
+        // Staff link the one e-mail to both works, in either order: the
+        // Audit as its removed mark's replacement, the Inspection as its own
+        // send. The mark's tasks stand for the send either way.
+        async Task<(CaseWorkflowRecord Workflow, IReadOnlyList<CaseTaskRecord> Tasks)> ReplaceAuditMarkAsync(long version)
+        {
+            var replacementLease = await harness.Store.ClaimAsync(
+                new(harness.CaseId, version, staff, "claim-replace-paired-audit-mark"), default);
+            var replaced = await harness.Store.MarkReportSentAsync(
+                new MarkReportSentRequest(
+                    harness.CaseId,
+                    version,
+                    staff,
+                    "replace-paired-audit-mark",
+                    string.Empty,
+                    replacementLease.Token,
+                    CaseWorkSelector.Current,
+                    auditGenerationId,
+                    ReportSendChannel.Email,
+                    mailboxId,
+                    evidence.EvidenceId),
+                default);
+            return (replaced.Workflow, replaced.TasksCreated);
+        }
+
+        async Task<(CaseWorkflowRecord Workflow, IReadOnlyList<CaseTaskRecord> Tasks)> LinkInspectionAsync(long version)
+        {
+            harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
+            var inspectionLinkLease = await harness.Store.ClaimAsync(
+                new(harness.CaseId, version, inspectionLinkActor, "claim-link-paired-inspection"), default);
+            var linked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
+                new LinkReportEvidenceRequest(
+                    harness.CaseId,
+                    version,
+                    inspectionLinkActor,
+                    "link-paired-inspection",
+                    "Select the exact retained report e-mail.",
+                    inspectionLinkLease.Token,
+                    evidence.EvidenceId,
+                    CaseWorkSelector.Primary),
+                default);
+            return (linked.Workflow, linked.TasksCreated);
+        }
+
+        var first = staffLinkAuditFirst
+            ? await ReplaceAuditMarkAsync(removedAudit.Version)
+            : await LinkInspectionAsync(removedAudit.Version);
+        Assert.Empty(first.Tasks);
         DateTimeOffset? firstLinkedAtUtc;
         string? firstLinkedBySubjectId;
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -841,24 +875,12 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             firstLinkedAtUtc = linkedEvidence.LinkedAtUtc;
             firstLinkedBySubjectId = linkedEvidence.LinkedBySubjectId;
         }
-        var inspectionLinkActor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
-        harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
-        var inspectionLinkLease = await harness.Store.ClaimAsync(
-            new(harness.CaseId, replacedAudit.Workflow.Version, inspectionLinkActor, "claim-link-paired-inspection"), default);
-        var linkedInspection = await new LinkReportEvidence(harness.Store).ExecuteAsync(
-            new LinkReportEvidenceRequest(
-                harness.CaseId,
-                replacedAudit.Workflow.Version,
-                inspectionLinkActor,
-                "link-paired-inspection",
-                "Select the exact retained report e-mail.",
-                inspectionLinkLease.Token,
-                evidence.EvidenceId,
-                CaseWorkSelector.Primary),
-            default);
+        var second = staffLinkAuditFirst
+            ? await LinkInspectionAsync(first.Workflow.Version)
+            : await ReplaceAuditMarkAsync(first.Workflow.Version);
 
-        Assert.Empty(linkedInspection.TasksCreated);
-        Assert.Equal(CaseLifecycleState.ReportSent, linkedInspection.Workflow.State);
+        Assert.Empty(second.Tasks);
+        Assert.Equal(CaseLifecycleState.ReportSent, second.Workflow.State);
         await using var after = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(
             AfterSendTasks.Order(StringComparer.Ordinal),

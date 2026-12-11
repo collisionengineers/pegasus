@@ -1123,7 +1123,7 @@ public sealed partial class EfCaseWorkflowStore(
                     linkedEvidenceId = evidenceId;
                     replacementBound = await BindReplacementDeclarationAsync(
                             context, workId, request.GenerationId, evaluation.Evidence, cancellationToken)
-                        || await ReplacesAMarkAsync(context, request.CaseId, evaluation.Evidence.Id, cancellationToken);
+                        || await ReplacesAMarkAsync(context, request.CaseId, evaluation.Evidence, cancellationToken);
                 }
                 else
                 {
@@ -1453,7 +1453,7 @@ public sealed partial class EfCaseWorkflowStore(
                     context, workId, generationId, evaluation.Evidence, cancellationToken);
             }
             replacementBound = replacementBound
-                || await ReplacesAMarkAsync(context, workflow.CaseId, evaluation.Evidence.Id, cancellationToken);
+                || await ReplacesAMarkAsync(context, workflow.CaseId, evaluation.Evidence, cancellationToken);
         },
         cancellationToken,
         afterEvent: async (context, workflow, now) =>
@@ -2555,18 +2555,36 @@ public sealed partial class EfCaseWorkflowStore(
     }
 
     /// <summary>
-    /// Whether the e-mail already stands as the exact replacement of a mark
-    /// on another work of the Case: a send carrying both works' reports
-    /// replaced the mark on one, whose tasks stand for the send, so linking
-    /// it to the other work creates no second set.
+    /// Whether the e-mail stands, or may stand, as the exact replacement of a
+    /// mark on any work of the Case: it is bound to one already, or a retired
+    /// mark awaits a replacement for a report this exact send carried, and
+    /// the e-mail was first discovered while that mark was active. The mark's
+    /// tasks stand for the send, so linking the e-mail to either work of a
+    /// send that carried both creates no second set, in whichever order
+    /// staff link them.
     /// </summary>
     private static Task<bool> ReplacesAMarkAsync(
         PegasusDbContext context,
         Guid caseId,
-        Guid evidenceId,
+        CaseReportSentEvidenceEntity evidence,
         CancellationToken cancellationToken) =>
         context.CaseDeclaredReportSends.AsNoTracking().AnyAsync(
-            item => item.ReplacementEvidenceId == evidenceId && item.Work.CaseId == caseId,
+            declaration => declaration.Work.CaseId == caseId
+                && (declaration.ReplacementEvidenceId == evidence.Id
+                    || (declaration.ReplacementEvidenceId == null
+                        && declaration.UndoneAtUtc != null
+                        && declaration.MarkedAtUtc <= evidence.DiscoveredAtUtc
+                        && evidence.DiscoveredAtUtc < declaration.UndoneAtUtc
+                        && (from operation in context.Set<StaffMailSendOperationEntity>()
+                            join mailbox in context.Set<ApprovedMailboxEntity>()
+                                on operation.MailboxId equals mailbox.Id
+                            where operation.Purpose == StaffMailPurpose.CaseReport
+                                && operation.State == StaffMailState.Sent
+                                && mailbox.Address == evidence.MailboxIdentity
+                                && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
+                                && (operation.ContextId == declaration.GenerationId
+                                    || operation.SecondContextId == declaration.GenerationId)
+                            select operation.Id).Any())),
             cancellationToken);
 
     private static async Task<string?> ReportMarkEvidenceBlockReasonAsync(
