@@ -2494,6 +2494,89 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     /// <summary>
+    /// A version waits only on a delaying attempt inside the longest wait,
+    /// counted with the delays before it back to the last other retained
+    /// outcome however old: three failures, two of them long past, wait 4
+    /// minutes where the newest alone would wait 1. A retained outcome at the
+    /// same moment as the newest failure, or one with no reason, ends the
+    /// count (#2674).
+    /// </summary>
+    [Fact]
+    public async Task OlderFailuresCountAcrossTheCutoffAndAResetOnTheSameMomentWins()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid counted;
+        Guid tied;
+        Guid unreasoned;
+        await using (var db = await database.CreateContextAsync())
+        {
+            counted = AddPendingVersion(db, caseId, 1);
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddMinutes(-25));
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddMinutes(-12));
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddSeconds(-90));
+            tied = AddPendingVersion(db, caseId, 2);
+            AddAttempt(db, tied, "Failed", clock.GetUtcNow().AddSeconds(-30));
+            AddAttempt(db, tied, "Retained", clock.GetUtcNow().AddSeconds(-30));
+            unreasoned = AddPendingVersion(db, caseId, 3);
+            AddAttempt(db, unreasoned, "Failed", clock.GetUtcNow().AddSeconds(-30));
+            AddAttempt(db, unreasoned, "Retained", clock.GetUtcNow().AddSeconds(-10));
+            db.ChangeTracker.Entries<ActionHistoryEntity>()
+                .Single(entry => entry.Entity.AggregateId == unreasoned.ToString() && entry.Entity.Outcome == "Retained")
+                .Entity.Reason = null;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(50, default);
+
+        Assert.Equal(2, result.Candidates);
+        Assert.Equal(2, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        Assert.Equal(
+            DocumentCustodyStatus.Pending,
+            await verify.Set<DocumentVersionEntity>().Where(value => value.Id == counted)
+                .Select(value => value.CustodyStatus).SingleAsync());
+        Assert.Equal(3, await verify.ActionHistory.CountAsync(value => value.AggregateId == counted.ToString()));
+    }
+
+    /// <summary>
+    /// With no delaying attempt inside the longest wait, the waiting read is
+    /// one read of the recent attempts and no pending version's history is
+    /// read for it, however many versions are pending (#2674).
+    /// </summary>
+    [Fact]
+    public async Task ASweepWithNoRecentDelayReadsNoVersionsHistoryForTheWait()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        await using (var db = await database.CreateContextAsync())
+        {
+            var versionId = AddPendingVersion(db, caseId, 1);
+            AddAttempt(db, versionId, "Failed", clock.GetUtcNow().AddMinutes(-20));
+            AddPendingVersion(db, caseId, 2);
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        counter.Reset();
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), new CountingArtifactStore(), clock).ExecuteAsync(50, default);
+
+        Assert.Equal(2, result.Candidates);
+        var waitRead = Assert.Single(counter.Statements, text => text.Contains("CaseRootUnavailable", StringComparison.Ordinal));
+        Assert.DoesNotContain("[DocumentVersions]", waitRead, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The version that is still waiting sorts ahead of the fresh one, so it would
     /// take the only slot if the wait were decided after Take.
     /// </summary>

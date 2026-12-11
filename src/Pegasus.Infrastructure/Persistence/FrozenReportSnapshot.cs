@@ -17,6 +17,14 @@ internal static class FrozenReportSnapshot
     /// <summary>Where the snapshot freezes the agreed fee.</summary>
     public const string AgreedFeePath = "$.agreedFee";
 
+    /// <summary>
+    /// The database's reading of <see cref="AgreedFeePath"/> as the
+    /// generation's <see cref="CaseReportGenerationEntity.FrozenAgreedFee"/>:
+    /// the same JSON_VALUE, and null for a snapshot that is not a JSON object.
+    /// </summary>
+    public const string AgreedFeeColumnSql =
+        "CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'" + AgreedFeePath + "') END";
+
     public static decimal? Number(string? value) =>
         decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
 
@@ -43,9 +51,11 @@ internal static class FrozenReportSnapshot
 
     /// <summary>
     /// The agreed fee frozen in each named generation: a report's fee is the
-    /// one frozen in the report its first send carried. One statement,
-    /// the generations passed as one parameter; only these snapshots are
-    /// opened.
+    /// one frozen in the report its first send carried. One statement reads
+    /// the generations' frozen fees, passed as one parameter, from the index
+    /// that carries them; only a generation with none there has its snapshot
+    /// opened, so a missing fee or a snapshot that is not JSON fails as it
+    /// always has (#2674).
     /// </summary>
     public static async Task<Dictionary<Guid, decimal>> ReadAgreedFeesAsync(
         PegasusDbContext db,
@@ -58,15 +68,30 @@ internal static class FrozenReportSnapshot
         }
 
         var ids = generationIds.ToHashSet();
-        var rows = await ReadAsync(
-            db.Set<CaseReportGenerationEntity>().AsNoTracking()
-                .Where(generation => EF.Parameter(ids).Contains(generation.Id))
-                .Select(generation => new FeeRow
-                {
-                    GenerationId = generation.Id,
-                    AgreedFee = SqlJson.Value(generation.SnapshotJson, AgreedFeePath),
-                }),
-            cancellationToken);
+        var rows = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .Where(generation => EF.Parameter(ids).Contains(generation.Id))
+            .Select(generation => new FeeRow
+            {
+                GenerationId = generation.Id,
+                AgreedFee = generation.FrozenAgreedFee,
+            })
+            .ToListAsync(cancellationToken);
+        var unread = rows.Where(row => row.AgreedFee is null).Select(row => row.GenerationId).ToHashSet();
+        if (unread.Count > 0)
+        {
+            rows = [
+                .. rows.Where(row => row.AgreedFee is not null),
+                .. await ReadAsync(
+                    db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                        .Where(generation => EF.Parameter(unread).Contains(generation.Id))
+                        .Select(generation => new FeeRow
+                        {
+                            GenerationId = generation.Id,
+                            AgreedFee = SqlJson.Value(generation.SnapshotJson, AgreedFeePath),
+                        }),
+                    cancellationToken),
+            ];
+        }
         return rows.ToDictionary(row => row.GenerationId, row => AgreedFee(row.GenerationId, row.AgreedFee));
     }
 

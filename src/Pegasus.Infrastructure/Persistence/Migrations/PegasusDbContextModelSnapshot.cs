@@ -2686,6 +2686,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long>("CaseVersion")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("FrozenAgreedFee")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComputedColumnSql("CASE WHEN ISJSON([SnapshotJson]) = 1 THEN JSON_VALUE([SnapshotJson], N'$.agreedFee') END", false);
+
                     b.Property<DateTimeOffset>("GeneratedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -2726,6 +2731,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CaseId");
+
+                    b.HasIndex("Id");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "FrozenAgreedFee" });
 
                     b.HasIndex("WorkId", "SnapshotHash")
                         .IsUnique()
@@ -3757,6 +3766,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CaseId", "OperationKey")
                         .IsUnique();
+
+                    b.HasIndex("CaseId", "SemanticRole");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CaseId", "SemanticRole"), new[] { "VersionId", "Source" });
 
                     b.HasIndex("CaseId", "RecordedAtUtc", "Id")
                         .IsDescending(false, true, true);

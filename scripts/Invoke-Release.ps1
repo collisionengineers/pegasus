@@ -1084,7 +1084,10 @@ function Invoke-Migration {
         ASPNETCORE_ENVIRONMENT = 'Production'
         Runtime__Profile = 'Production'
         AZURE_TOKEN_CREDENTIALS = 'AzureCliCredential'
-        ConnectionStrings__Pegasus = "Server=tcp:$($values['AZURE_SQL_SERVER_FQDN']),1433;Database=$($values['AZURE_SQL_DATABASE_NAME']);Authentication=Active Directory Default;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;"
+        # A migration's statement may outlast SqlClient's 30 s default: an
+        # index build reading every report snapshot measured 22 to 31 s
+        # (#2674). The budget is this host's only, not the applications'.
+        ConnectionStrings__Pegasus = "Server=tcp:$($values['AZURE_SQL_SERVER_FQDN']),1433;Database=$($values['AZURE_SQL_DATABASE_NAME']);Authentication=Active Directory Default;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Command Timeout=600;"
         AzureIdentity__WebClientId = $values['WEB_IDENTITY_CLIENT_ID']
         IntakeQueue__ServiceUri = "https://$($values['TRANSPORT_STORAGE_ACCOUNT_NAME']).queue.core.windows.net/"
         CustodyStorage__ServiceUri = "https://$($values['CUSTODY_STORAGE_ACCOUNT_NAME']).blob.core.windows.net/"
