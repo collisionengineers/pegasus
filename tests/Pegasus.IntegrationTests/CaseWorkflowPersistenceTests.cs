@@ -547,7 +547,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 LinkedAtUtc = now.AddSeconds(-20),
                 LinkedByKind = nameof(ActorKind.Staff),
                 LinkedBySubjectId = actor.SubjectId,
-                LinkedByRolesJson = "[\"Engineer\"]"
+                LinkedByRolesJson = System.Text.Json.JsonSerializer.Serialize(actor.Roles.OrderBy(role => role))
             });
             workflow.ReportSentEvidenceId = auditEvidenceId;
             await context.SaveChangesAsync();
