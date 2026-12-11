@@ -22,6 +22,47 @@ namespace Pegasus.IntegrationTests;
 public sealed class CasesIndexWebTests
 {
     [Fact]
+    public async Task UnassignedImagesUsesShowButtonsAndPreservesTheSelectedView()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        foreach (var (query, selectedValue, selectedLabel) in new[]
+                 {
+                     ("", "identified", "Identified"),
+                     ("&show=identified", "identified", "Identified"),
+                     ("&show=unidentified", "unidentified", "Unidentified"),
+                     ("&show=closed", "closed", "Closed items")
+                 })
+        {
+            var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=unassigned{query}");
+            Assert.DoesNotContain("id=\"queue-show\"", html, StringComparison.Ordinal);
+
+            foreach (var (value, label) in new[]
+                     {
+                         ("identified", "Identified"),
+                         ("unidentified", "Unidentified"),
+                         ("closed", "Closed items")
+                     })
+            {
+                var button = Regex.Match(html,
+                    $"<button[^>]*name=\"show\"[^>]*value=\"{value}\"[^>]*>(?<label>.*?)</button>",
+                    RegexOptions.Singleline);
+                Assert.True(button.Success, $"Missing {label} show button.");
+                Assert.Equal(label, WebUtility.HtmlDecode(button.Groups["label"].Value));
+                Assert.Contains($"id=\"queue-{value}\"", button.Value, StringComparison.Ordinal);
+                Assert.Contains($"formaction=\"/Cases#queue-{value}\"", button.Value, StringComparison.Ordinal);
+                Assert.Contains($"aria-pressed=\"{(value == selectedValue ? "true" : "false")}\"",
+                    button.Value, StringComparison.Ordinal);
+                Assert.Contains("class=\"chip\"", button.Value, StringComparison.Ordinal);
+            }
+
+            Assert.Contains($"aria-pressed=\"true\"", html, StringComparison.Ordinal);
+            Assert.Contains(selectedLabel, html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task CaseQueuesShowTheLatestStaffNoteAndOtherQueuesKeepTheirColumns()
     {
         using var factory = new IntakeWebApplicationFactory(

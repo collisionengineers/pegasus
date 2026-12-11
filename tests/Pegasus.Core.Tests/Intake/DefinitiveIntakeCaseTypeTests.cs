@@ -8,7 +8,7 @@ public sealed class DefinitiveIntakeCaseTypeTests
 {
     [Theory]
     [InlineData("AUDIT REPORT NOTIFICATION", CaseType.Audit)]
-    [InlineData("ENGINEER NOTIFICATION", CaseType.Inspection)]
+    [InlineData("ENGINEER NOTIFICATION", CaseType.InspectionAndAudit)]
     [InlineData("ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)", CaseType.InspectionAndAudit)]
     public void DefinitiveQdosInstructionCarriesItsTypedCaseType(
         string document,

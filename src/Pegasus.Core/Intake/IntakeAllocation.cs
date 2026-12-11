@@ -47,7 +47,7 @@ public enum IntakeAllocationProjectionStatus
 /// <summary>
 /// The immutable business command that an allocation attempt executes. A staff
 /// retry reuses these values and adds only its own actor, reason and operation
-/// identity; its one change is the PCH work type of an automated e-mail
+/// identity; its one change is the PCH or QDOS work type of an automated e-mail
 /// command (<see cref="AllocateIntake"/>).
 /// </summary>
 public sealed record IntakeAllocationCommand(
@@ -323,7 +323,7 @@ public sealed class AllocateIntake(
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
             asked,
-            WithPchWorkType(asked, actor, receipt),
+            WithPrincipalWorkType(asked, actor, receipt),
             actor,
             $"intake-allocation:{evaluationId:N}",
             "Created automatically from a definitive authorised instruction.",
@@ -436,7 +436,7 @@ public sealed class AllocateIntake(
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
             asked,
-            receipt is null ? asked : WithPchWorkType(asked, request.Actor, receipt),
+            receipt is null ? asked : WithPrincipalWorkType(asked, request.Actor, receipt),
             request.Actor,
             request.OperationKey,
             StaffCreationReason,
@@ -514,13 +514,13 @@ public sealed class AllocateIntake(
 
         // The work type is whoever chose it, not who retries. A retry carries
         // only a reason, so however many have failed, the choice is still that
-        // of the first attempt: an automated route's is held to the PCH rule
+        // of the first attempt: an automated route's is held to the Principal rule
         // and a member of staff's stands.
         var original = current.Kind == IntakeAllocationAttemptKind.StaffRetry
             ? await allocationStore.GetOriginalAsync(request.ReceiptId, cancellationToken)
                 ?? throw new IntakeAllocationConcurrencyException()
             : current;
-        var retryCommand = WithPchWorkType(current.Command, original.Actor, receipt);
+        var retryCommand = WithPrincipalWorkType(current.Command, original.Actor, receipt);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffRetry,
             retryCommand,
@@ -539,19 +539,24 @@ public sealed class AllocateIntake(
     /// from e-mail is Inspection + Audit: neither automatic allocation nor the
     /// Automation Actor creates it as a plain Inspection. A member of staff's
     /// own choice stands, as does the type the Principal API declares ("Keep
-    /// PCH's declared type"). An existing Case is never retyped.
+    /// PCH's declared type"). The same guard applies to QDOS e-mail.
+    /// An existing Case is never retyped.
     /// </summary>
-    private static IntakeAllocationCommand WithPchWorkType(
+    private static IntakeAllocationCommand WithPrincipalWorkType(
         IntakeAllocationCommand command,
         ActionActor chosenBy,
         IntakeReceipt receipt) =>
         command.CaseType == CaseType.Inspection
         && chosenBy.Kind is ActorKind.SystemWorker or ActorKind.Automation
         && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-        && string.Equals(
+        && (string.Equals(
             command.PrincipalCode,
             PchInstructionExtractionPolicy.SupportedPrincipalCode,
             StringComparison.OrdinalIgnoreCase)
+            || string.Equals(
+                command.PrincipalCode,
+                QdosInstructionExtractionPolicy.SupportedPrincipalCode,
+                StringComparison.OrdinalIgnoreCase))
             ? command with { CaseType = CaseType.InspectionAndAudit }
             : command;
 

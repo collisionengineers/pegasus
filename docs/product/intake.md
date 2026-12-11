@@ -167,6 +167,7 @@ mode comes only from an exact extracted instruction.
 
 **Case type.** An e-mail instruction's type comes from its Principal's tells
 ([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
 Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
 with the original report or without it.
 

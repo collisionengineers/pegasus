@@ -1009,6 +1009,46 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 CancellationToken.None));
         Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
         Assert.Single((await harness.GenerationRowsAsync()).Single().Artifacts);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var id = Guid.NewGuid();
+            context.Set<StaffMailSendOperationEntity>().Add(new()
+            {
+                Id = id,
+                ActorSubjectId = Guid.NewGuid().ToString("D"),
+                MailboxId = Guid.NewGuid(),
+                MailboxGeneration = 1,
+                OperationKey = $"send:{id:N}",
+                PayloadHash = new string('2', 64),
+                Purpose = StaffMailPurpose.CaseReport,
+                ContextId = report.Generation.Id,
+                ContextVersion = 1,
+                ComposeMode = StaffMailComposeMode.New,
+                RecipientsJson = "[]",
+                Subject = "initial report",
+                Body = "initial report",
+                AttachmentsJson = "[]",
+                State = StaffMailState.Sent,
+                CorrelationMarker = $"mail:{id:N}",
+                CreatedAtUtc = Harness.StartUtc,
+                RequestedAtUtc = Harness.StartUtc,
+                ObservedSentAtUtc = Harness.StartUtc,
+                Version = 1,
+                ConcurrencyToken = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+        await harness.SetPrincipalAddressAsync("12 Example Road", "AA1 1AA");
+        await harness.Store.MarkStaleAsync(harness.CaseId, "test-material-change", CancellationToken.None);
+        var corrected = await generate.ExecuteAsync(
+            harness.Request(operationKey: harness.Key("corrected-initial")), CancellationToken.None);
+
+        Assert.Equal(CaseReportGenerationOutcome.Generated, corrected.Outcome);
+        Assert.NotEqual(report.Generation.Id, corrected.Generation!.Id);
+        Assert.True(corrected.Generation.IsInitial);
+        Assert.True(corrected.Generation.Snapshot.Report.InitialReport);
+        Assert.Single(corrected.Generation.Artifacts);
     }
 
     /// <summary>

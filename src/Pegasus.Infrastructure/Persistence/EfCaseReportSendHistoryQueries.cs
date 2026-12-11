@@ -100,20 +100,16 @@ internal sealed class EfCaseReportSendHistoryQueries(
          select send.Id)
             .CountAsync(cancellationToken);
 
-    /// <summary>
-    /// Whether a send of one of the Case's initial reports was accepted, as
-    /// the accepted count above reads a send: Submitted, or observed Sent.
-    /// The garage facts read it (<see cref="CaseGarageFacts.InitialReportSent"/>).
-    /// </summary>
-    internal static Task<bool> InitialReportSentAsync(
-        PegasusDbContext context, Guid caseId, CancellationToken cancellationToken) =>
-        (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-         from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
-         where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
-             && generation.CaseId == caseId
-             && generation.IsInitial
-             && send.Purpose == StaffMailPurpose.CaseReport
-             && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
-         select send.Id)
-            .AnyAsync(cancellationToken);
+    internal static async Task<bool> InitialAndRealReportSentAsync(
+        PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
+    {
+        var kinds = await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+            where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
+                && generation.CaseId == caseId
+                && send.Purpose == StaffMailPurpose.CaseReport
+                && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
+            select generation.IsInitial).Distinct().ToListAsync(cancellationToken);
+        return kinds.Contains(true) && kinds.Contains(false);
+    }
 }

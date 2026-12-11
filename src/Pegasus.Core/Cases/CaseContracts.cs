@@ -178,8 +178,8 @@ public readonly record struct CaseVehicleGate(bool RegistrationRecorded, bool Mi
 /// whether the Case is one, whether its garage is
 /// authorised, whether its recorded Outcome waives the authorisation and the
 /// invoice (total loss or cash in lieu), whether a confirmed External
-/// estimate and a confirmed Repair invoice are filed on it, and whether a
-/// send of its initial report has been accepted.
+/// estimate and a confirmed Repair invoice are filed on it, and whether both
+/// an initial and a real report have been accepted for sending.
 /// </summary>
 public readonly record struct CaseGarageFacts(
     bool Applies,
@@ -187,7 +187,7 @@ public readonly record struct CaseGarageFacts(
     bool Waived,
     bool ExternalEstimateFiled,
     bool RepairInvoiceFiled,
-    bool InitialReportSent = false)
+    bool InitialAndRealReportSent = false)
 {
     /// <summary>The facts of a Case that is not a Garage authorisation and invoice Audit.</summary>
     public static CaseGarageFacts None => default;

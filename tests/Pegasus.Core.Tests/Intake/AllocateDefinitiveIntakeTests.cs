@@ -426,8 +426,10 @@ public sealed class AllocateDefinitiveIntakeTests
     [Theory]
     [InlineData("PCH", CaseType.Inspection, CaseType.InspectionAndAudit)]
     [InlineData("PCH", CaseType.Audit, CaseType.Audit)]
-    [InlineData("QDOS", CaseType.Inspection, CaseType.Inspection)]
-    public async Task AutomaticAllocationHoldsAPchInspectionToInspectionAndAudit(
+    [InlineData("QDOS", CaseType.Inspection, CaseType.InspectionAndAudit)]
+    [InlineData("QDOS", CaseType.Audit, CaseType.Audit)]
+    [InlineData("OTHER", CaseType.Inspection, CaseType.Inspection)]
+    public async Task AutomaticAllocationHoldsPrincipalInspectionToInspectionAndAudit(
         string principalCode, CaseType classified, CaseType created)
     {
         var receipt = Receipt(classified, principalCode);
@@ -443,13 +445,16 @@ public sealed class AllocateDefinitiveIntakeTests
     }
 
     [Theory]
-    [InlineData(ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
-    [InlineData(ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
-    [InlineData(ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
-    public async Task AnAcceptedPchInspectionKeepsOnlyAStaffChoice(
-        ActorKind kind, IntakeSourceChannel channel, CaseType created)
+    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
+    [InlineData("PCH", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
+    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
+    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
+    [InlineData("QDOS", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
+    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
+    public async Task AnAcceptedPrincipalInspectionKeepsStaffAndNonMailboxChoices(
+        string principalCode, ActorKind kind, IntakeSourceChannel channel, CaseType created)
     {
-        var receipt = Receipt(CaseType.Inspection, "PCH") with
+        var receipt = Receipt(CaseType.Inspection, principalCode) with
         {
             SourceIdentity = new(channel, "source-token")
         };
@@ -463,17 +468,19 @@ public sealed class AllocateDefinitiveIntakeTests
             Chooser(kind),
             "create:pch",
             CaseType.Inspection,
-            "pch",
+            principalCode,
             new(InstructionComplete: true, ImagesComplete: false)));
 
         Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
     }
 
     // "Keep PCH's declared type": the Principal API states its own.
-    [Fact]
-    public async Task APchPrincipalApiInspectionKeepsItsDeclaredType()
+    [Theory]
+    [InlineData("PCH")]
+    [InlineData("QDOS")]
+    public async Task PrincipalApiInspectionKeepsItsDeclaredType(string principalCode)
     {
-        var receipt = Receipt(CaseType.Inspection, "PCH") with
+        var receipt = Receipt(CaseType.Inspection, principalCode) with
         {
             SourceIdentity = new(IntakeSourceChannel.PrincipalApi, "submission-token")
         };
@@ -493,15 +500,18 @@ public sealed class AllocateDefinitiveIntakeTests
     // The attempts seeded here recorded a plain Inspection, as one made before
     // the rule did. The retry takes the rule of whoever chose the type.
     [Theory]
-    [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
-    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
-    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
-    public async Task ARetriedPchInspectionFollowsWhoeverChoseItsType(
-        IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
+    [InlineData("PCH", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
+    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
+    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
+    public async Task ARetriedPrincipalInspectionFollowsWhoeverChoseItsType(
+        string principalCode, IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
     {
-        var receipt = Receipt(CaseType.Inspection, "PCH");
+        var receipt = Receipt(CaseType.Inspection, principalCode);
         var store = new RecordingAllocationStore();
-        var failed = store.SeedFailed(kind, PlainInspection(receipt), Chooser(chosenBy));
+        var failed = store.SeedFailed(kind, PlainInspection(receipt) with { PrincipalCode = principalCode }, Chooser(chosenBy));
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
         var request = new RetryIntakeAllocationRequest(

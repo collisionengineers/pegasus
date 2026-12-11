@@ -54,6 +54,17 @@ internal static class CustodyModelConfiguration
             entity.Property(value => value.RecognisedEstimateProvider)
                 .HasMaxLength(Pegasus.Core.Assessment.EstimatePolicy.MaximumNameLength);
             entity.HasIndex(value => new { value.DocumentId, value.Version }).IsUnique();
+            // The thumbnail sweep scans only recent, live image versions.
+            // Seek its rolling age bound without walking older document history.
+            entity.HasIndex(value => new { value.CreatedAtUtc, value.Id })
+                .HasFilter("[CustodyStatus] = N'Confirmed' AND [IsCurrent] = 1 AND [IsLogicallyRemoved] = 0")
+                .IncludeProperties(value => new
+                {
+                    value.DocumentId,
+                    value.ContentLength,
+                    value.MediaType,
+                    value.Sha256
+                });
             // The pending-custody sweep runs every minute and reads only the
             // versions still waiting to be filed; the filter keeps the index
             // as small as that handful.
