@@ -50,6 +50,54 @@ public sealed class CaseTasksWebTests
         Assert.Equal(evidenceId, link.EvidenceId);
         Assert.Equal(evidenceId, unlink.EvidenceId);
     }
+
+    /// <summary>
+    /// Remove report sent mark states the approved refusal for a mark that is
+    /// not active; unlinking evidence keeps the generic refusal.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemovingAMarkThatIsNotActiveStatesTheApprovedRefusal(bool namesAMark)
+    {
+        const string approvedRefusal = "This report has no active mark to remove.";
+        var store = new RecordingCaseDetailsStore();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IUnlinkReportEvidence>(services, new RefusingUnlink(
+                new ArgumentException(approvedRefusal, "request"))));
+        (string Name, string Value) target = namesAMark
+            ? ("declarationId", Guid.NewGuid().ToString("D"))
+            : ("evidenceId", Guid.NewGuid().ToString("D"));
+
+        using var refused = await workspace.PostAsync(
+            "Tasks?handler=UnlinkReportEvidence",
+            workspace.MutationForm("remove-missing-mark", "Marked in error", target));
+
+        AssertPrg(refused, store.CaseId);
+        var html = await workspace.GetWorkspaceAsync();
+        if (namesAMark)
+        {
+            Assert.Contains(approvedRefusal, html, StringComparison.Ordinal);
+            Assert.DoesNotContain("(Parameter", html, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain(approvedRefusal, html, StringComparison.Ordinal);
+            Assert.Contains(
+                "The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
+                html,
+                StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class RefusingUnlink(Exception refusal) : IUnlinkReportEvidence
+    {
+        public Task<CaseWorkflowRecord> ExecuteAsync(
+            UnlinkReportEvidenceRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromException<CaseWorkflowRecord>(refusal);
+    }
+
     /// <summary>
     /// Inspection address: the recorded value and, in edit
     /// context, an editor for it. The record renders every section

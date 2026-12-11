@@ -216,27 +216,27 @@ public sealed class TasksModel(
     private RedirectToPageResult RedirectToPrimaryReport(Guid id, string view) =>
         RedirectToPage("/Cases/Details", new { id, section = "report", view });
 
-    private static string MarkReportSentFailure(Exception exception)
-    {
-        var message = exception.Message.Split(Environment.NewLine, StringSplitOptions.None)[0];
-        var parameterSuffix = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
-        if (parameterSuffix >= 0)
-        {
-            message = message[..parameterSuffix];
-        }
-        return message switch
-        {
-            "Mark report sent is available only With Engineer."
-                or "Report preparation requires an assigned Engineer."
-                or "Generate and confirm the report before marking it sent."
-                or "Choose E-mail or WhatsApp."
-                or "A From mailbox is required."
-                or "Choose the detected e-mail."
-                or "That e-mail is no longer available for this report."
-                or "This report is already marked sent." => message,
-            _ => CaseCommandRefused
-        };
-    }
+    /// <summary>The approved refusals of Mark report sent, stated as Core and the store word them.</summary>
+    private static readonly string[] MarkReportSentRefusals =
+    [
+        "Mark report sent is available only With Engineer.",
+        "Report preparation requires an assigned Engineer.",
+        "Generate and confirm the report before marking it sent.",
+        "Choose E-mail or WhatsApp.",
+        "A From mailbox is required.",
+        "Choose the detected e-mail.",
+        "That e-mail is no longer available for this report.",
+        "This report is already marked sent."
+    ];
+
+    /// <summary>The approved refusal of Remove report sent mark.</summary>
+    private static readonly string[] RemoveReportSentMarkRefusals =
+    [
+        "This report has no active mark to remove."
+    ];
+
+    private static string MarkReportSentFailure(Exception exception) =>
+        ApprovedRefusal(exception, MarkReportSentRefusals);
 
     public Task<IActionResult> OnPostUnlinkReportEvidenceAsync(
         Guid id,
@@ -253,19 +253,25 @@ public sealed class TasksModel(
             expectedVersion,
             editLeaseToken,
             "unlink_report_evidence",
-            (actor, lease) => unlinkReportEvidence.ExecuteAsync(
-                new(
-                    id,
-                    expectedVersion,
-                    actor,
-                    operationKey,
-                    reason,
-                    lease,
-                    evidenceId,
-                    declarationId,
-                    declarationId is null ? CaseWorkSelector.Current : DetailsModel.WorkOf(view)),
-                cancellationToken),
-            declarationId is null
-                ? "The report-Sent evidence was unlinked; retained evidence and history were preserved."
-                : "Report sent mark removed.");
+            async (actor, lease) =>
+            {
+                await unlinkReportEvidence.ExecuteAsync(
+                    new(
+                        id,
+                        expectedVersion,
+                        actor,
+                        operationKey,
+                        reason,
+                        lease,
+                        evidenceId,
+                        declarationId,
+                        declarationId is null ? CaseWorkSelector.Current : DetailsModel.WorkOf(view)),
+                    cancellationToken);
+                return declarationId is null
+                    ? "The report-Sent evidence was unlinked; retained evidence and history were preserved."
+                    : "Report sent mark removed.";
+            },
+            exception => declarationId is null
+                ? CaseCommandRefused
+                : ApprovedRefusal(exception, RemoveReportSentMarkRefusals));
 }

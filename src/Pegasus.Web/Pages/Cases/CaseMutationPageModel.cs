@@ -338,6 +338,24 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
         "The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.";
 
     /// <summary>
+    /// The refusal a command states: the exception's own sentence when it is
+    /// one of <paramref name="approved"/> (read from its first line, without
+    /// an argument's parameter suffix), else <see cref="CaseCommandRefused"/>.
+    /// </summary>
+    protected static string ApprovedRefusal(Exception exception, string[] approved)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(approved);
+        var message = exception.Message.Split(Environment.NewLine, StringSplitOptions.None)[0];
+        var parameterSuffix = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
+        if (parameterSuffix >= 0)
+        {
+            message = message[..parameterSuffix];
+        }
+        return approved.Contains(message, StringComparer.Ordinal) ? message : CaseCommandRefused;
+    }
+
+    /// <summary>
     /// A command on the case itself; a refusal names the case as the reason,
     /// unless <paramref name="refusal"/> has a sentence of its own for it.
     /// </summary>
