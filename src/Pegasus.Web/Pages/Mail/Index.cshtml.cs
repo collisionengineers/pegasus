@@ -123,7 +123,7 @@ public sealed class IndexModel(
             };
             return QueryHelpers.AddQueryString(
                 "/Inbox",
-                fields.Where(field => !string.IsNullOrWhiteSpace(field.Value))) + "#cases-sort-received";
+                fields.Where(entry => !string.IsNullOrWhiteSpace(entry.Value))) + "#cases-sort-received";
         }
     }
 
