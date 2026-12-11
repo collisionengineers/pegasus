@@ -123,6 +123,13 @@ recorded on the receipt.
   and its page numbers. The provider operation, pinned API and model,
   response hash, page coordinates and confidence are kept. A blank page is a
   page, not a failure.
+- OCR, and the instruction reading that follows it, read the copy intake
+  retained while the file's Box custody is still pending, checked against its
+  recorded hash and length, so a scan is read without waiting for Box.
+  Opening an intake file from a page still waits for custody. A source that
+  is neither in custody nor retained is retried on the OCR schedule; the
+  operation keeps the codes of its last twelve failures so a delay's cause
+  can be read afterwards.
 - The operation and its output are kept before any reading runs. A failed
   reading or a receipt version conflict retries against the kept output
   without resubmitting pages. Completion is acknowledged only after the
