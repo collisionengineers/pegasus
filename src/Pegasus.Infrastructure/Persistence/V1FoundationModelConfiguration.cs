@@ -130,6 +130,13 @@ internal static class V1FoundationModelConfiguration
             // A generation record names its work's kind.
             e.Navigation(x => x.Work).AutoInclude();
             e.Property(x => x.SnapshotHash).HasMaxLength(64).IsFixedLength();
+            // The frozen fee stands beside the snapshot, so the activity
+            // reads take it from a narrow index on the Id instead of opening
+            // each snapshot (#2674). Guarded by ISJSON, a snapshot that is not
+            // JSON is still written and still fails where it is read.
+            e.Property(x => x.FrozenAgreedFee)
+                .HasComputedColumnSql(FrozenReportSnapshot.AgreedFeeColumnSql, stored: true);
+            e.HasIndex(x => x.Id).IncludeProperties(x => new { x.FrozenAgreedFee });
         });
         builder.Entity<GeneratedCaseArtifactEntity>(e =>
         {

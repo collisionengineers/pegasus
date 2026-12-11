@@ -395,6 +395,56 @@ public sealed class MonthlyReportActivityPersistenceTests
             .GetAsync(From, To, CancellationToken.None));
     }
 
+    /// <summary>
+    /// The frozen fees are read from the column the Id index carries, in
+    /// decimal, exponent and string form alike, without opening a snapshot;
+    /// only a generation with no fee there has its snapshot read, and it
+    /// still fails as a report without a valid agreed fee (#2674).
+    /// </summary>
+    [Fact]
+    public async Task FrozenFeesAreReadWithoutOpeningSnapshotsUnlessOneHasNone()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var generatedAt = new DateTimeOffset(2031, 6, 5, 11, 0, 0, TimeSpan.Zero);
+        var plain = Guid.NewGuid();
+        var exponent = Guid.NewGuid();
+        var quoted = Guid.NewGuid();
+        var missing = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var caseId = Guid.NewGuid();
+            context.Add(Case(principal, caseId, "inspection"));
+            context.Set<CaseReportGenerationEntity>().AddRange(
+                Generation(plain, caseId, generatedAt, "{\"agreedFee\":100.50,\"report\":{}}"),
+                Generation(exponent, caseId, generatedAt.AddMinutes(1), "{\"agreedFee\":1.5E2}"),
+                Generation(quoted, caseId, generatedAt.AddMinutes(2), "{\"agreedFee\":\"75.25\"}"),
+                Generation(missing, caseId, generatedAt.AddMinutes(3), "{\"report\":{}}"));
+            await context.SaveChangesAsync();
+        }
+
+        var commands = new SqlStatementCounter();
+        await using var db = new PegasusDbContext(new DbContextOptionsBuilder<PegasusDbContext>()
+            .UseSqlServer(database.ConnectionString)
+            .AddInterceptors(commands)
+            .Options);
+        var fees = await FrozenReportSnapshot.ReadAgreedFeesAsync(db, [plain, exponent, quoted], CancellationToken.None);
+
+        Assert.Equal(100.50m, fees[plain]);
+        Assert.Equal(150m, fees[exponent]);
+        Assert.Equal(75.25m, fees[quoted]);
+        var read = Assert.Single(commands.Statements);
+        Assert.DoesNotContain("[SnapshotJson]", read, StringComparison.Ordinal);
+
+        commands.Reset();
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            FrozenReportSnapshot.ReadAgreedFeesAsync(db, [plain, missing], CancellationToken.None));
+        Assert.Contains("has no valid agreed fee", refused.Message);
+        Assert.Contains(missing.ToString(), refused.Message);
+        Assert.Equal(2, commands.Count);
+        Assert.Equal(1, commands.CountMentioning("[SnapshotJson]"));
+    }
+
     /// <summary>The agreed fee is read from the snapshot in SQL; a report first sent without a valid one stops both activity reads, never a zero.</summary>
     [Theory]
     [InlineData("missing", "{\"report\":{}}", "has no valid agreed fee")]
