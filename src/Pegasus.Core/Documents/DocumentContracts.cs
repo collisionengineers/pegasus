@@ -1,5 +1,4 @@
 using Pegasus.Core.Assessment;
-using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Documents;
@@ -266,12 +265,6 @@ public sealed record AddCaseDocumentCommand(
     string OperationKey,
     long ExpectedCaseVersion,
     string EditLeaseToken);
-
-public sealed class CaseBoxFolderUnavailableException(CaseCustodyState? state)
-    : InvalidOperationException("The Case's Box folder is unavailable.")
-{
-    public CaseCustodyState? State { get; } = state;
-}
 
 public sealed record AddCaseDocumentResult(
     DocumentOccurrence Occurrence,
