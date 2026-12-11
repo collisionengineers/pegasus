@@ -74,6 +74,13 @@ public static partial class OperatorLabels
         public const string Instructions = "Instructions";
         public const string Images = "Images";
         public const string AddPToNewCasePo = "Add -p to new Case/PO";
+
+        /// <summary>
+        /// The WhatsApp panel's tick box: whether photos from chats linked to
+        /// a contact are received into Image Intake (the operator's words,
+        /// 5 and 11 December 2026).
+        /// </summary>
+        public const string AutomaticImageIntake = "Automatic image intake";
         public const string PanelAndPaintPerHour = "Panel and paint (£/hour)";
 
         /// <summary>The unit after each day box (v50 D).</summary>

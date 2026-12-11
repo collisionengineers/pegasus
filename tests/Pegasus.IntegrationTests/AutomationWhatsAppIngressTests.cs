@@ -748,6 +748,80 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
+    public async Task AWhatsAppPdfCutShortToTheInlineLimitPointsAtNoContentUrl()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var pdf = IntakeTestEvidence.CreateMultiPagePdf(
+            "First page " + new string('A', 100),
+            "Second page " + new string('B', 100),
+            "Third page " + new string('C', 100));
+        await StageFileAsync(mcpFactory, "m-pdf", pdf, "pages.pdf", "application/pdf");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var messageId = await MessageIdAsync(factory, "m-pdf");
+
+        // Page 1 fits the 150 characters whole, page 2 is cut at the limit, and page 3 is left out.
+        using var download = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(1, "pegasus_whatsapp_media_download", new { messageId, maxInlineBytes = 150 }));
+        var (blocks, structured) = await ReadToolResultAsync(download);
+        const string notice = "Only 2 of 3 pages fit the inline limit of 150 characters; raise maxInlineBytes.";
+        Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+        Assert.Equal(notice, structured.GetProperty("notice").GetString());
+        var texts = blocks.EnumerateArray().Select(block => block.GetProperty("text").GetString()!).ToArray();
+        Assert.EndsWith(" 3 page(s); text follows per page.", texts[0], StringComparison.Ordinal);
+        Assert.Equal(notice, texts[^1]);
+        Assert.DoesNotContain(texts, text => text.Contains("contentUrl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AWhatsAppFileThatCannotBeHandedOverInlineIsWithheldWithNoContentUrl()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var brokenPdf = "not a pdf"u8.ToArray();
+        var brokenPhoto = "not a photograph"u8.ToArray();
+        await StageFileAsync(mcpFactory, "m-pdf", brokenPdf, "broken.pdf", "application/pdf");
+        await StageFileAsync(mcpFactory, "m-photo", brokenPhoto, "broken.jpg", "image/jpeg");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        await AssertWithheldAsync(
+            2,
+            await MessageIdAsync(factory, "m-pdf"),
+            "broken.pdf",
+            "application/pdf",
+            brokenPdf,
+            "The PDF could not be read for text; Pegasus has no other way to hand a WhatsApp file over.");
+        await AssertWithheldAsync(
+            3,
+            await MessageIdAsync(factory, "m-photo"),
+            "broken.jpg",
+            "image/jpeg",
+            brokenPhoto,
+            "The image could not be rendered within 102400 bytes; Pegasus has no other way to hand a WhatsApp file over.");
+
+        async Task AssertWithheldAsync(int call, Guid messageId, string fileName, string mediaType, byte[] content, string notice)
+        {
+            using var download = await PostMcpAsync(
+                client,
+                token,
+                ToolCallPayload(call, "pegasus_whatsapp_media_download", new { messageId }));
+            var (blocks, structured) = await ReadToolResultAsync(download);
+            Assert.False(structured.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(notice, structured.GetProperty("notice").GetString());
+            var sha256 = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+            Assert.Equal(
+                $"{fileName} ({mediaType}, {content.Length} bytes, SHA-256 {sha256}). {notice}",
+                Assert.Single(blocks.EnumerateArray()).GetProperty("text").GetString());
+        }
+    }
+
+    [Fact]
     public async Task LinkingUnlinkingAndMarkingReplayByKeyAndNeverOverwriteADecision()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

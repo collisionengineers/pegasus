@@ -33,6 +33,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Azure roles | The registration's service principal (`e25ca6f2-3eb2-4ea8-9953-229efcfd8893`) holds `Cognitive Services User` on production's Document Intelligence account `pegasus-prod-ocr-252ow37gij`, for OCR, and `Storage Table Data Reader` on the live classifier's storage account `pegclass252ow37gij` |
 | Mailboxes | Its own `pegasustest@collisionengineers.co.uk`, Receiving and Sending, never approved on production. A production mailbox is used only while the operator enables it there |
 | Data | Staff use and production copies. Not disposable: Reset of its run needs `-Approve` on the operator's word |
+| WhatsApp readers | `cealex_may25` on the office PC `CEALEX-MAY25`, since 2 December 2026, and `ce_lisa_oct2025` on `CE-LISA-OCT2025`, since 11 December 2026. Both post to this instance; production has none ([#2382](https://github.com/collisionengineers/pegasus/issues/2382)). Each PC holds its own key |
 
 ## Mail
 
