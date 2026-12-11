@@ -1615,6 +1615,51 @@ public sealed class AutomationCaseLifecycleIngressTests
     }
 
     /// <summary>
+    /// A real report whose send staff recorded with Mark report sent counts
+    /// as sent for the invoice gate while the mark is current; removing the
+    /// mark takes it out again.
+    /// </summary>
+    [Fact]
+    public async Task RemovingTheInvoiceAfterTheRealReportWasMarkedSentKeepsTheInvoiceGate()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (caseId, _) = await SeedHeldGarageAuditAsync(mcpFactory, "invoice-mark-engineer");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        await AddGarageDocumentAsync(mcpFactory, client, token, caseId, 1, "RepairInvoice", "invoice.pdf");
+        var realGeneration = await SeedInitialReportAsync(mcpFactory, caseId, initial: false, supersede: true);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var mark = new CaseDeclaredReportSendEntity
+        {
+            Id = Guid.NewGuid(),
+            WorkId = caseId,
+            Channel = nameof(ReportSendChannel.WhatsApp),
+            MarkedAtUtc = DateTimeOffset.UtcNow,
+            MarkedByKind = nameof(ActorKind.Staff),
+            MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+            CreditedEngineerId = Guid.NewGuid(),
+            GenerationId = realGeneration
+        };
+        db.CaseDeclaredReportSends.Add(mark);
+        var invoice = await db.Set<DocumentOccurrenceEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.RepairInvoice);
+        invoice.SemanticRole = DocumentSemanticRole.Other;
+        await db.SaveChangesAsync();
+
+        var garage = await CaseGarage.ReadAsync(db, caseId, CancellationToken.None);
+        Assert.False(garage.RepairInvoiceFiled);
+        Assert.True(garage.InitialAndRealReportSent);
+        Assert.False(GarageAuthorisationPolicy.MakesInitialReport(garage));
+
+        mark.UndoneAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+        Assert.False((await CaseGarage.ReadAsync(db, caseId, CancellationToken.None)).InitialAndRealReportSent);
+    }
+
+    /// <summary>
     /// Readiness is not applied to a held Case, so Release Hold applies what
     /// was filed while it was held: a garage Audit whose External estimate
     /// arrived on hold enters Review on release, not Not ready with nothing

@@ -139,6 +139,22 @@ internal sealed class EfCaseReportSendHistoryQueries(
                 && send.Purpose == StaffMailPurpose.CaseReport
                 && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
             select generation.IsInitial).Distinct().ToListAsync(cancellationToken);
-        return kinds.Contains(true) && kinds.Contains(false);
+        if (!kinds.Contains(true))
+        {
+            return false;
+        }
+
+        // A real report counts as sent when it was e-mailed or when its send
+        // is recorded by a current report-sent mark; an initial report cannot
+        // be marked, so its send is always an e-mail.
+        return kinds.Contains(false) || await (
+            from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            where generation.CaseId == caseId
+                && declaration.UndoneAtUtc == null
+                && !generation.IsInitial
+            select declaration.Id).AnyAsync(cancellationToken);
     }
 }
