@@ -3038,6 +3038,384 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// A third-party engineer's report that arrives with an Audit's
+    /// instruction is the report being audited, never an Instruction
+    /// (operator, 11 December 2026). When intake named no report for the Case
+    /// (here staff accepted the Audit), the report is filed as Other, and the
+    /// recognition owed in the same commit records it as the original report
+    /// and fills its cells, as Mark as original report would.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditsOneRecognisedReportIsRecordedAsItsOriginalReport()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(services, MontgomeryReport("MontgomeryReport.pdf"));
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["AuditReportNotification.pdf"]);
+
+        var recognition = await RetryOwedRecognitionAsync(services);
+        Assert.Equal(1, recognition.Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        Assert.Equal(
+            DocumentSemanticRole.AuditReport,
+            (await FiledRolesAsync(context, caseId))["MontgomeryReport.pdf"]);
+        var assessor = await (
+                from field in context.CaseAssessmentFields.AsNoTracking()
+                join work in context.CaseWorks.AsNoTracking() on field.WorkId equals work.Id
+                where work.CaseId == caseId
+                    && work.Kind == CaseWorkKinds.Primary
+                    && field.FieldPath == Pegasus.Core.Assessment.AssessmentVocabulary.OriginalReportAssessor
+                select field.Value)
+            .SingleAsync();
+        Assert.Equal("Montgomery Assessors", assessor);
+        Assert.Equal(0, (await RetryOwedRecognitionAsync(services)).Candidates);
+    }
+
+    /// <summary>
+    /// Two recognised reports are staff's to choose between: both are filed
+    /// as Other, neither as an Instruction, and recognition records neither.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditsTwoRecognisedReportsAreBothOtherForStaffToChoose()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(
+            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomerySupplementary.pdf"]);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var roles = await FiledRolesAsync(context, caseId);
+        Assert.Equal(DocumentSemanticRole.Other, roles["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, roles["MontgomerySupplementary.pdf"]);
+        Assert.DoesNotContain(DocumentSemanticRole.AuditReport, roles.Values);
+    }
+
+    /// <summary>
+    /// Two reports recognised only once filed (scans whose OCR completed after
+    /// the filing, filed as Instructions) are changed to Other by the system,
+    /// on the Document type changed line a staff Change type writes, with the
+    /// reason that staff choose the original report.
+    /// </summary>
+    [Fact]
+    public async Task TwoReportsFiledAsInstructionsAreChangedToOtherOnceRecognised()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, contexts) = await FileTwoReportsAsInstructionsAsync(services);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var roles = await FiledRolesAsync(context, caseId);
+            Assert.Equal(DocumentSemanticRole.Other, roles["MontgomeryReport.pdf"]);
+            Assert.Equal(DocumentSemanticRole.Other, roles["MontgomerySupplementary.pdf"]);
+            var lines = await context.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == caseId && item.EventType == "case_document_type_set")
+                .Select(item => new { item.ActorKind, item.Reason })
+                .ToListAsync();
+            Assert.Equal(2, lines.Count);
+            Assert.All(lines, line =>
+            {
+                Assert.Equal(nameof(ActorKind.SystemWorker), line.ActorKind);
+                Assert.Equal(RecogniseFiledOriginalReport.SeveralReportsReason, line.Reason);
+            });
+        }
+    }
+
+    /// <summary>
+    /// The Worker never changes a type the Automation Actor chose: its copy of
+    /// a report, added as an Instruction, keeps that type while the reports
+    /// the message filed are changed to Other.
+    /// </summary>
+    [Fact]
+    public async Task ACopyTheAutomationActorAddedAsAnInstructionKeepsItsType()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, contexts) = await FileTwoReportsAsInstructionsAsync(services);
+        var copyId = Guid.NewGuid();
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var original = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Join(
+                    context.Set<DocumentVersionEntity>().AsNoTracking(),
+                    occurrence => occurrence.VersionId,
+                    version => version.Id,
+                    (occurrence, version) => new { Occurrence = occurrence, version.FileName })
+                .Where(item => item.Occurrence.CaseId == caseId && item.FileName == "MontgomeryReport.pdf")
+                .Select(item => item.Occurrence)
+                .SingleAsync();
+            context.Add(new DocumentOccurrenceEntity
+            {
+                Id = copyId,
+                CaseId = caseId,
+                DocumentId = original.DocumentId,
+                VersionId = original.VersionId,
+                Ordinal = 99,
+                SemanticRole = DocumentSemanticRole.Instruction,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation-add:copy",
+                RecordedAtUtc = FixedUtcNow,
+                OperationKey = "automation-add:copy"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var roles = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Where(item => item.CaseId == caseId)
+                .ToDictionaryAsync(item => item.Id, item => (item.Source, item.SemanticRole));
+            Assert.Equal(DocumentSemanticRole.Instruction, roles[copyId].SemanticRole);
+            Assert.Equal(
+                2,
+                roles.Values.Count(item => item.Source == DocumentSource.Intake
+                    && item.SemanticRole == DocumentSemanticRole.Other));
+        }
+    }
+
+    /// <summary>
+    /// Nor does it record as the original report a file whose type the
+    /// Automation Actor chose when it added it: the Case still shows Original
+    /// report missing for staff to mark.
+    /// </summary>
+    [Fact]
+    public async Task AReportWhoseTypeTheAutomationActorChoseIsNotRecorded()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, _) = await FileAuditWithReportsAsync(services, MontgomeryReport("MontgomeryReport.pdf"));
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var report = context.Set<DocumentVersionEntity>()
+                .Where(version => version.FileName == "MontgomeryReport.pdf")
+                .Select(version => version.Id);
+            await context.Set<DocumentOccurrenceEntity>()
+                .Where(occurrence => occurrence.CaseId == caseId && report.Contains(occurrence.VersionId))
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(occurrence => occurrence.Source, DocumentSource.Automation)
+                    .SetProperty(occurrence => occurrence.SourceOccurrenceIdentity, "automation-add:report"));
+        }
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            Assert.Equal(
+                DocumentSemanticRole.Other,
+                (await FiledRolesAsync(context, caseId))["MontgomeryReport.pdf"]);
+        }
+    }
+
+    /// <summary>
+    /// A report staff add to an Audit from its page is recorded as the
+    /// original only when they left its type to Pegasus: a type they chose
+    /// for it on the upload is kept, and the Case still shows Original report
+    /// missing for them to mark.
+    /// </summary>
+    [Theory]
+    [InlineData(null, DocumentSemanticRole.AuditReport)]
+    [InlineData(DocumentSemanticRole.Correspondence, DocumentSemanticRole.Correspondence)]
+    public async Task AReportUploadedToAnAuditKeepsTheTypeStaffChoseForIt(
+        DocumentSemanticRole? chosen,
+        DocumentSemanticRole expected)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        Guid caseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            (caseId, _) = await FileAuditWithReportsAsync(scope.ServiceProvider);
+        }
+
+        var (fileName, lines) = MontgomeryReport("UploadedReport.pdf");
+        var upload = await IntakeWebDriver.UploadAsync(
+            client,
+            fileName,
+            "application/pdf",
+            IntakeTestEvidence.CreatePdf([.. lines, $"Uploaded to {caseId:N}"]),
+            declaredCaseId: caseId,
+            documentType: chosen);
+        Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            Assert.Equal(expected, (await FiledRolesAsync(context, caseId))[fileName]);
+        }
+    }
+
+    /// <summary>
+    /// An Audit's two reports filed as Instructions, as scans are while their
+    /// OCR is still to complete, with the recognition owed by the filing not
+    /// yet run.
+    /// </summary>
+    private static async Task<(Guid CaseId, IDbContextFactory<PegasusDbContext> Contexts)> FileTwoReportsAsInstructionsAsync(
+        IServiceProvider services)
+    {
+        var (caseId, _) = await FileAuditWithReportsAsync(
+            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        string[] reports = ["MontgomeryReport.pdf", "MontgomerySupplementary.pdf"];
+        await using var context = await contexts.CreateDbContextAsync();
+        var reportVersions = context.Set<DocumentVersionEntity>()
+            .Where(version => reports.Contains(version.FileName))
+            .Select(version => version.Id);
+        await context.Set<DocumentOccurrenceEntity>()
+            .Where(occurrence => occurrence.CaseId == caseId && reportVersions.Contains(occurrence.VersionId))
+            .ExecuteUpdateAsync(update => update.SetProperty(
+                occurrence => occurrence.SemanticRole, DocumentSemanticRole.Instruction));
+        return (caseId, contexts);
+    }
+
+    /// <summary>
+    /// The catalogue decides which attachment is the report, at intake, at
+    /// filing and at recognition alike: an attachment that only prints an
+    /// outcome beside a recognised report that prints none is not named at
+    /// intake, stays an Instruction, and the recognised report is recorded as
+    /// the original report.
+    /// </summary>
+    [Fact]
+    public async Task AnOutcomeOnlyAttachmentBesideARecognisedReportLeavesTheRecognisedOneTheOriginal()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(
+            services,
+            ("Report.pdf", ["Total Loss Report", "The vehicle is beyond economic repair."]),
+            MontgomeryReport("MontgomeryReport.pdf"));
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["Report.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var roles = await FiledRolesAsync(context, caseId);
+        Assert.Equal(DocumentSemanticRole.AuditReport, roles["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Instruction, roles["Report.pdf"]);
+    }
+
+    /// <summary>A Montgomery Assessors report that states no outcome.</summary>
+    private static (string FileName, string[] Lines) MontgomeryReport(string fileName) =>
+        (fileName,
+        [
+            "Montgomery Assessors",
+            "Consulting Motor Engineers",
+            $"Engineer's report {fileName} on the vehicle of the claimant",
+            "Date of Inspection: 01/12/2026",
+            "The damage found at inspection is recorded in the photographs that follow this page."
+        ]);
+
+    /// <summary>
+    /// A QDOS Audit instruction with <paramref name="reports"/> attached, none
+    /// of which intake names as the original report; staff accept it as an
+    /// Audit and its custody files the message. Returns the Case and each
+    /// filed file's type.
+    /// </summary>
+    private static async Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileAuditWithReportsAsync(
+        IServiceProvider services,
+        params (string FileName, string[] Lines)[] reports)
+    {
+        var fixtureId = Guid.NewGuid().ToString("N");
+        var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: $"Audit Original {fixtureId}", claimNumber: $"AUD-ORIG-{fixtureId}",
+            notificationTitle: "AUDIT REPORT NOTIFICATION");
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.Subject = "QDOS audit instruction with the original report";
+        var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached audit instruction." };
+        builder.Attachments.Add(
+            "AuditReportNotification.pdf", instruction, MimeKit.ContentType.Parse("application/pdf"));
+        foreach (var (fileName, lines) in reports)
+        {
+            builder.Attachments.Add(
+                fileName,
+                IntakeTestEvidence.CreatePdf([.. lines, $"Claim AUD-ORIG-{fixtureId}"]),
+                MimeKit.ContentType.Parse("application/pdf"));
+        }
+        message.Body = builder.ToMessageBody();
+        using var output = new MemoryStream();
+        message.WriteTo(output);
+
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+            new(
+                $"audit-original-{fixtureId}.eml",
+                "message/rfc822",
+                output.ToArray(),
+                FixedUtcNow,
+                "custody-test",
+                new IntakeSourceIdentity(
+                    IntakeSourceChannel.ManualUpload,
+                    $"audit-original:{Guid.NewGuid():N}")),
+            CancellationToken.None);
+        Assert.Null(await services.GetRequiredService<IStandaloneAuditEvidenceQueries>()
+            .GetForReceiptAsync(receipt.Id, CancellationToken.None));
+        var outcome = await AcceptAsync(
+            services,
+            receipt.Id,
+            caseType: CaseType.Audit,
+            expectedVersion: receipt.Version);
+
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
+        Assert.Equal("completed", await ReadExternalWorkStateAsync(services, outcome.CustodyWorkId));
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return (outcome.Identity.CaseId, await FiledRolesAsync(context, outcome.Identity.CaseId));
+    }
+
+    private static Task<Dictionary<string, DocumentSemanticRole>> FiledRolesAsync(
+        PegasusDbContext context,
+        Guid caseId) =>
+        (
+            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId
+            select new { version.FileName, occurrence.SemanticRole })
+        .ToDictionaryAsync(item => item.FileName, item => item.SemanticRole);
+
+    /// <summary>The Worker's one-minute retry of owed and waiting original report recognitions.</summary>
+    private static Task<RetryDeferredOriginalReportRecognitionResult> RetryOwedRecognitionAsync(
+        IServiceProvider services) =>
+        new RetryDeferredOriginalReportRecognition(
+                services.GetRequiredService<IOriginalReportRecognitionDeferrals>(),
+                services.GetRequiredService<IIntakeReceiptQueries>(),
+                services.GetRequiredService<RecogniseFiledOriginalReport>())
+            .ExecuteAsync(10, CancellationToken.None);
+
+    /// <summary>
     /// An instruction's evidence photographs — embedded in its PDF
     /// documents — land beside the source as their own custody files after
     /// the attached documents, and every one is photograph-sized. Runs

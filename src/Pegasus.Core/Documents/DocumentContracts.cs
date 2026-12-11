@@ -94,6 +94,8 @@ public enum DocumentSemanticRole
     Image,
     Correspondence,
     EngineerReport,
+
+    /// <summary>The original report an Audit audits, shown to staff as Original report.</summary>
     AuditReport,
 
     /// <summary>
@@ -409,9 +411,22 @@ public sealed record RecordRecognisedOriginalReport(
     string OperationKey);
 
 /// <summary>
+/// The two or more recognised reports a receipt filed on a Case that awaits
+/// its original report: staff choose the original among them, and each is
+/// Other, not an Instruction (operator, 11 December 2026).
+/// </summary>
+public sealed record FileRecognisedReportsAsOther(
+    Guid CaseId,
+    Guid IntakeReceiptId,
+    IReadOnlyList<FiledOriginalReportCandidate> Reports,
+    ActionActor Actor,
+    string Reason);
+
+/// <summary>
 /// The Case side of recognising a filed original report: which of a
-/// receipt's files are on a Case that awaits its report, and the recording
-/// of the one recognised, as the system, under the same rules as a staff Mark.
+/// receipt's files are on a Case that awaits its report, the recording of
+/// the one recognised, as the system, under the same rules as a staff Mark,
+/// and the filing of two or more as Other for staff to choose.
 /// </summary>
 public interface IRecogniseOriginalReportStore
 {
@@ -436,6 +451,18 @@ public interface IRecogniseOriginalReportStore
     Task<OriginalReportRecorded?> RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
         OriginalReportReading reading,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Changes each report of <paramref name="command"/> still filed as an
+    /// Instruction to Other, as a Change type by the system: one Document type
+    /// changed line each, with the command's reason. A document whose type
+    /// staff or the Automation Actor changed keeps it. Nothing changes when
+    /// the Case no longer awaits its report; a live staff edit defers it with
+    /// <see cref="Pegasus.Core.Intake.IntakeDependencyUnavailableException"/>.
+    /// </summary>
+    Task FileRecognisedReportsAsOtherAsync(
+        FileRecognisedReportsAsOther command,
         CancellationToken cancellationToken = default);
 }
 

@@ -9,7 +9,9 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// Original report recordings that waited for a Case editor, kept as the
-/// receipt's own append-only intake history (#1981). The n-th wait of a
+/// receipt's own append-only intake history (#1981), and the recognition a
+/// new Audit owes the files its instruction e-mail filed on it
+/// (<see cref="OweAsync"/>). The n-th wait of a
 /// receipt and Case pair and its settlement share n in their operation keys,
 /// n being how many waits were settled before it, so recording a wait that is
 /// already open, or settling one twice, writes nothing. A wait is open while
@@ -101,6 +103,41 @@ internal sealed class EfOriginalReportRecognitionDeferrals(
             cancellationToken);
     }
 
+    /// <summary>
+    /// Records, in the caller's transaction, that the receipt's files just
+    /// filed on a new Audit are to be read for its original report: the
+    /// Worker's retry of waiting recordings runs that recognition, so it is
+    /// owed in the same commit as the filing and never lost between the two.
+    /// A wait already open for the pair is the same work, and nothing is added.
+    /// </summary>
+    internal static async Task OweAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid receiptId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var settled = await CountAsync(context, receiptId, caseId, SettledEventType, cancellationToken);
+        var deferred = await CountAsync(context, receiptId, caseId, DeferredEventType, cancellationToken);
+        if (deferred > settled)
+        {
+            return;
+        }
+
+        var intakeVersion = await context.IntakeReceipts
+            .Where(receipt => receipt.Id == receiptId)
+            .Select(receipt => (long?)receipt.Version)
+            .SingleOrDefaultAsync(cancellationToken) ?? 0;
+        context.IntakeMutationHistory.Add(Row(
+            receiptId,
+            caseId,
+            DeferredEventType,
+            $"{DeferredKeyPrefix}{receiptId:N}:{caseId:N}:{settled}",
+            "The Audit was created from this receipt; its filed files are read for the original report.",
+            intakeVersion,
+            now));
+    }
+
     private static Task<int> CountAsync(
         PegasusDbContext context,
         Guid receiptId,
@@ -121,23 +158,8 @@ internal sealed class EfOriginalReportRecognitionDeferrals(
         long intakeVersion,
         CancellationToken cancellationToken)
     {
-        context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
-        {
-            Id = Guid.NewGuid(),
-            IntakeReceiptId = receiptId,
-            CaseId = caseId,
-            EventType = eventType,
-            ActorKind = SystemWorkerKind,
-            ActorSubjectId = "intake-processing",
-            ActorRolesJson = "[]",
-            Reason = reason,
-            OperationKey = operationKey,
-            RequestFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(operationKey))),
-            OccurredAtUtc = timeProvider.GetUtcNow(),
-            ExpectedIntakeVersion = intakeVersion,
-            BeforeIntakeVersion = intakeVersion,
-            AfterIntakeVersion = intakeVersion
-        });
+        context.IntakeMutationHistory.Add(Row(
+            receiptId, caseId, eventType, operationKey, reason, intakeVersion, timeProvider.GetUtcNow()));
         try
         {
             await context.SaveChangesAsync(cancellationToken);
@@ -147,4 +169,29 @@ internal sealed class EfOriginalReportRecognitionDeferrals(
             // Already recorded under this operation key.
         }
     }
+
+    private static IntakeMutationHistoryEntity Row(
+        Guid receiptId,
+        Guid caseId,
+        string eventType,
+        string operationKey,
+        string reason,
+        long intakeVersion,
+        DateTimeOffset occurredAtUtc) => new()
+    {
+        Id = Guid.NewGuid(),
+        IntakeReceiptId = receiptId,
+        CaseId = caseId,
+        EventType = eventType,
+        ActorKind = SystemWorkerKind,
+        ActorSubjectId = "intake-processing",
+        ActorRolesJson = "[]",
+        Reason = reason,
+        OperationKey = operationKey,
+        RequestFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(operationKey))),
+        OccurredAtUtc = occurredAtUtc,
+        ExpectedIntakeVersion = intakeVersion,
+        BeforeIntakeVersion = intakeVersion,
+        AfterIntakeVersion = intakeVersion
+    };
 }

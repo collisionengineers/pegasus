@@ -913,6 +913,10 @@ public sealed class IntakeOcrTests
             Recorded.Add(command);
             return Task.FromResult<OriginalReportRecorded?>(new(command.CaseId, command.DocumentOccurrenceId, "report.pdf", 2));
         }
+
+        public Task FileRecognisedReportsAsOtherAsync(
+            FileRecognisedReportsAsOther command, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private sealed class FakeOriginalReports : IReadOriginalReport

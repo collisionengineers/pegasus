@@ -378,7 +378,8 @@ public sealed class DocumentCustodyDurabilityTests
             var occurrenceId = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "connexus-report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             await SeedCurrentDocumentAsync(
                 database, caseId, 1, "other-case-file.pdf", role: DocumentSemanticRole.Correspondence,
                 sha256: new string('b', 64));
@@ -476,7 +477,8 @@ public sealed class DocumentCustodyDurabilityTests
             var report = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             var command = new RecordRecognisedOriginalReport(
                 caseId, receiptId, report, await VersionIdAsync(database, report),
                 ActionActor.SystemWorker("intake-processing"), OriginalReportRecognitionOperationKey.For(receiptId));
@@ -563,7 +565,8 @@ public sealed class DocumentCustodyDurabilityTests
             var report = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "connexus-report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             var versionId = await VersionIdAsync(database, report);
             var editor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
             await using var scope = database.CreateAsyncScope();

@@ -10,7 +10,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     public void PolicyKeyAndVersionAreStable()
     {
         Assert.Equal("principal_mail_classification", PrincipalMailClassificationPolicy.Key);
-        Assert.Equal(12, PrincipalMailClassificationPolicy.Version);
+        Assert.Equal(13, PrincipalMailClassificationPolicy.Version);
     }
 
     /// <summary>

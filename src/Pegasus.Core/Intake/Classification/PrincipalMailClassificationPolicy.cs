@@ -51,15 +51,23 @@ namespace Pegasus.Core.Intake;
 /// Connexus Audit Report request stays a standalone Audit.
 ///
 /// Version 12 types QDOS ENGINEER NOTIFICATION instructions Inspection + Audit.
+///
+/// Version 13 names a standalone Audit's original report only as the report
+/// catalogue would: not beside a second recognised report, nor while an
+/// attachment's scanned pages wait for OCR, and not an outcome-only attachment
+/// beside a recognised report.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 12;
+    public const int Version = 13;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
     private const string AuditNotificationTitle = "AUDIT REPORT NOTIFICATION";
+
+    /// <summary>The heading of PCH's Connexus Audit Report request, a standalone Audit's instruction.</summary>
+    private const string PchAuditRequestTitle = "NEW INSTRUCTION (Connexus Audit Report)";
     private const string EngineerNotificationTitle = "ENGINEER NOTIFICATION";
     private const string ReportPlusAuditMarker = "REPORT + AUDIT REPORT";
     private const string PavDisputeTell = "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.";
@@ -317,7 +325,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 .ToArray())
             .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
                 || (isPch && document.Any(text =>
-                    text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)))))
+                    text.Contains(PchAuditRequestTitle, StringComparison.OrdinalIgnoreCase)))))
             .ToArray();
         var audit = requests.Any(request => request.IsAudit);
         var creditRepair = isPch
@@ -409,8 +417,6 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                     : instructionContent.Any(fragment => string.Equals(
                         InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), group.Key,
                         StringComparison.Ordinal)),
-                HasRepairable = group.Any(fragment => ContainsRepairable(fragment.Text)),
-                HasTotalLoss = group.Any(fragment => ContainsTotalLoss(fragment.Text)),
                 Fragments = group.ToArray()
             })
             .ToArray();
@@ -428,19 +434,87 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
 
         var outcomes = attachments
             .Where(group => !group.HasInstruction)
-            .Select(group => (
-                group.AssetSourceLabel,
-                Assessment: group.HasRepairable != group.HasTotalLoss
-                    ? group.HasRepairable ? AuditAssessment.Repairable : AuditAssessment.TotalLoss
-                    : group.HasRepairable
-                        ? ExtractedAssessment(group.Fragments)
-                        : (AuditAssessment?)null))
+            .Select(group => (group.AssetSourceLabel, Assessment: StatedOutcome(group.Fragments)))
             .Where(group => group.Assessment is not null)
             .ToArray();
+
+        // The report catalogue decides which attachments are reports, as the
+        // original report's recognition does once the files are filed, so
+        // intake never names a report recognition would not (operator,
+        // 11 December 2026):
+        // - two or more recognised reports are staff's to choose between;
+        // - one recognised report is the original when it states its outcome,
+        //   and recognition records it after filing when it does not;
+        // - with none recognised, the one attachment stating an outcome is.
+        // An attachment whose scanned pages wait for OCR may be a report, or a
+        // report its readable pages do not fully show, so nothing is named
+        // until its text is read with the rest.
+        var recognised = attachments
+            .Where(group => !group.HasInstruction && IsRecognisedReport(group.Fragments))
+            .Select(group => group.AssetSourceLabel)
+            .ToArray();
+        var instructions = attachments
+            .Where(group => group.HasInstruction)
+            .Select(group => group.AssetSourceLabel)
+            .ToHashSet(StringComparer.Ordinal);
+        var awaitingOcr = readResult.ScannedPdfPages
+            .Select(page => AssetSourceLabel(page.SourceLabel))
+            .Any(label => label.Contains(", attachment ", StringComparison.Ordinal)
+                && !instructions.Contains(label));
+        if (awaitingOcr || recognised.Length > 1)
+        {
+            return null;
+        }
+
+        if (recognised is [var report])
+        {
+            var stated = outcomes
+                .Where(outcome => string.Equals(outcome.AssetSourceLabel, report, StringComparison.Ordinal))
+                .Select(outcome => outcome.Assessment)
+                .FirstOrDefault();
+            return stated is { } assessment ? new(report, assessment) : null;
+        }
 
         return outcomes.Length == 1
             ? new(outcomes[0].AssetSourceLabel, outcomes[0].Assessment!.Value)
             : null;
+    }
+
+    /// <summary>
+    /// The one outcome an Audit's attachment states, as the standalone Audit
+    /// evaluation reads it: "repairable" or "total loss", and when it prints
+    /// both, the outcome its report extraction reads. Null when it states none.
+    /// </summary>
+    private static AuditAssessment? StatedOutcome(IReadOnlyList<IntakeContentFragment> fragments)
+    {
+        var repairable = fragments.Any(fragment => ContainsRepairable(fragment.Text));
+        var totalLoss = fragments.Any(fragment => ContainsTotalLoss(fragment.Text));
+        return repairable != totalLoss
+            ? repairable ? AuditAssessment.Repairable : AuditAssessment.TotalLoss
+            : repairable
+                ? ExtractedAssessment(fragments)
+                : null;
+    }
+
+    /// <summary>
+    /// The outcome one filed file states by itself, read the way
+    /// <see cref="StatedOutcome"/> reads an attachment of an Audit's message;
+    /// null for a standalone Audit's instruction, which intake never counts:
+    /// QDOS's notification and PCH's Connexus Audit Report request. The
+    /// original report's recognition asks it once a scan's OCR completes, so
+    /// intake's rule for an Audit's one outcome-stating attachment is applied
+    /// when its facts are complete.
+    /// </summary>
+    internal static AuditAssessment? FileStatedOutcome(IReadOnlyList<IntakeContentFragment> fragments)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        var content = fragments
+            .Where(fragment => fragment.Source is IntakeEvidenceSource.DocumentContent or IntakeEvidenceSource.PdfContent)
+            .ToArray();
+        return content.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal)
+                || fragment.Text.Contains(PchAuditRequestTitle, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : StatedOutcome(content);
     }
 
     /// <summary>
@@ -459,6 +533,15 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             ? AuditAssessmentCode.Parse(code)
             : null;
     }
+
+    /// <summary>
+    /// Whether one attachment's own text is a third-party engineer's report
+    /// the catalogue recognises, read as the original report's recognition
+    /// reads it.
+    /// </summary>
+    private static bool IsRecognisedReport(IReadOnlyList<IntakeContentFragment> fragments) =>
+        ThirdPartyReportProfiles.IsRecognisedReport(ThirdPartySourcePage.Read(
+            new(IntakeSourceReadStatus.Readable, fragments, [], [], RequiresOcr: false)));
 
     private static string AssetSourceLabel(string sourceLabel) =>
         InstructionExtractionPolicySelector.DocumentIdentity(sourceLabel);

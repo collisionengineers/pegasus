@@ -59,7 +59,8 @@ type holds Original engineer report.
 - **Original engineer report**: while no original report is filed and no
   standalone-Audit evidence was kept at intake, the Case shows **Original
   report missing** until a filed document is recorded as the original
-  report ([documents](documents.md)). It is listed with the Case's
+  report, the Original report document type
+  ([documents](documents.md#original-report)). It is listed with the Case's
   requirements but does not hold the Case in Not ready.
 - **Garage authorisation & invoice**: the Audit of a garage's repair, with
   no original report. Original report missing never applies, and recording

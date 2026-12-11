@@ -337,6 +337,14 @@ public static class AutomaticCaseEvidencePromotionOperationKey
     public static string For(Guid caseId, Guid receiptId, Guid assetId) =>
         $"case-intake:{caseId:N}:{receiptId:N}:{assetId:N}";
 
+    /// <summary>The receipt and retained file a filing's <see cref="For"/> key names; null for any other key.</summary>
+    public static (Guid ReceiptId, Guid AssetId)? Filing(string operationKey) =>
+        operationKey.Split(':') is ["case-intake", _, var receipt, var asset]
+        && Guid.TryParseExact(receipt, "N", out var receiptId)
+        && Guid.TryParseExact(asset, "N", out var assetId)
+            ? (receiptId, assetId)
+            : null;
+
     /// <summary>
     /// The plan key a build before #2656 recorded for every filing that was
     /// not bound to an association version, one per receipt whatever its

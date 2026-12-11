@@ -307,7 +307,11 @@ internal sealed class EfQueuedCustodyProcessor(
     /// Every other attachment is an Instruction unless what it prints gives
     /// it another type (<see cref="IntakeAttachmentTypePolicy"/>), read from
     /// the text intake kept for it when it read the e-mail; a video or an
-    /// archive prints nothing and is Other.
+    /// archive prints nothing and is Other. On an Audit of an original
+    /// engineer's report, a recognised third-party report is Other, never an
+    /// Instruction (<see cref="RecognisedReportsAsync"/>): the
+    /// one report among them is recorded as the original report once the
+    /// files are filed, and two or more wait for staff to mark one.
     /// </summary>
     private async Task<IReadOnlyList<RetainedCaseFile>> RetainInstructionAttachmentsAsync(
         CaseCustodyRoot root,
@@ -338,6 +342,9 @@ internal sealed class EfQueuedCustodyProcessor(
                 evidence => evidence.Id,
                 (item, evidence) => (Guid?)evidence.OriginalReportAssetId)
             .SingleOrDefaultAsync(cancellationToken);
+        var recognisedReports = await AuditsAnOriginalReportAsync(context, casePayload.CaseId, cancellationToken)
+            ? await RecognisedReportsAsync(context, receiptId, attachments, cancellationToken)
+            : [];
         var attachmentTexts = await context.IntakeSearchDocuments
             .AsNoTracking()
             .Where(document => document.IntakeReceiptId == receiptId && document.AttachmentOrdinal != null)
@@ -373,9 +380,12 @@ internal sealed class EfQueuedCustodyProcessor(
                     attachment.MediaType,
                     attachment.ContentLength,
                     attachment.ContentHash,
-                    // The standalone Audit's original report is the Audit report.
+                    // The standalone Audit's original report is the Audit report;
+                    // any other report it may audit is Other.
                     attachment.Id == originalReportAssetId
                         ? DocumentSemanticRole.AuditReport
+                        : recognisedReports.Contains(attachment.Id)
+                            ? DocumentSemanticRole.Other
                         : IntakeAttachmentTypePolicy.UnprintedFilingType(attachment.MediaType)
                             ?? filingTypes.GetValueOrDefault(attachment.SourceLabel)
                             ?? DocumentSemanticRole.Instruction,
@@ -454,6 +464,61 @@ internal sealed class EfQueuedCustodyProcessor(
     /// replay must not produce a second copy of a document that is already
     /// recorded.
     /// </summary>
+    /// <summary>
+    /// Whether the Case is an Audit of an original engineer's report, the one
+    /// kind whose instruction e-mail may bring the report it audits.
+    /// </summary>
+    private static async Task<bool> AuditsAnOriginalReportAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        var kind = await context.Cases
+            .AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => new { item.Type, item.AuditWorkflow })
+            .SingleAsync(cancellationToken);
+        return CaseTypeCodes.Parse(kind.Type) == CaseType.Audit
+            && PrincipalAuditWorkflowPolicy.Parse(kind.AuditWorkflow) == AuditWorkflowKind.OriginalEngineerReport;
+    }
+
+    /// <summary>
+    /// The attachments intake's report reading recorded as a recognised
+    /// third-party report, for these very bytes: read from the file's own
+    /// text at intake or from its completed OCR. That reading is the one the
+    /// original report's recognition makes, whichever channel brought the
+    /// e-mail.
+    /// </summary>
+    private static async Task<HashSet<Guid>> RecognisedReportsAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        IReadOnlyList<IntakeAssetEntity> attachments,
+        CancellationToken cancellationToken)
+    {
+        var assetIds = attachments.Select(asset => asset.Id).ToArray();
+        var analyzed = nameof(RetainedInstructionAnalysisOutcome.Analyzed);
+        var prefix = ThirdPartyReportAnalysis.PolicyKey + ":";
+        var readings = await context.Set<RetainedInstructionAnalysisEntity>()
+            .AsNoTracking()
+            .Where(analysis => analysis.IntakeReceiptId == receiptId
+                && assetIds.Contains(analysis.IntakeAssetId)
+                && analysis.State == analyzed
+                && analysis.OperationKey.StartsWith(prefix))
+            .Select(analysis => new { analysis.IntakeAssetId, analysis.OperationKey, analysis.SourceSha256 })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. attachments
+                .Where(asset => readings.Any(reading => reading.IntakeAssetId == asset.Id
+                    && string.Equals(reading.SourceSha256, asset.ContentHash, StringComparison.OrdinalIgnoreCase)
+                    && (reading.OperationKey == RecordThirdPartyReportReading.OperationKeyFor(asset.Id)
+                        || reading.OperationKey.StartsWith(
+                            RecordThirdPartyReportReading.OperationKeyFor(asset.Id) + ":ocr:",
+                            StringComparison.Ordinal))))
+                .Select(asset => asset.Id)
+        ];
+    }
+
     private static async Task RecordRetainedCaseFilesAsync(
         PegasusDbContext context,
         Guid caseId,
@@ -904,6 +969,21 @@ internal sealed class EfQueuedCustodyProcessor(
         if (authority.Workflow is { } filedWorkflow)
         {
             await PassedOverAttachmentHistory.RecordAsync(context, filedWorkflow, receiptId, now, cancellationToken);
+        }
+
+        // An Audit of an original engineer's report that intake named no
+        // report for has the files its instruction e-mail filed read for one:
+        // recognition records the one report among them and fills its cells,
+        // as Mark as original report does, or leaves two or more for staff.
+        // It is owed in this commit, so it is never lost after the filing.
+        if (OriginalReportPolicy.ReadsTheDocuments(
+                CaseTypeCodes.Parse(caseEntity.Type),
+                PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow),
+                caseEntity.StandaloneAuditEvidenceId)
+            && retainedFiles.Any(file => file.IntakeAssetId is not null && file.SemanticRole != DocumentSemanticRole.Image))
+        {
+            await EfOriginalReportRecognitionDeferrals.OweAsync(
+                context, caseEntity.Id, receiptId, now, cancellationToken);
         }
 
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);

@@ -949,7 +949,8 @@ internal sealed class EfDocumentCustodyStore(
             || version.IsLogicallyRemoved
             || version.Id != command.DocumentVersionId
             || version.CustodyStatus == DocumentCustodyStatus.Failed
-            || occurrence.SemanticRole == DocumentSemanticRole.Image)
+            || occurrence.SemanticRole == DocumentSemanticRole.Image
+            || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
         {
             return null;
         }
@@ -977,6 +978,164 @@ internal sealed class EfDocumentCustodyStore(
         }
         await transaction.CommitAsync(cancellationToken);
         return result;
+    }
+
+    Task IRecogniseOriginalReportStore.FileRecognisedReportsAsOtherAsync(
+        FileRecognisedReportsAsOther command,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => FileRecognisedReportsAsOtherOnceAsync(command, token),
+            cancellationToken);
+
+    /// <summary>
+    /// Each recognised report still filed as an Instruction becomes Other on
+    /// a staff Change type's own line (<see cref="DocumentTypeSetEventKind"/>),
+    /// written by the system under the workflow lock, one replay-safe
+    /// operation key per document.
+    /// </summary>
+    private async Task FileRecognisedReportsAsOtherOnceAsync(
+        FileRecognisedReportsAsOther command,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        StaffAuthorization.Require(command.Actor, StaffAccessRight.ExecuteSystemWork);
+        ArgumentException.ThrowIfNullOrWhiteSpace(command.Reason);
+
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
+        var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
+        if (authority?.Workflow is not { } workflow
+            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        {
+            return;
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var changed = false;
+        foreach (var report in command.Reports)
+        {
+            var operationKey =
+                $"{OriginalReportRecognitionOperationKey.For(command.IntakeReceiptId)}:other:{report.DocumentOccurrenceId:N}";
+            var requestHash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                command.CaseId,
+                command.IntakeReceiptId,
+                report.DocumentOccurrenceId,
+                report.DocumentVersionId,
+                operationKey
+            }));
+            if (await CaseOperationReplay.FindAsync(
+                    context, command.CaseId, operationKey, requestHash, cancellationToken))
+            {
+                continue;
+            }
+
+            var occurrence = await context.Set<DocumentOccurrenceEntity>()
+                .SingleOrDefaultAsync(
+                    item => item.CaseId == command.CaseId && item.Id == report.DocumentOccurrenceId,
+                    cancellationToken);
+            if (occurrence is not { SemanticRole: DocumentSemanticRole.Instruction }
+                || occurrence.VersionId != report.DocumentVersionId)
+            {
+                continue;
+            }
+
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == occurrence.VersionId, cancellationToken);
+            if (!version.IsCurrent
+                || version.IsLogicallyRemoved
+                || version.CustodyStatus == DocumentCustodyStatus.Failed
+                || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
+            {
+                continue;
+            }
+
+            if (authority.SystemWorkYields(now))
+            {
+                throw new IntakeDependencyUnavailableException(
+                    "Original report recognition is waiting for the Case editor.");
+            }
+
+            var beforeVersion = workflow.Version;
+            occurrence.SemanticRole = DocumentSemanticRole.Other;
+            CaseMutationGuard.Advance(workflow);
+            CaseMutationHistory.Add(
+                context,
+                workflow,
+                command.Actor,
+                operationKey,
+                command.Reason,
+                DocumentTypeSetEventKind,
+                requestHash,
+                beforeVersion,
+                workflow.Version,
+                JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = DocumentSemanticRole.Instruction.ToString() }),
+                JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = occurrence.SemanticRole.ToString() }),
+                DocumentTypePolicyVersion,
+                now);
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException exception)
+        {
+            throw new IntakeDependencyUnavailableException(
+                "The Case changed while its recognised reports were filed as Other.", exception);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the occurrence's type is one nobody chose, so the Worker's
+    /// reading may set it (<see cref="FiledEstimateTypePolicy.MayType"/>): never
+    /// a type staff or the Automation Actor chose when filing it or changed
+    /// since. A file staff uploaded to the Case with a type chosen for it is
+    /// filed by intake, so its own upload's declared type says that it was
+    /// chosen, whichever receipt's reading found it.
+    /// </summary>
+    private static async Task<bool> NobodyChoseTheTypeAsync(
+        PegasusDbContext context,
+        DocumentOccurrenceEntity occurrence,
+        CancellationToken cancellationToken)
+    {
+        if (occurrence.Source == DocumentSource.Intake
+            && AutomaticCaseEvidencePromotionOperationKey.Filing(occurrence.OperationKey) is (var receiptId, var assetId)
+            && await context.Set<IntakeAssetEntity>().AnyAsync(
+                asset => asset.Id == assetId
+                    && asset.IntakeReceiptId == receiptId
+                    && asset.Kind == "source"
+                    && context.IntakeReceipts.Any(receipt => receipt.Id == receiptId && receipt.DeclaredDocumentType != null),
+                cancellationToken))
+        {
+            return false;
+        }
+
+        var caseKey = occurrence.CaseId.ToString("D");
+        var occurrenceKey = occurrence.Id.ToString("D");
+        var typeChanged = await context.ActionHistory.AnyAsync(
+            item => item.AggregateType == "case"
+                && item.AggregateId == caseKey
+                && item.EventKind == DocumentTypeSetEventKind
+                && item.AfterJson != null
+                && item.AfterJson.Contains(occurrenceKey),
+            cancellationToken);
+        // A file uploaded on its own and attached to the Case is filed as its
+        // own Original source: a type nobody chose, and the one a report staff
+        // add that way is recognised from (#901).
+        return occurrence is { Source: DocumentSource.Intake, SemanticRole: DocumentSemanticRole.OriginalSource }
+            ? !typeChanged
+            : FiledEstimateTypePolicy.MayType(
+                occurrence.Source, occurrence.SemanticRole, occurrence.SourceOccurrenceIdentity, typeChanged);
     }
 
     Task ISetDocumentTypeStore.SetDocumentTypeAsync(

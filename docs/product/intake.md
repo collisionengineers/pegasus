@@ -169,7 +169,10 @@ mode comes only from an exact extracted instruction.
 ([principals](principals.md#work-type)). Every PCH inspection request is
 Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
 Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
-with the original report or without it.
+with the original report or without it. A third-party engineer's report that
+arrives with an Audit's instruction is the report being audited: it is filed
+as the Original report, or as Other when there are two or more for staff to
+choose between, never as an Instruction ([documents](documents.md#type-at-filing)).
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
