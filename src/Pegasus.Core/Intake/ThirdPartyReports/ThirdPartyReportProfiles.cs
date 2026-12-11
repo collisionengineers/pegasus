@@ -535,25 +535,24 @@ public static class ThirdPartyReportProfiles
             .Select(candidate => candidate.Signature)];
 
     /// <summary>
-    /// Whether one document's own text is a third-party engineer's report
+    /// Whether one document's pages are a third-party engineer's report
     /// Pegasus recognises: exactly one signature of the whole table matches,
     /// Audaglass included, and it names a report family. That is the match
-    /// <see cref="Select"/> selects and the original report's recognition
-    /// reads, so a document counted here is one recognition can record.
+    /// <see cref="Select"/> selects, the reading intake records as Analyzed and
+    /// the original report's recognition reads.
     /// </summary>
-    internal static bool IsRecognisedReport(string documentText) =>
-        !string.IsNullOrWhiteSpace(documentText)
-        && IsRecognisedReport(
-            ThirdPartySourcePage.Flatten(documentText),
-            ThirdPartySourcePage.NormalizeLines(documentText));
+    internal static bool IsRecognisedReport(IReadOnlyList<ThirdPartySourcePage> pages)
+    {
+        if (pages.Count == 0)
+        {
+            return false;
+        }
 
-    /// <inheritdoc cref="IsRecognisedReport(string)"/>
-    internal static bool IsRecognisedReport(IReadOnlyList<ThirdPartySourcePage> pages) =>
-        pages.Count > 0 && IsRecognisedReport(Document(pages), LinesDocument(pages));
-
-    private static bool IsRecognisedReport(string document, string lines) =>
-        Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray()
+        var document = Document(pages);
+        var lines = LinesDocument(pages);
+        return Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray()
             is [{ Signature.Family: not null }];
+    }
 
     private static string Document(IReadOnlyList<ThirdPartySourcePage> pages) =>
         string.Join(' ', pages.Select(page => page.Flat));

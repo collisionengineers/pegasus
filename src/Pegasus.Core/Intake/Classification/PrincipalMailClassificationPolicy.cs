@@ -51,11 +51,16 @@ namespace Pegasus.Core.Intake;
 /// Connexus Audit Report request stays a standalone Audit.
 ///
 /// Version 12 types QDOS ENGINEER NOTIFICATION instructions Inspection + Audit.
+///
+/// Version 13 names a standalone Audit's original report only as the report
+/// catalogue would: not beside a second recognised report, nor while an
+/// attachment's scanned pages wait for OCR, and not an outcome-only attachment
+/// beside a recognised report.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 12;
+    public const int Version = 13;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
@@ -438,18 +443,44 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             .Where(group => group.Assessment is not null)
             .ToArray();
 
-        // Two or more reports are staff's to choose between, whichever of them
-        // states its outcome: a recognised report that prints none is still a
-        // report, and choosing the other would decide for staff
-        // (operator, 11 December 2026).
-        var reports = attachments
-            .Where(group => !group.HasInstruction
-                && (outcomes.Any(outcome => string.Equals(outcome.AssetSourceLabel, group.AssetSourceLabel, StringComparison.Ordinal))
-                    || IsRecognisedReport(group.Fragments)))
-            .Take(2)
-            .Count();
+        // The report catalogue decides which attachments are reports, as the
+        // original report's recognition does once the files are filed, so
+        // intake never names a report recognition would not (operator,
+        // 11 December 2026):
+        // - two or more recognised reports are staff's to choose between;
+        // - one recognised report is the original when it states its outcome,
+        //   and recognition records it after filing when it does not;
+        // - with none recognised, the one attachment stating an outcome is.
+        // An attachment whose scanned pages wait for OCR may be a report, so
+        // nothing is named until its text is read with the rest.
+        var recognised = attachments
+            .Where(group => !group.HasInstruction && IsRecognisedReport(group.Fragments))
+            .Select(group => group.AssetSourceLabel)
+            .ToArray();
+        var instructions = attachments
+            .Where(group => group.HasInstruction)
+            .Select(group => group.AssetSourceLabel)
+            .ToHashSet(StringComparer.Ordinal);
+        var awaitingOcr = readResult.ScannedPdfPages
+            .Select(page => AssetSourceLabel(page.SourceLabel))
+            .Any(label => label.Contains(", attachment ", StringComparison.Ordinal)
+                && !instructions.Contains(label)
+                && !recognised.Contains(label, StringComparer.Ordinal));
+        if (awaitingOcr || recognised.Length > 1)
+        {
+            return null;
+        }
 
-        return outcomes.Length == 1 && reports == 1
+        if (recognised is [var report])
+        {
+            var stated = outcomes
+                .Where(outcome => string.Equals(outcome.AssetSourceLabel, report, StringComparison.Ordinal))
+                .Select(outcome => outcome.Assessment)
+                .FirstOrDefault();
+            return stated is { } assessment ? new(report, assessment) : null;
+        }
+
+        return outcomes.Length == 1
             ? new(outcomes[0].AssetSourceLabel, outcomes[0].Assessment!.Value)
             : null;
     }

@@ -77,29 +77,73 @@ public sealed class PchMailClassificationTests
         Assert.NotNull(result.StandaloneAuditReport);
     }
 
+    private const string MontgomeryReport =
+        "Montgomery Assessors\nConsulting Motor Engineers\nDate of Inspection: 01/12/2026";
+
+    private const string SprintReport =
+        "sprintassessors@btinternet.com\nAutomotive Claims Assessors\nDate of Inspection: 02/12/2026";
+
     /// <summary>
-    /// Two reports beside the Audit request are staff's to choose between,
-    /// even when only one prints its outcome: the other is still a report the
-    /// catalogue recognises (operator, 11 December 2026).
+    /// Two reports the catalogue recognises beside the Audit request are
+    /// staff's to choose between, each stating its outcome
+    /// (operator, 11 December 2026).
     /// </summary>
     [Fact]
-    public void ASecondRecognisedReportThatStatesNoOutcomeLeavesTheChoiceToStaff()
+    public void TwoRecognisedReportsAreStaffsToChooseBetween()
     {
-        var instruction = Read(AuditRequest);
-        var read = instruction with
+        var result = Classify(
+            ("Montgomery.pdf", MontgomeryReport + "\nTotal Loss"),
+            ("Sprint.pdf", SprintReport + "\nRepairable"));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>
+    /// The catalogue decides which attachment is the report, as the original
+    /// report's recognition does after filing: beside a recognised report, an
+    /// attachment that only prints an outcome is not named, and the recognised
+    /// report, stating none, is left for recognition to record.
+    /// </summary>
+    [Fact]
+    public void AnOutcomeOnlyAttachmentBesideARecognisedReportIsNotTheOriginal()
+    {
+        var result = Classify(
+            ("Report.pdf", "Total Loss Report"),
+            ("Montgomery.pdf", MontgomeryReport));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>The one recognised report that states its outcome is the original.</summary>
+    [Fact]
+    public void ARecognisedReportStatingItsOutcomeIsTheOriginalBesideAnOutcomeOnlyAttachment()
+    {
+        var result = Classify(
+            ("Report.pdf", "Total Loss Report"),
+            ("Montgomery.pdf", MontgomeryReport + "\nRepairable"));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Equal(
+            new StandaloneAuditReportEvaluation("pch.eml, attachment Montgomery.pdf", AuditAssessment.Repairable),
+            result.StandaloneAuditReport);
+    }
+
+    /// <summary>
+    /// An attachment whose scanned pages wait for OCR may be a second report,
+    /// so no report is named until it is read with the rest.
+    /// </summary>
+    [Fact]
+    public void AnAttachmentAwaitingOcrLeavesTheReportUnnamedUntilItIsRead()
+    {
+        var waiting = Read(("Report.pdf", "Total Loss Report")) with
         {
-            Content =
-            [
-                .. instruction.Content,
-                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Report.pdf", "Total Loss Report"),
-                new(
-                    IntakeEvidenceSource.PdfContent,
-                    "pch.eml, attachment Second report.pdf",
-                    "Montgomery Assessors\nConsulting Motor Engineers\nDate of Inspection: 01/12/2026")
-            ]
+            RequiresOcr = true,
+            OcrCandidates = [new("pch.eml, attachment Scan.pdf", 1)]
         };
 
-        var result = Classify(read, instruction.Content);
+        var result = Classify(waiting, Read(AuditRequest).Content);
 
         Assert.Equal(CaseType.Audit, result.CaseType);
         Assert.Null(result.StandaloneAuditReport);
@@ -109,21 +153,14 @@ public sealed class PchMailClassificationTests
     [Fact]
     public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()
     {
-        var instruction = Read(AuditRequest);
-        var read = instruction with
-        {
-            Content =
-            [
-                .. instruction.Content,
-                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Report.pdf", "Total Loss Report"),
-                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Photos.pdf", "IMG_0001.jpg\nIMG_0002.jpg")
-            ]
-        };
-
-        var result = Classify(read, instruction.Content);
+        var result = Classify(
+            ("Report.pdf", "Total Loss Report"),
+            ("Photos.pdf", "IMG_0001.jpg\nIMG_0002.jpg"));
 
         Assert.Equal(CaseType.Audit, result.CaseType);
-        Assert.NotNull(result.StandaloneAuditReport);
+        Assert.Equal(
+            new StandaloneAuditReportEvaluation("pch.eml, attachment Report.pdf", AuditAssessment.TotalLoss),
+            result.StandaloneAuditReport);
     }
 
     [Fact]
@@ -179,6 +216,24 @@ public sealed class PchMailClassificationTests
         IntakeSourceReadResult read, IReadOnlyList<IntakeContentFragment> instructionContent) =>
         new PrincipalMailClassificationPolicy(PchInstructionExtractionPolicy.SupportedPrincipalCode)
             .Classify(read, instructionContent);
+
+    private static MailClassificationResult Classify(params (string FileName, string Text)[] attachments) =>
+        Classify(Read(attachments), Read(AuditRequest).Content);
+
+    /// <summary>The Audit request with each attachment's text beside it.</summary>
+    private static IntakeSourceReadResult Read(params (string FileName, string Text)[] attachments)
+    {
+        var instruction = Read(AuditRequest);
+        return instruction with
+        {
+            Content =
+            [
+                .. instruction.Content,
+                .. attachments.Select(attachment => new IntakeContentFragment(
+                    IntakeEvidenceSource.PdfContent, "pch.eml, attachment " + attachment.FileName, attachment.Text))
+            ]
+        };
+    }
 
     private static IntakeSourceReadResult Read(string instructionText) =>
         new(

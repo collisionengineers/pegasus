@@ -188,8 +188,9 @@ for it, never from its file name:
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Each
   photograph in it is still filed as an Image.
 - On an Audit of an original engineer's report, a third-party engineer's
-  report Pegasus recognises (any known report signature, Audaglass included)
-  is the report being audited, never an Instruction: it is filed as Other, and
+  report Pegasus recognises (any known report signature, Audaglass included,
+  in the reading intake recorded from the file's text or its OCR) is the
+  report being audited, never an Instruction: it is filed as Other, and
   once the message's files are filed the Worker records the one report among
   them as the Original report ([Original report](#original-report)). Two or
   more stay Other for staff to choose with Mark as original report.
@@ -273,9 +274,13 @@ Case's Original report document.
   file leave it for staff. While the Case is being edited the recording waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
-  Original report when the Case is created. Intake identifies it only when
-  exactly one attachment is a report: a second recognised report, even one
-  that states no outcome, leaves the choice to staff.
+  Original report when the Case is created. Intake decides which attachment
+  is a report by the same known report signatures the Worker reads: it
+  identifies the one recognised report when that report states its outcome,
+  or, when no attachment is a recognised report, the one attachment that
+  states an outcome. Two or more recognised reports, or an attachment whose
+  scanned pages still wait for OCR, leave it unidentified, and the Worker's
+  recognition decides once the files are filed.
 - The reading fills the Original report cells
   ([case-workspace](case-workspace.md)). A mileage the report states is a
   document figure sourced to the report, placed by the
