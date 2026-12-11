@@ -169,7 +169,7 @@ public sealed class RecogniseFiledOriginalReport(
     private static (FiledOriginalReportCandidate Filed, OriginalReportReading Reading)? IntakesOutcomeStatingOriginal(
         Guid caseId,
         IntakeReceipt receipt,
-        IReadOnlyDictionary<Guid, IntakeAssetRecord> assets,
+        Dictionary<Guid, IntakeAssetRecord> assets,
         List<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)> stated)
     {
         if (receipt.AcceptedCaseId != caseId
