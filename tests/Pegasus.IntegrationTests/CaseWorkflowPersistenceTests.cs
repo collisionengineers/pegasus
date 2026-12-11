@@ -692,8 +692,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 .Select(item => item.Id)
                 .SingleAsync();
         }
+        // The send and the mark carry the Principal's after-send task alike;
+        // one set must stand for the send whichever work links it.
         var (sentGenerationId, sendOperationId) = await SeedReportSendAsync(
-            harness, sender, immutableItemIdentity, [], primaryGenerationId, mailboxId);
+            harness, sender, immutableItemIdentity, AfterSendTasks, primaryGenerationId, mailboxId);
         Assert.Equal(primaryGenerationId, sentGenerationId);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
@@ -718,10 +720,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 auditGenerationId,
                 ReportSendChannel.WhatsApp)
             {
-                AfterSendTasks = []
+                AfterSendTasks = CaseWorkflowPersistenceTests.AfterSendTasks
             },
             default);
         Assert.Equal(CaseLifecycleState.ReportSent, markedAudit.Workflow.State);
+        Assert.Equal(AfterSendTasks.Length, markedAudit.TasksCreated.Count);
         harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
         var discoveredAt = harness.TimeProvider.GetUtcNow();
         var evidence = await RetainReportEvidenceAsync(
@@ -808,6 +811,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Empty(linkedInspection.TasksCreated);
         Assert.Equal(CaseLifecycleState.ReportSent, linkedInspection.Workflow.State);
         await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(
+            AfterSendTasks.Order(StringComparer.Ordinal),
+            (await after.CaseTasks.AsNoTracking().Where(item => item.CaseId == harness.CaseId)
+                .Select(item => item.Description).ToListAsync()).Order(StringComparer.Ordinal));
         Assert.Equal(evidence.EvidenceId,
             await after.CaseWorks.Where(item => item.Id == harness.CaseId)
                 .Select(item => item.ReportSentEvidenceId).SingleAsync());

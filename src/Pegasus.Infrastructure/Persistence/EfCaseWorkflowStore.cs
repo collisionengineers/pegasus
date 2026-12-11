@@ -1122,7 +1122,8 @@ public sealed partial class EfCaseWorkflowStore(
                     evidenceLinked = true;
                     linkedEvidenceId = evidenceId;
                     replacementBound = await BindReplacementDeclarationAsync(
-                        context, workId, request.GenerationId, evaluation.Evidence, cancellationToken);
+                            context, workId, request.GenerationId, evaluation.Evidence, cancellationToken)
+                        || await ReplacesAMarkAsync(context, request.CaseId, evaluation.Evidence.Id, cancellationToken);
                 }
                 else
                 {
@@ -1451,6 +1452,8 @@ public sealed partial class EfCaseWorkflowStore(
                 replacementBound = await BindReplacementDeclarationAsync(
                     context, workId, generationId, evaluation.Evidence, cancellationToken);
             }
+            replacementBound = replacementBound
+                || await ReplacesAMarkAsync(context, workflow.CaseId, evaluation.Evidence.Id, cancellationToken);
         },
         cancellationToken,
         afterEvent: async (context, workflow, now) =>
@@ -2550,6 +2553,21 @@ public sealed partial class EfCaseWorkflowStore(
         }
         return true;
     }
+
+    /// <summary>
+    /// Whether the e-mail already stands as the exact replacement of a mark
+    /// on another work of the Case: a send carrying both works' reports
+    /// replaced the mark on one, whose tasks stand for the send, so linking
+    /// it to the other work creates no second set.
+    /// </summary>
+    private static Task<bool> ReplacesAMarkAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid evidenceId,
+        CancellationToken cancellationToken) =>
+        context.CaseDeclaredReportSends.AsNoTracking().AnyAsync(
+            item => item.ReplacementEvidenceId == evidenceId && item.Work.CaseId == caseId,
+            cancellationToken);
 
     private static async Task<string?> ReportMarkEvidenceBlockReasonAsync(
         PegasusDbContext context,
