@@ -88,7 +88,9 @@ differences:
   disclosure, not the gate: every call is checked again, and a missing scope
   is refused and recorded as `automation_scope_denied`.
 - The ingress (token, revocation, `/mcp`, content routes) allows 120
-  requests a minute per calling address.
+  requests a minute per calling address. A request over that is refused with
+  429 and `Retry-After: 60` before it reaches a tool, so sending it again
+  repeats nothing.
 - The server's instructions restate the cross-tool rules below and make
   none.
 

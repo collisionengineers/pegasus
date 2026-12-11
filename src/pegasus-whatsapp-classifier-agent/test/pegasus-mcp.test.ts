@@ -5,7 +5,9 @@ import { describe, it } from "node:test";
 import { AuthorizedHostedTestOrigin } from "../src/config.js";
 import {
   EvidenceUnavailableError,
+  MaxRateLimitWaits,
   PegasusWhatsAppClient,
+  retryAfterMs,
   StreamableHttpMcpInvoker,
   type HttpFetch,
   type McpToolCallResponse,
@@ -1000,6 +1002,63 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     assert.equal(closeRec.finishedAtUtc, "2026-12-08T05:00:00+00:00");
     assert.equal(closeRec.correlationId, "mcp:run-close:fixture");
   });
+});
+
+function rateRefusingFetch(refusals: number, retryAfter: string | null): { fetchImpl: HttpFetch; posts: () => number } {
+  let posts = 0;
+  const fetchImpl: HttpFetch = async (url, init) => {
+    if (String(url).endsWith("/connect/token")) {
+      return new Response(JSON.stringify({ access_token: "token", expires_in: 600 }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    }
+    posts++;
+    assert.equal(init?.body, "{\"jsonrpc\":\"2.0\",\"id\":7}");
+    assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer token");
+    const refusalHeaders = new Headers();
+    if (retryAfter !== null) {
+      refusalHeaders.set("Retry-After", retryAfter);
+    }
+    return posts <= refusals
+      ? new Response("refused", { status: 429, headers: refusalHeaders })
+      : new Response("{}", { status: 200 });
+  };
+  return { fetchImpl, posts: () => posts };
+}
+
+const RateLimitFixtureConfig = {
+  mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
+  tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
+  clientId: "whatsapp-classifier-fixture",
+  clientSecret: "secret",
+};
+
+it("waits out a rate refusal for the time it names and sends the same request again", async () => {
+  const waited: number[] = [];
+  const { fetchImpl, posts } = rateRefusingFetch(2, "7");
+  const invoker = new StreamableHttpMcpInvoker(RateLimitFixtureConfig, fetchImpl, async (milliseconds) => {
+    waited.push(milliseconds);
+  });
+  const response = await invoker.createAuthorizedFetch()(
+    `${AuthorizedHostedTestOrigin}/mcp`, { method: "POST", body: "{\"jsonrpc\":\"2.0\",\"id\":7}" });
+  assert.equal(response.status, 200);
+  assert.equal(posts(), 3);
+  assert.deepEqual(waited, [7000, 7000]);
+});
+
+it("gives a rate refusal back after three waits of at most a minute each", async () => {
+  const waited: number[] = [];
+  const { fetchImpl, posts } = rateRefusingFetch(Number.MAX_SAFE_INTEGER, null);
+  const invoker = new StreamableHttpMcpInvoker(RateLimitFixtureConfig, fetchImpl, async (milliseconds) => {
+    waited.push(milliseconds);
+  });
+  const response = await invoker.createAuthorizedFetch()(
+    `${AuthorizedHostedTestOrigin}/mcp`, { method: "POST", body: "{\"jsonrpc\":\"2.0\",\"id\":7}" });
+  assert.equal(response.status, 429);
+  assert.equal(posts(), MaxRateLimitWaits + 1);
+  assert.deepEqual(waited, [60_000, 60_000, 60_000]);
+  assert.equal(retryAfterMs(new Response(null, { status: 429, headers: { "Retry-After": "600" } })), 60_000);
+  assert.equal(retryAfterMs(new Response(null, { status: 429, headers: { "Retry-After": "Fri, 11 Dec 2026 16:32:00 GMT" } })), 60_000);
 });
 
 it("requests the WhatsApp scope, caches a fresh token and refreshes a short one", async () => {

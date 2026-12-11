@@ -288,6 +288,10 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
 is limited by the server to its reads, run record and guarded link and mark
 ([automation](automation.md#the-automation-actor)).
 
+- **A request refused for rate.** A sweep reads more than the Automation's
+  requests a minute allow. A request refused with 429 is sent again after the
+  wait the refusal names, at most three times and never more than a minute
+  each; the refusal came before any tool ran, so no link or mark is repeated.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the
