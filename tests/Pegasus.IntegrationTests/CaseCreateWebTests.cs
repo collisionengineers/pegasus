@@ -676,7 +676,9 @@ public sealed partial class CaseCreateWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         await SeedPrincipalAsync(factory.Services, PrincipalCode);
         var form = await OpenManualCaseScreenAsync(client);
-        using var response = await PostCreateAsync(client, form, KeyedFields());
+        var fields = KeyedFields();
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
         var caseId = AssertCaseRedirect(response);
         Guid workId;
         long version;
