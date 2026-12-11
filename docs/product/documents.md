@@ -271,14 +271,11 @@ Case's Original report document.
   report is missing, the files its instruction e-mail filed when the Case was
   created included: exactly one file matching a known report signature is
   recorded, as a staff Mark would be. None, two or more, or an unreadable
-  file leave it for staff. Two or more are each Other, an unreadable file
-  beside them notwithstanding: one the Case's creating message filed as an
+  file leave it for staff. Two or more are each Other: one still filed as an
   Instruction (a scan whose OCR completed after filing) is changed to Other
   by the system, on the Document type changed line a Change type writes, with
   the reason "More than one report was recognised, so staff choose the
-  original report.". So is a report among those files once staff marked
-  another as the original. Another filing of the same file, and a type staff
-  or the Automation Actor chose, keep their type.
+  original report.". A type staff or the Automation Actor chose is kept.
   While the Case is being edited the recording, or the change to Other, waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the

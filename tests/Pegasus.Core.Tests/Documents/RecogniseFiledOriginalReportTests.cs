@@ -124,75 +124,6 @@ public sealed class RecogniseFiledOriginalReportTests
     }
 
     [Fact]
-    public async Task TwoKnownReportsAreOtherEvenBesideAFileThatCouldNotBeRead()
-    {
-        var report = Pdf("report.pdf");
-        var supplementary = Pdf("supplementary.pdf");
-        var unread = Pdf("unread.pdf");
-        var harness = new Harness(Receipt(Email(), report, unread, supplementary));
-        harness.Reader.Recognise(report);
-        harness.Reader.Recognise(supplementary);
-        harness.Reader.Unavailable(unread);
-
-        Assert.Equal(
-            OriginalReportRecognitionResult.SeveralRecognised,
-            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        Assert.Empty(harness.Store.Recorded);
-        Assert.Equal(
-            [report.Id, supplementary.Id],
-            Assert.Single(harness.Store.FiledAsOther).Reports.Select(item => item.IntakeAssetId));
-    }
-
-    [Fact]
-    public async Task OnceStaffChoseTheOriginalAnotherRecognisedReportIsOther()
-    {
-        var other = Pdf("other-report.pdf");
-        var letter = Pdf("instruction.pdf");
-        var harness = new Harness(Receipt(Email(), other, letter));
-        harness.Store.OriginalRecorded = true;
-        harness.Reader.Recognise(other);
-
-        Assert.Equal(
-            OriginalReportRecognitionResult.NotApplicable,
-            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        Assert.Empty(harness.Store.Recorded);
-        var filedAsOther = Assert.Single(harness.Store.FiledAsOther);
-        Assert.Equal([other.Id], filedAsOther.Reports.Select(item => item.IntakeAssetId));
-        Assert.Equal(RecogniseFiledOriginalReport.SeveralReportsReason, filedAsOther.Reason);
-    }
-
-    [Fact]
-    public async Task OnceStaffChoseTheOriginalAFileThatIsNoReportKeepsItsType()
-    {
-        var letter = Pdf("instruction.pdf");
-        var harness = new Harness(Receipt(Email(), letter));
-        harness.Store.OriginalRecorded = true;
-
-        Assert.Equal(
-            OriginalReportRecognitionResult.NotApplicable,
-            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        Assert.Empty(harness.Store.FiledAsOther);
-    }
-
-    [Fact]
-    public async Task OneFileFiledTwiceIsOneReport()
-    {
-        var report = Pdf("report.pdf");
-        var harness = new Harness(Receipt(Email(), report));
-        harness.Store.FiledTwice.Add(report.Id);
-        harness.Reader.Recognise(report);
-
-        Assert.Equal(
-            OriginalReportRecognitionResult.Recorded,
-            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        Assert.Equal([report.Id], harness.Reader.Read);
-        Assert.Empty(harness.Store.FiledAsOther);
-        Assert.Equal(
-            harness.Store.Filed[report.Id].DocumentOccurrenceId,
-            Assert.Single(harness.Store.Recorded).Command.DocumentOccurrenceId);
-    }
-
-    [Fact]
     public async Task TheMessageAndItsPhotographsAreNeverRead()
     {
         var email = Email();
@@ -421,12 +352,6 @@ public sealed class RecogniseFiledOriginalReportTests
         /// <summary>Whether the asked-for files are on the Case yet; false models custody still in flight.</summary>
         public bool AnythingFiled { get; set; } = true;
 
-        /// <summary>The Case's original is recorded already: staff marked it.</summary>
-        public bool OriginalRecorded { get; set; }
-
-        /// <summary>The receipt's files whose bytes are filed on the Case a second time.</summary>
-        public HashSet<Guid> FiledTwice { get; } = [];
-
         public Task<FiledOriginalReportCandidates> FindAwaitingCandidatesAsync(
             Guid caseId, Guid receiptId, IReadOnlyCollection<FiledOriginalReportLookup> assets,
             CancellationToken cancellationToken = default)
@@ -447,20 +372,9 @@ public sealed class RecogniseFiledOriginalReportTests
                 Filed[asset.IntakeAssetId] = new(asset.IntakeAssetId, Guid.NewGuid(), Guid.NewGuid());
             }
 
-            // A second filing of the same bytes (staff, the Automation Actor)
-            // comes after the first.
             return Task.FromResult(new FiledOriginalReportCandidates(
-                !OriginalRecorded,
-                [
-                    .. assets.SelectMany(asset => FiledTwice.Contains(asset.IntakeAssetId)
-                        ? new[]
-                        {
-                            Filed[asset.IntakeAssetId],
-                            new FiledOriginalReportCandidate(asset.IntakeAssetId, Guid.NewGuid(), Guid.NewGuid())
-                        }
-                        : new[] { Filed[asset.IntakeAssetId] })
-                ],
-                OriginalRecorded));
+                true,
+                assets.Select(asset => Filed[asset.IntakeAssetId]).ToArray()));
         }
 
         public Task<OriginalReportRecorded?> RecordRecognisedAsync(
