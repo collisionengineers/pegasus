@@ -1014,7 +1014,13 @@ public sealed class ProcessIntakeOcr(
                         operation.IntakeAssetId,
                         new(operation.SourceSha256, ocrRequest.QualifiedPages, ocrResult)),
                     cancellationToken);
-                if (analysis.Outcome is RetainedInstructionAnalysisOutcome.Conflict
+                if (analysis is { Outcome: RetainedInstructionAnalysisOutcome.SourceUnavailable, AwaitingCustody: true })
+                {
+                    // The receipt's own source (the message) is not yet in
+                    // custody nor held by intake: the same cause as at submit.
+                    failure = new(SourceAwaitingCustodyCode, "The receipt's source is neither in Box custody nor held by intake yet.", Retryable: true);
+                }
+                else if (analysis.Outcome is RetainedInstructionAnalysisOutcome.Conflict
                     or RetainedInstructionAnalysisOutcome.SourceUnavailable)
                 {
                     failure = new("ocr_analysis_incomplete", "The retained OCR result could not be applied to the current receipt.", Retryable: true);

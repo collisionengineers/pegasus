@@ -141,6 +141,35 @@ public sealed class IntakeOcrTests
         Assert.Single(harness.Recognition.Recorded);
     }
 
+    /// <summary>
+    /// The scan was read but the receipt's own message was neither in custody
+    /// nor held by intake when the reading after OCR asked for it: that cause
+    /// is recorded, not a conflict, and the next run completes from the kept
+    /// output without a second submission.
+    /// </summary>
+    [Fact]
+    public async Task AMessageAwaitingCustodyAfterOcrIsRecordedAsSuchAndCompletesWithoutResubmitting()
+    {
+        var harness = new Harness();
+        harness.Analysis.AwaitingCustodyRemaining = 1;
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
+
+        await harness.ExecuteAsync();
+
+        var waiting = harness.Store.Single();
+        Assert.Equal(IntakeOcrState.RetryScheduled, waiting.State);
+        Assert.StartsWith(ProcessIntakeOcr.SourceAwaitingCustodyCode, waiting.LastError, StringComparison.Ordinal);
+        Assert.NotNull(waiting.Result);
+
+        await harness.ExecuteAsync();
+
+        var operation = harness.Store.Single();
+        Assert.Equal(IntakeOcrState.Completed, operation.State);
+        Assert.True(operation.AnalysisCompleted);
+        Assert.Equal(1, harness.Provider.Analyses);
+        Assert.Equal(2, harness.Analysis.Requests.Count);
+    }
+
     [Fact]
     public async Task TheSourceIsReadWithoutWaitingForBoxCustody()
     {
@@ -1003,6 +1032,7 @@ public sealed class IntakeOcrTests
     {
         public List<AnalyzeRetainedInstructionRequest> Requests { get; } = [];
         public int FailuresRemaining { get; set; }
+        public int AwaitingCustodyRemaining { get; set; }
         public RetainedInstructionAnalysisOutcome Outcome { get; set; } = RetainedInstructionAnalysisOutcome.NoProfile;
 
         public Task<AnalyzeRetainedInstructionResult> ExecuteAsync(
@@ -1013,6 +1043,16 @@ public sealed class IntakeOcrTests
             if (FailuresRemaining-- > 0)
             {
                 throw new TimeoutException("Injected analysis outage.");
+            }
+            if (AwaitingCustodyRemaining-- > 0)
+            {
+                return Task.FromResult(new AnalyzeRetainedInstructionResult(
+                    RetainedInstructionAnalysisOutcome.SourceUnavailable,
+                    null,
+                    "source awaiting custody",
+                    [],
+                    false,
+                    AwaitingCustody: true));
             }
             return Task.FromResult(new AnalyzeRetainedInstructionResult(
                 Outcome,
