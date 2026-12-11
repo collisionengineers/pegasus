@@ -147,6 +147,194 @@ public sealed class AutomationDocumentIngressTests
     }
 
     [Fact]
+    public async Task AddRefusesWithActionableReasonWhenCaseFolderIsNotAvailable()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        var caseRoot = await database.ScalarAsync<string>(
+            $"SELECT CustodyRootRemoteId FROM Cases WHERE Id = '{caseId:D}'");
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+
+        using var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                40,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "not-ready.txt",
+                    mediaType = "text/plain",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 0,
+                    operationKey = "mcp:document-add-no-case-folder",
+                    contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+                }));
+
+        var error = await AutomationMcpTestSupport.ReadErrorTextAsync(response);
+        Assert.Contains(
+            "Wait until it is available",
+            error,
+            StringComparison.Ordinal);
+        Assert.Contains("current Case version", error, StringComparison.Ordinal);
+        Assert.Contains("new operation key", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("A complete managed document address is required", error, StringComparison.Ordinal);
+        Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
+
+        // The first call released its one-command lease. Once custody is
+        // available, recovery needs a fresh operation key and current version.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'{caseRoot}', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        var currentCaseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        using var retry = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                41,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "not-ready.txt",
+                    mediaType = "text/plain",
+                    semanticRole = "Other",
+                    expectedCaseVersion = currentCaseVersion,
+                    operationKey = "mcp:document-add-folder-ready",
+                    contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+                }));
+        Assert.Equal("not-ready.txt", (await AutomationMcpTestSupport.ReadStructuredContentAsync(retry))
+            .GetProperty("fileName").GetString());
+        Assert.Equal(1, await CaseDocumentRowsAsync(factory, caseId));
+    }
+
+    [Fact]
+    public async Task AddExplainsFailedCustodyRecoveryAndWorksAfterRetryCustody()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var seededCaseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        var caseRoot = await database.ScalarAsync<string>(
+            $"SELECT CustodyRootRemoteId FROM Cases WHERE Id = '{seededCaseId:D}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            "automation.intake automation.documents");
+
+        Guid caseId;
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(42, "pegasus_case_create", new
+            {
+                principalCode = QdosPrincipal.Code,
+                caseType = "Inspection",
+                vehicleRegistration = "AB12CDE",
+                claimantName = "Custody Retry Claimant",
+                claimNumber = "CUSTODY-RETRY-1",
+                operationKey = "mcp:document-add-failed-custody-case"
+            })))
+        {
+            caseId = (await AutomationMcpTestSupport.ReadStructuredContentAsync(response))
+                .GetProperty("caseId").GetGuid();
+        }
+
+        await database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = N'failed', FailureCode = N'custody_dependency_failure' WHERE CaseId = '{caseId:D}' AND Kind = N'create_case_custody'; UPDATE Cases SET CustodyState = N'failed', CustodyRootRemoteId = NULL, CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+        var caseVersion = await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        using (var refused = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(43, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = "after-custody.txt",
+                mediaType = "text/plain",
+                semanticRole = "Other",
+                expectedCaseVersion = caseVersion,
+                operationKey = "mcp:document-add-before-custody-retry",
+                contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+            })))
+        {
+            var error = await AutomationMcpTestSupport.ReadErrorTextAsync(refused);
+            Assert.Contains("retry_custody", error, StringComparison.Ordinal);
+            Assert.Contains("retryTarget case_source", error, StringComparison.Ordinal);
+            Assert.Contains("current Case version", error, StringComparison.Ordinal);
+            Assert.Contains("new operation key", error, StringComparison.Ordinal);
+        }
+
+        var currentCaseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        long rearmedVersion;
+        using (var retried = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(44, "pegasus_document_action", new
+            {
+                caseId,
+                action = "retry_custody",
+                retryTarget = "case_source",
+                reason = "Retrying initial Case folder custody.",
+                expectedVersion = currentCaseVersion,
+                operationKey = "mcp:document-add-retry-custody"
+            })))
+        {
+            var result = await AutomationMcpTestSupport.ReadStructuredContentAsync(retried);
+            Assert.Equal("Pending", result.GetProperty("outcome").GetString());
+            rearmedVersion = result.GetProperty("caseVersion").GetInt64();
+        }
+
+        using (var waiting = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(45, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = "after-custody.txt",
+                mediaType = "text/plain",
+                semanticRole = "Other",
+                expectedCaseVersion = rearmedVersion,
+                operationKey = "mcp:document-add-while-custody-pending",
+                contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+            })))
+        {
+            var error = await AutomationMcpTestSupport.ReadErrorTextAsync(waiting);
+            Assert.Contains("Wait until it is available", error, StringComparison.Ordinal);
+            Assert.DoesNotContain("retry_custody", error, StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
+        var currentVersionAfterQueue = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        // Stand in for the queued custody worker confirming the folder.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'{caseRoot}', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        using var added = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(46, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = "after-custody.txt",
+                mediaType = "text/plain",
+                semanticRole = "Other",
+                expectedCaseVersion = currentVersionAfterQueue,
+                operationKey = "mcp:document-add-after-custody-retry",
+                contentBase64 = Convert.ToBase64String("document bytes"u8.ToArray())
+            }));
+        Assert.Equal("after-custody.txt", (await AutomationMcpTestSupport.ReadStructuredContentAsync(added))
+            .GetProperty("fileName").GetString());
+        Assert.Equal(1, await CaseDocumentRowsAsync(factory, caseId));
+    }
+
+    [Fact]
     public async Task AddCanCopyAnIntakeAssetAndTheAuthenticatedDownloadIsByteIdentical()
     {
         using var artifactRoot = new TemporaryArtifactDirectory();

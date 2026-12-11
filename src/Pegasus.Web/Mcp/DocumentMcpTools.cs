@@ -2,6 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
 
@@ -141,27 +142,36 @@ internal sealed class DocumentMcpTools(
                     intakeReceiptId,
                     intakeAssetId,
                     cancellationToken);
-                var result = await leases.RunCaseAsync(
-                    caseId,
-                    expectedCaseVersion,
-                    editLeaseToken,
-                    context.Actor,
-                    normalizedKey,
-                    token => addDocument.ExecuteAsync(
-                        new(
-                            caseId,
-                            safeFileName,
-                            safeMediaType,
-                            content,
-                            parsedRole,
-                            context.DocumentSource,
-                            identity,
-                            context.Actor,
-                            normalizedKey,
-                            expectedCaseVersion,
-                            token),
-                        cancellationToken),
-                    cancellationToken);
+                AddCaseDocumentResult result;
+                try
+                {
+                    result = await leases.RunCaseAsync(
+                        caseId,
+                        expectedCaseVersion,
+                        editLeaseToken,
+                        context.Actor,
+                        normalizedKey,
+                        token => addDocument.ExecuteAsync(
+                            new(
+                                caseId,
+                                safeFileName,
+                                safeMediaType,
+                                content,
+                                parsedRole,
+                                context.DocumentSource,
+                                identity,
+                                context.Actor,
+                                normalizedKey,
+                                expectedCaseVersion,
+                                token),
+                            cancellationToken),
+                        cancellationToken);
+                }
+                catch (CaseBoxFolderUnavailableException exception)
+                {
+                    throw new McpException(CaseBoxFolderUnavailableReason(exception.State));
+                }
+
                 return new DocumentAddToolResult(
                     result.Occurrence.Id,
                     result.Version.Id,
@@ -176,6 +186,13 @@ internal sealed class DocumentMcpTools(
             },
             cancellationToken);
     }
+
+    private static string CaseBoxFolderUnavailableReason(CaseCustodyState? state) => state switch
+    {
+        CaseCustodyState.Pending => "The Case's Box folder is being prepared. Wait until it is available, then call pegasus_document_add with the current Case version and a new operation key.",
+        CaseCustodyState.Failed => "The Case's Box folder setup failed. First call pegasus_document_action with action retry_custody and retryTarget case_source. Wait until the folder is available, then call pegasus_document_add with the current Case version and a new operation key.",
+        _ => "The Case's Box folder is unavailable. Check its custody state before retrying pegasus_document_add."
+    };
 
     private async Task<ReadOnlyMemory<byte>> ReadAddContentAsync(
         AutomationActorContext context,

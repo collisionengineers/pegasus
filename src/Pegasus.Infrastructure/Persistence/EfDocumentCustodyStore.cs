@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -2231,17 +2232,43 @@ internal sealed class EfDocumentCustodyStore(
                 value => value.CaseId == command.CaseId
                     && value.SourceOccurrenceIdentity == command.SourceOccurrenceIdentity,
                 cancellationToken);
-        if (document is null)
+        var isNewDocument = document is null;
+        document ??= new()
         {
-            document = new()
+            Id = Guid.NewGuid(),
+            CaseId = command.CaseId,
+            Ordinal = newDocumentOrdinal
+                ?? await NextDocumentOrdinalAsync(context, command.CaseId, cancellationToken),
+            SourceOccurrenceIdentity = command.SourceOccurrenceIdentity,
+            CustodySubfolder = subfolder
+        };
+        var documentRoot = CaseCustodyFolders.RootOf(workflow.Case, document);
+        if (string.IsNullOrWhiteSpace(documentRoot))
+        {
+            var custodyState = Enum.TryParse<CaseCustodyState>(
+                workflow.Case.CustodyState,
+                ignoreCase: true,
+                out var parsedState)
+                    ? parsedState
+                    : (CaseCustodyState?)null;
+            if (custodyState == CaseCustodyState.Failed
+                && await context.ExternalWorkItems.AsNoTracking().AnyAsync(item =>
+                    item.CaseId == workflow.Case.Id
+                    && item.Kind == ExternalWorkKinds.CreateCaseCustody
+                    && (item.State == ExternalWorkStatePersistence.Pending
+                        || item.State == ExternalWorkStatePersistence.Dispatching
+                        || item.State == ExternalWorkStatePersistence.Queued
+                        || item.State == ExternalWorkStatePersistence.Processing),
+                    cancellationToken))
             {
-                Id = Guid.NewGuid(),
-                CaseId = command.CaseId,
-                Ordinal = newDocumentOrdinal
-                    ?? await NextDocumentOrdinalAsync(context, command.CaseId, cancellationToken),
-                SourceOccurrenceIdentity = command.SourceOccurrenceIdentity,
-                CustodySubfolder = subfolder
-            };
+                // retry_custody re-arms work first; the Case's visible state
+                // stays failed until that work confirms its folder.
+                custodyState = CaseCustodyState.Pending;
+            }
+            throw new CaseBoxFolderUnavailableException(custodyState);
+        }
+        if (isNewDocument)
+        {
             context.Add(document);
         }
 
@@ -2294,7 +2321,7 @@ internal sealed class EfDocumentCustodyStore(
             Address(
                 command.CaseId,
                 workflow.Case.Reference,
-                CaseCustodyFolders.RootOf(workflow.Case, document),
+                documentRoot,
                 occurrence,
                 version));
     }
