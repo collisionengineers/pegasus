@@ -141,9 +141,13 @@ recorded on the receipt.
 ## Document types
 
 A Case document's type is one of: Original source, Instruction, Image,
-Correspondence, Engineer report, Audit report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no staff-added
-custom types.
+Correspondence, Original report, CE estimate, External estimate, Repair
+invoice, Valuation Evidence, Other. There are no staff-added custom types.
+
+- **Original report**: the report an Audit of an original engineer's report
+  audits ([Original report](#original-report)). It is stored, and named to
+  the Automation, as `AuditReport`; Collision Engineers' own Audit report is
+  a report Pegasus produces, not this type.
 
 - **CE estimate**: an estimate Collision Engineers produced, including a
   Glass's session's XML export, calculation sheet PDF, rejected XML and
@@ -163,10 +167,10 @@ custom types.
 | Route | Type |
 | --- | --- |
 | A new Case's received message | Original source |
-| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Audit report |
+| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Original report |
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
-| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Audit report); Other when none was chosen |
+| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Original report); Other when none was chosen |
 | A WhatsApp file filed to its Case (File to Case, or File ready media to Case from a contact's feed) | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
@@ -183,13 +187,18 @@ for it, never from its file name:
   invoice.
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Each
   photograph in it is still filed as an Image.
-- A document a report signature claims stays Instruction, and an Audatex
-  report that prints its assessment number stays Instruction for the Worker
-  to type by its header.
-- Recognising an Audaglass report changes no filed type: its signature takes
-  no part in filing, so an Audaglass report that lists its photographs by
-  file name is Other by the photo sheet rule, and any other stays
-  Instruction.
+- On an Audit of an original engineer's report, a third-party engineer's
+  report Pegasus recognises (any known report signature, Audaglass included)
+  is the report being audited, never an Instruction: it is filed as Other, and
+  once the message's files are filed the Worker records the one report among
+  them as the Original report ([Original report](#original-report)). Two or
+  more stay Other for staff to choose with Mark as original report.
+- On any other Case, a document a report signature claims stays Instruction,
+  and an Audaglass report's signature takes no part in filing, so an
+  Audaglass report that lists its photographs by file name is Other by the
+  photo sheet rule, and any other stays Instruction.
+- An Audatex report that prints its assessment number stays Instruction for
+  the Worker to type by its header.
 
 A file imported from where it already sits in Case Files keeps its type.
 
@@ -207,7 +216,7 @@ External estimate, and a header that cannot be read leaves the type as filed.
   staff or by the Automation Actor, which File to Case and File ready media
   to Case offer no type for.
 - It never changes a type staff or the Automation Actor chose, a type changed
-  after filing, a generated file, an Original source or an Audit report.
+  after filing, a generated file, an Original source or an Original report.
 - A version already recorded as an estimate is never read again for its
   header.
 - The change is system work in the Case history, on the line
@@ -226,11 +235,12 @@ Staff and the Automation Actor may change a filed document's type.
   characters is required.
 - Only a JPEG or PNG file may become an Image. A file already of the chosen
   type is refused.
-- An issued report's documents and an Audit report document may be retyped.
-- The Documents tab's Change type never lists Audit report: Mark as original
-  report is the one route on the page. The Automation Actor's `set_type` may
-  name Audit report, under Mark's own rules.
-- An Audit report document changed to another type brings back Original
+- An issued report's documents and an Original report document may be
+  retyped.
+- The Documents tab's Change type never lists Original report: Mark as
+  original report is the one route on the page. The Automation Actor's
+  `set_type` may name `AuditReport`, under Mark's own rules.
+- An Original report document changed to another type brings back Original
   report missing ([cases](cases.md)).
 - A change has the same guards as any Case change (edit lease, expected Case
   version, operation key) and moves the Case version, so it is on the Case's
@@ -251,18 +261,21 @@ complete moves.
 ## Original report
 
 An Audit of an original engineer's report needs that report filed as the
-Case's Audit report document.
+Case's Original report document.
 
 - Staff set it with Mark as original report. The document is read first; a
   document that cannot be read is still marked and its cells stay hand
   entered.
 - The Worker recognises it among files filed on an open Audit whose original
-  report is missing: exactly one file matching a known report signature is
+  report is missing, the files its instruction e-mail filed when the Case was
+  created included: exactly one file matching a known report signature is
   recorded, as a staff Mark would be. None, two or more, or an unreadable
   file leave it for staff. While the Case is being edited the recording waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
-  Audit report when the Case is created.
+  Original report when the Case is created. Intake identifies it only when
+  exactly one attachment is a report: a second recognised report, even one
+  that states no outcome, leaves the choice to staff.
 - The reading fills the Original report cells
   ([case-workspace](case-workspace.md)). A mileage the report states is a
   document figure sourced to the report, placed by the
