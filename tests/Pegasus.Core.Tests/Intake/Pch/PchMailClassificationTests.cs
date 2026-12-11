@@ -188,6 +188,17 @@ public sealed class PchMailClassificationTests
             [new(IntakeEvidenceSource.PdfContent, "notice.pdf, page 1", "AUDIT REPORT NOTIFICATION\nRepairable")]));
     }
 
+    /// <summary>
+    /// PCH's Connexus Audit Report request is the instruction, whatever it
+    /// says of the report it awaits: it never states the original's outcome.
+    /// </summary>
+    [Fact]
+    public void ThePchAuditRequestStatesNoOutcomeOfItsOwn()
+    {
+        Assert.Null(PrincipalMailClassificationPolicy.FileStatedOutcome(
+            [new(IntakeEvidenceSource.DocumentContent, InstructionLabel, AuditRequest + "\nWe await the Total Loss Report")]));
+    }
+
     /// <summary>A companion that is not a report does not compete with the one report.</summary>
     [Fact]
     public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()

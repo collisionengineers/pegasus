@@ -65,6 +65,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
     private const string AuditNotificationTitle = "AUDIT REPORT NOTIFICATION";
+
+    /// <summary>The heading of PCH's Connexus Audit Report request, a standalone Audit's instruction.</summary>
+    private const string PchAuditRequestTitle = "NEW INSTRUCTION (Connexus Audit Report)";
     private const string EngineerNotificationTitle = "ENGINEER NOTIFICATION";
     private const string ReportPlusAuditMarker = "REPORT + AUDIT REPORT";
     private const string PavDisputeTell = "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle.";
@@ -322,7 +325,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 .ToArray())
             .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
                 || (isPch && document.Any(text =>
-                    text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)))))
+                    text.Contains(PchAuditRequestTitle, StringComparison.OrdinalIgnoreCase)))))
             .ToArray();
         var audit = requests.Any(request => request.IsAudit);
         var creditRepair = isPch
@@ -496,7 +499,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     /// <summary>
     /// The outcome one filed file states by itself, read the way
     /// <see cref="StatedOutcome"/> reads an attachment of an Audit's message;
-    /// null for the Audit's own notification, which is its instruction. The
+    /// null for a standalone Audit's instruction, which intake never counts:
+    /// QDOS's notification and PCH's Connexus Audit Report request. The
     /// original report's recognition asks it once a scan's OCR completes, so
     /// intake's rule for an Audit's one outcome-stating attachment is applied
     /// when its facts are complete.
@@ -507,7 +511,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var content = fragments
             .Where(fragment => fragment.Source is IntakeEvidenceSource.DocumentContent or IntakeEvidenceSource.PdfContent)
             .ToArray();
-        return content.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal))
+        return content.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal)
+                || fragment.Text.Contains(PchAuditRequestTitle, StringComparison.OrdinalIgnoreCase))
             ? null
             : StatedOutcome(content);
     }

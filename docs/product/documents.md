@@ -299,9 +299,10 @@ Case's Original report document.
 - When intake left it unidentified only because a scan waited for OCR, the
   Worker applies the same rule once the scans are read, on the Audit that
   message created: with no recognised report among the message's files, the
-  one file that states an outcome (the QDOS `AUDIT REPORT NOTIFICATION`
-  never counts) is recorded as the Original report, and its outcome fills
-  the Original report outcome. Two such files, or none, leave it for staff.
+  one file other than the instruction (the QDOS `AUDIT REPORT NOTIFICATION`
+  or PCH's Connexus Audit Report request) that states an outcome is recorded
+  as the Original report, and its outcome fills the Original report outcome.
+  Two such files, or none, leave it for staff.
 - The reading fills the Original report cells
   ([case-workspace](case-workspace.md)). A mileage the report states is a
   document figure sourced to the report, placed by the
