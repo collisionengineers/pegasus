@@ -1865,10 +1865,11 @@ public sealed class QdosAllocationRecoveryTests
     /// <summary>
     /// #2666: an e-mail that is itself a new instruction with its own claim
     /// reference and registration creates its own Case, even when it replies
-    /// to an e-mail on another Case. The second instruction answers the
-    /// first's Message-ID from a conversation of its own and the case match
-    /// finds no Case for its keys, so the reply headers alone never link it,
-    /// live or on a completed redelivery.
+    /// to an e-mail on another Case. The second instruction, for another
+    /// claimant on the same incident date, answers the first's Message-ID from
+    /// a conversation of its own and the case match finds no Case for its
+    /// keys, so the reply headers alone never link it, live or on a completed
+    /// redelivery; it is allocated and filed on its own Case.
     /// </summary>
     [Theory]
     [InlineData("live")]
@@ -1881,40 +1882,51 @@ public sealed class QdosAllocationRecoveryTests
         var mail = new QueuedMail(scope.ServiceProvider, factory.Services);
         var first = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("first-instruction.eml", FirstInstructionBody)));
         var firstCaseId = Assert.IsType<Guid>(first.CurrentCaseId);
+        var firstRoot = await mail.FileCaseAsync(firstCaseId);
+        var firstMaterial = await CaseMaterialAsync(factory.Services, firstCaseId);
 
         mail.WorkStore.ReplyIdentities = [AllocationTestData.ReplyHeaderIdentity(first.Id)];
         var staged = await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody));
         var second = await mail.ProcessAsync(staged, completedReplay: pass == "replay");
 
         Assert.Equal(IntakeDecision.CaseCreated, second.Decision);
+        Assert.Equal(IncidentDate, first.InstructionDraft?.DateOfIncident);
+        Assert.Equal(IncidentDate, second.InstructionDraft?.DateOfIncident);
         var decision = Assert.IsType<CaseMatchEvaluationResult>(second.CaseMatchDecision);
         Assert.Equal(CaseMatchOutcome.NoMatch, decision.Outcome);
         Assert.Empty(decision.Candidates);
-        Assert.False(string.IsNullOrWhiteSpace(decision.Keys.DurableClaimToken));
-        Assert.Equal("XY21ABC", decision.Keys.NormalizedVrm);
+        Assert.Equal(new CaseMatchKeys("71204/1", "XY21ABC", "SAMPLE", "R", IncidentDate), decision.Keys);
+        Assert.Equal(
+            new CaseMatchKeys("39569/1", "AB12CDE", "EXAMPLE", "A", IncidentDate),
+            Assert.IsType<CaseMatchEvaluationResult>(first.CaseMatchDecision).Keys);
+
+        // What mail association read, as allocation was attempted: only the
+        // reply headers name a Case.
+        var seen = mail.Allocation.Seen[second.Id];
+        Assert.Null(seen.CurrentCaseId);
+        var evidence = Assert.IsType<AutomaticMailCaseAssociationEvidence>(seen.Evidence);
+        Assert.Equal([firstCaseId], evidence.ReplyCaseIds);
+        Assert.Empty(evidence.ThreadCaseIds);
+        Assert.Empty(evidence.ClaimReferenceCaseIds);
+        Assert.Empty(evidence.RegistrationCandidates);
+
         var secondCaseId = Assert.IsType<Guid>(second.AcceptedCaseId);
         Assert.NotEqual(firstCaseId, secondCaseId);
         Assert.Equal(secondCaseId, second.CurrentCaseId);
         Assert.Null(second.ManualAssociationVersion);
-        var evidence = Assert.IsType<AutomaticMailCaseAssociationEvidence>(await scope.ServiceProvider
-            .GetRequiredService<EfIntakeMutationStore>()
-            .GetAsync(second.Id, null, CancellationToken.None));
-        Assert.Equal([firstCaseId], evidence.ReplyCaseIds);
-        Assert.Empty(evidence.ThreadCaseIds);
-        Assert.Empty(evidence.ClaimReferenceCaseIds);
-        // Its registration is now its own Case's.
-        Assert.Equal(secondCaseId, Assert.Single(evidence.RegistrationCandidates).CaseId);
-        await AssertOwnCaseAsync(factory.Services, first.Id, firstCaseId, second.Id, secondCaseId);
+        await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, second.Id, secondCaseId);
 
         await mail.Processor.ExecuteAsync(staged);
         Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
         Assert.Equal(secondCaseId, (await mail.ReceiptAsync(second.Id)).CurrentCaseId);
+        Assert.Equal(firstMaterial, await CaseMaterialAsync(factory.Services, firstCaseId));
     }
 
     /// <summary>
     /// A reply to the second instruction, which is not itself an instruction,
     /// joins the second instruction's Case by its thread and reply headers,
-    /// also when its References still name the first instruction.
+    /// also when its References still name the first instruction, and is
+    /// filed there.
     /// </summary>
     [Theory]
     [InlineData("in-reply-to-second")]
@@ -1927,10 +1939,13 @@ public sealed class QdosAllocationRecoveryTests
         var mail = new QueuedMail(scope.ServiceProvider, factory.Services);
         var first = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("first-instruction.eml", FirstInstructionBody)));
         var firstCaseId = Assert.IsType<Guid>(first.CurrentCaseId);
+        await mail.FileCaseAsync(firstCaseId);
         mail.WorkStore.ReplyIdentities = [AllocationTestData.ReplyHeaderIdentity(first.Id)];
         var second = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody)));
         var secondCaseId = Assert.IsType<Guid>(second.CurrentCaseId);
         Assert.NotEqual(firstCaseId, secondCaseId);
+        await mail.FileCaseAsync(secondCaseId);
+        var firstMaterial = await CaseMaterialAsync(factory.Services, firstCaseId);
 
         mail.WorkStore.ConversationIdentity = AllocationTestData.RetainedConversationIdentity(second.Id);
         if (headers == "references-both")
@@ -1964,17 +1979,21 @@ public sealed class QdosAllocationRecoveryTests
                 && item.EventType == "intake_case_linked_automatic");
         Assert.Equal<Guid?>(secondCaseId, linked.CaseId);
         Assert.Equal("Automatic association from conversation thread and reply headers.", linked.Reason);
+        await AssertFiledOnAsync(factory.Services, reply.Id, secondCaseId, firstCaseId);
+        Assert.Equal(firstMaterial, await CaseMaterialAsync(factory.Services, firstCaseId));
     }
 
     /// <summary>
-    /// A re-sent copy of the second instruction, or a staff forward of it,
-    /// replies into the first instruction's thread too. Once the second
-    /// instruction's Case exists its keys match it, so the recorded case match
-    /// joins the copy to that Case and nothing is allocated; a staff forward
+    /// A copy of the second instruction replies into the first instruction's
+    /// thread too: sent again, forwarded by the Principal, or forwarded by a
+    /// member of staff to instructions@. Once the second instruction's Case
+    /// exists its keys match it, so the recorded case match joins the copy to
+    /// that Case, files it there, and nothing is allocated; a staff forward
     /// that arrives first creates the second instruction's own Case.
     /// </summary>
     [Theory]
     [InlineData("re-sent-after")]
+    [InlineData("ordinary-forward-after")]
     [InlineData("staff-forward-after")]
     [InlineData("staff-forward-before")]
     public async Task RepeatedOrStaffForwardedInstructionUsesRecordedCaseMatch(string copy)
@@ -1985,27 +2004,47 @@ public sealed class QdosAllocationRecoveryTests
         var mail = new QueuedMail(scope.ServiceProvider, factory.Services);
         var first = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("first-instruction.eml", FirstInstructionBody)));
         var firstCaseId = Assert.IsType<Guid>(first.CurrentCaseId);
+        var firstRoot = await mail.FileCaseAsync(firstCaseId);
         mail.WorkStore.ReplyIdentities = [AllocationTestData.ReplyHeaderIdentity(first.Id)];
         Guid? secondCaseId = null;
         if (copy != "staff-forward-before")
         {
             var second = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody)));
             secondCaseId = Assert.IsType<Guid>(second.CurrentCaseId);
+            await mail.FileCaseAsync(secondCaseId.Value);
         }
 
-        var received = await mail.ProcessAsync(await mail.ReceiveAsync(copy == "re-sent-after"
-            ? InstructionEmail("second-instruction-again.eml", SecondInstructionBody)
-            : StaffForwardEmail("second-instruction-forward.eml")));
+        var firstMaterial = await CaseMaterialAsync(factory.Services, firstCaseId);
+        var copyEmail = copy switch
+        {
+            "re-sent-after" => InstructionEmail("second-instruction-again.eml", SecondInstructionBody),
+            "ordinary-forward-after" => ForwardEmail(
+                "second-instruction-forward.eml",
+                "instructions@qdosassist.co.uk",
+                "instructions@collisionengineers.co.uk"),
+            _ => ForwardEmail(
+                "second-instruction-staff-forward.eml",
+                "desk@collisionengineers.co.uk",
+                "instructions@collisionengineers.co.uk")
+        };
+        var received = await mail.ProcessAsync(await mail.ReceiveAsync(copyEmail));
 
         Assert.Equal(IntakeDecision.CaseCreated, received.Decision);
+        Assert.Equal(MailRouteDisposition.Accepted, received.MailRouteDecision?.Disposition);
+        Assert.Equal("QDOS", received.MailRouteDecision?.SelectedRoute?.PrincipalCode);
         var decision = Assert.IsType<CaseMatchEvaluationResult>(received.CaseMatchDecision);
+        Assert.Equal(new CaseMatchKeys("71204/1", "XY21ABC", "SAMPLE", "R", IncidentDate), decision.Keys);
         if (secondCaseId is { } existingCaseId)
         {
             Assert.Equal(CaseMatchOutcome.UniqueMatch, decision.Outcome);
             Assert.Equal(existingCaseId, decision.MatchedCaseId);
             Assert.Equal(existingCaseId, received.CurrentCaseId);
             Assert.Null(received.AcceptedCaseId);
+            // Allocation saw the copy already on that Case, so it allocated nothing.
+            Assert.Equal(existingCaseId, mail.Allocation.Seen[received.Id].CurrentCaseId);
             Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+            await AssertFiledOnAsync(factory.Services, received.Id, existingCaseId, firstCaseId);
+            Assert.Equal(firstMaterial, await CaseMaterialAsync(factory.Services, firstCaseId));
             return;
         }
 
@@ -2013,14 +2052,16 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Empty(decision.Candidates);
         var ownCaseId = Assert.IsType<Guid>(received.AcceptedCaseId);
         Assert.Equal(ownCaseId, received.CurrentCaseId);
-        await AssertOwnCaseAsync(factory.Services, first.Id, firstCaseId, received.Id, ownCaseId);
+        await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, received.Id, ownCaseId);
     }
 
     /// <summary>
     /// When the new instruction's allocation fails, it waits for staff without
-    /// a Case: neither its redelivery nor the sibling sweep falls back to the
-    /// Case its reply headers name, and the reasoned retry after the Principal
-    /// is corrected creates its own Case once.
+    /// a Case. It shares the first instruction's conversation here, so the
+    /// sibling sweep visits it: neither the sweep nor its redelivery falls back
+    /// to the Case its thread and reply headers name, and its failed attempt
+    /// stands. The reasoned retry after the Principal is corrected creates its
+    /// own Case once.
     /// </summary>
     [Fact]
     public async Task FailedNewInstructionAllocationNeverFallsBackToReplyCase()
@@ -2031,8 +2072,11 @@ public sealed class QdosAllocationRecoveryTests
         var mail = new QueuedMail(scope.ServiceProvider, factory.Services);
         var first = await mail.ProcessAsync(await mail.ReceiveAsync(InstructionEmail("first-instruction.eml", FirstInstructionBody)));
         var firstCaseId = Assert.IsType<Guid>(first.CurrentCaseId);
+        var firstRoot = await mail.FileCaseAsync(firstCaseId);
+        var firstMaterial = await CaseMaterialAsync(factory.Services, firstCaseId);
 
         await AllocationTestData.DisableQdosAsync(factory.Services);
+        mail.WorkStore.ConversationIdentity = AllocationTestData.RetainedConversationIdentity(first.Id);
         mail.WorkStore.ReplyIdentities = [AllocationTestData.ReplyHeaderIdentity(first.Id)];
         var staged = await mail.ReceiveAsync(InstructionEmail("second-instruction.eml", SecondInstructionBody));
         var second = await mail.ProcessAsync(staged);
@@ -2043,6 +2087,10 @@ public sealed class QdosAllocationRecoveryTests
         var failed = Assert.IsType<IntakeAllocationState>(second.AllocationState);
         Assert.Equal(IntakeAllocationProjectionStatus.FailedRecoverable, failed.Status);
         Assert.Equal(IntakeAllocationFailureKind.PrincipalUnavailable, failed.FailureKind);
+        var seen = Assert.IsType<AutomaticMailCaseAssociationEvidence>(mail.Allocation.Seen[second.Id].Evidence);
+        Assert.Equal([firstCaseId], seen.ThreadCaseIds);
+        Assert.Equal([firstCaseId], seen.ReplyCaseIds);
+        Assert.Equal(1, await AttemptCountAsync(factory.Services, second.Id));
 
         await mail.Processor.ExecuteAsync(staged);
         var sweep = new AssociateThreadSiblings(
@@ -2050,14 +2098,27 @@ public sealed class QdosAllocationRecoveryTests
             scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>(),
             scope.ServiceProvider.GetRequiredService<AssociateRetainedMailWithCase>(),
             scope.ServiceProvider.GetRequiredService<IIntakeStoreClock>());
-        Assert.Equal(0, (await sweep.ExecuteAsync(50)).Associated);
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 0, 0), await sweep.ExecuteAsync(50));
+
         var held = await mail.ReceiptAsync(second.Id);
         Assert.Null(held.CurrentCaseId);
         Assert.Null(held.ManualAssociationVersion);
+        var stillFailed = Assert.IsType<IntakeAllocationState>(held.AllocationState);
+        Assert.Equal(failed.AttemptId, stillFailed.AttemptId);
+        Assert.Equal(IntakeAllocationProjectionStatus.FailedRecoverable, stillFailed.Status);
+        Assert.Equal(1, await AttemptCountAsync(factory.Services, second.Id));
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        await using (var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == second.Id));
+            Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == second.Id
+                && item.EventType == "intake_case_linked_automatic"));
+        }
 
         await AllocationTestData.SeedPrincipalAsync(factory.Services, "QDOS");
-        var retry = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+        var retry = new RetryIntakeAllocationRequest(
             held.Id,
             held.Version,
             failed.AttemptId,
@@ -2065,19 +2126,27 @@ public sealed class QdosAllocationRecoveryTests
                 DevelopmentOfflineIdentity.AdministratorId,
                 [StaffRole.Administrator]),
             $"allocation-retry:{Guid.NewGuid():N}",
-            "Principal corrected after the new instruction's allocation failed."));
+            "Principal corrected after the new instruction's allocation failed.");
+        var allocate = scope.ServiceProvider.GetRequiredService<IAllocateIntake>();
+        var succeeded = await allocate.RetryAsync(retry);
+        var replayed = await allocate.RetryAsync(retry);
 
-        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retry.State.Status);
-        var secondCaseId = Assert.IsType<Guid>(retry.State.CaseId);
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, succeeded.State.Status);
+        var secondCaseId = Assert.IsType<Guid>(succeeded.State.CaseId);
+        Assert.True(replayed.IsReplay);
+        Assert.Equal(secondCaseId, replayed.State.CaseId);
         Assert.NotEqual(firstCaseId, secondCaseId);
-        await AssertOwnCaseAsync(factory.Services, first.Id, firstCaseId, second.Id, secondCaseId);
+        Assert.Equal(2, await AttemptCountAsync(factory.Services, second.Id));
+        await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, second.Id, secondCaseId);
     }
 
+    private static readonly DateOnly IncidentDate = new(2031, 5, 1);
+
     private const string FirstInstructionBody =
-        "QDOS instruction\r\nClaimant Name: Mr Alder Example\r\nClaim Number: 39569/1\r\nVehicle Registration: AB12 CDE";
+        "QDOS instruction\r\nClaimant Name: Mr Alder Example\r\nClaim Number: 39569/1\r\nVehicle Registration: AB12 CDE\r\nDate of Incident: 01/05/2031";
 
     private const string SecondInstructionBody =
-        "QDOS instruction\r\nClaimant Name: Mrs Rowan Sample\r\nClaim Number: 71204/1\r\nVehicle Registration: XY21 ABC";
+        "QDOS instruction\r\nClaimant Name: Mrs Rowan Sample\r\nClaim Number: 71204/1\r\nVehicle Registration: XY21 ABC\r\nDate of Incident: 01/05/2031";
 
     private static IntakeWebApplicationFactory NewInstructionReplyFactory() => new(
         "Development",
@@ -2090,38 +2159,115 @@ public sealed class QdosAllocationRecoveryTests
         IntakeTestEvidence.CreateEmail(fileName, body);
 
     /// <summary>
-    /// A member of staff forwards the second instruction to instructions@:
-    /// the transport sender is staff, the original sender is QDOS in the
-    /// inline forwarded-message header.
+    /// The second instruction forwarded inline, as Outlook writes it, to
+    /// instructions@: by the Principal, or by a member of staff, whose
+    /// transport is staff and whose original sender is the Principal in the
+    /// forwarded-message header.
     /// </summary>
-    private static TestEmail StaffForwardEmail(string fileName) =>
+    private static TestEmail ForwardEmail(string fileName, string senderAddress, string recipientAddress) =>
         IntakeTestEvidence.CreateEmail(
             fileName,
             "From: QDOS Instructions <instructions@qdosassist.co.uk>\r\n"
-            + "Sent: 11 August 2031 09:00\r\n"
+            + "Sent: 01 May 2031 09:00\r\n"
             + "To: Instructions <instructions@collisionengineers.co.uk>\r\n"
             + "Subject: QDOS test instruction\r\n\r\n"
             + SecondInstructionBody,
-            senderAddress: "desk@collisionengineers.co.uk",
-            subject: "FW: QDOS test instruction");
+            senderAddress: senderAddress,
+            subject: "FW: QDOS test instruction",
+            recipientAddress: recipientAddress);
+
+    private static async Task<int> AttemptCountAsync(IServiceProvider services, Guid receiptId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await context.IntakeAllocationAttempts.CountAsync(item => item.IntakeReceiptId == receiptId);
+    }
 
     /// <summary>
-    /// The second instruction stands on its own Case, and the first
-    /// instruction's Case gained nothing from it.
+    /// A Case's own material: its case-data rows and the files filed on it,
+    /// each in a stable order, so a later read shows anything added to it.
+    /// </summary>
+    private sealed record CaseMaterial(string Fields, string Files);
+
+    private static async Task<CaseMaterial> CaseMaterialAsync(IServiceProvider services, Guid caseId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var fields = await context.CaseDataFields
+            .AsNoTracking()
+            .Where(item => item.WorkId == caseId)
+            .Select(item => item.FieldName + "|" + item.ValueKind + "|" + item.Value + "|" + item.SourceIdentity)
+            .ToListAsync();
+        var files = await context.Set<DocumentOccurrenceEntity>()
+            .AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.SourceOccurrenceIdentity)
+            .ToListAsync();
+        Assert.NotEmpty(fields);
+        return new(
+            string.Join("\n", fields.Order(StringComparer.Ordinal)),
+            string.Join("\n", files.Order(StringComparer.Ordinal)));
+    }
+
+    /// <summary>
+    /// The receipt's files are filed on <paramref name="caseId"/> and none of
+    /// them on <paramref name="otherCaseId"/>.
+    /// </summary>
+    private static async Task AssertFiledOnAsync(
+        IServiceProvider services,
+        Guid receiptId,
+        Guid caseId,
+        Guid otherCaseId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var source = await context.IntakeAssets
+            .AsNoTracking()
+            .SingleAsync(asset => asset.IntakeReceiptId == receiptId && asset.Kind == "source");
+        var assetIds = (await context.IntakeAssets
+                .AsNoTracking()
+                .Where(asset => asset.IntakeReceiptId == receiptId)
+                .Select(asset => asset.Id)
+                .ToListAsync())
+            .Select(id => id.ToString("N"))
+            .ToHashSet(StringComparer.Ordinal);
+        var occurrences = await context.Set<DocumentOccurrenceEntity>()
+            .AsNoTracking()
+            .Where(item => item.CaseId == caseId || item.CaseId == otherCaseId)
+            .Select(item => new { item.CaseId, item.SourceOccurrenceIdentity })
+            .ToListAsync();
+        Assert.Contains(occurrences, item => item.CaseId == caseId
+            && item.SourceOccurrenceIdentity == source.Id.ToString("N"));
+        Assert.DoesNotContain(occurrences, item => item.CaseId == otherCaseId
+            && assetIds.Contains(item.SourceOccurrenceIdentity));
+    }
+
+    /// <summary>
+    /// The second instruction stands on its own Case with its own claim,
+    /// claimant, registration and incident date, its instruction filed in that
+    /// Case's own folder, and the first instruction's Case gained nothing.
     /// </summary>
     private static async Task AssertOwnCaseAsync(
-        IServiceProvider services,
+        QueuedMail mail,
         Guid firstReceiptId,
         Guid firstCaseId,
+        string firstRoot,
+        CaseMaterial firstMaterial,
         Guid secondReceiptId,
         Guid secondCaseId)
     {
-        Assert.Equal(2, await AllocationTestData.CountAsync(services, "Cases"));
-        await using var scope = services.CreateAsyncScope();
-        var firstReceipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider
-            .GetRequiredService<IIntakeReceiptQueries>()
-            .GetAsync(firstReceiptId, CancellationToken.None));
-        Assert.Equal(firstCaseId, firstReceipt.CurrentCaseId);
+        Assert.Equal(2, await AllocationTestData.CountAsync(mail.RootServices, "Cases"));
+        Assert.Equal(firstCaseId, (await mail.ReceiptAsync(firstReceiptId)).CurrentCaseId);
+        var secondRoot = await mail.FileCaseAsync(secondCaseId);
+        Assert.NotEqual(firstRoot, secondRoot);
+
+        await using var scope = mail.RootServices.CreateAsyncScope();
         await using var context = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync();
@@ -2132,43 +2278,71 @@ public sealed class QdosAllocationRecoveryTests
             && item.IntakeReceiptId == secondReceiptId));
         Assert.True(await context.CaseIntakeLinks.AnyAsync(item => item.CaseId == secondCaseId
             && item.IntakeReceiptId == secondReceiptId));
-        var registrations = await context.CaseMatchIndex
+
+        var keys = await context.CaseMatchIndex
             .AsNoTracking()
             .Where(item => item.CaseId == firstCaseId || item.CaseId == secondCaseId)
-            .ToDictionaryAsync(item => item.CaseId, item => item.NormalizedVrm);
-        Assert.Equal("AB12CDE", registrations[firstCaseId]);
-        Assert.Equal("XY21ABC", registrations[secondCaseId]);
+            .ToDictionaryAsync(item => item.CaseId, item => new CaseMatchKeys(
+                item.DurableClaimToken,
+                item.NormalizedVrm,
+                item.NormalizedSurname,
+                item.NormalizedFirstInitial,
+                item.IncidentDate));
+        Assert.Equal(new CaseMatchKeys("39569/1", "AB12CDE", "EXAMPLE", "A", IncidentDate), keys[firstCaseId]);
+        Assert.Equal(new CaseMatchKeys("71204/1", "XY21ABC", "SAMPLE", "R", IncidentDate), keys[secondCaseId]);
+
+        var source = await context.IntakeAssets
+            .AsNoTracking()
+            .SingleAsync(asset => asset.IntakeReceiptId == secondReceiptId && asset.Kind == "source");
+        Assert.Equal("confirmed", source.CustodyStatus);
+        Assert.Equal(secondRoot, source.BoxParentFolderId);
+        Assert.False(await context.IntakeAssets.AnyAsync(asset => asset.IntakeReceiptId == secondReceiptId
+            && asset.BoxParentFolderId == firstRoot));
+        Assert.Equal(firstMaterial, await CaseMaterialAsync(mail.RootServices, firstCaseId));
     }
 
     /// <summary>
-    /// The queued Worker path for one mailbox: the processor every #2666 test
-    /// drives, and the retained message each receipt gets, whose reply headers
-    /// and conversation the test sets before the receipt is processed.
+    /// The queued Worker path for one mailbox, with automatic filing on an
+    /// associated Case: the processor every #2666 test drives, the evidence
+    /// read as each allocation is attempted, and the retained message each
+    /// receipt gets, whose reply headers and conversation the test sets
+    /// before the receipt is processed.
     /// </summary>
     private sealed class QueuedMail
     {
         private readonly IServiceProvider services;
         private readonly IIntakeArtifactStore artifactStore;
         private readonly TimeProvider clock;
+        private readonly PromoteAssociatedIntakeCaseEvidence promotion;
 
         public QueuedMail(IServiceProvider services, IServiceProvider rootServices)
         {
             this.services = services;
+            RootServices = rootServices;
             clock = services.GetRequiredService<TimeProvider>();
             artifactStore = services.GetRequiredService<IIntakeArtifactStore>();
+            promotion = services.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>();
             WorkStore = new RetainingWorkStore(services.GetRequiredService<IIntakeWorkStore>(), rootServices);
+            Allocation = new EvidenceObservingAllocateIntake(
+                services.GetRequiredService<IAllocateIntake>(),
+                services.GetRequiredService<EfIntakeMutationStore>());
             Processor = CreateMailAssociationProcessor(
                 services,
                 WorkStore,
                 artifactStore,
                 services.GetRequiredService<ProcessIntake>(),
                 services.GetRequiredService<IAutomaticCaseAssociationStore>(),
-                services.GetRequiredService<IAllocateIntake>(),
+                Allocation,
                 clock,
-                services.GetRequiredService<AssociateRetainedMailWithCase>());
+                services.GetRequiredService<AssociateRetainedMailWithCase>(),
+                promoteAssociatedCaseEvidence: promotion);
         }
 
+        public IServiceProvider RootServices { get; }
+
         public RetainingWorkStore WorkStore { get; }
+
+        public EvidenceObservingAllocateIntake Allocation { get; }
 
         public ProcessQueuedIntake Processor { get; }
 
@@ -2213,7 +2387,8 @@ public sealed class QdosAllocationRecoveryTests
                     services.GetRequiredService<IAutomaticCaseAssociationStore>(),
                     new NoOpAllocateIntake(),
                     clock,
-                    automaticMailCaseAssociation: null).ExecuteAsync(stagedReceiptId);
+                    automaticMailCaseAssociation: null,
+                    promoteAssociatedCaseEvidence: promotion).ExecuteAsync(stagedReceiptId);
             }
 
             await Processor.ExecuteAsync(stagedReceiptId);
@@ -2225,6 +2400,67 @@ public sealed class QdosAllocationRecoveryTests
         public async Task<IntakeReceipt> ReceiptAsync(Guid receiptId) =>
             Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
                 .GetAsync(receiptId, CancellationToken.None));
+
+        /// <summary>
+        /// Runs the Case's custody work, which files its instruction in the
+        /// Case's own folder, and returns that folder.
+        /// </summary>
+        public async Task<string> FileCaseAsync(Guid caseId)
+        {
+            var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            Guid workId;
+            await using (var context = await contextFactory.CreateDbContextAsync())
+            {
+                workId = await context.ExternalWorkItems
+                    .AsNoTracking()
+                    .Where(item => item.CaseId == caseId
+                        && item.Kind == Pegasus.Core.Custody.ExternalWorkKinds.CreateCaseCustody)
+                    .Select(item => item.Id)
+                    .SingleAsync();
+            }
+
+            await services.GetRequiredService<Pegasus.Core.Custody.IProcessQueuedCustody>()
+                .ExecuteAsync(workId, CancellationToken.None);
+            await using var verify = await contextFactory.CreateDbContextAsync();
+            var root = await verify.Cases
+                .Where(item => item.Id == caseId)
+                .Select(item => item.CustodyRootRemoteId)
+                .SingleAsync();
+            return Assert.IsType<string>(root);
+        }
+    }
+
+    /// <summary>
+    /// Reads each receipt's mail association evidence as its allocation is
+    /// attempted: after mail association has run and before any Case is
+    /// allocated for it.
+    /// </summary>
+    private sealed class EvidenceObservingAllocateIntake(
+        IAllocateIntake inner,
+        IAutomaticMailCaseAssociationEvidenceQueries evidenceQueries) : IAllocateIntake
+    {
+        public Dictionary<Guid, (Guid? CurrentCaseId, AutomaticMailCaseAssociationEvidence? Evidence)> Seen { get; } = new();
+
+        public async Task<IntakeAllocationResult?> AttemptAutomaticAsync(
+            IntakeReceipt receipt,
+            Guid evaluationId,
+            CancellationToken cancellationToken = default)
+        {
+            Seen[receipt.Id] = (
+                receipt.CurrentCaseId,
+                await evidenceQueries.GetAsync(receipt.Id, null, cancellationToken));
+            return await inner.AttemptAutomaticAsync(receipt, evaluationId, cancellationToken);
+        }
+
+        public Task<IntakeAllocationResult> AttemptStaffCreateAsync(
+            AcceptIntakeRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.AttemptStaffCreateAsync(request, cancellationToken);
+
+        public Task<IntakeAllocationResult> RetryAsync(
+            RetryIntakeAllocationRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.RetryAsync(request, cancellationToken);
     }
 
     private static async Task ProveQueuedMailAssociationCallerAsync(bool completedReplay)
@@ -2350,7 +2586,8 @@ public sealed class QdosAllocationRecoveryTests
         IAllocateIntake allocateIntake,
         TimeProvider clock,
         AssociateRetainedMailWithCase? automaticMailCaseAssociation,
-        IImageIntakeAutomation? imageIntakeAutomation = null) => new(
+        IImageIntakeAutomation? imageIntakeAutomation = null,
+        PromoteAssociatedIntakeCaseEvidence? promoteAssociatedCaseEvidence = null) => new(
             workStore,
             artifactStore,
             processIntake,
@@ -2362,7 +2599,8 @@ public sealed class QdosAllocationRecoveryTests
             clock,
             services.GetRequiredService<IIntakeOcrOperationStore>(),
             imageIntakeAutomation: imageIntakeAutomation,
-            automaticMailCaseAssociation: automaticMailCaseAssociation);
+            automaticMailCaseAssociation: automaticMailCaseAssociation,
+            promoteAssociatedCaseEvidence: promoteAssociatedCaseEvidence);
 
     private sealed class RecordingPrincipalAssociationStore(List<string> events)
         : IAutomaticCaseAssociationStore
