@@ -676,7 +676,7 @@ public sealed class CaseViewsWebTests
             Substitute<ICaseReportSnapshotSource>(
                 services,
                 new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
-        });
+        }, keepDatabase: true);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
         {

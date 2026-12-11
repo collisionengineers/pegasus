@@ -63,8 +63,7 @@ public sealed class CaseTasksWebTests
         const string approvedRefusal = "This report has no active mark to remove.";
         var store = new RecordingCaseDetailsStore();
         using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<IUnlinkReportEvidence>(services, new RefusingUnlink(
-                new ArgumentException(approvedRefusal, "request"))));
+            Substitute<IUnlinkReportEvidence>(services, new RefusingUnlink(approvedRefusal)));
         (string Name, string Value) target = namesAMark
             ? ("declarationId", Guid.NewGuid().ToString("D"))
             : ("evidenceId", Guid.NewGuid().ToString("D"));
@@ -90,12 +89,13 @@ public sealed class CaseTasksWebTests
         }
     }
 
-    private sealed class RefusingUnlink(Exception refusal) : IUnlinkReportEvidence
+    /// <summary>Refuses as Core does, naming its request as the argument, so the message carries the parameter suffix.</summary>
+    private sealed class RefusingUnlink(string refusal) : IUnlinkReportEvidence
     {
         public Task<CaseWorkflowRecord> ExecuteAsync(
             UnlinkReportEvidenceRequest request,
             CancellationToken cancellationToken) =>
-            Task.FromException<CaseWorkflowRecord>(refusal);
+            Task.FromException<CaseWorkflowRecord>(new ArgumentException(refusal, nameof(request)));
     }
 
     /// <summary>
