@@ -641,6 +641,71 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
+    /// A commit on the Inspection view answers with the aside the page would
+    /// draw: an Inspection report marked sent has no Send report step there,
+    /// though the answer reads no send history.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACommitOnTheInspectionViewKeepsAMarkedReportsNextAction(bool marked)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid(),
+            AcceptWorkspaceSaves = true
+        };
+        store.Works = new(
+            new CaseWork(
+                store.CaseId,
+                store.CaseId,
+                CaseWorkKind.Primary,
+                InspectionSentAtUtc.AddDays(-3),
+                DeclaredReportSent: marked
+                    ? new DeclaredReportSend(
+                        Guid.NewGuid(), store.CaseId, ReportSendChannel.WhatsApp, null, null, InspectionSentAtUtc,
+                        nameof(ActorKind.Staff), Guid.NewGuid().ToString("D"), false, Guid.NewGuid(), Guid.NewGuid())
+                    : null),
+            new CaseWork(Guid.NewGuid(), store.CaseId, CaseWorkKind.Audit, InspectionSentAtUtc.AddDays(1)));
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, new ReportsPerWork(store.CaseId));
+            Substitute<ICaseReportSnapshotSource>(
+                services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(
+                Guid.NewGuid().ToString("N"),
+                "Inspection corrected",
+                ("claimantName", "Inspection claimant"),
+                ("section", "claim"),
+                ("view", "inspection"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var answer = await response.Content.ReadAsStringAsync();
+        Assert.Contains("data-case-aside", answer, StringComparison.Ordinal);
+        var sendStep = $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>";
+        if (marked)
+        {
+            Assert.DoesNotContain(sendStep, answer, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(sendStep, NextAction(answer), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// A Held Case's hold is the Audit view's step only: the Inspection view
     /// states the Inspection report's own step, unsent, as for any other
     /// state.
