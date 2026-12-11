@@ -146,21 +146,21 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.22.0 - 10 December 2026 (deployment live)
+## Release 1.22.1 - 11 December 2026 (deployment live)
 
-Release 1.22.0 deployed `dev` at the merge of #2642: four pull requests since `v1.21.0`. Glass's reads repair-only, no-paint and empty calculation sheets, fetches a refused sheet again and reopens the saved estimate after a refused return (#2647, with #2648 and #2650 inside #2652); for a car whose plate Glass's does not know, staff choose the vehicle from Glass's tree before the estimator opens (#2652, #2654); and the Case-filing replay's listing, aborted every minute since 1.21.0, completes again (#2642). Normal route after one additive migration; no provision; one Web restart, about 22:00:30Z to 22:02Z.
+Release 1.22.1 deployed `dev` at the merge of #2658: one bug fix since `v1.22.0`. A mail whose filing had begun on one Case and was then re-linked to another now files on the second, and a failed Case-filing replay attempt logs its cause (#2660, issue #2656). Normal route; no migration; no provision; one Web restart at about 00:03Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `16410141897f21b362a121e752d289abdc9abca8`, promoted from `fa76770d3226964bb68c9f2cf35c5257ee8a0a7d` after the smoke; `main` and the annotated tag `v1.22.0` read it back |
-| Packages | manifest `AAF6303385094A0FA9E950DD6F97A469FE2F4C590E740F51CBCF61F6A2AC7C36`; `web.zip` `E0FC3A8B29B499D7047D1BAE63901E8B3516A1471CF57347372EF19299A53B2B`; `worker.zip` `D10A859B993A2C9EA65DDAAE73E7312ACC05111DEA4B898303DB2729549AD265`; `classifier.zip` `99556CE324241CCF0CD0341E9466083D4B3ECA74626A740EC04CA55BBC71918F`; `efbundle` `3F77FBEC69ECFFD7B998F224D809D70839EB3AB6CDBEF728AA784E02EB8B005F` |
-| Candidate CI | dev push run 48652910129 green at 21:58:29Z; the preflight listed five pull requests (#2642, #2643, #2647, #2652, #2654), each green; nothing was waived. The preflight proposed 1.22.0 (MINOR: a migration); the test instance served the candidate and its Smoke passed |
-| Migration | head `20261209120000_AddCaseUrgency` to `20261210160136_AddGlassVehicleChoices`, additive: one new table, `GlassVehicleChoices`, with its runtime-role grants. Restore point 2026-12-10T21:59:43Z before SQL; `earliestRestoreDate` 2026-12-03T21:59:43Z |
-| Deployment | approved by the operator on the read-only run's values ("approved now for when CI passes", then "override and go immediate on green"), so the shutdown notice was explicitly skipped; started 21:58:29Z; Web OneDeploy `9cf04c76-3e0c-4627-867b-f315777fba5c` (succeeded 22:00:28Z, site started 93 s later); Worker `7fcd46b5-1629-41ac-b283-5be2a1f20741`; classifier `29bcb88b-781f-417f-858e-4c847b4a04fc`; provision not run (no infra change, azd environment unchanged) |
-| Smoke | passed at 22:06:28Z; `/diagnostics/version` reads `1.22.0` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 22:05:00Z |
-| Focused check | the listing #2642 builds was replayed on production before the release, read-only: 0.8 to 1.3 s against 30 s aborted (#2641). After it: the last timeout at 22:03:31Z, the replay step completing from 22:04:03Z, and the database's DTU from 55 to 76% (21:20Z to 22:00Z) to 9% at 22:05Z. The replay's one listed filing fails each attempt (#2656). Glass's picker was not pressed on production |
-| Evidence | `artifacts/releases/release-1.22.0-16410141` on `cemattypc-1`; the run's logs in `artifacts/releases/_logs/`; Query Store before window `artifacts/performance/query-store-before-1.22.0-20261210T2143Z.tsv` (12:47Z to 21:43Z) |
-| Owed | the Query Store after window and the picker's production checks (#2657, with its scheduled job); the failing replay filing on `ACSP26003-p` (#2656) |
+| Source | `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa`, promoted from `16410141897f21b362a121e752d289abdc9abca8` after the smoke; `main` and the annotated tag `v1.22.1` read it back |
+| Packages | manifest `9F9EBC6333C74C8B53F3A5E214ADA5A96ED98BC41754E984488B166ED7E42DAF`; `web.zip` `CD49C339D296B48784B00E7B4C010E5B6FBEF8A1371D89B7EDE2A79B5714FEA0`; `worker.zip` `8F3668FBAD9833AC9F558AF76D04E1A32A287B8FC7A15ABBC24E4303CAED0EAE` |
+| Candidate CI | dev push run 48675460179 green; the preflight listed two pull requests (#2658, #2660), each green; nothing was waived. The preflight proposed 1.23.0 because the record pull request #2658 closes no issue; the packages were built as 1.22.1 with `-Version`, the range being one bug fix and a docs record. The test instance served the candidate and its Smoke passed |
+| Migration | none (head `20261210160136_AddGlassVehicleChoices`) |
+| Deployment | on the operator's order of 10 December 2026, "2656 should be a resolve immediately and redeploy"; a 1 minute shutdown countdown completed; started 23:59:07Z on 10 December; Web OneDeploy `b3d43cf7-85f4-4cd4-abfe-d2257ff2b035` (succeeded 00:03:35Z); Worker `6c08cc66-bca9-433e-a6b0-28aa5bb23638`; classifier `b4e8c669-6fe7-4bf8-8a79-6f22f183ddef`; provision not run |
+| Smoke | passed at 00:09:31Z; `/diagnostics/version` reads `1.22.1` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:05:00Z |
+| Focused check | the three receipts the defect had stranded were read on production before any re-drive: `ACSP26003-p` already held all ten of its mail's files by content (added through the connector on 10 December), and `a.ULA26010-p` 26 of 28 from each of two mails, so nothing was re-driven and nothing but the release was written |
+| Evidence | `artifacts/releases/release-1.22.1-2d1e9c7d` on `cemattypc-1`; the run's logs in `artifacts/releases/_logs/` |
+| Owed | Release 1.22.0's checks stand (#2657) |
 
 ## Retained evidence and recovery basis
 
@@ -182,7 +182,6 @@ checks actually performed.
 | Issue | What is owed |
 | --- | --- |
 | [#2657](https://github.com/collisionengineers/pegasus/issues/2657) | Release 1.22.0's Query Store after window and its comparison, Glass's vehicle picker seen working on production, and two paths not yet proved: importing an estimate with lines for a picked vehicle, reopening after a refused return |
-| [#2656](https://github.com/collisionengineers/pegasus/issues/2656) | The Case-filing replay fails every attempt on a mail re-linked through the connector (`ACSP26003-p`): the cause named and its files seen on the Case |
 | [#2639](https://github.com/collisionengineers/pegasus/issues/2639) | Release 1.21.0's Query Store after window and its comparison, with the after-release readings owed on #2500, #2501, #2503, #2504 and #2612 |
 | [#2640](https://github.com/collisionengineers/pegasus/issues/2640) | The release script: provision's restart overlaps the Web package deploy |
 | [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
