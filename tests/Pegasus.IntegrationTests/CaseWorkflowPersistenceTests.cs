@@ -387,6 +387,55 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(markedAtUtc, sendHistory.LastSentAtUtc);
     }
 
+    /// <summary>
+    /// The latest send is taken by when each was sent: an e-mail Outlook sent
+    /// before the mark but Pegasus observed after it is the earlier send, so
+    /// the Case shows the mark's time and no recipients.
+    /// </summary>
+    [Fact]
+    public async Task SendHistoryOrdersAnEmailByItsSentTimeAgainstAMark()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-history-order", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-history-order"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(10));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var markedAtUtc = harness.TimeProvider.GetUtcNow();
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-history-order"), default);
+        await harness.Store.MarkReportSentAsync(
+            new MarkReportSentRequest(
+                harness.CaseId, started.Version, actor, "mark-history-order", string.Empty,
+                lease.Token, CaseWorkSelector.Current, generationId, ReportSendChannel.WhatsApp),
+            default);
+        var (_, operationId) = await SeedReportSendAsync(
+            harness, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "immutable-item-history-order", [], generationId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var operation = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operationId);
+            operation.ProviderSentAtUtc = markedAtUtc.AddMinutes(-5);
+            operation.ObservedSentAtUtc = markedAtUtc.AddMinutes(5);
+            operation.RecipientsJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                To = new[] { new StaffMailRecipient("handler@principal.example", null) },
+                Cc = Array.Empty<StaffMailRecipient>()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var history = await new EfCaseReportSendHistoryQueries(harness.Factory)
+            .GetAsync(harness.CaseId, CaseWorkSelector.Current, default);
+
+        Assert.Equal(2, history.SentCount);
+        Assert.Equal(markedAtUtc, history.LastSentAtUtc);
+        Assert.Null(history.LastTo);
+        Assert.Null(history.LastCc);
+    }
+
     [Fact]
     public async Task MarkReplayUsesItsCommittedMailboxAfterTheMailboxIsDeactivated()
     {

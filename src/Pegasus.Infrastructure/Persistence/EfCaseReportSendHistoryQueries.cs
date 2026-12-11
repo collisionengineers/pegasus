@@ -11,8 +11,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// actually left the approved mailbox, counted from the staff-send operations
 /// that carried one of this work's generations (either report of a send that
 /// carried both), with the report date of the one sent last, when it was
-/// observed in the Sent folder and the addresses it went to, To and Cc apart
-/// (v41 K5). A
+/// sent (Outlook's Sent time, else when it was observed in the Sent folder)
+/// and the addresses it went to, To and Cc apart (v41 K5); a report-sent mark
+/// later than every e-mail is the one sent last, at its marked time. A
 /// prepared-but-unsent delivery is not a send. The accepted count also counts
 /// the sends Graph accepted whose Sent item is not yet observed: the Next
 /// action follows it rather than waiting for the Sent poll (operator, 12
@@ -56,7 +57,15 @@ internal sealed class EfCaseReportSendHistoryQueries(
                 && !generation.IsInitial
                 && send.Purpose == StaffMailPurpose.CaseReport
                 && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
-            select new { send.State, send.ObservedSentAtUtc, send.RecipientsJson, generation.SnapshotJson };
+            // An e-mail's time is Outlook's Sent time, else when Pegasus first
+            // observed it, as every report-send reader takes it (ReportSends).
+            select new
+            {
+                send.State,
+                SentAtUtc = send.ProviderSentAtUtc ?? send.ObservedSentAtUtc,
+                send.RecipientsJson,
+                generation.SnapshotJson
+            };
         // One statement gives both counts: a work has a handful of sends, so
         // their states are read and counted here.
         var states = await accepted.Select(row => row.State).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -78,16 +87,17 @@ internal sealed class EfCaseReportSendHistoryQueries(
         var sent = accepted.Where(row => row.State == StaffMailState.Sent);
 
         // Only the newest send is read in full: the counts, its report date,
-        // when it was observed and who it went to are all the history carries.
+        // when it was sent and who it went to are all the history carries.
+        // A mark later than it is the latest send, with no recipients.
         var newest = await sent
-            .OrderByDescending(row => row.ObservedSentAtUtc)
-            .Select(row => new { row.SnapshotJson, row.ObservedSentAtUtc, row.RecipientsJson })
+            .OrderByDescending(row => row.SentAtUtc)
+            .Select(row => new { row.SnapshotJson, row.SentAtUtc, row.RecipientsJson })
             .FirstAsync(cancellationToken)
             .ConfigureAwait(false);
         var latest = JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(
             newest.SnapshotJson, SnapshotJsonOptions);
         var recipients = JsonSerializer.Deserialize<SentRecipients>(newest.RecipientsJson, RecipientsJsonOptions);
-        var markedLater = declaration is not null && declaration.MarkedAtUtc > newest.ObservedSentAtUtc;
+        var markedLater = declaration is not null && declaration.MarkedAtUtc > newest.SentAtUtc;
         var declarationSnapshot = markedLater
             ? JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(declaration!.SnapshotJson, SnapshotJsonOptions)
             : null;
@@ -95,7 +105,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
             sentCount,
             markedLater ? declarationSnapshot?.ReportDate : latest?.ReportDate,
             acceptedCount,
-            markedLater ? declaration!.MarkedAtUtc : newest.ObservedSentAtUtc,
+            markedLater ? declaration!.MarkedAtUtc : newest.SentAtUtc,
             markedLater ? null : [.. (recipients?.To ?? []).Select(recipient => recipient.Address)],
             markedLater ? null : [.. (recipients?.Cc ?? []).Select(recipient => recipient.Address)]);
     }
