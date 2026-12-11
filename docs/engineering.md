@@ -10,6 +10,11 @@ and the deployed estate in [operations](operations.md).
 CI on the exact head is the evidence, and nothing CI runs is repeated
 locally.
 
+- A team run has one exception: before the first push of its combined work
+  the lead may run a single local compile check (the build with CI's
+  analyzers, no tests), when the machine has the resources for it. Helpers
+  run none, and a fix after a failed CI run goes straight back to CI.
+
 - `.github/workflows/ci.yml` picks the lanes a change set needs from the
   paths its whole pull request touches. Markdown, `docs/` (bar the brand
   logos the report renderer embeds and the report-sending SOP YAML a test
