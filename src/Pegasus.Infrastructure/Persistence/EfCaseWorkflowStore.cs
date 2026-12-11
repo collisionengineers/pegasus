@@ -1168,6 +1168,17 @@ public sealed partial class EfCaseWorkflowStore(
                         context, workflow, declarationId, request.AfterSendTasks,
                         operationKey, request.Actor, now, cancellationToken);
                 }
+
+                // Each after-send task moves the Case version on past the
+                // event's own; a retry answers with the version this call
+                // committed, so the outcome records it beside the snapshot.
+                var markEvent = context.CaseWorkflowEvents.Local.Single(item =>
+                    item.CaseId == request.CaseId && item.OperationKey == operationKey);
+                var outcome = System.Text.Json.Nodes.JsonNode.Parse(
+                        markEvent.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))!
+                    .AsObject();
+                outcome[nameof(ReportMarkHistoryOutcome.CommittedVersion)] = workflow.Version;
+                markEvent.ResultJson = outcome.ToJsonString();
             },
             refuse: workflow => CaseMutationGuard.RequireNotArchived(workflow),
             eventTypeSelector: _ => evidenceLinked ? "report_evidence_linked" : "report_sent_declared",
@@ -1275,7 +1286,7 @@ public sealed partial class EfCaseWorkflowStore(
         var workflow = await WorkflowQuery(context, tracking: false)
             .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
         return new(
-            RestoreReportMarkWorkflow(Map(workflow), outcome.Workflow),
+            RestoreReportMarkWorkflow(Map(workflow), outcome),
             outcome.DeclarationId ?? Guid.Empty,
             [],
             outcome.Channel ?? request.Channel,
@@ -1311,14 +1322,20 @@ public sealed partial class EfCaseWorkflowStore(
         }
     }
 
+    /// <summary>
+    /// The workflow as the original mark answered: its state from the event's
+    /// snapshot and the version the call committed, after any after-send
+    /// tasks moved it on.
+    /// </summary>
     private static CaseWorkflowRecord RestoreReportMarkWorkflow(
         CaseWorkflowRecord workflow,
-        JsonElement snapshot)
+        ReportMarkHistoryOutcome outcome)
     {
         var state = Enum.Parse<CaseLifecycleState>(
-            snapshot.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
+            outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
             ignoreCase: false);
-        var version = snapshot.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
+        var version = outcome.CommittedVersion
+            ?? outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
         return workflow with { State = state, Version = version };
     }
 
@@ -1329,7 +1346,8 @@ public sealed partial class EfCaseWorkflowStore(
         Guid? EvidenceId,
         ReportSendChannel? Channel,
         string? MailboxAddress,
-        Guid GenerationId);
+        Guid GenerationId,
+        long? CommittedVersion = null);
 
     private static async Task RequireMarkGenerationAsync(
         PegasusDbContext context,
@@ -2201,7 +2219,7 @@ public sealed partial class EfCaseWorkflowStore(
                 var markOutcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
                     replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
                     ?? throw new InvalidDataException("The report-sent event has no outcome.");
-                return RestoreReportMarkWorkflow(Map(replayWorkflow), markOutcome.Workflow);
+                return RestoreReportMarkWorkflow(Map(replayWorkflow), markOutcome);
             }
             // The few refusals Core kept for a replay (Close, Reopen), asked of the workflow already read.
             refuseReplay?.Invoke(replayWorkflow);

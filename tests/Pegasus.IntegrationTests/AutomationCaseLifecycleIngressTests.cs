@@ -551,6 +551,19 @@ public sealed class AutomationCaseLifecycleIngressTests
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+            // Two after-send tasks, each of which moves the Case version on
+            // past the mark's own event.
+            var principalId = await db.Cases.Where(item => item.Id == caseId)
+                .Select(item => item.PrincipalId).SingleAsync();
+            var principal = await db.Principals.SingleAsync(item => item.Id == principalId);
+            principal.ReportSendingRulesJson = EfOrganizationAdministration.ToReportSendingJson(
+                new PrincipalReportSendingRules(
+                    [
+                        new(ReportSendingActionKind.Task, Text: "First after-send task."),
+                        new(ReportSendingActionKind.Task, Text: "Second after-send task.")
+                    ],
+                    []));
+            await db.SaveChangesAsync();
         }
 
         var generationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId);
@@ -674,6 +687,11 @@ public sealed class AutomationCaseLifecycleIngressTests
                 .Select(item => item.Id)
                 .ToArrayAsync();
             tasksAfterMark = tasksAfterMark.Order().ToArray();
+            Assert.Equal(2, tasksAfterMark.Length);
+            // The reply carries the version the call committed, after its tasks.
+            Assert.Equal(version + 3, markedVersion);
+            Assert.Equal(markedVersion, (await db.CaseWorkflows.AsNoTracking()
+                .SingleAsync(item => item.CaseId == caseId)).Version);
             db.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
             {
                 Id = Guid.NewGuid(),
