@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -725,8 +727,9 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
 
     /// <summary>
     /// A save that landed while the Case moved on (#2644): system work (a
-    /// Glass's VIN filling the empty VIN) lands as the answer reads its report
-    /// readiness, so that read refuses the frame it was given. The save is
+    /// Glass's VIN filling the empty VIN) lands while the answer reads its report
+    /// readiness, between that read's first look at the Case's version and its
+    /// check of it at the end, so that read refuses. The save is
     /// still acknowledged as its own commit, not a failure, and is not made
     /// again. The answer leaves the aside out and draws every form at the
     /// save's own version and lease, behind the Case, so the page's heartbeat
@@ -739,7 +742,8 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     public async Task ACommittedSaveIsAcknowledgedWhenTheCaseMovesDuringItsAnswer()
     {
         var reads = new ReportReadiness();
-        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development", true, useIntegrationTestAuthentication: true, commandInterceptor: new VersionCheckMove());
         using var factory = WithReportReadiness(baseFactory, reads);
         var caseId = await AcceptCaseAsync(factory, "accept-commit-case-moves", withMileage: false);
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -873,10 +877,11 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The real report snapshot source, read after system work (the real
-    /// Glass's VIN fill) has moved the Case by one version, as happened between
-    /// a save and its answer, so the source's own version check meets the move.
-    /// The VIN fills only an empty VIN, so only the first read moves the Case.
+    /// The real report snapshot source. With <see cref="ReportReadiness.FillVin"/>,
+    /// system work (the real Glass's VIN fill) lands just before the source checks
+    /// the Case's version at the end of its read (<see cref="VersionCheckMove"/>),
+    /// as it did between a save and its answer, so the source's own check meets
+    /// the move. The VIN fills only an empty VIN, so only the first read moves the Case.
     /// </summary>
     private sealed class MovingReportSource(
         EfAssessmentReportProjectionSource inner,
@@ -894,9 +899,40 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             }
             if (reads.FillVin)
             {
-                await fillVin.FillAsync(actor, caseId, work, FilledVin, cancellationToken);
+                // Only this read's own commands see it: the answer's other reads
+                // run beside it in flows of their own.
+                VersionCheckMove.BeforeVersionCheck.Value =
+                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, CancellationToken.None);
             }
             return await ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Runs the move the current read set just before that read's single-column
+    /// read of the Case's version, the report source's check at the end of its read.
+    /// </summary>
+    private sealed class VersionCheckMove : DbCommandInterceptor
+    {
+        public static readonly AsyncLocal<Func<Task>?> BeforeVersionCheck = new();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (BeforeVersionCheck.Value is { } move
+                && Regex.IsMatch(
+                    command.CommandText,
+                    @"^\s*SELECT TOP\(\d+\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]",
+                    RegexOptions.CultureInvariant))
+            {
+                // The move's own commands run in this flow too; it is not run again.
+                BeforeVersionCheck.Value = null;
+                await move();
+            }
+            return result;
         }
     }
 
