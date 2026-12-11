@@ -299,7 +299,9 @@ public sealed class AnalyzeRetainedInstruction(
         {
             // The immutable logical source, opened by identity with the
             // recorded hash and length as the expectation. No storage key
-            // crosses this boundary and the reader refuses a mismatch.
+            // crosses this boundary and the reader refuses a mismatch. While
+            // its Box custody is pending the source is read from the copy
+            // intake retained, so reading the file does not wait for Box.
             await using var content = await documentReader.OpenAsync(
                 new(
                     request.Actor,
@@ -309,7 +311,8 @@ public sealed class AnalyzeRetainedInstruction(
                     CaseId: null,
                     IntakeReceiptId: receipt.Id,
                     readAsset.ContentHash,
-                    readAsset.ContentLength),
+                    readAsset.ContentLength,
+                    BeforeCustody: true),
                 cancellationToken);
 
             using var buffer = new MemoryStream();
