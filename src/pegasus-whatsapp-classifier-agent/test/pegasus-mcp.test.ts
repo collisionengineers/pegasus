@@ -249,7 +249,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
         };
       }
       if (name === "pegasus_whatsapp_media_download") {
-        const notice = "Only 1 of 2 pages fit the inline limit of 102400 characters; raise maxInlineBytes or fetch contentUrl.";
+        const notice = "Only 1 of 2 pages fit the inline limit of 102400 characters; raise maxInlineBytes.";
         return {
           structuredContent: {
             messageId: msgPdf,
@@ -262,7 +262,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
             correlationId: "corr-pdf",
           },
           content: [
-            { type: "text", text: "est.pdf (application/pdf, 14200 bytes, SHA-256 0123456789abcdef). 2 page(s); text follows per page. The PDF itself is at contentUrl." },
+            { type: "text", text: "est.pdf (application/pdf, 14200 bytes, SHA-256 0123456789abcdef). 2 page(s); text follows per page." },
             { type: "text", text: "Page 1 of 2:\nAUDATEX ESTIMATE AB12CDE" },
             { type: "text", text: notice },
           ],
@@ -544,7 +544,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
               contentLength: 52000,
               sha256: "abc",
               contentIncluded: false,
-              notice: "The PDF could not be read for text; fetch contentUrl with this bearer token.",
+              notice: "The PDF could not be read for text; Pegasus has no other way to hand a WhatsApp file over.",
               correlationId: "c1",
             },
             content: [{ type: "text", text: "scan.pdf ... The PDF could not be read for text." }],
@@ -835,7 +835,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
       "<guid:1>": pdfMsgId,
       "<sha256>": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "<correlation>": "corr-pdf-1",
-      "<text:184>": "estimate.pdf (application/pdf, 1985 bytes, SHA-256 0123...). 1 page(s); text follows per page.",
+      "<text:151>": "estimate.pdf (application/pdf, 1985 bytes, SHA-256 0123...). 1 page(s); text follows per page.",
       "<text:641>": "Page 1 of 1:\nAUDATEX ESTIMATE AB12CDE",
     });
     // Also verify media-download.json parses cleanly as a CallToolResult with content[] + structuredContent.

@@ -1179,6 +1179,95 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task RegistrationsReadFromAMessageOrAnAlbumAreChipsThatOpenTheMatchingCases()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        Guid chatId;
+        Guid textId;
+        Guid albumFirstId;
+        Guid albumSecondId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
+            await store.ApplyBatchAsync("default",
+                new(
+                    Guid.NewGuid(), false, At,
+                    new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
+                    null,
+                    [new WhatsAppChatInput(BusinessChatJid, "Northgate Desk", true, null, "Northgate Desk", null, null, null, false, At, 0, 0, null, false, false)],
+                    null,
+                    [
+                        EmptyMessage("wa-vrm-text", BusinessChatJid, At) with
+                        {
+                            SenderDisplayName = "Ray",
+                            SenderPhoneNormalized = "447700900999",
+                            Body = "The car is VR12ABC.",
+                            FreshRegistrations = ["VR12ABC"]
+                        },
+                        EmptyMessage("wa-vrm-alb-1", BusinessChatJid, At.AddMinutes(1)) with
+                        {
+                            SenderDisplayName = "Ray",
+                            SenderPhoneNormalized = "447700900999",
+                            MessageType = "image",
+                            Caption = "Front of VR34DEF",
+                            FileName = "front.jpg",
+                            MimeType = "image/jpeg",
+                            FileSize = 2048,
+                            FileHash = new string('1', 64),
+                            IsMediaLocallyCached = true,
+                            FreshRegistrations = ["VR34DEF"]
+                        },
+                        EmptyMessage("wa-vrm-alb-2", BusinessChatJid, At.AddMinutes(1).AddSeconds(10)) with
+                        {
+                            SenderDisplayName = "Ray",
+                            SenderPhoneNormalized = "447700900999",
+                            MessageType = "image",
+                            FileName = "side.jpg",
+                            MimeType = "image/jpeg",
+                            FileSize = 2048,
+                            FileHash = new string('2', 64),
+                            IsMediaLocallyCached = true
+                        }
+                    ],
+                    null, null, null),
+                WhatsAppOwnNumbers.None, At, CancellationToken.None);
+
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = (await context.Set<WhatsAppChatEntity>().SingleAsync(c => c.ChatJid == BusinessChatJid)).Id;
+            textId = await MessageIdAsync(context, "wa-vrm-text");
+            albumFirstId = await MessageIdAsync(context, "wa-vrm-alb-1");
+            albumSecondId = await MessageIdAsync(context, "wa-vrm-alb-2");
+        }
+
+        using var pageRes = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        pageRes.EnsureSuccessStatusCode();
+        var html = await pageRes.Content.ReadAsStringAsync();
+
+        // A single message draws its registration as a chip that searches Cases by it.
+        var textHtml = Regex.Match(html, $@"<article id=""wa-msg-{textId:D}"".*?</article>", RegexOptions.Singleline).Value;
+        Assert.NotEmpty(textHtml);
+        Assert.Contains("<a class=\"wa-vrm-chip\" href=\"/Search?registration=VR12ABC\">VR12ABC</a>", textHtml, StringComparison.Ordinal);
+
+        // An album draws the registration one of its parts carries the same way, once.
+        var albumHtml = Regex.Match(html, $@"<article id=""wa-msg-{albumFirstId:D}"".*?</article>", RegexOptions.Singleline).Value;
+        Assert.NotEmpty(albumHtml);
+        Assert.Contains($"data-wa-album-ids=\"{albumFirstId:D},{albumSecondId:D}\"", albumHtml, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(albumHtml, "class=\"wa-vrm-chip\""));
+        Assert.Contains("<a class=\"wa-vrm-chip\" href=\"/Search?registration=VR34DEF\">VR34DEF</a>", albumHtml, StringComparison.Ordinal);
+
+        static Task<Guid> MessageIdAsync(PegasusDbContext context, string providerMessageId) =>
+            context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(m => m.ProviderMessageId == providerMessageId)
+                .Select(m => m.Id)
+                .SingleAsync();
+    }
+
+    [Fact]
     public async Task ReaderFieldsDrawThumbnailLocationPollEventAndHideWhenRevoked()
     {
         using var baseFactory = new IntakeWebApplicationFactory();

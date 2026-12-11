@@ -72,7 +72,7 @@ Terms are defined in the [glossary](../../CONTEXT.md).
 - Glass's for repair estimating sessions and guide valuations.
 - Brego and Cazana for guide valuations and their reports.
 - Azure Communication Services for photo link texts.
-- The office PC's WhatsApp reader, which sends WhatsApp chats and messages;
+- The office PCs' WhatsApp readers, which send WhatsApp chats and messages;
   see [WhatsApp](whatsapp.md).
 - An Anthropic model, used by the classifier agent.
 
@@ -132,7 +132,7 @@ verification policy.
 - No SMS other than the photo link text, and no reply to it is read. No
   Microsoft Teams integration and no Tractable integration. Tractable PDFs
   arrive as ordinary supplied files, and WhatsApp reaches Pegasus only through
-  the office PC's reader ([WhatsApp](whatsapp.md)).
+  the office PCs' readers ([WhatsApp](whatsapp.md)).
 - No malware scanning, redaction, digital signatures, automated retention or
   deletion, legal hold, or subject-access workflows.
 - No deployment from GitHub Actions; releases deploy from an authorised
@@ -190,9 +190,9 @@ garage-procedure automation and a proved database restore.
   classifier agent.
 - [Photo capture](photo-capture.md): photo links and standing links, the
   public capture app, link texts and e-mails, and the Photo capture page.
-- [WhatsApp](whatsapp.md): the chats and messages the office PC's reader
-  sends, what Pegasus keeps and for how long, and the WhatsApp setting and
-  health row.
+- [WhatsApp](whatsapp.md): the chats and messages the office PCs' readers
+  send, what Pegasus keeps and for how long, and the WhatsApp settings and
+  health rows.
 - [Principal API](principal-api.md): submissions, receipt and processing
   status, Case/PO lookup, and credential issue, reset, revoke, pause and
   resume.

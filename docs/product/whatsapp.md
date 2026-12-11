@@ -1,17 +1,22 @@
 # WhatsApp
 
 Collision Engineers' WhatsApp chats and messages, read from WhatsApp Desktop
-on the office PC by a small background reader that sends them to Pegasus.
-Pegasus keeps them for staff to link to contacts and Cases. It never sends
-anything to WhatsApp or changes anything in it, and WhatsApp never creates a
-Case.
+on one or more office PCs by a small background reader on each, which sends
+them to Pegasus. Pegasus keeps them for staff to link to contacts and Cases.
+It never sends anything to WhatsApp or changes anything in it, and WhatsApp
+never creates a Case.
 
 ## In short
 
-- The reader runs on the office PC beside WhatsApp Desktop. It reads that
-  application's local data without changing it and sends messages, receipts
-  and images to Pegasus over HTTPS. WhatsApp Desktop's session and settings
-  are left as they are.
+- A reader runs on each office PC that has one, beside WhatsApp Desktop
+  signed in to Collision Engineers' account. It reads that application's
+  local data without changing it and sends messages, receipts and images to
+  Pegasus over HTTPS. WhatsApp Desktop's session and settings are left as
+  they are.
+- Several readers fill each other's gaps and nothing is stored twice: a
+  message has one provider id whichever PC sent it, a file is kept once
+  under its SHA-256, and a photograph goes to Image Intake once. What one
+  PC has not downloaded, another may have.
 - Text from every chat is kept. Images and documents are kept only from
   chats whose files are wanted (a chat with a confirmed contact link while
   the setting for linked chats is on, or a chat staff switched on by itself)
@@ -51,6 +56,9 @@ Case.
   the machine name, whether WhatsApp is open, how many keys it loaded and how
   many records it could not decrypt or decode, its last WAL write time, its
   last report and its last accepted batch.
+  Its free disk space and whether its store was recreated are recorded with
+  the report and change no state; the Automation's status read carries the
+  second.
 
 ## What the reader sends
 
@@ -74,8 +82,10 @@ allows 120 calls a minute from one address.
   also records the reader's report, once a minute when nothing else is due.
 - `POST /api/whatsapp/ingest` takes up to 250 messages and 500 directory
   items, up to 4 MiB: the directory (identities, chats, group members), the
-  messages, receipts, and which files the office PC has cached. A message
-  that already exists is updated, never stored twice; an edit, a reaction, a
+  messages, receipts, and which files that reader's PC has cached. A file
+  one reader has reported cached stays so whatever another reader reports. A
+  message that already exists is updated, never stored twice, whichever
+  reader sent it first; an edit, a reaction, a
   delivery state or a revocation changes the stored message, and a revocation
   or an edit time is never cleared by a later batch. A timestamped edit takes
   precedence over an unversioned one, and a later edit time takes precedence
@@ -116,8 +126,8 @@ that chat on by itself; a chat switched off is never wanted.
 
 A message that stands linked to a Case, by the system or by staff, asks for
 its own file whatever its chat: a file of a kind and size Pegasus takes that
-the office PC has cached, Pegasus does not hold and the sender has not
-revoked. Unlinking the message ends the ask.
+a reader's PC has cached, Pegasus does not hold and the sender has not
+revoked. Each reader is asked, and the one that has the file sends it. Unlinking the message ends the ask.
 
 Collision Engineers' own numbers (`WhatsApp:OwnNumbers`,
 [configuration](../engineering/configuration.md)) make a message theirs
@@ -301,11 +311,11 @@ is limited by the server to its reads, run record and guarded link and mark
 
 ## Files into Image Intake
 
-Where the office PC has sent the files of a chat whose files are wanted, its
+Where a reader has sent the files of a chat whose files are wanted, its
 received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
-A burst's file waits at most an hour from the message's time when the office PC
-has it cached, and never less than five minutes from when Pegasus retained it
+A burst's file waits at most an hour from the message's time when a reader's
+PC has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a
 message sent by Collision Engineers is never filed. Each settled burst's
 ordered messages, submission token and declared Case are claimed durably before
@@ -320,7 +330,9 @@ their pending staged files are held back from retention purge until settled. A
 claim skipped after a member's staged or processed receipt was recorded keeps
 that member's token and message until the receipt can be linked; skipped
 members without a receipt remain eligible for retention. Documents from a chat
-are kept, and filed only by a member of staff. A video's or voice note's file
+are kept and never filed by themselves: a member of staff files one, or the
+Automation does as a follow-on of its link
+([Work from a message](#work-from-a-message)). A video's or voice note's file
 is never taken: its message is kept without it.
 
 ## Reading
@@ -424,8 +436,10 @@ retries.
 An Administrator can set, for one chat, whether its files are received into
 Image Intake (on, off, or following the standing setting), from the version
 they read; the setting leaves a history entry and is safe to send twice with
-the same operation key. Collection settings are an Administrator's, under
-Administration ([administration](administration.md#integrations)).
+the same operation key. Collection settings are an Administrator's: a chat's
+own under **Manage › File collection** on the WhatsApp page, and the standing
+setting, **Automatic image intake**, under Administration › Configuration
+([Retention](#retention)).
 
 ## Work from a message
 
@@ -505,6 +519,12 @@ what they made.
   the viewer and Case tab require an outbound message for a chase and an
   inbound message for a query; the office account and configured own numbers
   count as outbound.
+- **Receipts raise no work.** Work Centre has no item for a WhatsApp chase
+  that was delivered and not read, or read and not answered, and Management
+  Reports has no WhatsApp responsiveness figures: both wait until staff have
+  recorded WhatsApp chases for a while. When they are built, a group
+  message's reply clock starts when it is sent, and any reply from outside
+  Collision Engineers clears it.
 
 ## Retention
 
@@ -517,9 +537,17 @@ what they made.
 - A message that has a Case link in any state, a message an Image Intake
   item was made from, the files filed from them, and everything in the
   directory are kept permanently.
-- Whether photos from chats linked to a contact are received into Image
-  Intake is a stored setting, on by default. It is not edited on a page; a
-  chat's own setting, when it has one, wins.
+- **Automatic image intake** is the standing setting for chats linked to a
+  contact, on by default, a tick box in the WhatsApp panel of
+  Administration › Configuration that saves with the retention days and
+  leaves a history entry. While it is on, the files of a chat with a
+  confirmed contact link are collected and its received photographs go to
+  Image Intake. While it is off, text from every chat is still kept, and
+  those chats' files are neither asked for nor taken and nothing of theirs
+  goes to Image Intake. A chat's own setting, when it has one, wins either
+  way, and a message that stands linked to a Case asks for its own file
+  whatever the setting. Production starts with it off
+  ([runbook](../runbook.md#whatsapp-reader)).
 
 ## Parties from a chat
 
@@ -628,7 +656,9 @@ from the contact of the chats its messages stand linked from.
   thumbnails drawn as non-expanding previews
   (`/WhatsApp/Media/{messageId}?thumbnail=true`, `NoStore`) with their
   not-held state word, revoked messages showing none of those, members and
-  receipts in dialogs, Case chips with unlink, grey triage pills
+  receipts in dialogs, Case chips with unlink, a chip for each registration
+  read from the message's own text that opens Search for that registration,
+  grey triage pills
   (**No Case needed** / **Pre-Pegasus**) on marked messages, and inline
   bubble buttons (**File to Case**, **Record chase**, and **Open query**) on
   eligible linked messages opening shared modal dialogs.
@@ -675,8 +705,10 @@ from the contact of the chats its messages stand linked from.
   confirmed to each contact. Each is one read, and neither is drawn nor read
   where no WhatsApp reader is configured.
 - **Administration › Configuration** has a WhatsApp panel with the number of
-  days messages not linked to a Case are kept, on its own Save like the other panels. The
-  panel shows only where at least one WhatsApp reader is configured.
+  days messages not linked to a Case are kept and the **Automatic image
+  intake** tick box ([Retention](#retention)), on its own Save like the other
+  panels. The panel shows only where at least one WhatsApp reader is
+  configured.
 - **Administration › Health** has one WhatsApp row per configured reader
   ([administration](administration.md#service-health)).
   Each row is a report of that reader's last report and raises no alert.

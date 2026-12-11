@@ -33,7 +33,7 @@ public sealed class ConfigurationModel(
     public CaseWorkflowConfiguration Configuration { get; private set; } = null!;
     public IReadOnlyList<LabourRateCard> RateCards { get; private set; } = [];
 
-    /// <summary>Whether this deployment takes WhatsApp, and so shows its retention setting.</summary>
+    /// <summary>Whether this deployment takes WhatsApp, and so shows its settings.</summary>
     public bool WhatsAppConfigured => whatsApp.IsConfigured;
 
     /// <summary>The temporary Case/PO suffix switch as stored.</summary>
@@ -54,6 +54,13 @@ public sealed class ConfigurationModel(
     [BindProperty] public int? ReviewTargetDays { get; set; }
     [BindProperty] public int? AiDraftTargetDays { get; set; }
     [BindProperty] public int? WhatsAppRetentionDays { get; set; }
+
+    /// <summary>
+    /// Whether photos from chats linked to a contact are received into Image
+    /// Intake; posted by the WhatsApp panel alone, where an unticked box
+    /// posts nothing.
+    /// </summary>
+    [BindProperty] public bool WhatsAppAutoIngestLinkedChatImages { get; set; }
 
     // The labour-rate cards save together (v50 E): one row per card, each
     // with its own version and operation key.
@@ -129,6 +136,7 @@ public sealed class ConfigurationModel(
         var (suffix, suffixVersion) = (CaseReferenceSuffix, CaseReferenceSuffixVersion);
         var days = WorkflowSettings.Select(entry => entry.Posted).ToArray();
         var retention = WhatsAppRetentionDays;
+        var automaticImageIntake = WhatsAppAutoIngestLinkedChatImages;
         await LoadAsync(actor, cancellationToken);
         DrawStored();
         if (panel != Panel.Reference) WorkflowExpectedVersion = version;
@@ -148,6 +156,7 @@ public sealed class ConfigurationModel(
                 break;
             case Panel.WhatsApp:
                 WhatsAppRetentionDays = retention;
+                WhatsAppAutoIngestLinkedChatImages = automaticImageIntake;
                 ValidateWorkflowRanges();
                 break;
         }
@@ -189,7 +198,7 @@ public sealed class ConfigurationModel(
                         ReviewTargetDays = ReviewTargetDays!.Value,
                         AiDraftTargetDays = AiDraftTargetDays!.Value,
                         WhatsAppRetentionDays = WhatsAppRetentionDays!.Value,
-                        WhatsAppAutoIngestLinkedChatImages = Configuration.WhatsAppAutoIngestLinkedChatImages,
+                        WhatsAppAutoIngestLinkedChatImages = WhatsAppAutoIngestLinkedChatImages,
                         PhotoLinkStartMode = Configuration.PhotoLinkStartMode,
                         PhotoLinkStartLiveCameraOnly = Configuration.PhotoLinkStartLiveCameraOnly,
                         PhotoLinkStartOriginals = Configuration.PhotoLinkStartOriginals,
@@ -327,5 +336,6 @@ public sealed class ConfigurationModel(
         ReviewTargetDays = Configuration.ReviewTargetDays;
         AiDraftTargetDays = Configuration.AiDraftTargetDays;
         WhatsAppRetentionDays = Configuration.WhatsAppRetentionDays;
+        WhatsAppAutoIngestLinkedChatImages = Configuration.WhatsAppAutoIngestLinkedChatImages;
     }
 }
