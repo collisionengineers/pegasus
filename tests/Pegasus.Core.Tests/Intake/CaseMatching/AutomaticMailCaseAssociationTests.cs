@@ -10,6 +10,8 @@ public sealed class AutomaticMailCaseAssociationTests
     private static readonly Guid CaseC = Guid.Parse("20000000-0000-0000-0000-000000000003");
     private static readonly DateOnly IncidentDate = new(2031, 4, 1);
     private static readonly DateOnly OtherIncidentDate = new(2031, 5, 1);
+    private const string OwnClaimToken = "77001ZQ";
+    private const string OwnRegistration = "XY21ABC";
 
     /// <summary>
     /// Every signal contributes its whole candidate set and the sets are
@@ -120,7 +122,7 @@ public sealed class AutomaticMailCaseAssociationTests
             store,
             new FixedTimeProvider());
 
-        var outcome = await sut.ExecuteAsync(ReceiptId);
+        var outcome = await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting);
 
         Assert.Equal(expectedCaseId is null ? null : AutomaticCaseAssociationOutcome.Associated, outcome);
         if (expectedCaseId is null)
@@ -132,7 +134,7 @@ public sealed class AutomaticMailCaseAssociationTests
         Assert.True(store.Request is not null, $"{row}: no association was requested.");
         Assert.Equal(expectedCaseId, store.Request!.CaseId);
         Assert.Equal(AssociateRetainedMailWithCase.PolicyKey, store.Request.MatchPolicyKey);
-        Assert.Equal(3, store.Request.MatchPolicyVersion);
+        Assert.Equal(4, store.Request.MatchPolicyVersion);
         Assert.Equal($"mail-case-association:{ReceiptId:N}", store.Request.OperationKey);
         Assert.Equal(evidence.Fingerprint, store.Request.ExpectedEvidenceFingerprint);
     }
@@ -158,7 +160,7 @@ public sealed class AutomaticMailCaseAssociationTests
             store,
             new FixedTimeProvider());
 
-        await sut.ExecuteAsync(ReceiptId);
+        await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting);
 
         Assert.Equal(
             "Automatic association from conversation thread, reply headers, claim reference and vehicle registration.",
@@ -175,7 +177,7 @@ public sealed class AutomaticMailCaseAssociationTests
             store,
             new FixedTimeProvider());
 
-        await sut.ExecuteAsync(ReceiptId);
+        await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting);
 
         Assert.Equal("Automatic association from reply headers.", store.Request!.Reason);
     }
@@ -193,7 +195,7 @@ public sealed class AutomaticMailCaseAssociationTests
         var store = new RecordingStore();
         var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
 
-        var outcome = await sut.ExecuteAsync(ReceiptId, photographRegistration: "SH65HTL");
+        var outcome = await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting, photographRegistration: "SH65HTL");
 
         Assert.Equal(AutomaticCaseAssociationOutcome.Associated, outcome);
         Assert.Equal("SH65HTL", queries.PhotographRegistration);
@@ -244,12 +246,161 @@ public sealed class AutomaticMailCaseAssociationTests
         var store = new RecordingStore();
         var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
 
-        var outcome = await sut.ExecuteAsync(ReceiptId, decision);
+        var outcome = await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting, decision);
 
         Assert.Equal(expectedCaseId is null ? null : AutomaticCaseAssociationOutcome.Associated, outcome);
         Assert.Equal(expectedCaseId, store.Request?.CaseId);
         var expectedReads = decision?.Outcome == CaseMatchOutcome.Ambiguous ? 0 : 1;
         Assert.True(expectedReads == queries.Calls, $"{row}: {queries.Calls} evidence reads, expected {expectedReads}.");
+    }
+
+    // #2666: an e-mail that is itself a new instruction with its own claim
+    // reference and registration creates its own Case, even when it replies to
+    // an e-mail on another Case. Thread and reply headers alone never link a
+    // definitive instruction the recorded case match found on no Case, when no
+    // claim reference or registration signal (after date narrowing) has one.
+    public static TheoryData<string, string?, Guid[], Guid[], Guid[], DateOnly?, DateOnly?[]> NewInstructionShapes => new()
+    {
+        { "thread-only", "thread-1", [CaseA], [], [], null, [] },
+        { "reply-only", null, [], [CaseA], [], null, [] },
+        { "thread-and-reply", "thread-1", [CaseA], [CaseA], [], null, [] },
+        {
+            "registration-narrowed-to-none",
+            null, [], [CaseA], [CaseB, CaseC], new DateOnly(2031, 6, 1), [IncidentDate, OtherIncidentDate]
+        }
+    };
+
+    [Theory]
+    [MemberData(nameof(NewInstructionShapes))]
+    public async Task DefinitiveNoMatchNeverLinksOnThreadOrReplyAlone(
+        string row,
+        string? thread,
+        Guid[] threadCases,
+        Guid[] replyCases,
+        Guid[] registrationCases,
+        DateOnly? incidentDate,
+        DateOnly?[] registrationIncidentDates)
+    {
+        var queries = new EvidenceQueries(Evidence(
+            registrationCases.Length == 0 ? null : OwnRegistration,
+            registrationCases,
+            incidentDate,
+            registrationIncidentDates,
+            thread,
+            threadCases,
+            replyCases,
+            []));
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
+
+        var outcome = await sut.ExecuteAsync(
+            ReceiptId,
+            IntakeDecision.CaseCreated,
+            RecordedMatch("own-keys"));
+
+        Assert.Null(outcome);
+        Assert.True(store.Request is null, $"{row}: an association was requested.");
+        Assert.Equal(1, queries.Calls);
+    }
+
+    /// <summary>
+    /// Outside the new-instruction rule every signal still decides as before:
+    /// a follow-up that is not an instruction, a definitive instruction
+    /// without both keys or a no-match decision, and one a claim reference or
+    /// registration signal places. A disagreeing signal is never dropped to
+    /// select another.
+    /// </summary>
+    public static TheoryData<string, IntakeDecision, string, Guid[], Guid[], Guid?> OutsideTheNewInstructionRule => new()
+    {
+        { "needs-sorting", IntakeDecision.NeedsSorting, "own-keys", [], [], CaseA },
+        { "no-recorded-match", IntakeDecision.CaseCreated, "none", [], [], CaseA },
+        { "no-keys", IntakeDecision.CaseCreated, "no-keys", [], [], CaseA },
+        { "no-claim-key", IntakeDecision.CaseCreated, "no-claim-key", [], [], CaseA },
+        { "no-registration-key", IntakeDecision.CaseCreated, "no-registration-key", [], [], CaseA },
+        { "claim-signal-agrees", IntakeDecision.CaseCreated, "own-keys", [CaseA], [], CaseA },
+        { "registration-signal-agrees", IntakeDecision.CaseCreated, "own-keys", [], [CaseA], CaseA },
+        { "claim-signal-disagrees", IntakeDecision.CaseCreated, "own-keys", [CaseB], [], null },
+        { "registration-signal-disagrees", IntakeDecision.CaseCreated, "own-keys", [], [CaseB], null }
+    };
+
+    [Theory]
+    [MemberData(nameof(OutsideTheNewInstructionRule))]
+    public async Task ReplyHeadersStillDecideOutsideTheNewInstructionRule(
+        string row,
+        IntakeDecision intakeDecision,
+        string recordedMatch,
+        Guid[] claimCases,
+        Guid[] registrationCases,
+        Guid? expectedCaseId)
+    {
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(
+            new EvidenceQueries(Evidence(
+                registrationCases.Length == 0 ? null : OwnRegistration,
+                registrationCases,
+                null,
+                registrationCases.Select(_ => (DateOnly?)null).ToArray(),
+                null,
+                [],
+                [CaseA],
+                claimCases)),
+            store,
+            new FixedTimeProvider());
+
+        var outcome = await sut.ExecuteAsync(ReceiptId, intakeDecision, RecordedMatch(recordedMatch));
+
+        Assert.Equal(expectedCaseId is null ? null : AutomaticCaseAssociationOutcome.Associated, outcome);
+        Assert.True(expectedCaseId == store.Request?.CaseId, $"{row}: linked {store.Request?.CaseId}.");
+    }
+
+    /// <summary>
+    /// Both callers come through the receipt: its own decision reaches the
+    /// rule, so a new instruction is refused there and a follow-up with the
+    /// same reply headers still links.
+    /// </summary>
+    [Theory]
+    [InlineData(IntakeDecision.CaseCreated, false)]
+    [InlineData(IntakeDecision.NeedsSorting, true)]
+    public async Task TheReceiptsOwnDecisionReachesTheRule(IntakeDecision intakeDecision, bool links)
+    {
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(
+            new EvidenceQueries(Evidence(null, [], null, [], null, [], [CaseA], [])),
+            store,
+            new FixedTimeProvider());
+
+        var outcome = await sut.ExecuteForReceiptAsync(
+            MailReceipt(intakeDecision, RecordedMatch("own-keys")),
+            null,
+            CancellationToken.None);
+
+        AutomaticCaseAssociationOutcome? expectedOutcome = links ? AutomaticCaseAssociationOutcome.Associated : null;
+        Guid? expectedCaseId = links ? CaseA : null;
+        Assert.Equal(expectedOutcome, outcome);
+        Assert.Equal(expectedCaseId, store.Request?.CaseId);
+    }
+
+    /// <summary>
+    /// A receipt with any association row, one staff unlinked included, is
+    /// never decided again: no evidence is read and no write is asked for, so
+    /// a link an earlier policy version wrote never meets this version's
+    /// request under the same operation key.
+    /// </summary>
+    [Fact]
+    public async Task AReceiptStaffUnlinkedIsNeverDecidedAgain()
+    {
+        var queries = new EvidenceQueries(Evidence(null, [], null, [], null, [], [CaseA], []));
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
+
+        var outcome = await sut.ExecuteForReceiptAsync(
+            MailReceipt(IntakeDecision.NeedsSorting, null) with { ManualAssociationVersion = 1 },
+            null,
+            CancellationToken.None);
+
+        Assert.Null(outcome);
+        Assert.Equal(0, queries.Calls);
+        Assert.Null(store.Request);
     }
 
     private static AutomaticMailCaseAssociationEvidence Evidence(
@@ -276,6 +427,55 @@ public sealed class AutomaticMailCaseAssociationTests
                     caseId,
                     index < registrationIncidentDates.Length ? registrationIncidentDates[index] : null))
                 .ToArray());
+
+    private static CaseMatchEvaluationResult? RecordedMatch(string shape) => shape switch
+    {
+        "none" => null,
+        "no-keys" => NoMatchOn(CaseMatchOutcome.NoKeys, null, null),
+        "no-claim-key" => NoMatchOn(CaseMatchOutcome.NoMatch, null, OwnRegistration),
+        "no-registration-key" => NoMatchOn(CaseMatchOutcome.NoMatch, OwnClaimToken, null),
+        _ => NoMatchOn(CaseMatchOutcome.NoMatch, OwnClaimToken, OwnRegistration)
+    };
+
+    /// <summary>A decision with no candidates, as the case match records one.</summary>
+    private static CaseMatchEvaluationResult NoMatchOn(
+        CaseMatchOutcome outcome,
+        string? claimToken,
+        string? registration) => new(
+            outcome,
+            null,
+            null,
+            new(claimToken, registration, claimToken is null ? null : "EXAMPLE", null, IncidentDate),
+            [],
+            "No case of the Principal matches any extracted key.",
+            PrincipalCaseMatchPolicy.Key,
+            PrincipalCaseMatchPolicy.Version);
+
+    private static IntakeReceipt MailReceipt(
+        IntakeDecision intakeDecision,
+        CaseMatchEvaluationResult? caseMatchDecision) => new(
+            ReceiptId,
+            "instruction.eml",
+            "message/rfc822",
+            1,
+            new string('a', 64),
+            new(IntakeSourceChannel.Mailbox, "mail-receipt-token"),
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch,
+            intakeDecision,
+            "Recorded for the test.",
+            [],
+            [],
+            null,
+            [],
+            null,
+            null,
+            false,
+            "test",
+            "1",
+            null,
+            null,
+            CaseMatchDecision: caseMatchDecision);
 
     private static CaseMatchCandidateEvaluation Eliminated(Guid caseId) => new(
         caseId,
