@@ -3052,7 +3052,7 @@ public sealed class CustodyOutboxIntegrationTests
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
 
-        var (caseId, filed) = await FileAuditWithReportsAsync(services, "MontgomeryReport.pdf");
+        var (caseId, filed) = await FileAuditWithReportsAsync(services, MontgomeryReport("MontgomeryReport.pdf"));
         Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
         Assert.Equal(DocumentSemanticRole.Instruction, filed["AuditReportNotification.pdf"]);
 
@@ -3089,7 +3089,7 @@ public sealed class CustodyOutboxIntegrationTests
         var services = scope.ServiceProvider;
 
         var (caseId, filed) = await FileAuditWithReportsAsync(
-            services, "MontgomeryReport.pdf", "MontgomerySupplementary.pdf");
+            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
         Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
         Assert.Equal(DocumentSemanticRole.Other, filed["MontgomerySupplementary.pdf"]);
 
@@ -3105,13 +3105,56 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
-    /// A QDOS Audit instruction whose attached reports state no outcome, so
-    /// intake names none of them; staff accept it as an Audit and its custody
-    /// files the message. Returns the Case and each filed file's type.
+    /// The catalogue decides which attachment is the report, at intake, at
+    /// filing and at recognition alike: an attachment that only prints an
+    /// outcome beside a recognised report that prints none is not named at
+    /// intake, stays an Instruction, and the recognised report is recorded as
+    /// the original report.
+    /// </summary>
+    [Fact]
+    public async Task AnOutcomeOnlyAttachmentBesideARecognisedReportLeavesTheRecognisedOneTheOriginal()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(
+            services,
+            ("Report.pdf", ["Total Loss Report", "The vehicle is beyond economic repair."]),
+            MontgomeryReport("MontgomeryReport.pdf"));
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["Report.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var roles = await FiledRolesAsync(context, caseId);
+        Assert.Equal(DocumentSemanticRole.AuditReport, roles["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Instruction, roles["Report.pdf"]);
+    }
+
+    /// <summary>A Montgomery Assessors report that states no outcome.</summary>
+    private static (string FileName, string[] Lines) MontgomeryReport(string fileName) =>
+        (fileName,
+        [
+            "Montgomery Assessors",
+            "Consulting Motor Engineers",
+            $"Engineer's report {fileName} on the vehicle of the claimant",
+            "Date of Inspection: 01/12/2026",
+            "The damage found at inspection is recorded in the photographs that follow this page."
+        ]);
+
+    /// <summary>
+    /// A QDOS Audit instruction with <paramref name="reports"/> attached, none
+    /// of which intake names as the original report; staff accept it as an
+    /// Audit and its custody files the message. Returns the Case and each
+    /// filed file's type.
     /// </summary>
     private static async Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileAuditWithReportsAsync(
         IServiceProvider services,
-        params string[] reportFileNames)
+        params (string FileName, string[] Lines)[] reports)
     {
         var fixtureId = Guid.NewGuid().ToString("N");
         var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
@@ -3124,16 +3167,11 @@ public sealed class CustodyOutboxIntegrationTests
         var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached audit instruction." };
         builder.Attachments.Add(
             "AuditReportNotification.pdf", instruction, MimeKit.ContentType.Parse("application/pdf"));
-        foreach (var fileName in reportFileNames)
+        foreach (var (fileName, lines) in reports)
         {
             builder.Attachments.Add(
                 fileName,
-                IntakeTestEvidence.CreatePdf(
-                    "Montgomery Assessors",
-                    "Consulting Motor Engineers",
-                    $"Engineer's report {fileName} on the vehicle of the claimant in claim AUD-ORIG-{fixtureId}",
-                    "Date of Inspection: 01/12/2026",
-                    "The damage found at inspection is recorded in the photographs that follow this page."),
+                IntakeTestEvidence.CreatePdf([.. lines, $"Claim AUD-ORIG-{fixtureId}"]),
                 MimeKit.ContentType.Parse("application/pdf"));
         }
         message.Body = builder.ToMessageBody();

@@ -145,39 +145,6 @@ public sealed class IntakeAttachmentTypePolicyTests
     public void AnAudaglassReportIsFiledAsBefore(string shape, DocumentSemanticRole? filed) =>
         Assert.Equal(filed, IntakeAttachmentTypePolicy.FilingType(ThirdPartyReportExtractionTests.AudaglassShape(shape)));
 
-    /// <summary>
-    /// On an Audit of an original engineer's report, a third-party report the
-    /// catalogue recognises arrived as the report being audited: it is Other
-    /// until recognition records it, never an Instruction (operator,
-    /// 11 December 2026), Audaglass's included.
-    /// </summary>
-    [Theory]
-    [InlineData("report")]
-    [InlineData("photographs")]
-    [InlineData("total-loss")]
-    [InlineData("totals")]
-    public void OnAnAuditAnAudaglassReportIsOther(string shape) =>
-        Assert.Equal(
-            DocumentSemanticRole.Other,
-            IntakeAttachmentTypePolicy.AuditFilingType(ThirdPartyReportExtractionTests.AudaglassShape(shape)));
-
-    [Fact]
-    public void OnAnAuditARecognisedReportIsOtherNotAnInstruction() =>
-        Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.AuditFilingType(ExclusiveEngineerReport));
-
-    /// <summary>What is not a recognised report is typed on an Audit as on any Case.</summary>
-    [Fact]
-    public void OnAnAuditEveryOtherAttachmentIsTypedAsOnAnyCase()
-    {
-        Assert.Equal(
-            DocumentSemanticRole.ExternalEstimate,
-            IntakeAttachmentTypePolicy.AuditFilingType(ExclusiveAudatexInvoice));
-        Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.AuditFilingType(ExclusivePhotoSheet));
-        Assert.Null(IntakeAttachmentTypePolicy.AuditFilingType(AuditInstruction));
-        Assert.Null(IntakeAttachmentTypePolicy.AuditFilingType(GarageAudatexReport));
-        Assert.Null(IntakeAttachmentTypePolicy.AuditFilingType(null));
-    }
-
     [Fact]
     public void TheSamePhotographListWithoutTheAudaglassReportIsOther() =>
         Assert.Equal(

@@ -19,12 +19,9 @@ namespace Pegasus.Core.Intake.ThirdPartyReports;
 /// here and is filed as an Instruction. A video or an archive prints nothing
 /// and is Other. Recognising Audaglass reports changed
 /// no filed type, so the Audaglass signature takes no part here.
-/// <para>
-/// An Audit of an original engineer's report is the exception
-/// (<see cref="AuditFilingType"/>): a third-party engineer's report that
-/// arrives with its instruction is the report being audited (operator,
-/// 11 December 2026), never an Instruction.
-/// </para>
+/// An Audit of an original engineer's report types a recognised report
+/// before this rule, from the report reading intake recorded for the file
+/// (the Case's custody filing), so it is never an Instruction there.
 /// </summary>
 public static class IntakeAttachmentTypePolicy
 {
@@ -70,20 +67,6 @@ public static class IntakeAttachmentTypePolicy
             _ => null
         };
     }
-
-    /// <summary>
-    /// The type a new Audit of an original engineer's report gives its mailed
-    /// attachment: a report Pegasus recognises, from the whole catalogue,
-    /// Audaglass included, is Other until it is recorded as the original report;
-    /// anything else is typed as on every Case (<see cref="FilingType"/>).
-    /// Once the receipt's files are filed, recognition records the one report
-    /// among them as the original report (Audit report) and fills its cells;
-    /// two or more stay Other for staff to choose with Mark as original report.
-    /// </summary>
-    public static DocumentSemanticRole? AuditFilingType(string? documentText) =>
-        documentText is not null && ThirdPartyReportProfiles.IsRecognisedReport(documentText)
-            ? DocumentSemanticRole.Other
-            : FilingType(documentText);
 
     /// <summary>
     /// The type a new Case's mailed attachment is filed with when nothing it
