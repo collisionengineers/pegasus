@@ -492,7 +492,7 @@ public sealed class ReportPhotoPreparationTests
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using (token.Register(() => cancelled.TrySetResult()))
         {
-            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
         }
     }
 
