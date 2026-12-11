@@ -127,9 +127,44 @@ internal sealed partial class CachedDocumentContentStore(
     {
         ValidateRequest(request);
         RequireStaffRight(request.Actor);
+        if (request.BeforeCustody
+            && request.IntakeAssetId is { } assetId
+            && await OpenRetainedBeforeCustodyAsync(request, assetId, cancellationToken) is { } retained)
+        {
+            return retained;
+        }
         var (source, entry) = await ResolveAuthorizedSourceAsync(request, cancellationToken);
         return await ServeAsync(
             request, source, CachedReader(entry, source, request.Seekable), cancellationToken);
+    }
+
+    /// <summary>
+    /// A system read of a received file while its Box custody is not yet
+    /// confirmed: the copy intake retained, which is what custody files from,
+    /// verified and handed over without a cache entry (the cache holds
+    /// confirmed copies only). <c>null</c> once custody is confirmed, so the
+    /// read is served as any other. No retained copy is the same refusal a
+    /// read without the flag gets, so the caller retries as before.
+    /// </summary>
+    private async Task<LogicalDocumentContent?> OpenRetainedBeforeCustodyAsync(
+        ReadLogicalDocumentVersionRequest request,
+        Guid assetId,
+        CancellationToken cancellationToken)
+    {
+        IntakeAssetEntity asset;
+        await using (var db = await dbContextFactory.CreateDbContextAsync(cancellationToken))
+        {
+            (asset, _) = await LoadAuthorizedIntakeAssetAsync(db, assetId, request, cancellationToken);
+        }
+        if (IsCustodyConfirmed(asset))
+        {
+            return null;
+        }
+        return intakeArtifacts is not null
+            && await RetainedIntakeCopy.OpenAsync(intakeArtifacts, asset, request, cancellationToken) is { } retained
+            ? retained
+            : throw new IntakeCustodyUnavailableException(
+                "Durable custody has not confirmed the retained intake file and no retained copy is held.");
     }
 
     /// <summary>
@@ -464,6 +499,60 @@ internal sealed partial class CachedDocumentContentStore(
             : token => TryOpenCachedAsync(entry, source, seekable, timeProvider.GetUtcNow(), token);
 
     /// <summary>
+    /// One round trip: the intake asset, its cache entry, and whether its
+    /// receipt belongs to the requested Case by origin, by link or by an
+    /// active manual association. Refuses an asset outside the request's
+    /// receipt or Case.
+    /// </summary>
+    private static async Task<(IntakeAssetEntity Asset, DocumentContentCacheEntryEntity? Entry)> LoadAuthorizedIntakeAssetAsync(
+        PegasusDbContext db,
+        Guid assetId,
+        ReadLogicalDocumentVersionRequest request,
+        CancellationToken cancellationToken)
+    {
+        // One round trip: the asset, and whether its receipt belongs to the
+        // requested Case by origin, by link or by an active manual
+        // association.
+        var requestedCaseId = request.CaseId;
+        var row = await db.Set<IntakeAssetEntity>().AsNoTracking()
+            .Where(value => value.Id == assetId)
+            .Select(value => new
+            {
+                Asset = value,
+                Entry = db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+                    .FirstOrDefault(entry => entry.Variant == OriginalVariant
+                        && entry.IntakeAssetId == value.Id),
+                AssociatedWithCase = requestedCaseId == null
+                    || db.Cases.Any(caseEntity => caseEntity.Id == requestedCaseId
+                        && (caseEntity.OriginIntakeReceiptId == value.IntakeReceiptId
+                            || caseEntity.IntakeLinks.Any(link => link.IntakeReceiptId == value.IntakeReceiptId)))
+                    || db.Set<IntakeManualAssociationEntity>().Any(association =>
+                        association.CaseId == requestedCaseId
+                        && association.IntakeReceiptId == value.IntakeReceiptId
+                        && association.IsActive)
+            })
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new FileNotFoundException("The retained intake source is unavailable.");
+        var asset = row.Asset;
+        if (asset.IntakeReceiptId != request.IntakeReceiptId)
+        {
+            throw new UnauthorizedAccessException("The intake source does not belong to the authorized receipt.");
+        }
+        if (!row.AssociatedWithCase)
+        {
+            throw new UnauthorizedAccessException("The intake source is not associated with the authorized Case.");
+        }
+        return (asset, row.Entry);
+    }
+
+    /// <summary>Box custody confirmed the asset, with its file, version and folder recorded.</summary>
+    private static bool IsCustodyConfirmed(IntakeAssetEntity asset) =>
+        string.Equals(asset.CustodyStatus, "confirmed", StringComparison.Ordinal)
+        && !string.IsNullOrWhiteSpace(asset.BoxFileId)
+        && !string.IsNullOrWhiteSpace(asset.BoxVersionId)
+        && !string.IsNullOrWhiteSpace(asset.BoxParentFolderId);
+
+    /// <summary>
     /// The authorised source and, read in the same query, its cache entry
     /// (<c>null</c> when it has none), so a single open is two SQL calls.
     /// </summary>
@@ -474,46 +563,12 @@ internal sealed partial class CachedDocumentContentStore(
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         if (request.IntakeAssetId is { } assetId)
         {
-            // One round trip: the asset, and whether its receipt belongs to the
-            // requested Case by origin, by link or by an active manual
-            // association.
-            var requestedCaseId = request.CaseId;
-            var row = await db.Set<IntakeAssetEntity>().AsNoTracking()
-                .Where(value => value.Id == assetId)
-                .Select(value => new
-                {
-                    Asset = value,
-                    Entry = db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
-                        .FirstOrDefault(entry => entry.Variant == OriginalVariant
-                            && entry.IntakeAssetId == value.Id),
-                    AssociatedWithCase = requestedCaseId == null
-                        || db.Cases.Any(caseEntity => caseEntity.Id == requestedCaseId
-                            && (caseEntity.OriginIntakeReceiptId == value.IntakeReceiptId
-                                || caseEntity.IntakeLinks.Any(link => link.IntakeReceiptId == value.IntakeReceiptId)))
-                        || db.Set<IntakeManualAssociationEntity>().Any(association =>
-                            association.CaseId == requestedCaseId
-                            && association.IntakeReceiptId == value.IntakeReceiptId
-                            && association.IsActive)
-                })
-                .SingleOrDefaultAsync(cancellationToken)
-                ?? throw new FileNotFoundException("The retained intake source is unavailable.");
-            var asset = row.Asset;
-            if (asset.IntakeReceiptId != request.IntakeReceiptId)
-            {
-                throw new UnauthorizedAccessException("The intake source does not belong to the authorized receipt.");
-            }
-            if (!row.AssociatedWithCase)
-            {
-                throw new UnauthorizedAccessException("The intake source is not associated with the authorized Case.");
-            }
+            var (asset, entry) = await LoadAuthorizedIntakeAssetAsync(db, assetId, request, cancellationToken);
             // The confirmed copy is wherever custody filed it: the holding
             // folder, the Case folder or the Vehicle images folder. Box then
             // checks the file really sits there.
             var expectedParentId = asset.BoxParentFolderId;
-            if (!string.Equals(asset.CustodyStatus, "confirmed", StringComparison.Ordinal)
-                || string.IsNullOrWhiteSpace(asset.BoxFileId)
-                || string.IsNullOrWhiteSpace(asset.BoxVersionId)
-                || string.IsNullOrWhiteSpace(expectedParentId))
+            if (!IsCustodyConfirmed(asset))
             {
                 throw new IntakeCustodyUnavailableException(
                     "Durable custody has not confirmed the retained intake file.");
@@ -529,7 +584,7 @@ internal sealed partial class CachedDocumentContentStore(
                     asset.FileName,
                     asset.MediaType,
                     expectedParentId),
-                row.Entry);
+                entry);
         }
 
         var version = await (

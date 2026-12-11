@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
@@ -29,19 +28,8 @@ internal sealed class LocalLogicalDocumentVersionReader(
             {
                 throw new UnauthorizedAccessException("The retained intake source is outside the authorized context.");
             }
-            RequireExpected(request, asset.ContentHash, asset.ContentLength);
-            var bytes = await intakeArtifactStore.ReadAsync(asset.StorageKey, cancellationToken)
+            return await RetainedIntakeCopy.OpenAsync(intakeArtifactStore, asset, request, cancellationToken)
                 ?? throw new FileNotFoundException("The retained intake source content is unavailable.");
-            Verify(bytes.Span, asset.ContentHash, asset.ContentLength);
-            return new(
-                DocumentContentCachePublisherExtensions.StreamOf(bytes),
-                null,
-                null,
-                asset.Id,
-                asset.ContentHash,
-                asset.ContentLength,
-                asset.FileName,
-                asset.MediaType);
         }
 
         var resolved = await (
@@ -113,16 +101,6 @@ internal sealed class LocalLogicalDocumentVersionReader(
             || !CachedDocumentContentStore.FixedHashEquals(hash, request.ExpectedSha256))
         {
             throw new InvalidDataException("The requested logical content identity does not match durable metadata.");
-        }
-    }
-
-    private static void Verify(ReadOnlySpan<byte> content, string hash, long length)
-    {
-        var actual = Convert.ToHexString(SHA256.HashData(content));
-        if (content.Length != length
-            || !CachedDocumentContentStore.FixedHashEquals(actual, hash))
-        {
-            throw new InvalidDataException("Logical document content verification failed.");
         }
     }
 }
