@@ -93,13 +93,10 @@ public enum DocumentSemanticRole
     Instruction,
     Image,
     Correspondence,
+    EngineerReport,
 
-    /// <summary>
-    /// The original report an Audit audits, shown to staff as Original report.
-    /// It keeps the number it had before Engineer report, the value before it,
-    /// was removed (operator, 11 December 2026).
-    /// </summary>
-    AuditReport = 5,
+    /// <summary>The original report an Audit audits, shown to staff as Original report.</summary>
+    AuditReport,
 
     /// <summary>
     /// An estimate Collision Engineers produced: a Glass's session's XML

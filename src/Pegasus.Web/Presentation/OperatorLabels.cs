@@ -690,6 +690,7 @@ public static partial class OperatorLabels
         DocumentSemanticRole.Instruction => "Instruction",
         DocumentSemanticRole.Image => "Image",
         DocumentSemanticRole.Correspondence => "Correspondence",
+        DocumentSemanticRole.EngineerReport => "Engineer report",
         DocumentSemanticRole.AuditReport => "Original report",
         DocumentSemanticRole.CeEstimate => "CE estimate",
         DocumentSemanticRole.ExternalEstimate => "External estimate",

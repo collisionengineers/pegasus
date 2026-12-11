@@ -139,7 +139,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     CaseId = harness.CaseId,
                     DocumentId = documentId,
                     VersionId = versionId,
-                    SemanticRole = DocumentSemanticRole.Other,
+                    SemanticRole = DocumentSemanticRole.EngineerReport,
                     Source = DocumentSource.StaffUpload,
                     SourceOccurrenceIdentity = "focused-page-file",
                     RecordedAtUtc = harness.TimeProvider.GetUtcNow(),

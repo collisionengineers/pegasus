@@ -141,8 +141,9 @@ recorded on the receipt.
 ## Document types
 
 A Case document's type is one of: Original source, Instruction, Image,
-Correspondence, Original report, CE estimate, External estimate, Repair
-invoice, Valuation Evidence, Other. There are no staff-added custom types.
+Correspondence, Engineer report, Original report, CE estimate, External
+estimate, Repair invoice, Valuation Evidence, Other. There are no
+staff-added custom types.
 
 - **Original report**: the report an Audit of an original engineer's report
   audits ([Original report](#original-report)). It is stored, and named to
