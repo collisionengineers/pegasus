@@ -279,7 +279,8 @@ Case's Original report document.
 - The Worker records, or changes to Other, only a file whose type nobody
   chose, as the [Audatex header](#type-read-from-an-audatex-estimates-header)
   rule says: never a type staff or the Automation Actor chose when filing it
-  or changed since.
+  (a type chosen for a file added from the Case page included) or changed
+  since.
 - Where the Worker cannot tell (the same file filed twice, a file that could
   not be read, staff marking an original before the Worker read the files),
   it records and changes nothing more: the Case shows Original report
@@ -298,9 +299,9 @@ Case's Original report document.
 - When intake left it unidentified only because a scan waited for OCR, the
   Worker applies the same rule once the scans are read, on the Audit that
   message created: with no recognised report among the message's files, the
-  one file other than the instruction that states an outcome is recorded as
-  the Original report, and its outcome fills the Original report outcome.
-  Two such files, or none, leave it for staff.
+  one file that states an outcome (the QDOS `AUDIT REPORT NOTIFICATION`
+  never counts) is recorded as the Original report, and its outcome fills
+  the Original report outcome. Two such files, or none, leave it for staff.
 - The reading fills the Original report cells
   ([case-workspace](case-workspace.md)). A mileage the report states is a
   document figure sourced to the report, placed by the

@@ -161,9 +161,8 @@ public sealed class RecogniseFiledOriginalReport(
     /// Intake's rule for a standalone Audit's original report that no known
     /// report signature names, applied once the scans intake waited for are
     /// read: on the Case the receipt's own message created as an Audit, with no
-    /// report named at intake because a scan's OCR was pending, the one
-    /// attachment other than the instruction that states an outcome is the
-    /// original, and its outcome fills the Original report outcome. So the
+    /// report named at intake because a scan's OCR was pending, the one file
+    /// that states an outcome is the original, and its outcome fills the Original report outcome. So the
     /// verdict intake reads off a readable message is not lost to a scan
     /// (decided 11 December 2026). Null when that is not exactly one file.
     /// </summary>
@@ -171,7 +170,7 @@ public sealed class RecogniseFiledOriginalReport(
         Guid caseId,
         IntakeReceipt receipt,
         IReadOnlyDictionary<Guid, IntakeAssetRecord> assets,
-        IReadOnlyList<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)> stated)
+        List<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)> stated)
     {
         if (receipt.AcceptedCaseId != caseId
             || receipt.CurrentCaseId != caseId
@@ -181,15 +180,10 @@ public sealed class RecogniseFiledOriginalReport(
             return null;
         }
 
-        // The instruction is the document intake extracted the Case's fields from.
-        var instructions = receipt.Fields
-            .SelectMany(field => field.Candidates)
-            .Select(candidate => InstructionExtractionPolicySelector.DocumentIdentity(candidate.SourceLabel))
-            .ToHashSet(StringComparer.Ordinal);
-        var reports = stated
-            .Where(item => !instructions.Contains(assets[item.Filed.IntakeAssetId].SourceLabel))
-            .ToArray();
-        if (reports is not [var (filed, outcome)])
+        // The Audit's notification states no outcome (its own title says it is
+        // the instruction); any other instruction that states one makes two,
+        // and staff choose.
+        if (stated is not [var (filed, outcome)])
         {
             return null;
         }

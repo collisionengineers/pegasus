@@ -1099,13 +1099,27 @@ internal sealed class EfDocumentCustodyStore(
     /// Whether the occurrence's type is one nobody chose, so the Worker's
     /// reading may set it (<see cref="FiledEstimateTypePolicy.MayType"/>): never
     /// a type staff or the Automation Actor chose when filing it or changed
-    /// since.
+    /// since. A file staff uploaded to the Case with a type chosen for it is
+    /// filed by intake, so its own upload's declared type says that it was
+    /// chosen, whichever receipt's reading found it.
     /// </summary>
     private static async Task<bool> NobodyChoseTheTypeAsync(
         PegasusDbContext context,
         DocumentOccurrenceEntity occurrence,
         CancellationToken cancellationToken)
     {
+        if (occurrence.Source == DocumentSource.Intake
+            && AutomaticCaseEvidencePromotionOperationKey.Filing(occurrence.OperationKey) is (var receiptId, var assetId)
+            && await context.Set<IntakeAssetEntity>().AnyAsync(
+                asset => asset.Id == assetId
+                    && asset.IntakeReceiptId == receiptId
+                    && asset.Kind == "source"
+                    && context.IntakeReceipts.Any(receipt => receipt.Id == receiptId && receipt.DeclaredDocumentType != null),
+                cancellationToken))
+        {
+            return false;
+        }
+
         var caseKey = occurrence.CaseId.ToString("D");
         var occurrenceKey = occurrence.Id.ToString("D");
         var typeChanged = await context.ActionHistory.AnyAsync(

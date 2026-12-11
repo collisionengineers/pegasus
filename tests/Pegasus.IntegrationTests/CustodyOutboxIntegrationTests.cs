@@ -3229,6 +3229,47 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// A report staff add to an Audit from its page is recorded as the
+    /// original only when they left its type to Pegasus: a type they chose
+    /// for it on the upload is kept, and the Case still shows Original report
+    /// missing for them to mark.
+    /// </summary>
+    [Theory]
+    [InlineData(null, DocumentSemanticRole.AuditReport)]
+    [InlineData(DocumentSemanticRole.Correspondence, DocumentSemanticRole.Correspondence)]
+    public async Task AReportUploadedToAnAuditKeepsTheTypeStaffChoseForIt(
+        DocumentSemanticRole? chosen,
+        DocumentSemanticRole expected)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        Guid caseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            (caseId, _) = await FileAuditWithReportsAsync(scope.ServiceProvider);
+        }
+
+        var (fileName, lines) = MontgomeryReport("UploadedReport.pdf");
+        var upload = await IntakeWebDriver.UploadAsync(
+            client,
+            fileName,
+            "application/pdf",
+            IntakeTestEvidence.CreatePdf([.. lines, $"Uploaded to {caseId:N}"]),
+            declaredCaseId: caseId,
+            documentType: chosen);
+        Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            Assert.Equal(expected, (await FiledRolesAsync(context, caseId))[fileName]);
+        }
+    }
+
+    /// <summary>
     /// An Audit's two reports filed as Instructions, as scans are while their
     /// OCR is still to complete, with the recognition owed by the filing not
     /// yet run.

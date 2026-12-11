@@ -174,8 +174,8 @@ public sealed class RecogniseFiledOriginalReportTests
     /// <summary>
     /// The receipt that created an Audit, its message's instruction, one
     /// attachment stating Total loss and a scan intake waited for, none of
-    /// them a known report. The instruction states an outcome too, which is
-    /// never the report's.
+    /// them a known report. The report also gave intake the Case's mileage,
+    /// as a QDOS companion report does, which does not make it an instruction.
     /// </summary>
     private static (Harness Harness, IntakeAssetRecord Report, IntakeAssetRecord Scan) AuditWaitingForAScan(
         AuditAssessment? scanStates)
@@ -199,11 +199,16 @@ public sealed class RecogniseFiledOriginalReportTests
                     "AB12CDE",
                     [new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction.pdf, page 1")],
                     false,
+                    false),
+                new(
+                    "Vehicle mileage",
+                    "72850",
+                    [new("72850", IntakeEvidenceSource.PdfContent, "report.pdf, page 1")],
+                    false,
                     false)
             ]
         };
         var harness = new Harness(receipt);
-        harness.Reader.Stated[instruction.Id] = AuditAssessment.Repairable;
         harness.Reader.Stated[report.Id] = AuditAssessment.TotalLoss;
         if (scanStates is { } outcome)
         {
