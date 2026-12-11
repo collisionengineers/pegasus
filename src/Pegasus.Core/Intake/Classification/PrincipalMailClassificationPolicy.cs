@@ -414,8 +414,6 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                     : instructionContent.Any(fragment => string.Equals(
                         InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), group.Key,
                         StringComparison.Ordinal)),
-                HasRepairable = group.Any(fragment => ContainsRepairable(fragment.Text)),
-                HasTotalLoss = group.Any(fragment => ContainsTotalLoss(fragment.Text)),
                 Fragments = group.ToArray()
             })
             .ToArray();
@@ -433,13 +431,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
 
         var outcomes = attachments
             .Where(group => !group.HasInstruction)
-            .Select(group => (
-                group.AssetSourceLabel,
-                Assessment: group.HasRepairable != group.HasTotalLoss
-                    ? group.HasRepairable ? AuditAssessment.Repairable : AuditAssessment.TotalLoss
-                    : group.HasRepairable
-                        ? ExtractedAssessment(group.Fragments)
-                        : (AuditAssessment?)null))
+            .Select(group => (group.AssetSourceLabel, Assessment: StatedOutcome(group.Fragments)))
             .Where(group => group.Assessment is not null)
             .ToArray();
 
@@ -483,6 +475,41 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         return outcomes.Length == 1
             ? new(outcomes[0].AssetSourceLabel, outcomes[0].Assessment!.Value)
             : null;
+    }
+
+    /// <summary>
+    /// The one outcome an Audit's attachment states, as the standalone Audit
+    /// evaluation reads it: "repairable" or "total loss", and when it prints
+    /// both, the outcome its report extraction reads. Null when it states none.
+    /// </summary>
+    private static AuditAssessment? StatedOutcome(IReadOnlyList<IntakeContentFragment> fragments)
+    {
+        var repairable = fragments.Any(fragment => ContainsRepairable(fragment.Text));
+        var totalLoss = fragments.Any(fragment => ContainsTotalLoss(fragment.Text));
+        return repairable != totalLoss
+            ? repairable ? AuditAssessment.Repairable : AuditAssessment.TotalLoss
+            : repairable
+                ? ExtractedAssessment(fragments)
+                : null;
+    }
+
+    /// <summary>
+    /// The outcome one filed file states by itself, read the way
+    /// <see cref="StatedOutcome"/> reads an attachment of an Audit's message;
+    /// null for the Audit's own notification, which is its instruction. The
+    /// original report's recognition asks it once a scan's OCR completes, so
+    /// intake's rule for an Audit's one outcome-stating attachment is applied
+    /// when its facts are complete.
+    /// </summary>
+    internal static AuditAssessment? FileStatedOutcome(IReadOnlyList<IntakeContentFragment> fragments)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        var content = fragments
+            .Where(fragment => fragment.Source is IntakeEvidenceSource.DocumentContent or IntakeEvidenceSource.PdfContent)
+            .ToArray();
+        return content.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal))
+            ? null
+            : StatedOutcome(content);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 
@@ -71,6 +72,7 @@ public sealed class RecogniseFiledOriginalReport(
         var filed = found.Filed;
 
         var recognised = new List<(FiledOriginalReportCandidate Filed, OriginalReportReading Reading)>();
+        var stated = new List<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)>();
         foreach (var candidate in filed)
         {
             if (!assets.TryGetValue(candidate.IntakeAssetId, out var asset))
@@ -90,11 +92,20 @@ public sealed class RecogniseFiledOriginalReport(
                 // Every file is read: each of two or more reports is Other.
                 recognised.Add((candidate, reading));
             }
+            else if (recognition.StatedOutcome is { } outcome)
+            {
+                stated.Add((candidate, outcome));
+            }
         }
 
         if (recognised.Count == 0)
         {
-            return Result(OriginalReportRecognitionResult.NoneRecognised);
+            if (IntakesOutcomeStatingOriginal(caseId, receipt, assets, stated) is not { } outcomeStating)
+            {
+                return Result(OriginalReportRecognitionResult.NoneRecognised);
+            }
+
+            recognised.Add(outcomeStating);
         }
 
         if (recognised.Count > 1)
@@ -144,6 +155,52 @@ public sealed class RecogniseFiledOriginalReport(
         return Result(recorded is null
             ? OriginalReportRecognitionResult.NotApplicable
             : OriginalReportRecognitionResult.Recorded);
+    }
+
+    /// <summary>
+    /// Intake's rule for a standalone Audit's original report that no known
+    /// report signature names, applied once the scans intake waited for are
+    /// read: on the Case the receipt's own message created as an Audit, with no
+    /// report named at intake because a scan's OCR was pending, the one
+    /// attachment other than the instruction that states an outcome is the
+    /// original, and its outcome fills the Original report outcome. So the
+    /// verdict intake reads off a readable message is not lost to a scan
+    /// (decided 11 December 2026). Null when that is not exactly one file.
+    /// </summary>
+    private static (FiledOriginalReportCandidate Filed, OriginalReportReading Reading)? IntakesOutcomeStatingOriginal(
+        Guid caseId,
+        IntakeReceipt receipt,
+        IReadOnlyDictionary<Guid, IntakeAssetRecord> assets,
+        IReadOnlyList<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)> stated)
+    {
+        if (receipt.AcceptedCaseId != caseId
+            || receipt.CurrentCaseId != caseId
+            || receipt.MailClassificationDecision is not { CaseType: CaseType.Audit, StandaloneAuditReport: null }
+            || receipt.ScannedPdfPages.Count == 0)
+        {
+            return null;
+        }
+
+        // The instruction is the document intake extracted the Case's fields from.
+        var instructions = receipt.Fields
+            .SelectMany(field => field.Candidates)
+            .Select(candidate => InstructionExtractionPolicySelector.DocumentIdentity(candidate.SourceLabel))
+            .ToHashSet(StringComparer.Ordinal);
+        var reports = stated
+            .Where(item => !instructions.Contains(assets[item.Filed.IntakeAssetId].SourceLabel))
+            .ToArray();
+        if (reports is not [var (filed, outcome)])
+        {
+            return null;
+        }
+
+        return (filed, new OriginalReportReading(
+            assets[filed.IntakeAssetId].ContentHash.ToLowerInvariant(),
+            Assessor: null,
+            ReportDate: null,
+            Roadworthiness: null,
+            Outcome: AuditAssessmentCode.ToCode(outcome),
+            OutcomeUnreadable: false));
     }
 
     private static OriginalReportRecognitionResult Result(OriginalReportRecognitionResult result)

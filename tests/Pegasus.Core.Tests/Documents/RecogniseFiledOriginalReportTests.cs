@@ -1,4 +1,5 @@
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -121,6 +122,95 @@ public sealed class RecogniseFiledOriginalReportTests
             OriginalReportRecognitionResult.Unreadable,
             await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
         Assert.Empty(harness.Store.Recorded);
+    }
+
+    /// <summary>
+    /// Intake names an Audit's one outcome-stating attachment as its original
+    /// report, but not while a scan waits for OCR; once the scan is read and
+    /// is no report, the same rule names it, with its outcome.
+    /// </summary>
+    [Fact]
+    public async Task TheOneOutcomeStatingAttachmentIsTheOriginalOnceTheScanIsRead()
+    {
+        var (harness, report, _) = AuditWaitingForAScan(scanStates: null);
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.Recorded,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        var (command, reading) = Assert.Single(harness.Store.Recorded);
+        Assert.Equal(harness.Store.Filed[report.Id].DocumentOccurrenceId, command.DocumentOccurrenceId);
+        Assert.Equal(AuditAssessmentCode.ToCode(AuditAssessment.TotalLoss), reading.Outcome);
+        Assert.Null(reading.Assessor);
+        Assert.Equal(report.ContentHash.ToLowerInvariant(), reading.Sha256);
+    }
+
+    [Fact]
+    public async Task AScanThatAlsoStatesAnOutcomeLeavesTheOriginalToStaff()
+    {
+        var (harness, _, _) = AuditWaitingForAScan(scanStates: AuditAssessment.Repairable);
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.NoneRecognised,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        Assert.Empty(harness.Store.Recorded);
+    }
+
+    [Fact]
+    public async Task AnOutcomeStatingAttachmentIsNotNamedWhereIntakeWaitedForNoScan()
+    {
+        var (waiting, _, _) = AuditWaitingForAScan(scanStates: null);
+        var harness = new Harness(waiting.Receipt with { OcrCandidates = [] });
+        foreach (var (assetId, outcome) in waiting.Reader.Stated)
+        {
+            harness.Reader.Stated[assetId] = outcome;
+        }
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.NoneRecognised,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        Assert.Empty(harness.Store.Recorded);
+    }
+
+    /// <summary>
+    /// The receipt that created an Audit, its message's instruction, one
+    /// attachment stating Total loss and a scan intake waited for, none of
+    /// them a known report. The instruction states an outcome too, which is
+    /// never the report's.
+    /// </summary>
+    private static (Harness Harness, IntakeAssetRecord Report, IntakeAssetRecord Scan) AuditWaitingForAScan(
+        AuditAssessment? scanStates)
+    {
+        var instruction = Pdf("instruction.pdf");
+        var report = Pdf("report.pdf");
+        var scan = Pdf("scan.pdf");
+        var receipt = Receipt(Email(), instruction, report, scan) with
+        {
+            AcceptedCaseId = CaseId,
+            ManualLinkedCaseId = null,
+            ManualAssociationVersion = null,
+            MailClassificationDecision = MailClassificationResult.Classified(
+                MailCategory.NewInstruction, [], "An Audit request.", "principal_mail_classification", 13,
+                CaseType.Audit),
+            OcrCandidates = [new("scan.pdf", 1)],
+            Fields =
+            [
+                new(
+                    "Vehicle registration",
+                    "AB12CDE",
+                    [new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction.pdf, page 1")],
+                    false,
+                    false)
+            ]
+        };
+        var harness = new Harness(receipt);
+        harness.Reader.Stated[instruction.Id] = AuditAssessment.Repairable;
+        harness.Reader.Stated[report.Id] = AuditAssessment.TotalLoss;
+        if (scanStates is { } outcome)
+        {
+            harness.Reader.Stated[scan.Id] = outcome;
+        }
+
+        return (harness, report, scan);
     }
 
     [Fact]
@@ -424,6 +514,8 @@ public sealed class RecogniseFiledOriginalReportTests
 
         public void Unavailable(IntakeAssetRecord asset) => _unavailable.Add(asset.Id);
 
+        public Dictionary<Guid, AuditAssessment> Stated { get; } = [];
+
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
             Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken)
         {
@@ -432,7 +524,9 @@ public sealed class RecogniseFiledOriginalReportTests
                 _unavailable.Contains(asset.Id) ? new OriginalReportRecognition(OriginalReportRecognitionOutcome.Unavailable)
                 : _recognised.Contains(asset.Id)
                     ? new OriginalReportRecognition(OriginalReportRecognitionOutcome.Recognised, Readings[asset.Id])
-                    : new OriginalReportRecognition(OriginalReportRecognitionOutcome.NotRecognised));
+                    : new OriginalReportRecognition(
+                        OriginalReportRecognitionOutcome.NotRecognised,
+                        StatedOutcome: Stated.TryGetValue(asset.Id, out var stated) ? stated : null));
         }
 
         public Task<OriginalReportReading?> ForIntakeAsync(

@@ -171,6 +171,23 @@ public sealed class PchMailClassificationTests
         Assert.Null(result.StandaloneAuditReport);
     }
 
+    /// <summary>
+    /// The outcome a filed file states by itself is read as an Audit
+    /// attachment's is, and the Audit's own notification states none.
+    /// </summary>
+    [Fact]
+    public void AFiledFileStatesItsOutcomeAsAnAttachmentDoes()
+    {
+        Assert.Equal(
+            AuditAssessment.TotalLoss,
+            PrincipalMailClassificationPolicy.FileStatedOutcome(
+                [new(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", "Total Loss Report")]));
+        Assert.Null(PrincipalMailClassificationPolicy.FileStatedOutcome(
+            [new(IntakeEvidenceSource.PdfContent, "photos.pdf, page 1", "IMG_0001.jpg")]));
+        Assert.Null(PrincipalMailClassificationPolicy.FileStatedOutcome(
+            [new(IntakeEvidenceSource.PdfContent, "notice.pdf, page 1", "AUDIT REPORT NOTIFICATION\nRepairable")]));
+    }
+
     /// <summary>A companion that is not a report does not compete with the one report.</summary>
     [Fact]
     public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()
