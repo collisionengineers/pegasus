@@ -2121,7 +2121,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             var first = await poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(firstActor), default);
             Assert.Equal(1, first.ReportEvidenceRetained);
-            Assert.Equal(0, first.UnlinkedItems);
+            // An e-mail first retained while the report's mark is active stays
+            // unlinked for staff, so the first poll counts it as unlinked.
+            Assert.Equal(checkpoint == "marked" ? 1 : 0, first.UnlinkedItems);
         }
         DateTimeOffset discoveredAt;
         Guid retainedId;
