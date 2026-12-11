@@ -31,8 +31,8 @@ public sealed class RecogniseFiledOriginalReport(
 
     /// <summary>
     /// The reason on the Document type changed line of each of two or more
-    /// recognised reports changed to Other. Drafted from the operator's
-    /// decision of 11 December 2026; waiting for the operator's approval.
+    /// recognised reports changed to Other, approved by the operator on
+    /// 11 December 2026.
     /// </summary>
     public const string SeveralReportsReason =
         "More than one report was recognised, so staff choose the original report.";
