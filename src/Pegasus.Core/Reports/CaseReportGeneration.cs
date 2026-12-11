@@ -787,10 +787,7 @@ public static class CaseReportReadiness
         "The garage has not been authorised.",
         "Mark done");
 
-    /// <summary>
-    /// Such an Audit with no confirmed Repair invoice among its files.
-    /// Files clears it.
-    /// </summary>
+    /// <summary>The repair invoice is required again after a real report was sent.</summary>
     public static readonly AssessmentReadinessItem RepairInvoiceMissing = new(
         RepairInvoiceRequirement, "Case files",
         "No Repair invoice is filed on the Case.",
@@ -849,13 +846,11 @@ public static class CaseReportReadiness
         Require(input.AssignedEngineerId is not null, AssignedEngineerMissing);
         // A Garage authorisation and invoice Audit's report waits for the
         // garage's authorisation, unless its Outcome is a total loss or cash
-        // in lieu. Its first report is then the initial one; once that has
-        // been sent, the next waits for the repairer's invoice.
+        // in lieu. Before the repairer's invoice, its report is initial.
         if (input.Garage is { Applies: true, Waived: false })
         {
             Require(input.Garage.Authorised, GarageAuthorisationMissing);
-            Require(
-                !input.Garage.InitialReportSent || input.Garage.RepairInvoiceFiled,
+            Require(!input.Garage.InitialAndRealReportSent || input.Garage.RepairInvoiceFiled,
                 RepairInvoiceMissing);
         }
         var signatory = CaseSignOffEngineerResolver.Resolve(

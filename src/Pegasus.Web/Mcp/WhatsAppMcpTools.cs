@@ -122,6 +122,7 @@ internal sealed class WhatsAppMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
+    AutomationMcpOptions options,
     IWhatsAppBridgeStates? bridge = null,
     WhatsAppReaderDirectory? readers = null)
 {
@@ -558,6 +559,10 @@ internal sealed class WhatsAppMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                if (!context.IsStaff && options.IsWhatsAppClassifier(context.Actor.SubjectId) && !eligibleOnly)
+                {
+                    throw new McpException("eligibleOnly needs the version of every message in expectedVersions, as its row gave it.");
+                }
                 var ids = (messageIds ?? []).Distinct().ToList();
                 if (ids.Count is 0 or > LinkWhatsAppMessagesToCase.MaximumMessages || ids.Contains(Guid.Empty))
                 {
@@ -738,6 +743,10 @@ internal sealed class WhatsAppMcpTools(
             operationKey,
             async (context, key) =>
             {
+                if (!context.IsStaff && options.IsWhatsAppClassifier(context.Actor.SubjectId) && !eligibleOnly)
+                {
+                    throw new McpException("eligibleOnly needs the version of every message in expectedVersions, as its row gave it.");
+                }
                 var parsed = AutomationMcpErrors.ParseName<WhatsAppTriageDecision>(
                     decision, "The decision must be NoCaseNeeded or PrePegasusCase.");
                 var ids = (messageIds ?? []).Distinct().ToList();

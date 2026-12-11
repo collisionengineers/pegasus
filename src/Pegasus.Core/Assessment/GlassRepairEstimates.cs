@@ -10,6 +10,41 @@ public enum GlassRepairEstimateSessionState
 
 public static class GlassRepairEstimateSessionPolicy
 {
+    public const string IdentityRegistrationFailureCode = "glass.identity.registration";
+    public const string IdentityMileageFailureCode = "glass.identity.mileage";
+    public const string IdentityTypeFailureCode = "glass.identity.natcode";
+    public const string ExportEmptyFailureCode = "glass.export.empty";
+
+    /// <summary>
+    /// The latest confirmed return for a Case that failed without importing:
+    /// a Glass's-saved return staff may correct by reopening the recorded
+    /// estimate. A later confirmed return owns the choice, whether it
+    /// completed or failed, and an unconfirmed return is ignored.
+    /// </summary>
+    public static GlassRepairEstimateReturnFact? LatestRefusedReturn(
+        IEnumerable<GlassRepairEstimateReturnFact> returns)
+    {
+        ArgumentNullException.ThrowIfNull(returns);
+        var latest = returns
+            .Where(item => item.RelayConfirmed && item.Session.CallbackConsumedAtUtc is not null)
+            .OrderByDescending(item => item.Session.CallbackConsumedAtUtc)
+            .ThenByDescending(item => item.Session.Id)
+            .FirstOrDefault();
+        if (latest is null
+            || latest.Session.State != GlassRepairEstimateSessionState.Failed
+            || latest.ImportedEstimateId is not null)
+        {
+            return null;
+        }
+
+        var session = latest.Session;
+        var refetchable = CanRefetchExport(
+            session.State, session.FailureCode, session.GaveUpWaitingForGlass);
+        var identityOrEmpty = session.FailureCode is IdentityRegistrationFailureCode
+            or IdentityMileageFailureCode or IdentityTypeFailureCode or ExportEmptyFailureCode;
+        return refetchable || identityOrEmpty ? latest : null;
+    }
+
     /// <summary>
     /// Whether two registrations are the same, ignoring case and any spacing
     /// in either. Each is compacted into a stack buffer (a rented one past
@@ -442,8 +477,10 @@ public sealed record GlassRepairEstimateLaunchRequest(
     string OperationKey, Guid SessionId)
 {
     /// <summary>
-    /// The repair spec on the screen. One that belongs to a Glass's estimate
-    /// reopens it; any other, or none, starts a new estimate.
+    /// The repair spec on the screen, when one is selected. One that belongs
+    /// to a Glass's estimate reopens it; otherwise a no-line spec or no spec
+    /// may select the latest refused return. NewRepairSpec keeps its separate
+    /// fresh-estimate intent.
     /// </summary>
     public Guid? SpecificationId { get; init; }
 
@@ -453,6 +490,9 @@ public sealed record GlassRepairEstimateLaunchRequest(
     /// estimator opens. A spec that belongs to one, or has no lines, ignores it.
     /// </summary>
     public bool Build { get; init; }
+
+    /// <summary>The page explicitly chose New repair spec rather than no spec.</summary>
+    public bool NewRepairSpec { get; init; }
 }
 public sealed record GlassRepairEstimateResumeRequest(
     ActionActor Actor, Guid SessionId, long ExpectedVersion,
@@ -531,6 +571,25 @@ public interface IGlassRepairEstimateGateway
         GlassRepairEstimateContinueRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareResumeAsync(
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken);
+    /// <summary>
+    /// The vehicle picker of a session that waits for its vehicle
+    /// (<see cref="GlassVehiclePick.AwaitsVehiclePick"/>), read from Glass's
+    /// tree for <paramref name="query"/>, or for the Case's own facts when it
+    /// is null. Null when the session no longer waits: it was picked, closed,
+    /// or Glass's tree could not be read, which fails the session as any
+    /// launch stage does. A read changes nothing at Glass's.
+    /// </summary>
+    Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
+        ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken);
+    /// <summary>
+    /// The Engineer's pick: the row is read again from Glass's for the pick's
+    /// own filters and must be listed exactly once, or the blank vehicle is
+    /// chosen. The pick is claimed against the version the picker was read
+    /// at, so a second answer finds the session moved on. The step owes the
+    /// launch, or the build for Import and open.
+    /// </summary>
+    Task<GlassRepairEstimateStep> PrepareVehiclePickAsync(
+        GlassVehiclePickRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
         CancellationToken cancellationToken);
@@ -700,6 +759,11 @@ public sealed class GlassRepairEstimateSessionMaterial(
     public string? ResultArtifactsJson { get; } = resultArtifactsJson;
     public override string ToString() => nameof(GlassRepairEstimateSessionMaterial);
 }
+
+/// <summary>The stored facts needed to choose the most recent Glass's return for a Case.</summary>
+public sealed record GlassRepairEstimateReturnFact(
+    GlassRepairEstimateSession Session, bool RelayConfirmed, Guid? ImportedEstimateId);
+
 /// <summary>
 /// A create's answer: the stored session, and whether this call created it or
 /// a replay of its operation key returned the session already recorded.
@@ -709,6 +773,8 @@ public sealed record GlassRepairEstimateSessionCreation(
 public interface IGlassRepairEstimateSessionStore
 {
     Task<GlassRepairEstimateSessionMaterial?> GetAsync(Guid sessionId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
+        Guid caseId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSessionCreation> CreateAsync(
         GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken);
     /// <summary>Creates a staff launch and ends other engineers' waits on its Case atomically.</summary>
@@ -716,6 +782,13 @@ public interface IGlassRepairEstimateSessionStore
         GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken);
     Task SaveAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
         CancellationToken cancellationToken);
+    /// <summary>
+    /// <see cref="SaveAsync"/> of a vehicle pick, and the Case's kept vehicle
+    /// replaced by <paramref name="choice"/> in the same transaction; a blank
+    /// pick passes null and leaves the kept vehicle as it is.
+    /// </summary>
+    Task SavePickAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
+        GlassVehicleChoice? choice, Guid chosenByUserId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSession> CloseAsync(
         GlassRepairEstimateCloseRequest request, CancellationToken cancellationToken);
     /// <summary>The session that holds the external account now, or null when none does.</summary>

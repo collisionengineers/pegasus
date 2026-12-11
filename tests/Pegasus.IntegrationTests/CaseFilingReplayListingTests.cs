@@ -131,6 +131,11 @@ public sealed class CaseFilingReplayListingTests
             Assert.Equal(1, item.PendingOccurrences);
         });
         Assert.True(harness.Commands.Count <= 2, harness.Commands.Describe());
+        // The work items are joined on the receipt. A cross join compares
+        // every association with every work item (#2641).
+        Assert.True(
+            harness.Commands.CountMentioning("CROSS JOIN [IntakeWorkItems]") == 0,
+            harness.Commands.Describe());
     }
 
     [Fact]

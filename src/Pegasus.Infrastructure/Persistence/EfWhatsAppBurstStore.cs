@@ -499,7 +499,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     /// Unsubmitted images in time order, cut into bursts: one sender's images
     /// in one chat with no gap longer than <see cref="WhatsAppBurstIntake.Gap"/>,
     /// or of one album, at most
-    /// <see cref="IntakeEnvelopeLimits.MaximumBatchFileCount"/> to a burst. A
+    /// <see cref="IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount"/> to a burst. A
     /// group's image with no author starts its own burst: anyone may have sent it.
     /// </summary>
     private static List<List<Candidate>> Split(List<Candidate> images)
@@ -512,7 +512,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 ? "message:" + image.MessageId.ToString("N")
                 : "author:" + image.AuthorJid;
             var joins = open.TryGetValue((image.ChatId, sender), out var current)
-                && current.Count < IntakeEnvelopeLimits.MaximumBatchFileCount
+                && current.Count < IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount
                 && (image.TimestampUtc - current[^1].TimestampUtc <= WhatsAppBurstIntake.Gap
                     || (image.AlbumKey is not null && image.AlbumKey == current[^1].AlbumKey));
             if (joins)

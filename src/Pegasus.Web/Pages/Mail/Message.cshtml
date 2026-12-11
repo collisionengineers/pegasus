@@ -38,7 +38,8 @@
                asp-route-folder="@Model.FolderRouteValue"
                asp-route-search="@Model.SearchTerm"
                asp-route-queue="@Model.QueueFilter"
-               asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+               asp-route-sort="@Model.SortRouteValue"
+               asp-route-dir="@Model.SortDirectionRouteValue"
                asp-route-pageNumber="@Model.PageRouteValue"
                asp-route-selected="@summary.Id">
                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>

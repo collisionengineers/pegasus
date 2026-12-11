@@ -46,6 +46,16 @@ public interface IGlassRepairEstimateCaseAuthority
         Guid workId, Guid specificationId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// What the Case knows that can start the vehicle picker: its vehicle type,
+    /// Year, make, model, fuel, body type and transmission as recorded on the
+    /// current work, the first-use date of the vehicle lookup for this registration,
+    /// and the vehicle last chosen for the Case. A read of the Case only; the
+    /// session's own edit authority was proved when it was launched.
+    /// </summary>
+    Task<GlassVehicleFacts> ReadVehicleFactsAsync(
+        Guid caseId, string registration, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The live spec of the Case's current work that belongs to the estimate
     /// on this stock vehicle, which a return for that vehicle updates; null
     /// when none does and the return makes one.
@@ -102,6 +112,64 @@ public sealed class EfGlassRepairEstimateCaseAuthority(
             .Where(item => item.WorkId == workId && LaunchFieldNames.Contains(item.FieldName))
             .ToArrayAsync(cancellationToken);
         return new(RequireRegistration(fields), RequireMileageMiles(fields), workId);
+    }
+
+    /// <summary>The Case's vehicle fields that start the picker.</summary>
+    private static readonly string[] PickerFieldNames =
+    [
+        CaseDataFieldNames.VehicleYear,
+        CaseDataFieldNames.VehicleMake,
+        CaseDataFieldNames.VehicleModel,
+    ];
+
+    /// <summary>The assessment's vehicle answers that start the picker.</summary>
+    private static readonly string[] PickerAssessmentPaths =
+    [
+        AssessmentVocabulary.VehicleType,
+        AssessmentVocabulary.VehicleFuel,
+        AssessmentVocabulary.VehicleBody,
+        AssessmentVocabulary.VehicleTransmission,
+    ];
+
+    public async Task<GlassVehicleFacts> ReadVehicleFactsAsync(
+        Guid caseId, string registration, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registration);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var fields = await context.Set<CaseDataFieldEntity>()
+            .AsNoTracking()
+            .Where(item => item.WorkId == workId && PickerFieldNames.Contains(item.FieldName))
+            .ToArrayAsync(cancellationToken);
+        var answers = await context.CaseAssessmentFields
+            .AsNoTracking()
+            .Where(item => item.WorkId == workId && PickerAssessmentPaths.Contains(item.FieldPath))
+            .Select(item => new { item.FieldPath, item.Value })
+            .ToArrayAsync(cancellationToken);
+        string? Answer(string path) => answers.FirstOrDefault(item => item.FieldPath == path)?.Value;
+
+        // The lookup is recorded under the registration as the vehicle lookup
+        // reads it from the Case.
+        var lookupRegistration = EfVehicleWorkflowStore.CurrentRegistration(
+            [(CaseDataCodes.Fact, registration)]);
+        var lookup = lookupRegistration is null
+            ? null
+            : (await WorkMileageHistory.FindAsync(context, caseId, lookupRegistration, cancellationToken)).Successful;
+        var kept = await context.Set<GlassVehicleChoiceEntity>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
+
+        return new GlassVehicleFacts(
+            registration,
+            Answer(AssessmentVocabulary.VehicleType),
+            CaseDataFieldValues.Current(fields, CaseDataFieldNames.VehicleYear),
+            CaseDataFieldValues.Current(fields, CaseDataFieldNames.VehicleMake),
+            CaseDataFieldValues.Current(fields, CaseDataFieldNames.VehicleModel),
+            Answer(AssessmentVocabulary.VehicleFuel),
+            Answer(AssessmentVocabulary.VehicleBody),
+            Answer(AssessmentVocabulary.VehicleTransmission),
+            lookup is null ? null : EfVehicleLookupWorkStore.FirstRegisteredOn(lookup),
+            kept is null ? null : GlassVehicleChoiceJson.Read(kept.Registration, kept.ChoiceJson));
     }
 
     public async Task<GlassEstimateLink?> FindEstimateAsync(

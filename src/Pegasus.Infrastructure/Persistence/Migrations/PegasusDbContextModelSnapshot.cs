@@ -3886,6 +3886,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CustodyStatus"), new[] { "PendingContentStorageKey" });
 
+                    b.HasIndex("CreatedAtUtc", "Id")
+                        .HasFilter("[CustodyStatus] = N'Confirmed' AND [IsCurrent] = 1 AND [IsLogicallyRemoved] = 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CreatedAtUtc", "Id"), new[] { "DocumentId", "ContentLength", "MediaType", "Sha256" });
+
                     b.HasIndex("DocumentId", "Version")
                         .IsUnique();
 
@@ -4374,6 +4379,31 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("GlassRepairEstimateSessions", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.GlassVehicleChoiceEntity", b =>
+                {
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ChoiceJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ChosenByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Registration")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("CaseId");
+
+                    b.ToTable("GlassVehicleChoices", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.GuideValuationFetchEntity", b =>
@@ -10977,6 +11007,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.GlassRepairEstimateSessionEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.GlassVehicleChoiceEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
                         .WithMany()

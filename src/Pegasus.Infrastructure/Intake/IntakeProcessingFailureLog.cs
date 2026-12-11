@@ -9,6 +9,10 @@ namespace Pegasus.Infrastructure.Intake;
 /// Worker's Application Insights provider keeps nothing below Warning. Only
 /// ids, the failure code, exception types and any HTTP status are written; the
 /// exception object and its messages are provider-supplied and are not.
+/// A Case-filing attempt's failure (#2656) is written the same way, once per
+/// attempt with every cause it had; for it each cause's exception type and
+/// message, and its root's, are written, because an attempt that failed with
+/// its type alone could not be explained. The exception object is still not.
 /// </summary>
 internal sealed partial class IntakeProcessingFailureLog(
     ILogger<IntakeProcessingFailureLog> logger) : IIntakeProcessingFailureLog
@@ -65,6 +69,78 @@ internal sealed partial class IntakeProcessingFailureLog(
                 status);
         }
     }
+
+    public void CaseFilingFailure(
+        Guid receiptId,
+        Guid caseId,
+        long associationVersion,
+        int attempt,
+        int maxAttempts,
+        string failureCode,
+        bool terminal,
+        IReadOnlyList<CaseFilingFailureCause> causes)
+    {
+        ArgumentNullException.ThrowIfNull(causes);
+        ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
+
+        var level = terminal ? LogLevel.Error : LogLevel.Warning;
+        if (!logger.IsEnabled(level))
+        {
+            return;
+        }
+
+        var described = causes.Count == 0 ? "none" : string.Join("; ", causes.Select(Describe));
+        if (terminal)
+        {
+            LogCaseFilingEnded(
+                logger, receiptId, caseId, associationVersion, attempt, maxAttempts, failureCode, described);
+        }
+        else
+        {
+            LogCaseFilingFailed(
+                logger, receiptId, caseId, associationVersion, attempt, maxAttempts, failureCode, described);
+        }
+    }
+
+    /// <summary>"asset {id}: {code}", then the exception's type and message and its root's.</summary>
+    private static string Describe(CaseFilingFailureCause cause)
+    {
+        var asset = cause.AssetId is { } assetId ? $"asset {assetId:D}: " : string.Empty;
+        if (cause.Exception is not { } exception)
+        {
+            return $"{asset}{cause.FailureCode}";
+        }
+
+        var root = exception.GetBaseException();
+        return $"{asset}{cause.FailureCode} {IntakeLogFields.TypeName(exception)}: {exception.Message}"
+            + $" (root {IntakeLogFields.TypeName(root)}: {root.Message}, HTTP status {IntakeLogFields.HttpStatus(exception)})";
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Case filing of receipt {ReceiptId} on Case {CaseId} (association version {AssociationVersion}) failed on attempt {Attempt} of {MaxAttempts} ({FailureCode}): {Causes}.")]
+    private static partial void LogCaseFilingFailed(
+        ILogger logger,
+        Guid receiptId,
+        Guid caseId,
+        long associationVersion,
+        int attempt,
+        int maxAttempts,
+        string failureCode,
+        string causes);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Case filing of receipt {ReceiptId} on Case {CaseId} (association version {AssociationVersion}) stopped on attempt {Attempt} of {MaxAttempts} ({FailureCode}): {Causes}.")]
+    private static partial void LogCaseFilingEnded(
+        ILogger logger,
+        Guid receiptId,
+        Guid caseId,
+        long associationVersion,
+        int attempt,
+        int maxAttempts,
+        string failureCode,
+        string causes);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

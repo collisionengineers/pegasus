@@ -131,6 +131,9 @@ public sealed partial class DetailsModel(
 
     private string? heldEditorCommit;
 
+    /// <summary>The version the held commit left the Case at.</summary>
+    private long? heldEditorCommitVersion;
+
     /// <summary>
     /// The notices the record draws above its card: what the last command
     /// did, work not yet finished, and a refusal. A commit answered in place
@@ -157,6 +160,7 @@ public sealed partial class DetailsModel(
         if (AnswersInPlace)
         {
             heldEditorCommit = commit;
+            heldEditorCommitVersion = resultingVersion ?? checked(expectedVersion + 1);
         }
         else
         {

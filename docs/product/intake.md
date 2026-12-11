@@ -167,6 +167,7 @@ mode comes only from an exact extracted instruction.
 
 **Case type.** An e-mail instruction's type comes from its Principal's tells
 ([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
 Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
 with the original report or without it.
 
@@ -232,6 +233,13 @@ Pegasus abstains when nothing has a candidate, the signals disagree or leave
 several, the evidence changes before the write, the case match was
 Ambiguous, or the target is a Case the case match eliminated.
 
+An e-mail that is itself a new instruction with its own claim reference and
+registration creates its own Case, even when it replies to an e-mail on
+another Case. For a definitive instruction with both recorded keys, a no-match
+case decision and no claim-reference or registration candidates after date
+narrowing, thread and reply headers alone do not associate it. Allocation
+follows the existing gates; an e-mail left without a Case waits in No Case Found.
+
 - The subject's registration is read for every sender, so a follow-up with
   no instruction (an insurer's report forwarded under "Your Reg: …") files on
   the one Case that carries it. It is a current, prefix or suffix plate,
@@ -244,9 +252,11 @@ Ambiguous, or the target is a Case the case match eliminated.
   registration two Cases share files nothing, and a thread or reply header
   that names one of them decides between them.
 - The thread is the exact mailbox conversation id, with no
-  Principal-and-registration refusal.
+  Principal-and-registration refusal; a new instruction of its own (above)
+  is not linked by it.
 - Thread and reply headers can name a Triage: a reply into a thread that
-  holds a Triage links to it, whichever Triage. Claim reference and
+  holds a Triage links to it, whichever Triage, unless the reply is a new
+  instruction of its own (above). Claim reference and
   registration never name one. An automatic link to a Triage files nothing
   and raises no notice.
 - The write is append-only and idempotent; any earlier association row, a
@@ -492,13 +502,14 @@ others.
 | Limit | Value |
 | --- | --- |
 | Per file | 100 MB (100,000,000 bytes) |
-| Files per upload | 20 |
+| Files per upload | 75 |
 | Per upload | 200 MB (200,000,000 bytes) |
 | Kinds | PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4, MOV |
 
 - `IntakeEnvelopeLimits` in Core owns these figures; host limits may tighten,
   never raise them. Actual bytes are counted, and the page checks the same
-  limits before posting.
+  limits before posting. WhatsApp bursts and Principal API submissions each
+  have their own 20-file limits.
 - A video's extension, declared type and header must agree.
 - While files transfer from the browser, Upload shows byte progress
   (`Uploading · …`), switches to `Saving upload…` once the bytes are sent

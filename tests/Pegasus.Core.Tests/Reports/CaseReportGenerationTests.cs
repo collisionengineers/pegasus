@@ -47,28 +47,24 @@ public sealed class CaseReportGenerationTests
 
     /// <summary>
     /// A Garage authorisation and invoice Audit's report waits for the
-    /// garage's authorisation. Its first report is then the initial one and
-    /// needs no repair invoice; once an initial report has been sent, the
-    /// next waits for a confirmed Repair invoice, in the blocker's own words.
+    /// garage's authorisation. Reports before the repair invoice are initial
+    /// and need no repair invoice, including after an initial send.
     /// A total loss or cash in lieu waits for neither.
     /// </summary>
     [Theory]
-    [InlineData("unauthorised", false, false, false, false, CaseReportReadiness.GarageAuthorisationRequirement)]
-    [InlineData("initial", true, false, false, false, null)]
-    [InlineData("invoiceBeforeInitial", true, false, true, false, null)]
-    [InlineData("initialSent", true, false, false, true, CaseReportReadiness.RepairInvoiceRequirement)]
-    [InlineData("realAfterInvoice", true, false, true, true, null)]
-    [InlineData("waived", false, true, false, true, null)]
-    public void AGarageAuditsReportWaitsForTheInvoiceOnlyAfterItsInitialReport(
-        string row, bool authorised, bool waived, bool repairInvoiceFiled, bool initialReportSent, string? blocker)
+    [InlineData("unauthorised", false, false, false, CaseReportReadiness.GarageAuthorisationRequirement)]
+    [InlineData("initial", true, false, false, null)]
+    [InlineData("invoiceBeforeInitial", true, false, true, null)]
+    [InlineData("waived", false, true, false, null)]
+    public void AGarageAuditsReportRequiresAuthorisationUnlessWaived(
+        string row, bool authorised, bool waived, bool repairInvoiceFiled, string? blocker)
     {
         var garage = new CaseGarageFacts(
             Applies: true,
             Authorised: authorised,
             Waived: waived,
             ExternalEstimateFiled: true,
-            RepairInvoiceFiled: repairInvoiceFiled,
-            InitialReportSent: initialReportSent);
+            RepairInvoiceFiled: repairInvoiceFiled);
 
         var result = CaseReportReadiness.Evaluate(ReadyInput() with { Garage = garage });
 
@@ -81,12 +77,21 @@ public sealed class CaseReportGenerationTests
         {
             Assert.Equal(blocker, Assert.Single(result.Reasons).Requirement);
         }
-        if (blocker == CaseReportReadiness.RepairInvoiceRequirement)
+    }
+
+    [Fact]
+    public void ARemovedInvoiceStillBlocksAfterAnInitialAndRealReportWereSent()
+    {
+        var garage = new CaseGarageFacts(
+            Applies: true, Authorised: true, Waived: false, ExternalEstimateFiled: true,
+            RepairInvoiceFiled: false, InitialAndRealReportSent: true);
+        var result = CaseReportReadiness.Evaluate(ReadyInput() with { Garage = garage });
+
+        Assert.Equal(CaseReportReadiness.RepairInvoiceMissing, Assert.Single(result.Reasons));
+        Assert.True(CaseReportReadiness.Evaluate(ReadyInput() with
         {
-            Assert.Equal(CaseReportReadiness.RepairInvoiceMissing, Assert.Single(result.Reasons));
-            Assert.Equal("Case files", result.Reasons[0].Source);
-            Assert.Equal("No Repair invoice is filed on the Case.", result.Reasons[0].WhyOutstanding);
-        }
+            Garage = garage with { RepairInvoiceFiled = true }
+        }).IsReady);
     }
 
     [Fact]

@@ -55,27 +55,43 @@ internal sealed class EfCaseFilingReplayStore(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var automaticStates = IntakePromotionTarget.AutomaticPromotionEligibleStates;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Each work item beside the receipt it files for. A completed item
+        // names its receipt; a failed mailbox item is matched to the receipt
+        // of the same message. The two are separate reads joined to the
+        // association on the receipt: one join whose condition is either of
+        // them compares every association with every work item, which on
+        // production was three million page reads a run (#2641).
+        var completedWork =
+            from item in context.IntakeWorkItems.AsNoTracking()
+            where item.State == "completed" && item.ProcessedReceiptId != null
+            select new { ReceiptId = item.ProcessedReceiptId, item.StagedReceiptId, item.State };
+        var failedWork =
+            from item in context.IntakeWorkItems.AsNoTracking()
+            join staged in context.IntakeStagedReceipts.AsNoTracking()
+                on item.StagedReceiptId equals staged.Id
+            from matched in context.IntakeReceipts.AsNoTracking()
+            where item.State == "failed"
+                && matched.SourceChannel == "mailbox"
+                && EF.Functions.Collate(staged.SourceChannel, PegasusDbContext.BinaryCollation)
+                    == EF.Functions.Collate(matched.SourceChannel, PegasusDbContext.BinaryCollation)
+                && EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                    == EF.Functions.Collate(matched.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                && EF.Functions.Collate(staged.SourceHash, PegasusDbContext.BinaryCollation)
+                    == EF.Functions.Collate(matched.SourceHash, PegasusDbContext.BinaryCollation)
+            select new { ReceiptId = (Guid?)matched.Id, item.StagedReceiptId, item.State };
         var listed =
             from association in context.IntakeManualAssociations.AsNoTracking()
             join receipt in context.IntakeReceipts.AsNoTracking()
                 on association.IntakeReceiptId equals receipt.Id
-            from work in context.IntakeWorkItems.AsNoTracking()
-            join staged in context.IntakeStagedReceipts.AsNoTracking()
-                on work.StagedReceiptId equals staged.Id
+            join work in completedWork.Concat(failedWork)
+                on (Guid?)receipt.Id equals work.ReceiptId
             join workflowRow in context.CaseWorkflows.AsNoTracking()
                 on association.CaseId equals workflowRow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             where association.IsActive
                 && (stagedReceiptId == null || (work.StagedReceiptId == stagedReceiptId && work.State == "failed"))
-                && ((work.State == "completed" && work.ProcessedReceiptId == receipt.Id)
+                && (work.State == "completed"
                     || (work.State == "failed"
-                        && receipt.SourceChannel == "mailbox"
-                        && EF.Functions.Collate(staged.SourceChannel, PegasusDbContext.BinaryCollation)
-                            == EF.Functions.Collate(receipt.SourceChannel, PegasusDbContext.BinaryCollation)
-                        && EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
-                            == EF.Functions.Collate(receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
-                        && EF.Functions.Collate(staged.SourceHash, PegasusDbContext.BinaryCollation)
-                            == EF.Functions.Collate(receipt.SourceHash, PegasusDbContext.BinaryCollation)
                         && context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receipt.Id
                             && history.CaseId == association.CaseId
                             && history.EventType == "intake_case_linked"

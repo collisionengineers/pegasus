@@ -274,7 +274,9 @@ past retention with it and the system never links it again.
 The WhatsApp classifier reviews undecided messages left unsettled by the
 automatic association (through the `eligibleOnly` reads and writes above),
 linking a message to one open Case, marking it `NoCaseNeeded` or
-`PrePegasusCase`, or leaving it undecided for staff.
+`PrePegasusCase`, or leaving it undecided for staff. Its own Automation client
+is limited by the server to its reads, run record and guarded link and mark
+([automation](automation.md#the-automation-actor)).
 
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs

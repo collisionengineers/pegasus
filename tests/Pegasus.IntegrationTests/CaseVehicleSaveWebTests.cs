@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -5,13 +6,18 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
@@ -720,6 +726,217 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     private const int CommitAnswerCommands = 28;
 
     /// <summary>
+    /// A save that landed while the Case moved on (#2644): system work (a
+    /// Glass's VIN filling the empty VIN) lands while the answer reads its report
+    /// readiness, between that read's first look at the Case's version and its
+    /// check of it at the end, so that read refuses. The save is
+    /// still acknowledged as its own commit, not a failure, and is not made
+    /// again. The answer leaves the aside out and draws every form at the
+    /// save's own version and lease, behind the Case, so the page's heartbeat
+    /// keeps asking for a catch up and every form moves on with the next
+    /// commit; it carries a fresh operation key. The next commit, carrying that
+    /// authority and the empty VIN the page still shows, lands on the moved
+    /// Case and keeps the VIN system work filled.
+    /// </summary>
+    [Fact]
+    public async Task ACommittedSaveIsAcknowledgedWhenTheCaseMovesDuringItsAnswer()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development", true, useIntegrationTestAuthentication: true, commandInterceptor: new VersionCheckMove());
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-commit-case-moves", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var startVersion = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.FillVin = true;
+        reads.Calls = 0;
+
+        var answer = await CommitAsync(
+            client, editing, caseId, CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"), script: true);
+
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        Assert.Equal(1, reads.Calls);
+        var commit = EditorCommit(answer.Body);
+        Assert.Equal((startVersion, startVersion + 1), (commit.ExpectedVersion, commit.Version));
+        Assert.Equal(InputValue(editing, "operationKey"), commit.OperationKey);
+        Assert.Contains($"data-case-version=\"{startVersion + 1}\"", answer.Body, StringComparison.Ordinal);
+        Assert.Contains("data-case-editing=\"true\"", answer.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-aside", answer.Body, StringComparison.Ordinal);
+        Assert.Equal((startVersion + 1).ToString(CultureInfo.InvariantCulture), SaveFormValue(answer.Body, "expectedVersion"));
+        Assert.NotEqual(InputValue(editing, "editLeaseToken"), SaveFormValue(answer.Body, "editLeaseToken"));
+        // Every form the answer draws stands on the save's version and lease,
+        // so the next commit's answer moves each of them on together.
+        var answeredVersion = (startVersion + 1).ToString(CultureInfo.InvariantCulture);
+        Assert.All(InputValues(answer.Body, "expectedVersion").Concat(InputValues(answer.Body, "expectedCaseVersion")),
+            version => Assert.Equal(answeredVersion, version));
+        Assert.All(InputValues(answer.Body, "editLeaseToken"),
+            token => Assert.Equal(SaveFormValue(answer.Body, "editLeaseToken"), token));
+        Assert.True(InputValues(answer.Body, "expectedVersion").Length > 1,
+            "The answer must draw forms beside the Save form.");
+        Assert.NotEqual(InputValue(editing, "operationKey"), SaveFormValue(answer.Body, "operationKey"));
+        // The save was made once: the Case stands at the save's version and the one fill.
+        Assert.Equal(startVersion + 2, await CaseVersionAsync(factory, caseId));
+        Assert.Equal(FilledVin, await VinAsync(factory, caseId));
+
+        var next = await CommitAsync(client, editing, caseId,
+            [
+                .. WithAuthority(CurrentCaseSaveValues(editing, caseId, vehicleMake: "Another"), answer.Body),
+                ($"assessmentFields[{AssessmentVocabulary.VehicleVin}]", string.Empty)
+            ],
+            script: true);
+
+        Assert.Equal(HttpStatusCode.OK, next.Status);
+        Assert.Equal((startVersion + 1, startVersion + 3),
+            (EditorCommit(next.Body).ExpectedVersion, EditorCommit(next.Body).Version));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var data = await scope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+            .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal("Another", data!.Vehicle.Make.Confirmed?.Value);
+        // The empty VIN the page still showed did not overwrite the fill.
+        Assert.Equal(FilledVin, await VinAsync(factory, caseId));
+    }
+
+    /// <summary>
+    /// Only a version conflict is answered without the aside: any other fault in
+    /// a landed save's answer keeps its failure answer.
+    /// </summary>
+    [Fact]
+    public async Task AnUnrelatedFaultInACommittedSavesAnswerKeepsItsFailure()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-commit-answer-fault", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var startVersion = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.Fault = new InvalidOperationException("The report readiness read failed.");
+
+        var answer = await CommitAsync(
+            client, editing, caseId, CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"), script: true);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.Status);
+        Assert.Equal(startVersion + 1, await CaseVersionAsync(factory, caseId));
+    }
+
+    private static WebApplicationFactory<Program> WithReportReadiness(
+        IntakeWebApplicationFactory factory, ReportReadiness reads) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportSnapshotSource>();
+            services.AddScoped<ICaseReportSnapshotSource>(provider => new MovingReportSource(
+                provider.GetRequiredService<EfAssessmentReportProjectionSource>(),
+                provider.GetRequiredService<IFillGlassVin>(),
+                reads));
+        }));
+
+    /// <summary>A synthetic VIN that system work fills while the Case is being edited.</summary>
+    private const string FilledVin = "TESTVEH0A1B2C3D45";
+
+    private static string[] InputValues(string html, string name) =>
+    [
+        .. Regex.Matches(
+                html,
+                $"<input[^>]*name=\"{Regex.Escape(name)}\"[^>]*>",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            .Select(input => Regex.Match(input.Value, "value=\"(?<value>[^\"]*)\"", RegexOptions.CultureInvariant))
+            .Select(value => WebUtility.HtmlDecode(value.Groups["value"].Value))
+    ];
+
+    private static async Task<string?> VinAsync(WebApplicationFactory<Program> factory, Guid caseId)
+    {
+        await using var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await db.CaseAssessmentFields.AsNoTracking()
+            .Where(item => item.Work.CaseId == caseId && item.FieldPath == AssessmentVocabulary.VehicleVin)
+            .Select(item => item.Value)
+            .SingleOrDefaultAsync();
+    }
+
+    private static async Task<long> CaseVersionAsync(WebApplicationFactory<Program> factory, Guid caseId)
+    {
+        await using var db = await factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await db.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+    }
+
+    /// <summary>What the report readiness read does: fill the VIN first, or fail.</summary>
+    private sealed class ReportReadiness
+    {
+        public bool FillVin { get; set; }
+
+        public Exception? Fault { get; set; }
+
+        public int Calls { get; set; }
+    }
+
+    /// <summary>
+    /// The real report snapshot source. With <see cref="ReportReadiness.FillVin"/>,
+    /// system work (the real Glass's VIN fill) lands just before the source checks
+    /// the Case's version at the end of its read (<see cref="VersionCheckMove"/>),
+    /// as it did between a save and its answer, so the source's own check meets
+    /// the move. The VIN fills only an empty VIN, so only the first read moves the Case.
+    /// </summary>
+    private sealed class MovingReportSource(
+        EfAssessmentReportProjectionSource inner,
+        IFillGlassVin fillVin,
+        ReportReadiness reads) : ICaseReportSnapshotSource
+    {
+        public async Task<CaseReportFreezeInputs?> GetAsync(
+            Guid caseId, ActionActor actor, CaseWorkSelector work, ReportProjectionReuse? reuse,
+            CancellationToken cancellationToken)
+        {
+            reads.Calls++;
+            if (reads.Fault is { } fault)
+            {
+                throw fault;
+            }
+            if (reads.FillVin)
+            {
+                // Only this read's own commands see it: the answer's other reads
+                // run beside it in flows of their own.
+                VersionCheckMove.BeforeVersionCheck.Value =
+                    () => fillVin.FillAsync(actor, caseId, work, FilledVin, CancellationToken.None);
+            }
+            return await ((ICaseReportSnapshotSource)inner).GetAsync(caseId, actor, work, reuse, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Runs the move the current read set just before that read's single-column
+    /// read of the Case's version, the report source's check at the end of its read.
+    /// </summary>
+    private sealed class VersionCheckMove : DbCommandInterceptor
+    {
+        public static readonly AsyncLocal<Func<Task>?> BeforeVersionCheck = new();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (BeforeVersionCheck.Value is { } move
+                && Regex.IsMatch(
+                    command.CommandText,
+                    @"^\s*SELECT TOP\(\d+\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]",
+                    RegexOptions.CultureInvariant))
+            {
+                // The move's own commands run in this flow too; it is not run again.
+                BeforeVersionCheck.Value = null;
+                await move();
+            }
+            return result;
+        }
+    }
+
+    /// <summary>
     /// A save keeps the session's lease and issues its next token, so the token
     /// it was made under is spent. A commit that still sends that token, at the
     /// version the save answered, is refused as a lost lease is: the refused shape
@@ -1077,7 +1294,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     private static async Task<Guid> AcceptCaseAsync(
-        IntakeWebApplicationFactory factory,
+        WebApplicationFactory<Program> factory,
         string operationKey,
         bool withMileage)
     {

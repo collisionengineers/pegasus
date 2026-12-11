@@ -20,7 +20,7 @@
                   asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                   asp-route-search="@Model.SearchTerm"
                   asp-route-queue="@Model.QueueFilter"
-                  asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                  asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                   asp-route-pageNumber="@Model.PageNumber"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnCase="@Model.ReturnCase"
@@ -54,7 +54,7 @@
                   asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                   asp-route-search="@Model.SearchTerm"
                   asp-route-queue="@Model.QueueFilter"
-                  asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                  asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                   asp-route-pageNumber="@Model.PageNumber"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnCase="@Model.ReturnCase"
@@ -98,7 +98,8 @@
         pageNumber = Model.PageNumber,
         search = Model.SearchTerm,
         queue = Model.QueueFilter,
-        sort = Model.OldestFirst ? "oldest" : null,
+        sort = Model.SortRouteValue,
+        dir = Model.SortDirectionRouteValue,
         dialog = Model.InDialog ? "true" : null,
         returnCase = Model.ReturnCase,
         returnSection = Model.ReturnSectionRouteValue

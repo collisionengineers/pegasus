@@ -2831,6 +2831,17 @@
             return 1 + deepest;
         } catch (_) { return 1; }
     }
+    // The Glass's window still shows Pegasus's own vehicle picker (round v65),
+    // or the waiting card the pick goes on to: Pegasus pages, so the Case page
+    // may read them, and no estimator has been opened yet.
+    function showsVehiclePicker(popup) {
+        try {
+            return !!(popup.document && popup.document.querySelector('[data-glass-picker], [data-glass-wait]'));
+        } catch (_) {
+            // Glass's own pages are another origin and cannot be read.
+            return false;
+        }
+    }
     // After the handoff: a window closed without a return is said; an estimator
     // whose frames have not grown within the wait is pressed again once, the
     // same press as the staff member's (operator, 10 October 2026), then said.
@@ -2851,6 +2862,10 @@
                 }).catch(function (error) { showActionError(error.message); });
                 return;
             }
+            // While the window shows the vehicle picker the Engineer is
+            // choosing, and after the pick Glass's is being prepared: the
+            // estimator's wait starts again once the window has left both.
+            if (showsVehiclePicker(popup)) { since = Date.now(); loaded = false; return; }
             if (loaded) { return; }
             if (frameDepth(popup, 4) >= 4) { loaded = true; return; }
             if (Date.now() - since < wait) { return; }

@@ -1320,12 +1320,97 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// A message whose video attachment is <paramref name="videoBytes"/> zero
-    /// bytes in base64 wrapped at 76 characters, as mailers wrap it, followed
-    /// by an optional attachment. Written out directly, so the test never
-    /// holds the video's bytes as well as the message's.
+    /// A quoted-printable video over the cap is passed over like a base64 one,
+    /// and the root message's display view names it with the length it
+    /// decodes to, which the reader counts from its encoded bytes: the display
+    /// view takes a recorded length without reading the part again
+    /// (<see cref="TheDisplayViewUsesARecordedLengthWithoutReadingThePartAgain"/>),
+    /// so it never decodes the video past the cap.
     /// </summary>
-    private static TestEmail LargeVideoEmail(long videoBytes, (string FileName, string MediaType, byte[] Content)? after)
+    [Fact]
+    public async Task AQuotedPrintableVideoOverTheCapIsMeasuredWithoutDecodingIt()
+    {
+        const long videoBytes = 100_000_002;
+        var letter = IntakeTestEvidence.CreatePdf("Synthetic instruction letter");
+
+        var result = await ReadAsync(LargeVideoEmail(
+            videoBytes,
+            ("letter.pdf", "application/pdf", letter),
+            quotedPrintable: true));
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            "walkaround.mp4 was not kept: it is larger than the video Pegasus keeps.",
+            named.Reason);
+        Assert.Equal("letter.pdf", Assert.Single(result.AssetCandidates).FileName);
+        Assert.Collection(
+            result.RootEmail!.Attachments,
+            video =>
+            {
+                Assert.Equal("walkaround.mp4", video.FileName);
+                Assert.Equal(videoBytes, video.ContentLength);
+            },
+            instruction => Assert.Equal("letter.pdf", instruction.FileName));
+    }
+
+    private static readonly Dictionary<string, string> QuotedPrintableSamples = new(StringComparer.Ordinal)
+    {
+        ["plain"] = "Plain text with a hard break\r\nand more\r\n",
+        ["hex escapes"] = "caf=C3=A9 =3D sign=0D=0A",
+        ["lowercase hex"] = "caf=c3=a9",
+        ["soft breaks"] = "a line that wraps=\r\nhere and=\nhere",
+        ["doubled equals"] = "a==41b",
+        ["equals then text"] = "a=Zb",
+        ["bad second digit"] = "a=4Zb",
+        ["cr without lf"] = "a=\rb",
+        ["ends on equals"] = "abc=",
+        ["ends on one digit"] = "abc=4",
+        ["ends in a soft break"] = "abc=\r"
+    };
+
+    public static TheoryData<string> QuotedPrintableSampleNames
+    {
+        get
+        {
+            var names = new TheoryData<string>();
+            foreach (var name in QuotedPrintableSamples.Keys)
+            {
+                names.Add(name);
+            }
+
+            return names;
+        }
+    }
+
+    /// <summary>
+    /// The length the reader counts from quoted-printable bytes is the length
+    /// MimeKit's decoder writes, for well-formed and malformed escapes alike.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(QuotedPrintableSampleNames))]
+    public void AQuotedPrintableLengthIsWhatMimeKitDecodes(string sample)
+    {
+        using var content = new MimeKit.MimeContent(
+            new MemoryStream(Encoding.ASCII.GetBytes(QuotedPrintableSamples[sample])),
+            MimeKit.ContentEncoding.QuotedPrintable);
+        using var decoded = new MemoryStream();
+        content.DecodeTo(decoded);
+
+        Assert.Equal<long?>(decoded.Length, MimeKitPdfPigOpenXmlIntakeSourceReader.MeasuredDecodedLength(content));
+    }
+
+    /// <summary>
+    /// A message whose video attachment is <paramref name="videoBytes"/> zero
+    /// bytes in base64 wrapped at 76 characters, as mailers wrap it, or, when
+    /// <paramref name="quotedPrintable"/>, that many "A" bytes in
+    /// quoted-printable lines of 76 characters ending in soft line breaks,
+    /// followed by an optional attachment. Written out directly, so the test
+    /// never holds the video's bytes as well as the message's.
+    /// </summary>
+    private static TestEmail LargeVideoEmail(
+        long videoBytes,
+        (string FileName, string MediaType, byte[] Content)? after,
+        bool quotedPrintable = false)
     {
         using var output = new MemoryStream();
         void Line(string text)
@@ -1346,29 +1431,47 @@ public sealed class StructuredIntakeSourceReaderTests
         Line("The walkaround video is attached.");
         Line("--=_large");
         Line("Content-Type: video/mp4; name=\"walkaround.mp4\"");
-        Line("Content-Transfer-Encoding: base64");
+        Line(quotedPrintable ? "Content-Transfer-Encoding: quoted-printable" : "Content-Transfer-Encoding: base64");
         Line("Content-Disposition: attachment; filename=walkaround.mp4");
         Line("");
 
-        // Three zero bytes encode to "AAAA"; 76 characters hold 19 groups, so
-        // a full line is 57 bytes of video.
-        var groups = videoBytes / 3;
-        const int groupsPerLine = 19;
-        var fullLine = Encoding.ASCII.GetBytes(new string('A', groupsPerLine * 4) + "\r\n");
-        var remaining = groups;
-        while (remaining > 0)
+        if (quotedPrintable)
         {
-            var count = (int)Math.Min(groupsPerLine, remaining);
-            if (count == groupsPerLine)
+            // "A" stands for itself; 75 of them and the "=" of a soft line
+            // break fill a line, and the last line carries the rest.
+            const int bytesPerLine = 75;
+            var softLine = Encoding.ASCII.GetBytes(new string('A', bytesPerLine) + "=\r\n");
+            var left = videoBytes;
+            while (left > bytesPerLine)
             {
-                output.Write(fullLine, 0, fullLine.Length);
-            }
-            else
-            {
-                Line(new string('A', count * 4));
+                output.Write(softLine, 0, softLine.Length);
+                left -= bytesPerLine;
             }
 
-            remaining -= count;
+            Line(new string('A', (int)left));
+        }
+        else
+        {
+            // Three zero bytes encode to "AAAA"; 76 characters hold 19 groups, so
+            // a full line is 57 bytes of video.
+            var groups = videoBytes / 3;
+            const int groupsPerLine = 19;
+            var fullLine = Encoding.ASCII.GetBytes(new string('A', groupsPerLine * 4) + "\r\n");
+            var remaining = groups;
+            while (remaining > 0)
+            {
+                var count = (int)Math.Min(groupsPerLine, remaining);
+                if (count == groupsPerLine)
+                {
+                    output.Write(fullLine, 0, fullLine.Length);
+                }
+                else
+                {
+                    Line(new string('A', count * 4));
+                }
+
+                remaining -= count;
+            }
         }
 
         if (after is { } following)

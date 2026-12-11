@@ -30,6 +30,10 @@ namespace Pegasus.Web.Pages.Integrations.Glass;
 /// and <see cref="OnGetGoAsync"/> settles it before it answers.
 /// </para>
 /// <para>
+/// A session waiting for its vehicle to be chosen goes on to the vehicle
+/// picker (round v65).
+/// </para>
+/// <para>
 /// A build's own work reopens the estimate it landed, so once the
 /// build is done <see cref="OnGetGoAsync"/> sends this window on to that
 /// session's own window, which opens the estimator here as after any launch.
@@ -125,6 +129,12 @@ public sealed class OpeningModel(
         if (glassWork.IsInFlight(session.Id))
         {
             return RedirectToPage("/Integrations/Glass/Opening", new { sessionId });
+        }
+        if (GlassVehiclePick.AwaitsVehiclePick(session))
+        {
+            // A plate Glass's does not know: the Engineer chooses the vehicle
+            // in this window before anything is made (round v65).
+            return RedirectToPage("/Integrations/Glass/Vehicle", new { sessionId });
         }
         if (await ReopenedBuildAsync(session, staffId, cancellationToken) is { } reopened)
         {

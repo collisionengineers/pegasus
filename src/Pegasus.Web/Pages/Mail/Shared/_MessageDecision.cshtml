@@ -111,7 +111,7 @@
                       asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                       asp-route-search="@Model.SearchTerm"
                       asp-route-queue="@Model.QueueFilter"
-                      asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                      asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                       asp-route-pageNumber="@Model.PageNumber"
                       asp-route-dialog="@(Model.InDialog ? "true" : null)"
                       asp-route-returnCase="@Model.ReturnCase"
@@ -141,7 +141,7 @@
                         <form method="post" class="mail-settings-actions" asp-page-handler="MarkQueryDone" asp-route-id="@summary.Id"
                               asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                               asp-route-search="@Model.SearchTerm" asp-route-queue="@Model.QueueFilter"
-                              asp-route-sort="@(Model.OldestFirst ? "oldest" : null)" asp-route-pageNumber="@Model.PageNumber"
+                              asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue" asp-route-pageNumber="@Model.PageNumber"
                               asp-route-dialog="@(Model.InDialog ? "true" : null)"
                               asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue">
                             <input type="hidden" name="queryId" value="@query.Id" />
@@ -154,7 +154,7 @@
                         <form method="post" class="mail-settings-actions" asp-page-handler="OpenQuery" asp-route-id="@summary.Id"
                               asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                               asp-route-search="@Model.SearchTerm" asp-route-queue="@Model.QueueFilter"
-                              asp-route-sort="@(Model.OldestFirst ? "oldest" : null)" asp-route-pageNumber="@Model.PageNumber"
+                              asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue" asp-route-pageNumber="@Model.PageNumber"
                               asp-route-dialog="@(Model.InDialog ? "true" : null)"
                               asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue">
                             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />

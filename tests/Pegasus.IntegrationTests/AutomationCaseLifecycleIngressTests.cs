@@ -1550,14 +1550,68 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Null(released.HoldReason);
             Assert.Equal(1, await db.CaseWorkflowEvents.AsNoTracking()
                 .CountAsync(row => row.CaseId == releasedCaseId && row.EventType == "case_held"));
-            // The initial report is sent and no Repair invoice is filed, so
-            // the next report is not initial and waits on the Repair invoice
-            // blocker (CaseReportGenerationTests reads the blocker from these facts).
+            // The initial report was sent; without an invoice the next report
+            // is still initial after staff release the hold.
             var garage = await CaseGarage.ReadAsync(db, releasedCaseId, CancellationToken.None);
-            Assert.True(garage.InitialReportSent);
             Assert.False(garage.RepairInvoiceFiled);
-            Assert.False(GarageAuthorisationPolicy.MakesInitialReport(garage));
+            Assert.True(GarageAuthorisationPolicy.MakesInitialReport(garage));
         }
+    }
+
+    [Fact]
+    public async Task AnotherAcceptedInitialReportSendRecordsAnotherLineAndReholdsAReleasedCase()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (caseId, firstSend) = await SeedHeldGarageAuditAsync(mcpFactory, "resend-engineer");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        Assert.Equal(
+            nameof(CaseLifecycleState.ReportPreparation),
+            await GarageActionAsync(mcpFactory, client, token, caseId, 1, "release_hold",
+                "mcp:release-for-correction", "Correct the initial report."));
+        Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, firstSend));
+
+        var correctedGeneration = await SeedInitialReportAsync(mcpFactory, caseId, supersede: true);
+        var secondSend = await SeedInitialReportSendAsync(
+            mcpFactory, correctedGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+        Assert.True(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
+        Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
+        Assert.Equal(CaseLifecycleState.Held, await StateAsync(mcpFactory, caseId));
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal(2, await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
+            row.CaseId == caseId && row.EventType == GarageAuthorisationPolicy.InitialReportSentEventType));
+        Assert.Equal(2, await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
+            row.CaseId == caseId && row.EventType == "case_held"));
+        var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
+        Assert.True(workflow.HoldAwaitsRepairInvoice);
+    }
+
+    [Fact]
+    public async Task RemovingTheInvoiceAfterTheRealReportWasSentKeepsTheInvoiceGate()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (caseId, _) = await SeedHeldGarageAuditAsync(mcpFactory, "invoice-removal-engineer");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        await AddGarageDocumentAsync(mcpFactory, client, token, caseId, 1, "RepairInvoice", "invoice.pdf");
+        var realGeneration = await SeedInitialReportAsync(mcpFactory, caseId, initial: false, supersede: true);
+        await SeedInitialReportSendAsync(mcpFactory, realGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var invoice = await db.Set<DocumentOccurrenceEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.RepairInvoice);
+        invoice.SemanticRole = DocumentSemanticRole.Other;
+        await db.SaveChangesAsync();
+
+        var garage = await CaseGarage.ReadAsync(db, caseId, CancellationToken.None);
+        Assert.False(garage.RepairInvoiceFiled);
+        Assert.True(garage.InitialAndRealReportSent);
+        Assert.False(GarageAuthorisationPolicy.MakesInitialReport(garage));
     }
 
     /// <summary>
@@ -1975,7 +2029,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A confirmed report of the Case's work, initial unless said otherwise.</summary>
     private static async Task<Guid> SeedInitialReportAsync(
-        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true)
+        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -1987,7 +2041,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             CaseId = caseId,
             WorkId = caseId,
             CaseVersion = 1,
-            SnapshotHash = new string('1', 64),
+            SnapshotHash = id.ToString("N").PadRight(64, '0'),
             SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"seed-initial-{id:N}"),
             TemplateVersion = "assessment-report/v1",
             RendererVersion = "renderer/v1",
@@ -1997,6 +2051,14 @@ public sealed class AutomationCaseLifecycleIngressTests
             Version = 1
         });
         await db.SaveChangesAsync();
+        if (supersede)
+        {
+            await db.Set<CaseReportGenerationEntity>()
+                .Where(item => item.CaseId == caseId && item.Id != id && item.SupersededById == null)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, nameof(Pegasus.Core.Reports.CaseReportGenerationState.Stale))
+                    .SetProperty(item => item.SupersededById, id));
+        }
         return id;
     }
 

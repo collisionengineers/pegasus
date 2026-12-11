@@ -24,6 +24,41 @@ public sealed class GroupedIntakeTests
     }
 
     [Fact]
+    public async Task ManualUploadAcceptsSeventyFiveFilesAsOneGroup()
+    {
+        var submission = new FakeSubmission();
+        var files = Enumerable.Range(0, IntakeEnvelopeLimits.MaximumManualUploadFileCount)
+            .Select(index => new StreamedGroupedIntakeFile(
+                index,
+                Source($"photo-{index}.jpg", [(byte)(index + 1)])))
+            .ToArray();
+        var result = await new SubmitGroupedIntake(
+            submission,
+            new FakeGroupStore(),
+            TimeProvider.System).ExecuteStreamedAsync(Request("manual-75") with { Files = files });
+
+        Assert.Equal(75, result.Members.Count);
+        Assert.Equal(75, submission.Sources.Count);
+    }
+
+    [Fact]
+    public async Task ManualUploadRefusesSeventySixFilesBeforeRetainingAny()
+    {
+        var submission = new FakeSubmission();
+        var files = Enumerable.Range(0, IntakeEnvelopeLimits.MaximumManualUploadFileCount + 1)
+            .Select(index => new StreamedGroupedIntakeFile(
+                index,
+                Source($"photo-{index}.jpg", [(byte)(index + 1)])))
+            .ToArray();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new SubmitGroupedIntake(submission, new FakeGroupStore(), TimeProvider.System)
+                .ExecuteStreamedAsync(Request("manual-76") with { Files = files }));
+
+        Assert.Empty(submission.Sources);
+    }
+
+    [Fact]
     public async Task TheRosterIsTheHeldMembersPlusTheOnesAddedWithoutReadingTheGroupAgain()
     {
         var submission = new FakeSubmission();

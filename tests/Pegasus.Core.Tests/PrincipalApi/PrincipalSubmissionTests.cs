@@ -251,7 +251,7 @@ public sealed class PrincipalSubmissionTests
         var intake = new FakeIntakeSubmission();
 
         var tooMany = Enumerable
-            .Range(0, IntakeEnvelopeLimits.MaximumBatchFileCount + 1)
+            .Range(0, IntakeEnvelopeLimits.MaximumPrincipalApiFileCount + 1)
             .Select(index => File(index, (byte)(index + 1)))
             .ToArray();
         var error = await Assert.ThrowsAsync<PrincipalSubmissionException>(

@@ -146,20 +146,21 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.20.0 - 9 December 2026 (deployment live)
+## Release 1.22.1 - 11 December 2026 (deployment live)
 
-Release 1.20.0 deployed `dev` at the merge of #2576: 43 pull requests since `v1.19.0`, 26 of them on `dev`'s own line, among them WhatsApp intake, viewer, suggested links, classifier and reader health (#2522, #2527, #2529, #2530, #2531, #2545, #2562), Desktop Assessment as a report wording tick (#2561), a second Audit report's own name (#2569), the Audatex invoice-form print (#2566), the Glass's waiting state and reader fixes (#2563, #2568, #2570, #2571), the classifier's existing-job check (#2564) and the Automation MCP's filing and scanned pages (#2572, #2575). Normal route after five additive migrations, with provision; the restart was the only outage. Approved by the operator: "You have authority now for the deploy. I grant it once you okay the dev -> main PR and deem that it passes review"; the review and its sign-offs are on #2586. Production has no WhatsApp reader, token or rows; its Worker's WhatsApp ticks run and find nothing.
+Release 1.22.1 deployed `dev` at the merge of #2658: one bug fix since `v1.22.0`. A mail whose filing had begun on one Case and was then re-linked to another now files on the second, and a failed Case-filing replay attempt logs its cause (#2660, issue #2656). Normal route; no migration; no provision; one Web restart at about 00:03Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `f1f9e5a98764892aafd474aa5530f9a34367d546`, promoted from `2ebe88cca1eab5a048fbb98ca8fba6484db32558` after the smoke; `main` and the annotated tag `v1.20.0` read it back |
-| Packages | manifest `048B3C738033CD38A34ADD0567B80B4CDA11256CACF3AB692EE434723201E63B`; `web.zip` `E9C30DC647C926110ACB028D393103B29926790533CD25BDD3E7B0CB3CD35088`; `worker.zip` `80F5017E6483956A03D03967C0F17679DD1AE3B69EED3A7472CC91344B6B1FD8`; `classifier.zip` `53FE992383E9A782B2D4AEFD882E7EBEEE41FACED7924EB476ED1CA7F42FA0AD`; `efbundle` `E4CFEB106803DBF6256800AC51DEE26840555FB10F89A7A99E49BFCD38557A91` |
-| Candidate CI | dev push run 48194239784 green; the preflight listed 26 pull requests, each green; nothing was waived. The preflight proposed 1.20.0 (MINOR: a migration); the test instance served the candidate and its Smoke passed |
-| Migration | head `20261207223000_AllowWorkerDiscardSupersededUploadGroups` to `20261208140000_SecondAuditReportNames`, five additive migrations: `AddWhatsAppReaderObservations`, `WhatsAppBurstClaims`, `AddClassifierRunSource` (a required column, default `mail`), `WhatsAppReaderStoreEvidence` and `SecondAuditReportNames` (two nullable columns); restore point 2026-12-09T00:30:05Z before SQL (earliestRestoreDate 2026-12-02T00:30:05Z). Rollback boundary: a Glass's session stored in the new state `AwaitingGlass` cannot be read by the 1.19.0 Web package, so count such sessions before any rollback of Web, and settle them or roll forward |
-| Deployment | a 2 minute shutdown countdown completed, the first release to show it; `azd provision` succeeded in 116 s, moving `Box__HoldingFolderId` from `415928884118`, which Box answers 404 for, to `445395263790` on Web and Worker (the operator on #2539: "use 445395263790"), and both read it back; Web OneDeploy `fd128fe8-d23d-4a0f-97d7-ae79fe48feac`, package bytes equal to the approved `web.zip`; Worker `09bf86ba-0461-4355-8abe-db27ec30e57e`; classifier `debe81bf-5d12-4b3c-9885-3580d8b5980e`, `Running` |
-| Smoke | passed at 00:39:53Z; `/diagnostics/version` reads `1.20.0` at the SHA. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:35:00Z. By 00:34Z the Worker's grouped-image sweep had held five upload groups of 7 and 8 December (45 images) in the new holding folder, after failing on them at every pass before, and their custody reads confirmed. No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-1.20.0-f1f9e5a9` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-before-1.20.0-20261209T0019Z.tsv` (24 hours to 00:19Z) |
-| Owed | the Query Store after window (#2588); the `desk@` Sent poll still fails as it did on 1.19.0 (#2481, fix in review); the receipts stranded while the holding folder was missing (#2539) |
+| Source | `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa`, promoted from `16410141897f21b362a121e752d289abdc9abca8` after the smoke; `main` and the annotated tag `v1.22.1` read it back |
+| Packages | manifest `9F9EBC6333C74C8B53F3A5E214ADA5A96ED98BC41754E984488B166ED7E42DAF`; `web.zip` `CD49C339D296B48784B00E7B4C010E5B6FBEF8A1371D89B7EDE2A79B5714FEA0`; `worker.zip` `8F3668FBAD9833AC9F558AF76D04E1A32A287B8FC7A15ABBC24E4303CAED0EAE` |
+| Candidate CI | dev push run 48675460179 green; the preflight listed two pull requests (#2658, #2660), each green; nothing was waived. The preflight proposed 1.23.0 because the record pull request #2658 closes no issue; the packages were built as 1.22.1 with `-Version`, the range being one bug fix and a docs record. The test instance served the candidate and its Smoke passed |
+| Migration | none (head `20261210160136_AddGlassVehicleChoices`) |
+| Deployment | on the operator's order of 10 December 2026, "2656 should be a resolve immediately and redeploy"; a 1 minute shutdown countdown completed; started 23:59:07Z on 10 December; Web OneDeploy `b3d43cf7-85f4-4cd4-abfe-d2257ff2b035` (succeeded 00:03:35Z); Worker `6c08cc66-bca9-433e-a6b0-28aa5bb23638`; classifier `b4e8c669-6fe7-4bf8-8a79-6f22f183ddef`; provision not run |
+| Smoke | passed at 00:09:31Z; `/diagnostics/version` reads `1.22.1` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:05:00Z |
+| Focused check | the three receipts the defect had stranded were read on production before any re-drive: `ACSP26003-p` already held all ten of its mail's files by content (added through the connector on 10 December), and `a.ULA26010-p` 26 of 28 from each of two mails, so nothing was re-driven and nothing but the release was written |
+| Evidence | `artifacts/releases/release-1.22.1-2d1e9c7d` on `cemattypc-1`; the run's logs in `artifacts/releases/_logs/` |
+| Owed | Release 1.22.0's checks stand (#2657) |
 
 ## Retained evidence and recovery basis
 
@@ -180,8 +181,9 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2511](https://github.com/collisionengineers/pegasus/issues/2511) | Release 1.19.0's Query Store after window and its comparison |
-| [#2588](https://github.com/collisionengineers/pegasus/issues/2588) | Release 1.20.0's Query Store after window and its comparison |
+| [#2657](https://github.com/collisionengineers/pegasus/issues/2657) | Release 1.22.0's Query Store after window and its comparison, Glass's vehicle picker seen working on production, and two paths not yet proved: importing an estimate with lines for a picked vehicle, reopening after a refused return |
+| [#2639](https://github.com/collisionengineers/pegasus/issues/2639) | Release 1.21.0's Query Store after window and its comparison, with the after-release readings owed on #2500, #2501, #2503, #2504 and #2612 |
+| [#2640](https://github.com/collisionengineers/pegasus/issues/2640) | The release script: provision's restart overlaps the Web package deploy |
 | [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
 | [#2539](https://github.com/collisionengineers/pegasus/issues/2539) | The intake stranded while the holding folder was missing: every receipt's files seen held or filed |
 | [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |

@@ -27,6 +27,12 @@ public sealed partial class DetailsModel
     private const string CommitResultView = "/Pages/Cases/Shared/_CaseCommitResult.cshtml";
 
     /// <summary>
+    /// Whether the answer to a commit draws the aside: not when its report
+    /// readiness could not be read against the Case as it then stood (#2644).
+    /// </summary>
+    public bool CommitAnswerDrawsAside { get; private set; } = true;
+
+    /// <summary>
     /// Answers a commit that ran, landed or refused, with the parts the script
     /// swaps. A save keeps the session's lease and issues the next token itself,
     /// so the answer carries it; a commit that landed but ended the
@@ -36,6 +42,15 @@ public sealed partial class DetailsModel
     /// hands it the notices and the commit it confirms.
     /// <paramref name="committedData"/> is the Case data the save itself
     /// projected, when it landed, so the frame is read without it (#1951).
+    /// A save that landed is never answered as a failure because the Case
+    /// moved on while its answer was read (#2644): the report readiness read
+    /// refuses a Case newer than the frame it reuses, so the answer is read
+    /// once more without it and leaves the aside, the one part drawn from it,
+    /// to a catch up. Every form that answer draws names the save's own
+    /// version, so the page stands behind the Case as one: a later save
+    /// reconciles what system work filled since, every form moves on with the
+    /// next commit's lease, and each edit heartbeat sees the Case past the page
+    /// and asks for a catch up until one lands.
     /// </summary>
     private async Task<IActionResult> AnswerCommitAsync(
         Guid id,
@@ -54,7 +69,28 @@ public sealed partial class DetailsModel
         SectionFilter = section;
         try
         {
-            if (!await LoadCommitResultAsync(id, actor, carriesPreparation, committedData, cancellationToken))
+            bool found;
+            try
+            {
+                found = await LoadCommitResultAsync(
+                    id, actor, carriesPreparation, committedData, drawsReadiness: true, cancellationToken);
+            }
+            catch (CaseVersionConflictException) when (heldEditorCommit is not null)
+            {
+                // The write landed and the Case has moved past what this
+                // answer read. The save's data is older than the Case now, so
+                // the frame is read again, and readiness is left to the catch up.
+                found = await LoadCommitResultAsync(
+                    id, actor, carriesPreparation, null, drawsReadiness: false, cancellationToken);
+                if (found && heldEditorCommitVersion is { } savedVersion && Case is { } answered)
+                {
+                    Case = answered with
+                    {
+                        Frame = answered.Frame with { Workflow = answered.Workflow with { Version = savedVersion } }
+                    };
+                }
+            }
+            if (!found)
             {
                 return NotFound();
             }
@@ -84,14 +120,18 @@ public sealed partial class DetailsModel
     /// the valuation calculator now opens on; and, when the commit recorded
     /// staged crops or rotations, Files.
     /// Nothing a section draws is read. The phases keep the page's names.
+    /// Without <paramref name="drawsReadiness"/> the report readiness is not
+    /// read and the answer does not draw the aside.
     /// </summary>
     private async Task<bool> LoadCommitResultAsync(
         Guid id,
         ActionActor actor,
         bool carriesPreparation,
         CaseDataProjection? committedData,
+        bool drawsReadiness,
         CancellationToken cancellationToken)
     {
+        CommitAnswerDrawsAside = drawsReadiness;
         using var activity = DocumentReadTelemetry.Start("web.case.commit");
         var work = WorkSelector;
         (Case, var workspace) = await ReadFrameAndWorkspaceAsync(id, actor, work, cancellationToken, committedData);
@@ -124,7 +164,7 @@ public sealed partial class DetailsModel
         using var reads = new BoundedReads(cancellationToken);
         using (DocumentReadTelemetry.Start("web.case.engineer-sections"))
         {
-            var readiness = AssessmentCanOpen
+            var readiness = AssessmentCanOpen && drawsReadiness
                 ? reads.Start(token => reportSnapshotSource.GetAsync(id, actor, work, reuse, token))
                 : null;
             var generation = reads.Start(token =>

@@ -47,6 +47,7 @@ pegasus_web_runtime_role,D,DELETE,EmailResponseEvidence
 pegasus_web_runtime_role,D,DELETE,EmailTemplates
 pegasus_web_runtime_role,D,DELETE,ExternalWorkItems
 pegasus_web_runtime_role,D,DELETE,GeneratedCaseArtifacts
+pegasus_web_runtime_role,D,DELETE,GlassVehicleChoices
 pegasus_web_runtime_role,D,DELETE,ImageIntakeLifecycleEvents
 pegasus_web_runtime_role,D,DELETE,ImageIntakeSequences
 pegasus_web_runtime_role,D,DELETE,ImageIntakes
@@ -211,6 +212,7 @@ pegasus_web_runtime_role,G,INSERT,EmailTemplates
 pegasus_web_runtime_role,G,INSERT,ExternalWorkItems
 pegasus_web_runtime_role,G,INSERT,GeneratedCaseArtifacts
 pegasus_web_runtime_role,G,INSERT,GlassRepairEstimateSessions
+pegasus_web_runtime_role,G,INSERT,GlassVehicleChoices
 pegasus_web_runtime_role,G,INSERT,GuideValuationFetches
 pegasus_web_runtime_role,G,INSERT,ImageIntakeLifecycleEvents
 pegasus_web_runtime_role,G,INSERT,ImageIntakeSequences
@@ -343,6 +345,7 @@ pegasus_web_runtime_role,G,SELECT,EmailTemplates
 pegasus_web_runtime_role,G,SELECT,ExternalWorkItems
 pegasus_web_runtime_role,G,SELECT,GeneratedCaseArtifacts
 pegasus_web_runtime_role,G,SELECT,GlassRepairEstimateSessions
+pegasus_web_runtime_role,G,SELECT,GlassVehicleChoices
 pegasus_web_runtime_role,G,SELECT,GuideValuationFetches
 pegasus_web_runtime_role,G,SELECT,ImageIntakeLifecycleEvents
 pegasus_web_runtime_role,G,SELECT,ImageIntakeSequences
@@ -467,6 +470,7 @@ pegasus_web_runtime_role,G,UPDATE,EmailTemplates
 pegasus_web_runtime_role,G,UPDATE,ExternalWorkItems
 pegasus_web_runtime_role,G,UPDATE,GeneratedCaseArtifacts
 pegasus_web_runtime_role,G,UPDATE,GlassRepairEstimateSessions
+pegasus_web_runtime_role,G,UPDATE,GlassVehicleChoices
 pegasus_web_runtime_role,G,UPDATE,GuideValuationFetches
 pegasus_web_runtime_role,G,UPDATE,ImageIntakeSequences
 pegasus_web_runtime_role,G,UPDATE,ImageIntakes
@@ -573,6 +577,7 @@ pegasus_worker_runtime_role,D,DELETE,EmailTemplates
 pegasus_worker_runtime_role,D,DELETE,ExternalWorkItems
 pegasus_worker_runtime_role,D,DELETE,GeneratedCaseArtifacts
 pegasus_worker_runtime_role,D,DELETE,GlassRepairEstimateSessions
+pegasus_worker_runtime_role,D,DELETE,GlassVehicleChoices
 pegasus_worker_runtime_role,D,DELETE,GuideValuationFetches
 pegasus_worker_runtime_role,D,DELETE,ImageIntakeLifecycleEvents
 pegasus_worker_runtime_role,D,DELETE,ImageIntakeSequences

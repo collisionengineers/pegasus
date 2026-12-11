@@ -10,6 +10,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -2643,6 +2644,25 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         var estate = await Estate.CreateDocumentAsync(image, "image/png");
         await using (estate)
         {
+            await using (var modelContext = await estate.Database.CreateContextAsync())
+            {
+                var model = modelContext.GetService<IDesignTimeModel>().Model;
+                var versions = model.FindEntityType(typeof(DocumentVersionEntity))!;
+                var recentVersions = Assert.Single(versions.GetIndexes(), index =>
+                    index.Properties.Count == 2
+                        && index.Properties[0].Name == nameof(DocumentVersionEntity.CreatedAtUtc)
+                        && index.Properties[1].Name == nameof(DocumentVersionEntity.Id));
+                Assert.Equal(
+                    "[CustodyStatus] = N'Confirmed' AND [IsCurrent] = 1 AND [IsLogicallyRemoved] = 0",
+                    recentVersions.GetFilter());
+                Assert.Collection(
+                    recentVersions.GetIncludeProperties()!,
+                    property => Assert.Equal(nameof(DocumentVersionEntity.DocumentId), property),
+                    property => Assert.Equal(nameof(DocumentVersionEntity.ContentLength), property),
+                    property => Assert.Equal(nameof(DocumentVersionEntity.MediaType), property),
+                    property => Assert.Equal(nameof(DocumentVersionEntity.Sha256), property));
+            }
+
             var now = estate.Clock.GetUtcNow();
             var versionId = estate.Request.VersionId!.Value;
             await using (var db = await estate.Database.CreateContextAsync())

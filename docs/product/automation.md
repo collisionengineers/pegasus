@@ -36,10 +36,17 @@ on and off.
 - It holds the casework right only: no Administrator, configuration,
   credential, cloud, release or deletion authority. No tool reaches a
   `Manage*` right.
-- One Automation client registration issues its tokens by client credentials,
-  for scripted callers such as the classifier agent. The same registration
-  issues a connector's tokens, which name a person and are not the Automation
-  Actor's ([Connectors](#connectors)).
+- The Automation client registration issues tokens by client credentials for
+  scripted callers. The same registration issues a connector's tokens, which
+  name a person and are not the Automation Actor's ([Connectors](#connectors)).
+  The WhatsApp classifier has its own client credentials. Its server-side tool
+  boundary permits only Case search and get, WhatsApp chat get, message list and
+  window, media download, classifier run recording, and WhatsApp link and mark.
+  Its link and mark require `eligibleOnly` and `expectedVersions`. The same
+  Automation stop control stops this client. Its client id and secret are
+  configured as `AutomationMcp:WhatsAppClassifierClientId` and
+  `AutomationMcp:WhatsAppClassifierClientSecret`; the classifier receives
+  those credentials as `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
 - Its calls are recorded in the Action logs area **Automation**; a lease
   it held is named in a take-over's history as AI.
 
@@ -233,6 +240,11 @@ and other Case work.
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
   returns Core's refusal when Core refuses.
+- `pegasus_case_get` returns the current saved Case-detail values accepted by
+  `pegasus_case_update_details` in its `details` object, including vehicle
+  year, mileage, inspection dates, and the Case-local contact and note values.
+  Recent history carries the changed Case-data summary; it does not list every
+  separately stored workflow value, such as the Sign-off Engineer pick.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -955,8 +967,8 @@ plate read of its photographs.
    it an Audit; `Audit` when asked to audit or review another engineering
    firm's original report, attached or not, or auditing a garage's repair for a
    Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both, and for every PCH inspection
-   request).
+   `InspectionAndAudit` when asked for both, for every PCH inspection
+   request, and for every QDOS `ENGINEER NOTIFICATION`).
    - Before it creates a Case the agent looks for an existing job: it reads
      each attached document that is not an image and runs both of step 3's
      lookups for the e-mail, and the create tool refuses until it has

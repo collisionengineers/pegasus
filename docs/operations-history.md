@@ -1,7 +1,7 @@
 # Operations history
 
 One line for each dated record that [operations](operations.md) no longer
-holds: Releases 39 to 1.19.0 and the intake wipes, observations, data changes
+holds: Releases 39 to 1.22.0 and the intake wipes, observations, data changes
 and test-instance records between them. Rows from Release 124 onward link to
 their full text at commit `dd1662589` (`docs/operations.md` before it became
 current estate only), Release 1.13.0's to commit `0bc39556c`, Release 1.14.0's to commit `cf712c1ef`, Release 1.15.0's to commit `050ec01f9`, and Releases 1.16.0 and 1.17.0's, written after the fact, to commit `130277870`; earlier rows
@@ -41,6 +41,9 @@ observation was.
 
 | Record | Date | Route or kind | Source | Full record |
 | --- | --- | --- | --- | --- |
+| Release 1.22.0 (deployment live) | 10 December 2026 | normal | `164101418` | [record](https://github.com/collisionengineers/pegasus/blob/2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa/docs/operations.md#release-1220---10-december-2026-deployment-live) |
+| Release 1.21.0 (deployment live) | 10 December 2026 | normal | `fa76770d3` | [record](https://github.com/collisionengineers/pegasus/blob/16410141897f21b362a121e752d289abdc9abca8/docs/operations.md#release-1210---10-december-2026-deployment-live) |
+| Release 1.20.0 (deployment live) | 9 December 2026 | normal | `f1f9e5a98` | [record](https://github.com/collisionengineers/pegasus/blob/fa76770d3226964bb68c9f2cf35c5257ee8a0a7d/docs/operations.md#release-1200---9-december-2026-deployment-live) |
 | Release 1.19.0 (deployment live) | 8 December 2026 | normal | `2ebe88cca` | [record](https://github.com/collisionengineers/pegasus/blob/f1f9e5a98764892aafd474aa5530f9a34367d546/docs/operations.md#release-1190---8-december-2026-deployment-live) |
 | Release 1.18.0 (deployment live) | 7 December 2026 | destructive | `050ec01f9` | [record](https://github.com/collisionengineers/pegasus/blob/2ebe88cca1eab5a048fbb98ca8fba6484db32558/docs/operations.md#release-1180---7-december-2026-deployment-live) |
 | Release 1.17.0 (deployment live) | 7 December 2026 | destructive | `1762df603` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-1000---7-december-2026-deployment-live) |

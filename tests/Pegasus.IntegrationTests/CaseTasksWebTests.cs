@@ -188,6 +188,34 @@ public sealed class CaseTasksWebTests
     }
 
     /// <summary>
+    /// #2479: picking a place at Inspect at saved nothing, because every option
+    /// carried data-typed-choice (Razor writes a data- attribute even for a
+    /// null value) and the script's commit passes a typed choice by. Only
+    /// Manual entry, the choice whose address is typed next, carries it.
+    /// </summary>
+    [Fact]
+    public async Task OnlyManualEntryAtInspectAtIsATypedChoice()
+    {
+        var store = new RecordingCaseDetailsStore();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<Pegasus.Core.Address.IInspectionAddressChoicesQueries>(services, store));
+
+        var page = await GetHtmlAsync(
+            workspace.Client,
+            $"/Cases/{store.CaseId:D}?section=inspection");
+
+        var selectStart = page.IndexOf("id=\"inspection-address-choice\"", StringComparison.Ordinal);
+        Assert.True(selectStart >= 0, "The Inspect at choice is not rendered.");
+        var select = page[selectStart..page.IndexOf("</select>", selectStart, StringComparison.Ordinal)];
+        var options = Regex.Matches(select, "<option\\b[^>]*>")
+            .Select(match => match.Value)
+            .ToArray();
+        Assert.Contains(options, option => option.Contains("value=\"ImageBasedAssessment\"", StringComparison.Ordinal));
+        var typed = Assert.Single(options, option => option.Contains("data-typed-choice", StringComparison.Ordinal));
+        Assert.Contains("value=\"ManualEntry\"", typed, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The Overview editor writes the same editable values, so it must carry the
     /// claimant's own contact number and address too: the Case save replaces the
     /// submitted section whole, so anything the form omits would be cleared.

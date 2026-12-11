@@ -13,11 +13,17 @@ public sealed class WorkCentreDismissalPersistenceTests
     /// <summary>
     /// A later dismissal moves the record's instant on and records who; a
     /// dismissal that arrives with an earlier instant never moves it back.
+    /// Only the first dismissal inserts: a re-dismissal never sends an insert
+    /// that the record's key refuses, which SQL Server and the telemetry would
+    /// record as an error.
     /// </summary>
     [Fact]
     public async Task ALaterDismissalMovesTheInstantOnAndAnEarlierOneNeverBack()
     {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var statements = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(statements));
+        statements.Reset();
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>();
         var recordId = Guid.NewGuid();
@@ -28,6 +34,7 @@ public sealed class WorkCentreDismissalPersistenceTests
         await store.DismissAsync(recordId, At.AddHours(1), second, CancellationToken.None);
         await store.DismissAsync(recordId, At.AddMinutes(30), first, CancellationToken.None);
 
+        Assert.Equal(1, statements.CountContaining("INSERT", "[WorkCentreDismissals]"));
         Assert.Equal(At.AddHours(1), (await store.ListAsync([recordId], CancellationToken.None))[recordId]);
         await using var context = await database.CreateContextAsync();
         Assert.Equal(
@@ -36,10 +43,17 @@ public sealed class WorkCentreDismissalPersistenceTests
                 .Single(item => item.RecordId == recordId).DismissedBySubjectId);
     }
 
+    /// <summary>
+    /// Parallel dismissals of one record queue on its key: one inserts, the
+    /// rest find its row, so none sends an insert the key refuses.
+    /// </summary>
     [Fact]
     public async Task ConcurrentDismissalsOfOneRecordLeaveOneRow()
     {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var statements = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(statements));
+        statements.Reset();
         var recordId = Guid.NewGuid();
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
@@ -53,6 +67,7 @@ public sealed class WorkCentreDismissalPersistenceTests
         await using var context = await database.CreateContextAsync();
         var row = Assert.Single(context.Set<WorkCentreDismissalEntity>().ToArray());
         Assert.Equal(At.AddSeconds(7), row.DismissedAtUtc);
+        Assert.Equal(1, statements.CountContaining("INSERT", "[WorkCentreDismissals]"));
     }
 
     /// <summary>The Work Centre asks about every row at once: more records than SQL Server's parameter limit.</summary>

@@ -1461,6 +1461,9 @@ public sealed class AutomationGlassIngressTests
     {
         var sessionId = Guid.NewGuid();
         var engineerId = Guid.NewGuid();
+        // An Engineer's session with the estimator open has its vehicle and
+        // estimate; without them it would be waiting for the vehicle picker.
+        var providerId = sessionId.ToString("N")[..7].ToUpperInvariant();
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IGlassRepairEstimateSessionStore>().CreateAsync(
             new GlassRepairEstimateSessionMaterial(
@@ -1474,8 +1477,8 @@ public sealed class AutomationGlassIngressTests
                     Version: 0,
                     OperationKey: "launch-" + login,
                     SeedUtcNow,
-                    ProviderVehicleId: null,
-                    ProviderEstimateId: null,
+                    ProviderVehicleId: "V" + providerId,
+                    ProviderEstimateId: "E" + providerId,
                     FailureCode: null),
                 protectedProviderState: "protected:fixture:not-a-secret",
                 GlassRepairEstimateGateway.CallbackDigestOf(GlassRepairEstimateCallbackWebTests.NewCorrelation())),

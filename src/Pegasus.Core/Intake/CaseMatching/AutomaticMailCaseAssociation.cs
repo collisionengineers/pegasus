@@ -81,7 +81,11 @@ public interface IAutomaticMailCaseAssociationEvidenceQueries
 /// broader signal no longer vetoes a narrower one that agrees with it. The
 /// receipt's recorded case-match decision still outranks them: a Case it
 /// eliminated is never the target, and an Ambiguous decision links nothing.
-/// (the shared eliminator). The
+/// (the shared eliminator). An e-mail that is itself a new instruction with
+/// its own claim reference and registration creates its own Case, even when it
+/// replies to an e-mail on another Case (operator, 11 December 2026): thread
+/// and reply headers alone never link it (<see cref="IsOwnNewInstruction"/>).
+/// The
 /// target may be a Triage Case: a reply links to the Triage as a reply links
 /// to a Case. The plate the message's photographs read, inside its PDF or
 /// attached beside it, is its registration when it names none.
@@ -93,7 +97,7 @@ public sealed class AssociateRetainedMailWithCase(
     ICaseStaffNotifier? caseNotifier = null)
 {
     public const string PolicyKey = "mail_case_association";
-    public const int PolicyVersion = 3;
+    public const int PolicyVersion = 4;
     private const string SystemActor = "system-worker:intake-processing";
 
     /// <summary>The linking signals, in the order the reason names them.</summary>
@@ -116,14 +120,22 @@ public sealed class AssociateRetainedMailWithCase(
     /// processing pass and the thread sibling sweep both come here
     /// (<see cref="AssociateThreadSiblings"/>).
     /// </summary>
-    /// <returns>Null when the receipt is not retained mail or already holds a Case.</returns>
+    /// <returns>
+    /// Null when the receipt is not retained mail, already holds a Case, or
+    /// has any association row: a staff unlink is never re-linked.
+    /// </returns>
     public async Task<AutomaticCaseAssociationOutcome?> ExecuteForReceiptAsync(
         IntakeReceipt receipt,
         IImageIntakeAutomation? photographs,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
+        // Any association row, active or reversed by staff, stops the
+        // automatic write. Refused here, before a request under this policy
+        // version meets the row an earlier version wrote under the same
+        // operation key.
         if (receipt.CurrentCaseId is not null
+            || receipt.ManualAssociationVersion is not null
             || receipt.SourceIdentity.Channel != IntakeSourceChannel.Mailbox)
         {
             return null;
@@ -134,6 +146,7 @@ public sealed class AssociateRetainedMailWithCase(
             : await photographs.ReadMailedPhotographsAsync(receipt, cancellationToken);
         return await ExecuteAsync(
             receipt.Id,
+            receipt.Decision,
             receipt.CaseMatchDecision,
             photographRegistration,
             cancellationToken);
@@ -141,6 +154,7 @@ public sealed class AssociateRetainedMailWithCase(
 
     public async Task<AutomaticCaseAssociationOutcome?> ExecuteAsync(
         Guid intakeReceiptId,
+        IntakeDecision intakeDecision,
         CaseMatchEvaluationResult? caseMatchDecision = null,
         string? photographRegistration = null,
         CancellationToken cancellationToken = default)
@@ -158,7 +172,8 @@ public sealed class AssociateRetainedMailWithCase(
         }
 
         var evidence = await evidenceQueries.GetAsync(intakeReceiptId, photographRegistration, cancellationToken);
-        if (evidence is null || SelectTarget(evidence, caseMatchDecision) is not { } target)
+        if (evidence is null
+            || SelectTarget(evidence, intakeDecision, caseMatchDecision) is not { } target)
         {
             return null;
         }
@@ -187,9 +202,15 @@ public sealed class AssociateRetainedMailWithCase(
 
     internal static MailAssociationTarget? SelectTarget(
         AutomaticMailCaseAssociationEvidence evidence,
+        IntakeDecision intakeDecision,
         CaseMatchEvaluationResult? caseMatchDecision)
     {
         ArgumentNullException.ThrowIfNull(evidence);
+        if (IsOwnNewInstruction(evidence, intakeDecision, caseMatchDecision))
+        {
+            return null;
+        }
+
         var signals = new List<(MailAssociationSignal Signal, IReadOnlySet<Guid> CaseIds)>();
         if (evidence.ThreadCaseIds.Count > 0)
         {
@@ -252,6 +273,25 @@ public sealed class AssociateRetainedMailWithCase(
 
         return new(target, signals.Select(signal => signal.Signal).ToArray());
     }
+
+    /// <summary>
+    /// A definitive instruction with its own claim reference and registration,
+    /// which the case match found on no Case and no claim reference or
+    /// registration signal places on one: it creates its own Case, so thread
+    /// and reply headers alone never link it to the Case it replies to
+    /// (operator, 11 December 2026). The registration set is the date-narrowed
+    /// one, so a narrowing that leaves none counts as none.
+    /// </summary>
+    private static bool IsOwnNewInstruction(
+        AutomaticMailCaseAssociationEvidence evidence,
+        IntakeDecision intakeDecision,
+        CaseMatchEvaluationResult? caseMatchDecision) =>
+        intakeDecision == IntakeDecision.CaseCreated
+        && caseMatchDecision is { Outcome: CaseMatchOutcome.NoMatch } decision
+        && !string.IsNullOrWhiteSpace(decision.Keys.DurableClaimToken)
+        && !string.IsNullOrWhiteSpace(decision.Keys.NormalizedVrm)
+        && evidence.ClaimReferenceCaseIds.Count == 0
+        && RegistrationCandidates(evidence).Count == 0;
 
     /// <summary>
     /// The Cases carrying the message's registration. A registration several
