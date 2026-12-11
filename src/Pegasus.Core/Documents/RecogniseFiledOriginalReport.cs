@@ -12,7 +12,9 @@ namespace Pegasus.Core.Documents;
 /// matching a catalogued report signature is recorded as the original report
 /// and fills the Original report cells, as a staff Mark does. None, two or
 /// more, or a file that could not be read leave the requirement for staff to
-/// mark (operator, 28 September 2026). While the Case is being edited,
+/// mark (operator, 28 September 2026). Two or more are each Other, so one
+/// still filed as an Instruction (a scan read only by its OCR) is changed to
+/// Other (operator, 11 December 2026). While the Case is being edited,
 /// recording waits for the editor and retries: the recording is
 /// deferred (<see cref="IOriginalReportRecognitionDeferrals"/>) and
 /// <see cref="RetryDeferredOriginalReportRecognition"/> tries it again, so the
@@ -25,6 +27,14 @@ public sealed class RecogniseFiledOriginalReport(
 {
     private static readonly ActionActor SystemWorkerActor =
         ActionActor.SystemWorker("intake-processing");
+
+    /// <summary>
+    /// The reason on the Document type changed line of each of two or more
+    /// recognised reports changed to Other. Drafted from the operator's
+    /// decision of 11 December 2026; waiting for the operator's approval.
+    /// </summary>
+    public const string SeveralReportsReason =
+        "More than one report was recognised, so staff choose the original report.";
 
     public async Task<OriginalReportRecognitionResult> ExecuteAsync(
         Guid caseId,
@@ -77,20 +87,36 @@ public sealed class RecogniseFiledOriginalReport(
 
             if (recognition is { Outcome: OriginalReportRecognitionOutcome.Recognised, Reading: { } reading })
             {
+                // Every file is read: each of two or more reports is Other.
                 recognised.Add((candidate, reading));
-                if (recognised.Count == 2)
-                {
-                    // Two are already several; the rest need not be read.
-                    break;
-                }
             }
         }
 
-        if (recognised.Count != 1)
+        if (recognised.Count == 0)
         {
-            return Result(recognised.Count == 0
-                ? OriginalReportRecognitionResult.NoneRecognised
-                : OriginalReportRecognitionResult.SeveralRecognised);
+            return Result(OriginalReportRecognitionResult.NoneRecognised);
+        }
+
+        if (recognised.Count > 1)
+        {
+            try
+            {
+                await store.FileRecognisedReportsAsOtherAsync(
+                    new(
+                        caseId,
+                        receipt.Id,
+                        [.. recognised.Select(item => item.Filed)],
+                        SystemWorkerActor,
+                        SeveralReportsReason),
+                    cancellationToken);
+            }
+            catch (IntakeDependencyUnavailableException) when (deferrals is not null)
+            {
+                await deferrals.RecordAsync(caseId, receipt.Id, receipt.Version, cancellationToken);
+                return Result(OriginalReportRecognitionResult.WaitingForEditor);
+            }
+
+            return Result(OriginalReportRecognitionResult.SeveralRecognised);
         }
 
         var (report, reportReading) = recognised[0];
@@ -138,7 +164,10 @@ public enum OriginalReportRecognitionResult
     AwaitingFiling,
     Recorded,
 
-    /// <summary>One report was recognised while an editor held the Case; recording it is deferred and retried.</summary>
+    /// <summary>
+    /// One report was recognised, or two or more were to be filed as Other,
+    /// while an editor held the Case; the write is deferred and retried.
+    /// </summary>
     WaitingForEditor
 }
 

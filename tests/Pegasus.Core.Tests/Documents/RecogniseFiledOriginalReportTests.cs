@@ -59,15 +59,24 @@ public sealed class RecogniseFiledOriginalReportTests
             OriginalReportRecognitionResult.SeveralRecognised,
             await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
         Assert.Empty(harness.Store.Recorded);
+
+        // Each is Other for staff to choose between (operator, 11 December 2026).
+        var other = Assert.Single(harness.Store.FiledAsOther);
+        Assert.Equal(CaseId, other.CaseId);
+        Assert.Equal(harness.Receipt.Id, other.IntakeReceiptId);
+        Assert.Equal([harness.Store.Filed[report.Id], harness.Store.Filed[supplementary.Id]], other.Reports);
+        Assert.Equal(ActorKind.SystemWorker, other.Actor.Kind);
+        Assert.Equal(RecogniseFiledOriginalReport.SeveralReportsReason, other.Reason);
     }
 
     [Fact]
-    public async Task FilesAfterTheSecondRecognisedOneAreNotRead()
+    public async Task EveryRecognisedFileIsReadAndFiledAsOther()
     {
         var first = Pdf("first.pdf");
         var second = Pdf("second.pdf");
         var third = Pdf("third.pdf");
-        var harness = new Harness(Receipt(Email(), first, second, third));
+        var letter = Pdf("covering-letter.pdf");
+        var harness = new Harness(Receipt(Email(), first, second, third, letter));
         harness.Reader.Recognise(first);
         harness.Reader.Recognise(second);
         harness.Reader.Recognise(third);
@@ -75,8 +84,28 @@ public sealed class RecogniseFiledOriginalReportTests
         Assert.Equal(
             OriginalReportRecognitionResult.SeveralRecognised,
             await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        Assert.Equal(2, harness.Reader.Read.Count);
+        Assert.Equal(4, harness.Reader.Read.Count);
         Assert.Empty(harness.Store.Recorded);
+        Assert.Equal(
+            [first.Id, second.Id, third.Id],
+            Assert.Single(harness.Store.FiledAsOther).Reports.Select(report => report.IntakeAssetId));
+    }
+
+    [Fact]
+    public async Task SeveralReportsWaitForACaseEditorBeforeTheyAreFiledAsOther()
+    {
+        var report = Pdf("report.pdf");
+        var supplementary = Pdf("supplementary.pdf");
+        var harness = new Harness(Receipt(report, supplementary), deferred: true);
+        harness.Reader.Recognise(report);
+        harness.Reader.Recognise(supplementary);
+        harness.Store.Failure = new IntakeDependencyUnavailableException("The Case is being edited.");
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.WaitingForEditor,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        Assert.Empty(harness.Store.FiledAsOther);
+        Assert.Equal([new OriginalReportRecognitionDeferral(CaseId, harness.Receipt.Id)], harness.Deferrals.Waiting);
     }
 
     [Fact]
@@ -360,6 +389,21 @@ public sealed class RecogniseFiledOriginalReportTests
             Recorded.Add((command, reading));
             return Task.FromResult<OriginalReportRecorded?>(
                 new(command.CaseId, command.DocumentOccurrenceId, "report.pdf", 5));
+        }
+
+        public List<FileRecognisedReportsAsOther> FiledAsOther { get; } = [];
+
+        public Task FileRecognisedReportsAsOtherAsync(
+            FileRecognisedReportsAsOther command,
+            CancellationToken cancellationToken = default)
+        {
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
+            FiledAsOther.Add(command);
+            return Task.CompletedTask;
         }
     }
 

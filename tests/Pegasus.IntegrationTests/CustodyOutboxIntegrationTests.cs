@@ -3105,6 +3105,54 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// Two reports recognised only once filed (scans whose OCR completed after
+    /// the filing, filed as Instructions) are changed to Other by the system,
+    /// on the Document type changed line a staff Change type writes, with the
+    /// reason that staff choose the original report.
+    /// </summary>
+    [Fact]
+    public async Task TwoReportsFiledAsInstructionsAreChangedToOtherOnceRecognised()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, _) = await FileAuditWithReportsAsync(
+            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        string[] reports = ["MontgomeryReport.pdf", "MontgomerySupplementary.pdf"];
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            // As a scan is filed while its OCR is still to complete.
+            var reportVersions = context.Set<DocumentVersionEntity>()
+                .Where(version => reports.Contains(version.FileName))
+                .Select(version => version.Id);
+            await context.Set<DocumentOccurrenceEntity>()
+                .Where(occurrence => occurrence.CaseId == caseId && reportVersions.Contains(occurrence.VersionId))
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    occurrence => occurrence.SemanticRole, DocumentSemanticRole.Instruction));
+        }
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var roles = await FiledRolesAsync(context, caseId);
+            Assert.Equal(DocumentSemanticRole.Other, roles["MontgomeryReport.pdf"]);
+            Assert.Equal(DocumentSemanticRole.Other, roles["MontgomerySupplementary.pdf"]);
+            var lines = await context.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == caseId && item.EventType == "case_document_type_set")
+                .Select(item => new { item.ActorKind, item.Reason })
+                .ToListAsync();
+            Assert.Equal(2, lines.Count);
+            Assert.All(lines, line =>
+            {
+                Assert.Equal(nameof(ActorKind.SystemWorker), line.ActorKind);
+                Assert.Equal(RecogniseFiledOriginalReport.SeveralReportsReason, line.Reason);
+            });
+        }
+    }
+
+    /// <summary>
     /// The catalogue decides which attachment is the report, at intake, at
     /// filing and at recognition alike: an attachment that only prints an
     /// outcome beside a recognised report that prints none is not named at
