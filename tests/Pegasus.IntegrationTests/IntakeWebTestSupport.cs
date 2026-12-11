@@ -1415,11 +1415,12 @@ internal static class IntakeTestEvidence
         string body,
         string senderAddress = "instructions@qdosassist.co.uk",
         string subject = "QDOS test instruction",
-        IReadOnlyList<(string FileName, string MediaType, byte[] Content)>? attachments = null)
+        IReadOnlyList<(string FileName, string MediaType, byte[] Content)>? attachments = null,
+        string recipientAddress = "intake@example.test")
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress("Synthetic sender", senderAddress));
-        message.To.Add(new MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.To.Add(new MailboxAddress("Pegasus Intake", recipientAddress));
         message.Subject = subject;
         var text = new TextPart("plain") { Text = body };
         if (attachments is { Count: > 0 })
