@@ -541,7 +541,7 @@ public sealed class EfIntakeOcrOperationStore(
     /// </summary>
     private const int KeptFailureCodes = 12;
 
-    private static string[] WithFailureCode(IReadOnlyList<string>? codes, string code) =>
+    private static string[] WithFailureCode(string[]? codes, string code) =>
         [.. (codes ?? []).Append(code).TakeLast(KeptFailureCodes)];
 
     private static OperationEnvelope Envelope(string qualifiedPagesJson) =>
@@ -568,7 +568,7 @@ public sealed class EfIntakeOcrOperationStore(
         DateTimeOffset? SubmitAttemptedAtUtc,
         DateTimeOffset? SubmittedAtUtc,
         long SourceContentLength,
-        IReadOnlyList<string>? FailureCodes = null);
+        string[]? FailureCodes = null);
 
     private sealed record ResultEnvelope(
         int Version,
