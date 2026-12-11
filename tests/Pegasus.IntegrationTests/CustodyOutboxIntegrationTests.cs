@@ -3038,6 +3038,158 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// A third-party engineer's report that arrives with an Audit's
+    /// instruction is the report being audited, never an Instruction
+    /// (operator, 11 December 2026). When intake named no report for the Case
+    /// (here staff accepted the Audit), the report is filed as Other, and the
+    /// recognition owed in the same commit records it as the original report
+    /// and fills its cells, as Mark as original report would.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditsOneRecognisedReportIsRecordedAsItsOriginalReport()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(services, "MontgomeryReport.pdf");
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["AuditReportNotification.pdf"]);
+
+        var recognition = await RetryOwedRecognitionAsync(services);
+        Assert.Equal(1, recognition.Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        Assert.Equal(
+            DocumentSemanticRole.AuditReport,
+            (await FiledRolesAsync(context, caseId))["MontgomeryReport.pdf"]);
+        var assessor = await (
+                from field in context.CaseAssessmentFields.AsNoTracking()
+                join work in context.CaseWorks.AsNoTracking() on field.WorkId equals work.Id
+                where work.CaseId == caseId
+                    && work.Kind == CaseWorkKinds.Primary
+                    && field.FieldPath == Pegasus.Core.Assessment.AssessmentVocabulary.OriginalReportAssessor
+                select field.Value)
+            .SingleAsync();
+        Assert.Equal("Montgomery Assessors", assessor);
+        Assert.Equal(0, (await RetryOwedRecognitionAsync(services)).Candidates);
+    }
+
+    /// <summary>
+    /// Two recognised reports are staff's to choose between: both are filed
+    /// as Other, neither as an Instruction, and recognition records neither.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditsTwoRecognisedReportsAreBothOtherForStaffToChoose()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var (caseId, filed) = await FileAuditWithReportsAsync(
+            services, "MontgomeryReport.pdf", "MontgomerySupplementary.pdf");
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomerySupplementary.pdf"]);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var roles = await FiledRolesAsync(context, caseId);
+        Assert.Equal(DocumentSemanticRole.Other, roles["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Other, roles["MontgomerySupplementary.pdf"]);
+        Assert.DoesNotContain(DocumentSemanticRole.AuditReport, roles.Values);
+    }
+
+    /// <summary>
+    /// A QDOS Audit instruction whose attached reports state no outcome, so
+    /// intake names none of them; staff accept it as an Audit and its custody
+    /// files the message. Returns the Case and each filed file's type.
+    /// </summary>
+    private static async Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileAuditWithReportsAsync(
+        IServiceProvider services,
+        params string[] reportFileNames)
+    {
+        var fixtureId = Guid.NewGuid().ToString("N");
+        var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: $"Audit Original {fixtureId}", claimNumber: $"AUD-ORIG-{fixtureId}",
+            notificationTitle: "AUDIT REPORT NOTIFICATION");
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.Subject = "QDOS audit instruction with the original report";
+        var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached audit instruction." };
+        builder.Attachments.Add(
+            "AuditReportNotification.pdf", instruction, MimeKit.ContentType.Parse("application/pdf"));
+        foreach (var fileName in reportFileNames)
+        {
+            builder.Attachments.Add(
+                fileName,
+                IntakeTestEvidence.CreatePdf(
+                    "Montgomery Assessors",
+                    "Consulting Motor Engineers",
+                    $"Engineer's report {fileName} on the vehicle of the claimant in claim AUD-ORIG-{fixtureId}",
+                    "Date of Inspection: 01/12/2026",
+                    "The damage found at inspection is recorded in the photographs that follow this page."),
+                MimeKit.ContentType.Parse("application/pdf"));
+        }
+        message.Body = builder.ToMessageBody();
+        using var output = new MemoryStream();
+        message.WriteTo(output);
+
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+            new(
+                $"audit-original-{fixtureId}.eml",
+                "message/rfc822",
+                output.ToArray(),
+                FixedUtcNow,
+                "custody-test",
+                new IntakeSourceIdentity(
+                    IntakeSourceChannel.ManualUpload,
+                    $"audit-original:{Guid.NewGuid():N}")),
+            CancellationToken.None);
+        Assert.Null(await services.GetRequiredService<IStandaloneAuditEvidenceQueries>()
+            .GetForReceiptAsync(receipt.Id, CancellationToken.None));
+        var outcome = await AcceptAsync(
+            services,
+            receipt.Id,
+            caseType: CaseType.Audit,
+            expectedVersion: receipt.Version);
+
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
+        Assert.Equal("completed", await ReadExternalWorkStateAsync(services, outcome.CustodyWorkId));
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return (outcome.Identity.CaseId, await FiledRolesAsync(context, outcome.Identity.CaseId));
+    }
+
+    private static Task<Dictionary<string, DocumentSemanticRole>> FiledRolesAsync(
+        PegasusDbContext context,
+        Guid caseId) =>
+        (
+            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId
+            select new { version.FileName, occurrence.SemanticRole })
+        .ToDictionaryAsync(item => item.FileName, item => item.SemanticRole);
+
+    /// <summary>The Worker's one-minute retry of owed and waiting original report recognitions.</summary>
+    private static Task<RetryDeferredOriginalReportRecognitionResult> RetryOwedRecognitionAsync(
+        IServiceProvider services) =>
+        new RetryDeferredOriginalReportRecognition(
+                services.GetRequiredService<IOriginalReportRecognitionDeferrals>(),
+                services.GetRequiredService<IIntakeReceiptQueries>(),
+                services.GetRequiredService<RecogniseFiledOriginalReport>())
+            .ExecuteAsync(10, CancellationToken.None);
+
+    /// <summary>
     /// An instruction's evidence photographs — embedded in its PDF
     /// documents — land beside the source as their own custody files after
     /// the attached documents, and every one is photograph-sized. Runs

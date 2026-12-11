@@ -438,7 +438,18 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             .Where(group => group.Assessment is not null)
             .ToArray();
 
-        return outcomes.Length == 1
+        // Two or more reports are staff's to choose between, whichever of them
+        // states its outcome: a recognised report that prints none is still a
+        // report, and choosing the other would decide for staff
+        // (operator, 11 December 2026).
+        var reports = attachments
+            .Where(group => !group.HasInstruction
+                && (outcomes.Any(outcome => string.Equals(outcome.AssetSourceLabel, group.AssetSourceLabel, StringComparison.Ordinal))
+                    || IsRecognisedReport(group.Fragments)))
+            .Take(2)
+            .Count();
+
+        return outcomes.Length == 1 && reports == 1
             ? new(outcomes[0].AssetSourceLabel, outcomes[0].Assessment!.Value)
             : null;
     }
@@ -459,6 +470,15 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             ? AuditAssessmentCode.Parse(code)
             : null;
     }
+
+    /// <summary>
+    /// Whether one attachment's own text is a third-party engineer's report
+    /// the catalogue recognises, read as the original report's recognition
+    /// reads it.
+    /// </summary>
+    private static bool IsRecognisedReport(IReadOnlyList<IntakeContentFragment> fragments) =>
+        ThirdPartyReportProfiles.IsRecognisedReport(ThirdPartySourcePage.Read(
+            new(IntakeSourceReadStatus.Readable, fragments, [], [], RequiresOcr: false)));
 
     private static string AssetSourceLabel(string sourceLabel) =>
         InstructionExtractionPolicySelector.DocumentIdentity(sourceLabel);

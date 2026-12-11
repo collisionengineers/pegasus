@@ -77,6 +77,55 @@ public sealed class PchMailClassificationTests
         Assert.NotNull(result.StandaloneAuditReport);
     }
 
+    /// <summary>
+    /// Two reports beside the Audit request are staff's to choose between,
+    /// even when only one prints its outcome: the other is still a report the
+    /// catalogue recognises (operator, 11 December 2026).
+    /// </summary>
+    [Fact]
+    public void ASecondRecognisedReportThatStatesNoOutcomeLeavesTheChoiceToStaff()
+    {
+        var instruction = Read(AuditRequest);
+        var read = instruction with
+        {
+            Content =
+            [
+                .. instruction.Content,
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Report.pdf", "Total Loss Report"),
+                new(
+                    IntakeEvidenceSource.PdfContent,
+                    "pch.eml, attachment Second report.pdf",
+                    "Montgomery Assessors\nConsulting Motor Engineers\nDate of Inspection: 01/12/2026")
+            ]
+        };
+
+        var result = Classify(read, instruction.Content);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>A companion that is not a report does not compete with the one report.</summary>
+    [Fact]
+    public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()
+    {
+        var instruction = Read(AuditRequest);
+        var read = instruction with
+        {
+            Content =
+            [
+                .. instruction.Content,
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Report.pdf", "Total Loss Report"),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Photos.pdf", "IMG_0001.jpg\nIMG_0002.jpg")
+            ]
+        };
+
+        var result = Classify(read, instruction.Content);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.NotNull(result.StandaloneAuditReport);
+    }
+
     [Fact]
     public void ATitleMentionedInASentenceDoesNotSelectTheTotalClaimsForm()
     {
