@@ -121,6 +121,60 @@ public sealed class IntakeOcrTests
     }
 
     [Fact]
+    public async Task ADeferredRecognitionCompletesAfterFilingWithOneSubmission()
+    {
+        var harness = new Harness(decision: IntakeDecision.CaseCreated, caseId: Guid.NewGuid());
+        harness.Recognition.Filed = false;
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5], ConnexusPage);
+        await harness.ExecuteAsync();
+        Assert.Equal(IntakeOcrState.RetryScheduled, harness.Store.Single().State);
+
+        // The document is filed on the Case; the next run reads the retained
+        // output for it and completes without asking the provider again.
+        harness.Recognition.Filed = true;
+        await harness.ExecuteAsync();
+
+        var operation = harness.Store.Single();
+        Assert.Equal(IntakeOcrState.Completed, operation.State);
+        Assert.True(operation.AnalysisCompleted);
+        Assert.Equal(1, harness.Provider.Analyses);
+        Assert.Single(harness.Recognition.Recorded);
+    }
+
+    [Fact]
+    public async Task TheSourceIsReadWithoutWaitingForBoxCustody()
+    {
+        var harness = new Harness();
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
+
+        await harness.ExecuteAsync();
+
+        Assert.NotEmpty(harness.Documents.Requests);
+        Assert.All(harness.Documents.Requests, request => Assert.True(request.BeforeCustody));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASourceAwaitingCustodyIsRecordedApartFromAnUnreadableOne(bool awaitingCustody)
+    {
+        var harness = new Harness();
+        harness.Documents.NextFailure = awaitingCustody
+            ? new IntakeCustodyUnavailableException("neither in custody nor retained")
+            : new InvalidDataException("the retained copy does not match");
+
+        await harness.ExecuteAsync();
+
+        var operation = harness.Store.Single();
+        Assert.Equal(IntakeOcrState.RetryScheduled, operation.State);
+        Assert.StartsWith(
+            awaitingCustody ? ProcessIntakeOcr.SourceAwaitingCustodyCode : ProcessIntakeOcr.SourceUnreadableCode,
+            operation.LastError,
+            StringComparison.Ordinal);
+        Assert.Equal(0, harness.Provider.Analyses);
+    }
+
+    [Fact]
     public async Task APrincipalApiReceiptIsEligibleForOcr()
     {
         var harness = new Harness(sourceChannel: IntakeSourceChannel.PrincipalApi);
@@ -828,6 +882,9 @@ public sealed class IntakeOcrTests
 
         public bool FailToOpen { get; set; }
 
+        /// <summary>The next open is refused with this, once.</summary>
+        public Exception? NextFailure { get; set; }
+
         public Task<LogicalDocumentContent> OpenAsync(
             ReadLogicalDocumentVersionRequest request,
             CancellationToken cancellationToken)
@@ -837,6 +894,11 @@ public sealed class IntakeOcrTests
             if (FailToOpen)
             {
                 throw new IOException("The retained asset is not available.");
+            }
+            if (NextFailure is { } failure)
+            {
+                NextFailure = null;
+                throw failure;
             }
 
             if (!string.Equals(request.ExpectedSha256, SourceHash, StringComparison.OrdinalIgnoreCase)

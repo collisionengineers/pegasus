@@ -524,6 +524,8 @@ public sealed class AnalyzeRetainedInstructionTests
 
         Assert.Equal(RetainedInstructionAnalysisOutcome.Analyzed, completed.Outcome);
         Assert.Equal(harness.SourceAssetId, harness.Documents.LastRequest?.IntakeAssetId);
+        // The source is read from the copy intake retained while Box custody is pending.
+        Assert.True(harness.Documents.LastRequest?.BeforeCustody);
     }
 
     [Fact]
