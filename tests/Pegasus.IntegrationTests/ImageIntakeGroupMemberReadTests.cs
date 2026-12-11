@@ -28,61 +28,72 @@ public sealed class ImageIntakeGroupMemberReadTests
                 .UseSqlServer(database.ConnectionString)
                 .AddInterceptors(commands)
                 .Options);
-        var groupId = Guid.NewGuid();
-        var otherGroupId = Guid.NewGuid();
-        var revisedStaged = Guid.NewGuid();
-        var supersededReceipt = Guid.NewGuid();
-        var revisedReceipt = Guid.NewGuid();
-        var unregisteredStaged = Guid.NewGuid();
-        var unregisteredReceipt = Guid.NewGuid();
-        var unevaluatedStaged = Guid.NewGuid();
-        var firstStaged = Guid.NewGuid();
-        var firstReceipt = Guid.NewGuid();
-        var otherStaged = Guid.NewGuid();
-        var otherReceipt = Guid.NewGuid();
+        var group = Guid.NewGuid();
+        var otherGroup = Guid.NewGuid();
+        var first = Receipts();
+        var revised = Receipts();
+        var demoted = Receipts();
+        var unevaluated = Receipts();
+        var other = Receipts();
+        var otherUnregistered = Receipts();
         await using (var context = await factory.CreateDbContextAsync())
         {
-            context.AddRange(Group(groupId), Group(otherGroupId));
-            foreach (var staged in new[] { revisedStaged, unregisteredStaged, unevaluatedStaged, firstStaged, otherStaged })
+            context.AddRange(Group(group), Group(otherGroup));
+            foreach (var member in new[] { first, revised, demoted, unevaluated, other, otherUnregistered })
             {
-                context.Add(StagedReceipt(staged));
+                context.AddRange(StagedReceipt(member.Staged), Receipt(member.Earlier), Receipt(member.Latest));
             }
-            foreach (var receipt in new[] { supersededReceipt, revisedReceipt, unregisteredReceipt, firstReceipt, otherReceipt })
-            {
-                context.Add(Receipt(receipt));
-            }
-            // Members are added out of ordinal order, so the order read back
-            // is the ordinal's and not the insertion's.
+            // The two groups' ordinals interleave and the members are added
+            // out of ordinal order, so the order read back is each group's
+            // ordinal order and nothing else.
             context.AddRange(
-                Member(groupId, 3, unevaluatedStaged),
-                Member(groupId, 2, unregisteredStaged),
-                Member(groupId, 1, revisedStaged),
-                Member(groupId, 0, firstStaged),
-                Member(otherGroupId, 0, otherStaged),
-                Evaluation(revisedStaged, supersededReceipt, 1),
-                Evaluation(revisedStaged, revisedReceipt, 2),
-                Evaluation(unregisteredStaged, unregisteredReceipt, 1),
-                Evaluation(firstStaged, firstReceipt, 1),
-                Evaluation(otherStaged, otherReceipt, 1),
-                Registered(firstReceipt),
-                Registered(supersededReceipt),
-                Registered(revisedReceipt),
-                Registered(otherReceipt));
+                Member(group, 6, unevaluated.Staged),
+                Member(otherGroup, 3, otherUnregistered.Staged),
+                Member(group, 4, demoted.Staged),
+                Member(group, 2, revised.Staged),
+                Member(otherGroup, 1, other.Staged),
+                Member(group, 0, first.Staged),
+                Evaluation(first.Staged, first.Latest, 1),
+                // Registered twice: still one member.
+                Registered(first.Latest),
+                Registered(first.Latest),
+                // A later registered revision supersedes a registered one.
+                Evaluation(revised.Staged, revised.Earlier, 1),
+                Evaluation(revised.Staged, revised.Latest, 2),
+                Registered(revised.Earlier),
+                Registered(revised.Latest),
+                // A later unregistered revision supersedes a registered one.
+                Evaluation(demoted.Staged, demoted.Earlier, 1),
+                Evaluation(demoted.Staged, demoted.Latest, 2),
+                Registered(demoted.Earlier),
+                Evaluation(other.Staged, other.Latest, 1),
+                Registered(other.Latest),
+                Evaluation(otherUnregistered.Staged, otherUnregistered.Latest, 1));
             await context.SaveChangesAsync();
         }
 
         commands.Reset();
         await using (var context = await factory.CreateDbContextAsync())
         {
-            var members = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
-                context, groupId, CancellationToken.None);
+            var all = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
+                context, [group, otherGroup], false, CancellationToken.None);
+            Assert.Equal(2, all.Count);
             Assert.Equal(
-                new (int Ordinal, Guid ProcessedReceiptId)[] { (0, firstReceipt), (1, revisedReceipt), (2, unregisteredReceipt) },
-                members);
+                new (int Ordinal, Guid ProcessedReceiptId)[] { (0, first.Latest), (2, revised.Latest), (4, demoted.Latest) },
+                all[group]);
+            Assert.Equal(
+                new (int Ordinal, Guid ProcessedReceiptId)[] { (1, other.Latest), (3, otherUnregistered.Latest) },
+                all[otherGroup]);
 
-            var registered = await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
-                context, firstReceipt, groupId, CancellationToken.None);
-            Assert.Equal(new[] { firstReceipt, revisedReceipt }, registered);
+            var registered = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
+                context, [group, otherGroup], true, CancellationToken.None);
+            Assert.Equal(2, registered.Count);
+            Assert.Equal(
+                new (int Ordinal, Guid ProcessedReceiptId)[] { (0, first.Latest), (2, revised.Latest) },
+                registered[group]);
+            Assert.Equal(
+                new (int Ordinal, Guid ProcessedReceiptId)[] { (1, other.Latest) },
+                registered[otherGroup]);
         }
 
         var reads = commands.Statements
@@ -91,6 +102,11 @@ public sealed class ImageIntakeGroupMemberReadTests
         Assert.Equal(2, reads.Length);
         Assert.All(reads, text => Assert.DoesNotContain("ROW_NUMBER", text, StringComparison.Ordinal));
     }
+
+    /// <summary>A member's staged receipt and the receipts its evaluations may name.</summary>
+    private sealed record MemberReceipts(Guid Staged, Guid Earlier, Guid Latest);
+
+    private static MemberReceipts Receipts() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 
     private static IntakeSubmissionGroupEntity Group(Guid id) => new()
     {
@@ -132,7 +148,7 @@ public sealed class ImageIntakeGroupMemberReadTests
     {
         Id = Guid.NewGuid(), IntakeReceiptId = receiptId, EventType = "image_intake_registered",
         ActorKind = "Staff", ActorSubjectId = "staff:test", ActorRolesJson = "[]",
-        OperationKey = $"register:{receiptId:N}", RequestFingerprint = "test", OccurredAtUtc = At,
+        OperationKey = $"register:{Guid.NewGuid():N}", RequestFingerprint = "test", OccurredAtUtc = At,
         ExpectedIntakeVersion = 1, BeforeIntakeVersion = 1, AfterIntakeVersion = 2
     };
 }
