@@ -2047,9 +2047,33 @@ public sealed partial class ReconcilePendingArtifactCustody
     {
         var now = timeProvider.GetUtcNow();
         var since = now - PendingCustodyRetryPolicy.LongestWait;
+        // Only a version with a delaying attempt inside the longest wait can
+        // be waiting. The attempts' time index finds those few first, so a
+        // sweep with none reads no version's history, and the history of the
+        // rest is read only for them (#2674).
+        var delayedLately = await db.Set<ActionHistoryEntity>().AsNoTracking()
+            .Where(history => history.OccurredAtUtc > since
+                && history.AggregateType == nameof(DocumentVersionEntity)
+                && history.EventKind == AttemptEvent
+                && (history.Outcome == FailedOutcome
+                    || (history.Outcome == RetainedOutcome
+                        && history.Reason == CaseRootUnavailableReason)))
+            .Select(history => history.AggregateId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        var candidateIds = delayedLately
+            .Select(aggregateId => Guid.TryParse(aggregateId, out var versionId) ? versionId : (Guid?)null)
+            .OfType<Guid>()
+            .Distinct()
+            .ToArray();
+        if (candidateIds.Length == 0)
+        {
+            return [];
+        }
         var failedLately = await (
             from version in db.Set<DocumentVersionEntity>().AsNoTracking()
-            where version.CustodyStatus == DocumentCustodyStatus.Pending
+            where candidateIds.Contains(version.Id)
+                && version.CustodyStatus == DocumentCustodyStatus.Pending
                 && version.PendingContentStorageKey != null
             // Each let is a scalar over its own correlated subquery. A let that held
             // the attempts as a query would sit in the projection and EF cannot
