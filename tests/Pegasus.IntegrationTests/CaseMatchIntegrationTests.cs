@@ -605,10 +605,10 @@ public sealed class CaseMatchIntegrationTests
         var useCase = new AssociateRetainedMailWithCase(store, store, TimeProvider.System);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await useCase.ExecuteAsync(receiptId));
+            await useCase.ExecuteAsync(receiptId, IntakeDecision.NeedsSorting));
         Assert.Equal(
             AutomaticCaseAssociationOutcome.AlreadyAssociated,
-            await useCase.ExecuteAsync(receiptId));
+            await useCase.ExecuteAsync(receiptId, IntakeDecision.NeedsSorting));
 
         await using var context = await harness.Factory.CreateDbContextAsync();
         var association = Assert.Single(await context.IntakeManualAssociations
@@ -666,7 +666,7 @@ public sealed class CaseMatchIntegrationTests
             association,
             new FixedStoreClock(StartUtc.AddMinutes(10)));
 
-        Assert.Null(await association.ExecuteAsync(sibling));
+        Assert.Null(await association.ExecuteAsync(sibling, IntakeDecision.NeedsSorting));
         Assert.Equal(new AssociateThreadSiblingsResult(0, 0, 0), await sweep.ExecuteAsync(50));
 
         // The Case-creating message's link commits after the sibling's pass.
@@ -682,6 +682,132 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal(caseId, linked.CaseId);
         Assert.Equal(AssociateRetainedMailWithCase.PolicyKey, linked.MatchPolicyKey);
         Assert.Equal($"mail-case-association:{sibling:N}", linked.LastOperationKey);
+    }
+
+    /// <summary>
+    /// #2666: an e-mail that is itself a new instruction with its own claim
+    /// reference and registration creates its own Case, even when it replies
+    /// to an e-mail on another Case. The thread sibling sweep decides it on the
+    /// same rule as its own pass, so once the message it answers stands linked
+    /// in its conversation the sweep still leaves it unlinked, and allocates
+    /// nothing itself.
+    /// </summary>
+    [Fact]
+    public async Task SiblingSweepLeavesANewInstructionUnlinked()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("new-instruction-sweep-accept")).Identity.CaseId;
+        var original = await harness.SeedRetainedMailReceiptAsync(
+            "new-instruction-sweep-original",
+            null,
+            "new-instruction-thread",
+            messageIdentity: "<new-instruction-original@example.test>");
+        var instruction = await harness.SeedNewInstructionReplyAsync(
+            "new-instruction-sweep-reply",
+            "new-instruction-thread",
+            "<new-instruction-reply@example.test>",
+            ["new-instruction-original@example.test"]);
+        await harness.CompleteWorkAsync(instruction, "new-instruction-sweep-reply", StartUtc);
+        var store = new EfIntakeMutationStore(harness.Factory);
+        var association = new AssociateRetainedMailWithCase(store, store, new FixedClock(StartUtc.AddMinutes(10)));
+        var sweep = new AssociateThreadSiblings(
+            new EfThreadSiblingAssociationCandidates(harness.Factory),
+            new EfIntakeReceiptStore(harness.Factory),
+            association,
+            new FixedStoreClock(StartUtc.AddMinutes(10)));
+
+        // The message it answers comes to stand linked in its conversation.
+        await AssociateAsync(store, original, caseId);
+
+        var receipt = await harness.GetReceiptAsync(instruction);
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        Assert.Equal(CaseMatchOutcome.NoMatch, receipt.CaseMatchDecision?.Outcome);
+        var evidence = await store.GetAsync(instruction, null, CancellationToken.None);
+        Assert.Equal([caseId], evidence!.ThreadCaseIds);
+        Assert.Equal([caseId], evidence.ReplyCaseIds);
+        Assert.Empty(evidence.ClaimReferenceCaseIds);
+        Assert.Empty(evidence.RegistrationCandidates);
+        Assert.Null(await association.ExecuteForReceiptAsync(receipt, null, CancellationToken.None));
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 0, 0), await sweep.ExecuteAsync(50));
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 0, 0), await sweep.ExecuteAsync(50));
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == instruction));
+        Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == instruction
+            && item.EventType == "intake_case_linked_automatic"));
+        Assert.False(await context.IntakeAllocationAttempts.AnyAsync(item => item.IntakeReceiptId == instruction));
+        Assert.Null((await harness.GetReceiptAsync(instruction)).CurrentCaseId);
+    }
+
+    /// <summary>
+    /// A receipt an earlier policy version linked keeps that link: neither its
+    /// own pass nor the sweep decides it again, so a staff unlink is never
+    /// re-linked and the earlier version's write never meets this version's
+    /// request under the same operation key.
+    /// </summary>
+    [Theory]
+    [InlineData("active")]
+    [InlineData("unlinked")]
+    public async Task PreviousPolicyAssociationAndStaffUnlinkStayUntouched(string link)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync($"previous-policy-accept-{link}")).Identity.CaseId;
+        var store = new EfIntakeMutationStore(harness.Factory);
+        var original = await harness.SeedRetainedMailReceiptAsync(
+            $"previous-policy-original-{link}",
+            null,
+            $"previous-policy-thread-{link}");
+        await AssociateAsync(store, original, caseId);
+        var follower = await harness.SeedRetainedMailReceiptAsync(
+            $"previous-policy-follower-{link}",
+            null,
+            $"previous-policy-thread-{link}");
+        await harness.CompleteWorkAsync(follower, $"previous-policy-follower-{link}", StartUtc);
+        Assert.Equal(
+            AutomaticCaseAssociationOutcome.Associated,
+            await store.AssociateFromMatchAsync(
+                new(
+                    follower,
+                    caseId,
+                    AssociateRetainedMailWithCase.PolicyKey,
+                    3,
+                    "system-worker:intake-processing",
+                    $"mail-case-association:{follower:N}",
+                    "Automatic association from conversation thread."),
+                StartUtc,
+                CancellationToken.None));
+        if (link == "unlinked")
+        {
+            await using var unlink = await harness.Factory.CreateDbContextAsync();
+            await unlink.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeManualAssociations SET IsActive = 0, UnlinkedAtUtc = {StartUtc.AddMinutes(5)} WHERE IntakeReceiptId = {follower}");
+        }
+
+        var clock = new FixedClock(StartUtc.AddMinutes(10));
+        var association = new AssociateRetainedMailWithCase(store, store, clock);
+        var sweep = new AssociateThreadSiblings(
+            new EfThreadSiblingAssociationCandidates(harness.Factory),
+            new EfIntakeReceiptStore(harness.Factory),
+            association,
+            new FixedStoreClock(StartUtc.AddMinutes(10)));
+
+        Assert.Null(await association.ExecuteForReceiptAsync(
+            await harness.GetReceiptAsync(follower),
+            null,
+            CancellationToken.None));
+        Assert.Equal(new AssociateThreadSiblingsResult(0, 0, 0), await sweep.ExecuteAsync(50));
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var kept = await context.IntakeManualAssociations
+            .AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == follower);
+        Assert.Equal(link == "active", kept.IsActive);
+        Assert.Equal(caseId, kept.CaseId);
+        Assert.Equal(3, kept.MatchPolicyVersion);
+        Assert.Equal($"mail-case-association:{follower:N}", kept.LastOperationKey);
+        Assert.Equal(1, await context.IntakeMutationHistory.CountAsync(item =>
+            item.IntakeReceiptId == follower
+            && item.EventType == "intake_case_linked_automatic"));
     }
 
     [Fact]
@@ -745,7 +871,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal([caseId], evidence!.ReplyCaseIds);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -774,7 +900,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal([caseId], evidence!.ReplyCaseIds);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -855,7 +981,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Empty(evidence.RegistrationCandidates);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(receipt));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -877,14 +1003,14 @@ public sealed class CaseMatchIntegrationTests
         var unread = await store.GetAsync(receipt, null, CancellationToken.None);
         Assert.Null(unread!.NormalizedVehicleRegistration);
         Assert.Empty(unread.RegistrationCandidates);
-        Assert.Null(await useCase.ExecuteAsync(receipt));
+        Assert.Null(await useCase.ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
 
         var evidence = await store.GetAsync(receipt, "AB12CDE", CancellationToken.None);
         Assert.Equal("AB12CDE", evidence!.NormalizedVehicleRegistration);
         Assert.Equal(caseId, Assert.Single(evidence.RegistrationCandidates).CaseId);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await useCase.ExecuteAsync(receipt, photographRegistration: "AB12CDE"));
+            await useCase.ExecuteAsync(receipt, IntakeDecision.NeedsSorting, photographRegistration: "AB12CDE"));
     }
 
     /// <summary>
@@ -919,11 +1045,11 @@ public sealed class CaseMatchIntegrationTests
             Assert.Single(evidence.RegistrationCandidates, item => item.CaseId == laterCaseId).IncidentDate);
 
         var target = Assert.IsType<AssociateRetainedMailWithCase.MailAssociationTarget>(
-            AssociateRetainedMailWithCase.SelectTarget(evidence, null));
+            AssociateRetainedMailWithCase.SelectTarget(evidence, IntakeDecision.NeedsSorting, null));
         Assert.Equal(laterCaseId, target.CaseId);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(receipt));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -951,8 +1077,8 @@ public sealed class CaseMatchIntegrationTests
         Assert.Empty(evidence.ClaimReferenceCaseIds);
 
         var useCase = new AssociateRetainedMailWithCase(store, store, TimeProvider.System);
-        Assert.Equal(AutomaticCaseAssociationOutcome.Associated, await useCase.ExecuteAsync(receipt));
-        Assert.Equal(AutomaticCaseAssociationOutcome.AlreadyAssociated, await useCase.ExecuteAsync(receipt));
+        Assert.Equal(AutomaticCaseAssociationOutcome.Associated, await useCase.ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
+        Assert.Equal(AutomaticCaseAssociationOutcome.AlreadyAssociated, await useCase.ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
         await using var context = await harness.Factory.CreateDbContextAsync();
         var association = Assert.Single(await context.IntakeManualAssociations
             .AsNoTracking()
@@ -983,7 +1109,7 @@ public sealed class CaseMatchIntegrationTests
         var evidence = await store.GetAsync(receipt, null, CancellationToken.None);
         Assert.Equal(2, evidence!.RegistrationCandidates.Count);
         Assert.Null(await new AssociateRetainedMailWithCase(store, store, TimeProvider.System)
-            .ExecuteAsync(receipt));
+            .ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
     }
 
     [Fact]
@@ -1002,7 +1128,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal("XY99ZZZ", evidence!.NormalizedVehicleRegistration);
         Assert.Empty(evidence.RegistrationCandidates);
         Assert.Null(await new AssociateRetainedMailWithCase(store, store, TimeProvider.System)
-            .ExecuteAsync(receipt));
+            .ExecuteAsync(receipt, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -1095,7 +1221,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal(2, evidence.RegistrationCandidates.Count);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(followUp));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(followUp, IntakeDecision.NeedsSorting));
         await using var context = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(
             firstCaseId,
@@ -1131,7 +1257,7 @@ public sealed class CaseMatchIntegrationTests
 
         var evidence = await store.GetAsync(reply, null, CancellationToken.None);
         Assert.Empty(evidence!.ReplyCaseIds);
-        Assert.Null(await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply));
+        Assert.Null(await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -1169,7 +1295,7 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal([triageCaseId], evidence!.ThreadCaseIds);
         Assert.Equal(
             AutomaticCaseAssociationOutcome.Associated,
-            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(later));
+            await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(later, IntakeDecision.NeedsSorting));
 
         await using var context = await harness.Factory.CreateDbContextAsync();
         var association = await context.IntakeManualAssociations
@@ -1464,9 +1590,10 @@ public sealed class CaseMatchIntegrationTests
             string? messageIdentity = null,
             string[]? replyIdentities = null,
             string? subject = null,
-            string? body = null)
+            string? body = null,
+            Guid? receiptId = null)
         {
-            var id = await SeedAdditionalReceiptAsync(externalToken);
+            var id = receiptId ?? await SeedAdditionalReceiptAsync(externalToken);
             var messageId = Guid.NewGuid();
             var sourceHash = new string('d', 64);
             await using var context = await Factory.CreateDbContextAsync();
@@ -1677,6 +1804,72 @@ public sealed class CaseMatchIntegrationTests
             });
             await context.SaveChangesAsync();
         }
+
+        /// <summary>
+        /// A definitive instruction for another job, as processing records it:
+        /// its own claim reference and registration, which no Case carries, a
+        /// no-match case decision with no candidates, and its retained message
+        /// in the given conversation, replying to the given messages.
+        /// </summary>
+        public async Task<Guid> SeedNewInstructionReplyAsync(
+            string externalToken,
+            string conversationIdentity,
+            string messageIdentity,
+            string[] replyIdentities)
+        {
+            var receipt = await database.StoreAsync(new(
+                SourceFileName: "new-instruction.eml",
+                MediaType: "message/rfc822",
+                SourceLength: 50,
+                SourceHash: new string('f', 64),
+                SourceIdentity: new(IntakeSourceChannel.Mailbox, externalToken),
+                ReceivedAtUtc: StartUtc,
+                ProcessedAtUtc: StartUtc,
+                Actor: "system-worker:approved-inbox-poller",
+                Decision: IntakeDecision.CaseCreated,
+                DecisionReason: "A definitive instruction was identified and is eligible for case allocation.",
+                Evidence: [],
+                Fields: [],
+                InstructionDraft: new(
+                    "QDOS",
+                    "Mrs Rowan Sample",
+                    "71204/1",
+                    "XY21ABC",
+                    null,
+                    null,
+                    null,
+                    null,
+                    new DateOnly(2031, 4, 1),
+                    null),
+                MissingFields: [],
+                FailureCode: null,
+                FailureReason: null,
+                SourceReaderKey: "fixture-reader",
+                SourceReaderVersion: "1",
+                ExtractionPolicyKey: "qdos_instruction",
+                ExtractionPolicyVersion: 1,
+                CaseMatchDecision: new(
+                    CaseMatchOutcome.NoMatch,
+                    null,
+                    null,
+                    new("71204/1", "XY21ABC", "SAMPLE", "R", new DateOnly(2031, 4, 1)),
+                    [],
+                    "No case of the Principal matches any extracted key.",
+                    PrincipalCaseMatchPolicy.Key,
+                    PrincipalCaseMatchPolicy.Version)));
+            return await SeedRetainedMailReceiptAsync(
+                externalToken,
+                null,
+                conversationIdentity,
+                messageIdentity: messageIdentity,
+                replyIdentities: replyIdentities,
+                subject: "QDOS engineer notification",
+                receiptId: receipt.Id);
+        }
+
+        public async Task<IntakeReceipt> GetReceiptAsync(Guid receiptId) =>
+            await database.GetReceiptAsync(receiptId)
+            ?? throw new InvalidOperationException("The receipt fixture was not persisted.");
 
         public async Task SetReceiptRegistrationAsync(Guid receiptId, string registration)
         {
