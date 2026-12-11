@@ -3116,21 +3116,7 @@ public sealed class CustodyOutboxIntegrationTests
         using var factory = new IntakeWebApplicationFactory();
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var (caseId, _) = await FileAuditWithReportsAsync(
-            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
-        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        string[] reports = ["MontgomeryReport.pdf", "MontgomerySupplementary.pdf"];
-        await using (var context = await contexts.CreateDbContextAsync())
-        {
-            // As a scan is filed while its OCR is still to complete.
-            var reportVersions = context.Set<DocumentVersionEntity>()
-                .Where(version => reports.Contains(version.FileName))
-                .Select(version => version.Id);
-            await context.Set<DocumentOccurrenceEntity>()
-                .Where(occurrence => occurrence.CaseId == caseId && reportVersions.Contains(occurrence.VersionId))
-                .ExecuteUpdateAsync(update => update.SetProperty(
-                    occurrence => occurrence.SemanticRole, DocumentSemanticRole.Instruction));
-        }
+        var (caseId, contexts) = await FileTwoReportsAsInstructionsAsync(services);
 
         Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
 
@@ -3150,6 +3136,119 @@ public sealed class CustodyOutboxIntegrationTests
                 Assert.Equal(RecogniseFiledOriginalReport.SeveralReportsReason, line.Reason);
             });
         }
+    }
+
+    /// <summary>
+    /// The Worker never changes a type the Automation Actor chose: its copy of
+    /// a report, added as an Instruction, keeps that type while the reports
+    /// the message filed are changed to Other.
+    /// </summary>
+    [Fact]
+    public async Task ACopyTheAutomationActorAddedAsAnInstructionKeepsItsType()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, contexts) = await FileTwoReportsAsInstructionsAsync(services);
+        var copyId = Guid.NewGuid();
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var original = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Join(
+                    context.Set<DocumentVersionEntity>().AsNoTracking(),
+                    occurrence => occurrence.VersionId,
+                    version => version.Id,
+                    (occurrence, version) => new { Occurrence = occurrence, version.FileName })
+                .Where(item => item.Occurrence.CaseId == caseId && item.FileName == "MontgomeryReport.pdf")
+                .Select(item => item.Occurrence)
+                .SingleAsync();
+            context.Add(new DocumentOccurrenceEntity
+            {
+                Id = copyId,
+                CaseId = caseId,
+                DocumentId = original.DocumentId,
+                VersionId = original.VersionId,
+                Ordinal = 99,
+                SemanticRole = DocumentSemanticRole.Instruction,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation-add:copy",
+                RecordedAtUtc = FixedUtcNow,
+                OperationKey = "automation-add:copy"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var roles = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Where(item => item.CaseId == caseId)
+                .ToDictionaryAsync(item => item.Id, item => (item.Source, item.SemanticRole));
+            Assert.Equal(DocumentSemanticRole.Instruction, roles[copyId].SemanticRole);
+            Assert.Equal(
+                2,
+                roles.Values.Count(item => item.Source == DocumentSource.Intake
+                    && item.SemanticRole == DocumentSemanticRole.Other));
+        }
+    }
+
+    /// <summary>
+    /// Nor does it record as the original report a file whose type the
+    /// Automation Actor chose when it added it: the Case still shows Original
+    /// report missing for staff to mark.
+    /// </summary>
+    [Fact]
+    public async Task AReportWhoseTypeTheAutomationActorChoseIsNotRecorded()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, _) = await FileAuditWithReportsAsync(services, MontgomeryReport("MontgomeryReport.pdf"));
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var report = context.Set<DocumentVersionEntity>()
+                .Where(version => version.FileName == "MontgomeryReport.pdf")
+                .Select(version => version.Id);
+            await context.Set<DocumentOccurrenceEntity>()
+                .Where(occurrence => occurrence.CaseId == caseId && report.Contains(occurrence.VersionId))
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(occurrence => occurrence.Source, DocumentSource.Automation)
+                    .SetProperty(occurrence => occurrence.SourceOccurrenceIdentity, "automation-add:report"));
+        }
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            Assert.Equal(
+                DocumentSemanticRole.Other,
+                (await FiledRolesAsync(context, caseId))["MontgomeryReport.pdf"]);
+        }
+    }
+
+    /// <summary>
+    /// An Audit's two reports filed as Instructions, as scans are while their
+    /// OCR is still to complete, with the recognition owed by the filing not
+    /// yet run.
+    /// </summary>
+    private static async Task<(Guid CaseId, IDbContextFactory<PegasusDbContext> Contexts)> FileTwoReportsAsInstructionsAsync(
+        IServiceProvider services)
+    {
+        var (caseId, _) = await FileAuditWithReportsAsync(
+            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        string[] reports = ["MontgomeryReport.pdf", "MontgomerySupplementary.pdf"];
+        await using var context = await contexts.CreateDbContextAsync();
+        var reportVersions = context.Set<DocumentVersionEntity>()
+            .Where(version => reports.Contains(version.FileName))
+            .Select(version => version.Id);
+        await context.Set<DocumentOccurrenceEntity>()
+            .Where(occurrence => occurrence.CaseId == caseId && reportVersions.Contains(occurrence.VersionId))
+            .ExecuteUpdateAsync(update => update.SetProperty(
+                occurrence => occurrence.SemanticRole, DocumentSemanticRole.Instruction));
+        return (caseId, contexts);
     }
 
     /// <summary>

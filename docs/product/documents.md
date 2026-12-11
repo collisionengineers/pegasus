@@ -275,8 +275,17 @@ Case's Original report document.
   Instruction (a scan whose OCR completed after filing) is changed to Other
   by the system, on the Document type changed line a Change type writes, with
   the reason "More than one report was recognised, so staff choose the
-  original report.". A type staff or the Automation Actor chose is kept.
-  While the Case is being edited the recording, or the change to Other, waits
+  original report.".
+- The Worker records, or changes to Other, only a file whose type nobody
+  chose, as the [Audatex header](#type-read-from-an-audatex-estimates-header)
+  rule says: never a type staff or the Automation Actor chose when filing it
+  or changed since.
+- Where the Worker cannot tell (the same file filed twice, a file that could
+  not be read, staff marking an original before the Worker read the files),
+  it records and changes nothing more: the Case shows Original report
+  missing until staff use Mark as original report, and staff change any
+  other report's type themselves.
+- While the Case is being edited the recording, or the change to Other, waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
   Original report when the Case is created. Intake decides which attachment

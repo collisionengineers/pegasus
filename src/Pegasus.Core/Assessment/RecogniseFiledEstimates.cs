@@ -151,6 +151,8 @@ public static class FiledEstimateTypePolicy
     /// Actor filed to its Case, which offers no type either. Never a file
     /// whose type was changed after filing, one the Automation Actor added
     /// with its type, a generated one, an original source or an Audit report.
+    /// The original report's recognition asks the same before it records a
+    /// file as the original report or changes it to Other.
     /// </summary>
     public static bool MayType(
         DocumentSource source,

@@ -949,7 +949,8 @@ internal sealed class EfDocumentCustodyStore(
             || version.IsLogicallyRemoved
             || version.Id != command.DocumentVersionId
             || version.CustodyStatus == DocumentCustodyStatus.Failed
-            || occurrence.SemanticRole == DocumentSemanticRole.Image)
+            || occurrence.SemanticRole == DocumentSemanticRole.Image
+            || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
         {
             return null;
         }
@@ -1011,7 +1012,6 @@ internal sealed class EfDocumentCustodyStore(
         }
 
         var now = timeProvider.GetUtcNow();
-        var caseKey = command.CaseId.ToString("D");
         var changed = false;
         foreach (var report in command.Reports)
         {
@@ -1044,18 +1044,10 @@ internal sealed class EfDocumentCustodyStore(
 
             var version = await context.Set<DocumentVersionEntity>()
                 .SingleAsync(item => item.Id == occurrence.VersionId, cancellationToken);
-            // A type staff or the Automation Actor chose is theirs to keep.
-            var occurrenceKey = occurrence.Id.ToString("D");
             if (!version.IsCurrent
                 || version.IsLogicallyRemoved
                 || version.CustodyStatus == DocumentCustodyStatus.Failed
-                || await context.ActionHistory.AnyAsync(
-                    item => item.AggregateType == "case"
-                        && item.AggregateId == caseKey
-                        && item.EventKind == DocumentTypeSetEventKind
-                        && item.AfterJson != null
-                        && item.AfterJson.Contains(occurrenceKey),
-                    cancellationToken))
+                || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
             {
                 continue;
             }
@@ -1101,6 +1093,30 @@ internal sealed class EfDocumentCustodyStore(
                 "The Case changed while its recognised reports were filed as Other.", exception);
         }
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the occurrence's type is one nobody chose, so the Worker's
+    /// reading may set it (<see cref="FiledEstimateTypePolicy.MayType"/>): never
+    /// a type staff or the Automation Actor chose when filing it or changed
+    /// since.
+    /// </summary>
+    private static async Task<bool> NobodyChoseTheTypeAsync(
+        PegasusDbContext context,
+        DocumentOccurrenceEntity occurrence,
+        CancellationToken cancellationToken)
+    {
+        var caseKey = occurrence.CaseId.ToString("D");
+        var occurrenceKey = occurrence.Id.ToString("D");
+        var typeChanged = await context.ActionHistory.AnyAsync(
+            item => item.AggregateType == "case"
+                && item.AggregateId == caseKey
+                && item.EventKind == DocumentTypeSetEventKind
+                && item.AfterJson != null
+                && item.AfterJson.Contains(occurrenceKey),
+            cancellationToken);
+        return FiledEstimateTypePolicy.MayType(
+            occurrence.Source, occurrence.SemanticRole, occurrence.SourceOccurrenceIdentity, typeChanged);
     }
 
     Task ISetDocumentTypeStore.SetDocumentTypeAsync(
