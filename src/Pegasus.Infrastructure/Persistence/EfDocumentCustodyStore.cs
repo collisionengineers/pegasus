@@ -837,14 +837,18 @@ internal sealed class EfDocumentCustodyStore(
         var workflow = await context.CaseWorkflows.AsNoTracking()
             .Include(value => value.Case)
             .SingleOrDefaultAsync(value => value.CaseId == caseId, cancellationToken);
-        if (workflow is null || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        if (workflow is null || !ReadsForTheOriginalReport(workflow))
         {
             return new(false, []);
         }
 
+        // An Audit whose original is recorded is asked only about the files
+        // that created it still filed as an Instruction, the reports among
+        // them being ones staff did not choose.
+        var awaits = !await CurrentAuditReports(context, caseId).AnyAsync(cancellationToken);
         if (assets.Count == 0)
         {
-            return new(true, []);
+            return new(awaits, [], !awaits);
         }
 
         // The receipt's files are found on the Case by the hash of their bytes,
@@ -864,17 +868,54 @@ internal sealed class EfDocumentCustodyStore(
                     && !version.IsLogicallyRemoved
                     && version.CustodyStatus != DocumentCustodyStatus.Failed
                 orderby occurrence.Ordinal
-                select new { OccurrenceId = occurrence.Id, version.Sha256, VersionId = version.Id })
+                select new
+                {
+                    OccurrenceId = occurrence.Id,
+                    version.Sha256,
+                    VersionId = version.Id,
+                    occurrence.Source,
+                    occurrence.OperationKey,
+                    occurrence.SemanticRole
+                })
             .ToListAsync(cancellationToken);
         return new(
-            true,
+            awaits,
             [
                 .. filed
                     .Where(item => assetsByHash.ContainsKey(item.Sha256.Trim().ToLowerInvariant()))
-                    .Select(item => new FiledOriginalReportCandidate(
-                        assetsByHash[item.Sha256.Trim().ToLowerInvariant()], item.OccurrenceId, item.VersionId))
-            ]);
+                    .Select(item => (Item: item, AssetId: assetsByHash[item.Sha256.Trim().ToLowerInvariant()]))
+                    .Where(match => awaits
+                        || match.Item.SemanticRole == DocumentSemanticRole.Instruction
+                            && IsCreatingFiling(match.Item.Source, match.Item.OperationKey, match.AssetId))
+                    .Select(match => new FiledOriginalReportCandidate(
+                        match.AssetId, match.Item.OccurrenceId, match.Item.VersionId))
+            ],
+            !awaits);
     }
+
+    /// <summary>
+    /// An Audit of an original report the Worker reads files for: open, with
+    /// no original identified at intake, whether or not one is recorded since.
+    /// </summary>
+    private static bool ReadsForTheOriginalReport(CaseWorkflowEntity workflow) =>
+        OriginalReportPolicy.AwaitsRecognition(
+            CaseTypeCodes.Parse(workflow.Case.Type),
+            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
+            LifecycleStateOf(workflow),
+            workflow.ArchivedAtUtc is not null,
+            workflow.Case.StandaloneAuditEvidenceId,
+            hasCurrentAuditReport: false);
+
+    /// <summary>
+    /// The occurrence the Case's creating custody filed for the receipt's
+    /// attachment <paramref name="assetId"/>
+    /// (<c>EfQueuedCustodyProcessor.RetainInstructionAttachmentsAsync</c>), not
+    /// another filing of the same bytes by staff, the Automation Actor or a
+    /// later message.
+    /// </summary>
+    private static bool IsCreatingFiling(DocumentSource source, string operationKey, Guid assetId) =>
+        source == DocumentSource.Intake
+        && operationKey.EndsWith($":attachment:{assetId:N}", StringComparison.Ordinal);
 
     Task<OriginalReportRecorded?> IRecogniseOriginalReportStore.RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
@@ -987,8 +1028,8 @@ internal sealed class EfDocumentCustodyStore(
             cancellationToken);
 
     /// <summary>
-    /// Each recognised report still filed as an Instruction becomes Other on
-    /// a staff Change type's own line (<see cref="DocumentTypeSetEventKind"/>),
+    /// Each recognised report the creating filing filed as an Instruction, and
+    /// still one, becomes Other on a staff Change type's own line (<see cref="DocumentTypeSetEventKind"/>),
     /// written by the system under the workflow lock, one replay-safe
     /// operation key per document.
     /// </summary>
@@ -1004,8 +1045,7 @@ internal sealed class EfDocumentCustodyStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
         var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
-        if (authority?.Workflow is not { } workflow
-            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        if (authority?.Workflow is not { } workflow || !ReadsForTheOriginalReport(workflow))
         {
             return;
         }
@@ -1037,7 +1077,8 @@ internal sealed class EfDocumentCustodyStore(
                     item => item.CaseId == command.CaseId && item.Id == report.DocumentOccurrenceId,
                     cancellationToken);
             if (occurrence is not { SemanticRole: DocumentSemanticRole.Instruction }
-                || occurrence.VersionId != report.DocumentVersionId)
+                || occurrence.VersionId != report.DocumentVersionId
+                || !IsCreatingFiling(occurrence.Source, occurrence.OperationKey, report.IntakeAssetId))
             {
                 continue;
             }

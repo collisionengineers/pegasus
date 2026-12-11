@@ -14,7 +14,9 @@ namespace Pegasus.Core.Documents;
 /// more, or a file that could not be read leave the requirement for staff to
 /// mark (operator, 28 September 2026). Two or more are each Other, so one
 /// still filed as an Instruction (a scan read only by its OCR) is changed to
-/// Other (operator, 11 December 2026). While the Case is being edited,
+/// Other, and so is a report among the files that created the Case once staff
+/// marked another as the original (operator, 11 December 2026). A file that
+/// could not be read does not hold that change back. While the Case is being edited,
 /// recording waits for the editor and retries: the recording is
 /// deferred (<see cref="IOriginalReportRecognitionDeferrals"/>) and
 /// <see cref="RetryDeferredOriginalReportRecognition"/> tries it again, so the
@@ -58,22 +60,26 @@ public sealed class RecogniseFiledOriginalReport(
             receipt.Id,
             [.. assets.Values.Select(asset => new FiledOriginalReportLookup(asset.Id, asset.ContentHash))],
             cancellationToken);
-        if (!found.CaseAwaitsReport)
+        if (!found.CaseAwaitsReport && !found.OriginalRecorded)
         {
             return Result(OriginalReportRecognitionResult.NotApplicable);
         }
 
         if (found.Filed.Count == 0)
         {
-            return Result(OriginalReportRecognitionResult.AwaitingFiling);
+            return Result(found.CaseAwaitsReport
+                ? OriginalReportRecognitionResult.AwaitingFiling
+                : OriginalReportRecognitionResult.NotApplicable);
         }
 
-        var filed = found.Filed;
-
-        var recognised = new List<(FiledOriginalReportCandidate Filed, OriginalReportReading Reading)>();
-        foreach (var candidate in filed)
+        // Each of the receipt's files is read once, however many times its
+        // bytes are filed on the Case, and every one is read: each of two or
+        // more reports is Other.
+        var unreadable = false;
+        var recognised = new List<(Guid AssetId, OriginalReportReading Reading)>();
+        foreach (var assetId in found.Filed.Select(candidate => candidate.IntakeAssetId).Distinct())
         {
-            if (!assets.TryGetValue(candidate.IntakeAssetId, out var asset))
+            if (!assets.TryGetValue(assetId, out var asset))
             {
                 continue;
             }
@@ -81,23 +87,22 @@ public sealed class RecogniseFiledOriginalReport(
             var recognition = await originalReport.RecogniseFiledAssetAsync(receipt.Id, asset, cancellationToken);
             if (recognition.Outcome == OriginalReportRecognitionOutcome.Unavailable)
             {
-                // A file that could not be read may be a second report.
-                return Result(OriginalReportRecognitionResult.Unreadable);
+                // A file that could not be read may be a second report; a
+                // later reading of it (its OCR) asks again.
+                unreadable = true;
+                continue;
             }
 
             if (recognition is { Outcome: OriginalReportRecognitionOutcome.Recognised, Reading: { } reading })
             {
-                // Every file is read: each of two or more reports is Other.
-                recognised.Add((candidate, reading));
+                recognised.Add((assetId, reading));
             }
         }
 
-        if (recognised.Count == 0)
-        {
-            return Result(OriginalReportRecognitionResult.NoneRecognised);
-        }
-
-        if (recognised.Count > 1)
+        // Two or more reports are staff's to choose between, and once staff
+        // chose the original any other report is one they did not choose:
+        // each is Other (operator, 11 December 2026).
+        if (recognised.Count > 1 || found.OriginalRecorded && recognised.Count > 0)
         {
             try
             {
@@ -105,7 +110,7 @@ public sealed class RecogniseFiledOriginalReport(
                     new(
                         caseId,
                         receipt.Id,
-                        [.. recognised.Select(item => item.Filed)],
+                        [.. found.Filed.Where(candidate => recognised.Any(item => item.AssetId == candidate.IntakeAssetId))],
                         SystemWorkerActor,
                         SeveralReportsReason),
                     cancellationToken);
@@ -116,10 +121,28 @@ public sealed class RecogniseFiledOriginalReport(
                 return Result(OriginalReportRecognitionResult.WaitingForEditor);
             }
 
-            return Result(OriginalReportRecognitionResult.SeveralRecognised);
+            return Result(found.OriginalRecorded
+                ? OriginalReportRecognitionResult.NotApplicable
+                : OriginalReportRecognitionResult.SeveralRecognised);
         }
 
-        var (report, reportReading) = recognised[0];
+        if (found.OriginalRecorded)
+        {
+            return Result(OriginalReportRecognitionResult.NotApplicable);
+        }
+
+        if (unreadable)
+        {
+            return Result(OriginalReportRecognitionResult.Unreadable);
+        }
+
+        if (recognised.Count == 0)
+        {
+            return Result(OriginalReportRecognitionResult.NoneRecognised);
+        }
+
+        var (reportAssetId, reportReading) = recognised[0];
+        var report = found.Filed.First(candidate => candidate.IntakeAssetId == reportAssetId);
         OriginalReportRecorded? recorded;
         try
         {

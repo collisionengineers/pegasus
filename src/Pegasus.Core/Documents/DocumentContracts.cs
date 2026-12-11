@@ -400,10 +400,14 @@ public sealed record FiledOriginalReportLookup(Guid IntakeAssetId, string Sha256
 /// Whether the Case is an open Audit awaiting its report, and which of the
 /// asked-for files are filed on it. The two are told apart so a caller can
 /// wait for a filing that has not happened yet rather than give up.
+/// <paramref name="OriginalRecorded"/> is an open Audit of an original report
+/// whose original is already recorded: <paramref name="Filed"/> is then only
+/// the files that created the Case still filed as an Instruction.
 /// </summary>
 public sealed record FiledOriginalReportCandidates(
     bool CaseAwaitsReport,
-    IReadOnlyList<FiledOriginalReportCandidate> Filed);
+    IReadOnlyList<FiledOriginalReportCandidate> Filed,
+    bool OriginalRecorded = false);
 
 public sealed record RecordRecognisedOriginalReport(
     Guid CaseId,
@@ -437,7 +441,9 @@ public interface IRecogniseOriginalReportStore
     /// Which of <paramref name="assets"/> are filed on the Case as current,
     /// non-image documents, found by the hash of their bytes whichever route
     /// filed them, and whether the Case is an open Audit whose original report
-    /// is missing at all.
+    /// is missing at all. On an open Audit whose original is recorded since
+    /// it was created, only the files the creating filing filed as an
+    /// Instruction, and still one (<see cref="FiledOriginalReportCandidates.OriginalRecorded"/>).
     /// </summary>
     Task<FiledOriginalReportCandidates> FindAwaitingCandidatesAsync(
         Guid caseId,
@@ -457,11 +463,13 @@ public interface IRecogniseOriginalReportStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Changes each report of <paramref name="command"/> still filed as an
-    /// Instruction to Other, as a Change type by the system: one Document type
-    /// changed line each, with the command's reason. A document whose type
-    /// staff or the Automation Actor changed keeps it. Nothing changes when
-    /// the Case no longer awaits its report; a live staff edit defers it with
+    /// Changes each report of <paramref name="command"/> that the Case's
+    /// creating filing filed as an Instruction, and is one still, to Other, as
+    /// a Change type by the system: one Document type changed line each, with
+    /// the command's reason. Another filing of the same bytes, and a document
+    /// whose type staff or the Automation Actor changed, keep their type.
+    /// Nothing changes on a Case that is not an open Audit of an original
+    /// report; a live staff edit defers it with
     /// <see cref="Pegasus.Core.Intake.IntakeDependencyUnavailableException"/>.
     /// </summary>
     Task FileRecognisedReportsAsOtherAsync(
