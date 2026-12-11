@@ -929,9 +929,9 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(laterVersionPairedAt, paired.PairedAtUtc);
         Assert.Equal(registered.RegisteredAtUtc, paired.ImagesRegisteredAtUtc);
         Assert.InRange(statements.Count, 1, 3);
-        var candidateRead = Assert.Single(statements.Reads.Where(read =>
+        var candidateRead = Assert.Single(statements.Reads, read =>
             read.CommandText.Contains("[CaseWorkflows]", StringComparison.Ordinal)
-            && read.CommandText.Contains("[CaseWorkflowEvents]", StringComparison.Ordinal)));
+            && read.CommandText.Contains("[CaseWorkflowEvents]", StringComparison.Ordinal));
         Assert.Single(Regex.Matches(
             candidateRead.CommandText,
             @"CROSS\s+APPLY\s*\(\s*SELECT\s+TOP\s*\(1\)",
