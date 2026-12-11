@@ -81,11 +81,11 @@ public sealed partial class DetailsModel
                 // the frame is read again, and readiness is left to the catch up.
                 found = await LoadCommitResultAsync(
                     id, actor, carriesPreparation, null, drawsReadiness: false, cancellationToken);
-                if (found && heldEditorCommitVersion is { } savedVersion)
+                if (found && heldEditorCommitVersion is { } savedVersion && Case is { } answered)
                 {
-                    Case = Case! with
+                    Case = answered with
                     {
-                        Frame = Case.Frame with { Workflow = Case.Workflow with { Version = savedVersion } }
+                        Frame = answered.Frame with { Workflow = answered.Workflow with { Version = savedVersion } }
                     };
                 }
             }
