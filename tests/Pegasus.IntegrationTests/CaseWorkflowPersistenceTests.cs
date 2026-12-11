@@ -614,6 +614,15 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             await context.SaveChangesAsync();
         }
 
+        // The Sent report e-mail that ties the retained item to the primary
+        // report and the chosen mailbox, as the exact-match link requires.
+        await SeedReportSendAsync(
+            harness,
+            actor,
+            "immutable-item-primary-mark-with-urgent-audit",
+            [],
+            generationId,
+            mailboxId);
         var lease = await harness.Store.ClaimAsync(
             new(harness.CaseId, started.Version, actor, "claim-mark-primary-urgent-audit"), default);
         var marked = await harness.Store.MarkReportSentAsync(
