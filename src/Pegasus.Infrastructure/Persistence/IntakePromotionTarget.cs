@@ -78,7 +78,13 @@ internal static class IntakePromotionTarget
                         row.Version,
                         row.ArchivedAtUtc,
                         row.State,
-                        row.ReportSentEvidenceId
+                        row.ReportSentEvidenceId,
+                        HasActiveDeclaredSend = db.CaseDeclaredReportSends.Any(declaration =>
+                            declaration.UndoneAtUtc == null
+                            && declaration.WorkId == (db.CaseWorks
+                                .Where(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)
+                                .Select(work => (Guid?)work.Id)
+                                .SingleOrDefault() ?? caseId))
                     })
                     .FirstOrDefault()
             })
@@ -108,7 +114,7 @@ internal static class IntakePromotionTarget
                     : new(
                         workflow.ArchivedAtUtc is not null,
                         Enum.TryParse<CaseLifecycleState>(workflow.State, out var state) ? state : null,
-                        workflow.ReportSentEvidenceId is not null),
+                        workflow.ReportSentEvidenceId is not null || workflow.HasActiveDeclaredSend),
                 triageVersion is not null,
                 followsRecordMerge));
         return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision, association.Version);

@@ -4,6 +4,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 using System.IO;
 using System.Security.Cryptography;
@@ -21,7 +22,6 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Vehicle;
-using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Email;
 using EstimateVatLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.EstimateVat;
@@ -476,6 +476,8 @@ public sealed partial class DetailsModel
     /// artifact it was asked for. Null until the first generation.
     /// </summary>
     public CaseReportGenerationRecord? CurrentReportGeneration { get; private set; }
+
+    public IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> ReportSentEvidenceMatches { get; private set; } = [];
 
     private const string OpenReportKey = "CaseOpenReport";
 

@@ -134,10 +134,11 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
         var stateParameters = eligibleStates
             .Select((state, index) => new SqlParameter($"@state{index}", SqlDbType.NVarChar, 40) { Value = state })
             .ToArray();
-        var parameters = new object[stateParameters.Length + 2];
+        var parameters = new object[stateParameters.Length + 3];
         Array.Copy(stateParameters, parameters, stateParameters.Length);
-        parameters[^2] = new SqlParameter("@pairedEvent", SqlDbType.NVarChar, 100) { Value = pairedEvent };
-        parameters[^1] = new SqlParameter("@staff", SqlDbType.NVarChar, 40) { Value = staff };
+        parameters[^3] = new SqlParameter("@pairedEvent", SqlDbType.NVarChar, 100) { Value = pairedEvent };
+        parameters[^2] = new SqlParameter("@staff", SqlDbType.NVarChar, 40) { Value = staff };
+        parameters[^1] = new SqlParameter("@auditWork", SqlDbType.NVarChar, 20) { Value = CaseWorkKinds.Audit };
         var stateParameterList = string.Join(", ", stateParameters.Select(parameter => parameter.ParameterName));
         var sql = $$"""
             SELECT [workflow].[CaseId], [caseEntity].[Reference], [principal].[Code] AS [Principal],
@@ -154,6 +155,17 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
             ) AS [pair]
             WHERE [workflow].[State] IN ({{stateParameterList}})
                 AND [workflow].[ReportSentEvidenceId] IS NULL
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM [CaseDeclaredReportSends] AS [declaration]
+                    WHERE [declaration].[UndoneAtUtc] IS NULL
+                        AND [declaration].[WorkId] = COALESCE((
+                            SELECT [auditWork].[Id]
+                            FROM [CaseWorks] AS [auditWork]
+                            WHERE [auditWork].[CaseId] = [workflow].[CaseId]
+                                AND [auditWork].[Kind] = @auditWork
+                        ), [workflow].[CaseId])
+                )
                 AND [workflow].[ArchivedAtUtc] IS NULL
                 AND NOT EXISTS (
                     SELECT 1

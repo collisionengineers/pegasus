@@ -5,8 +5,10 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
@@ -1041,6 +1043,379 @@ public sealed partial class EfCaseWorkflowStore(
             token => LinkReportEvidenceOnceAsync(request, token),
             cancellationToken);
 
+    public async Task<MarkReportSentResult> MarkReportSentAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<CaseTaskRecord> tasksCreated = [];
+        var workId = Guid.Empty;
+        var declarationId = StableDeclarationId(request.CaseId, request.OperationKey);
+        var evidenceLinked = false;
+        var replacementBound = false;
+        Guid? linkedEvidenceId = null;
+        string? markedMailboxAddress = null;
+        var result = await MutateOnceAsync(
+            request,
+            "report_sent_declared",
+            async (context, workflow, now) =>
+            {
+                if (StateOf(workflow) != CaseLifecycleState.ReportPreparation)
+                {
+                    throw new InvalidOperationException("Mark report sent is available only With Engineer.");
+                }
+                if (workflow.AssignedEngineerId is not { } engineerId || engineerId == Guid.Empty)
+                {
+                    throw new InvalidOperationException("Report preparation requires an assigned Engineer.");
+                }
+
+                var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
+                var work = request.Work == CaseWorkSelector.Primary
+                    ? await PastWorkAsync(context, request.CaseId, currentWorkId, cancellationToken)
+                    : null;
+                workId = work?.Id ?? currentWorkId;
+                await RequireMarkGenerationAsync(context, request.CaseId, workId, request.GenerationId, cancellationToken);
+                if (await context.Set<CaseDeclaredReportSendEntity>().AnyAsync(
+                        item => item.WorkId == workId && item.UndoneAtUtc == null,
+                        cancellationToken)
+                    || (work is null ? workflow.ReportSentEvidenceId : work.ReportSentEvidenceId) is not null)
+                {
+                    throw new InvalidOperationException("This report is already marked sent.");
+                }
+
+                var mailbox = request.Channel == ReportSendChannel.Email
+                    ? await context.Set<ApprovedMailboxEntity>().SingleOrDefaultAsync(
+                        item => item.Id == request.MailboxId
+                            && item.AllowOutgoing
+                            && item.ActivatedAtUtc != null
+                            && item.MailboxGeneration > 0
+                            && item.MailboxIdentity != null
+                            && item.SentFolderIdentity != null,
+                        cancellationToken)
+                    : null;
+                if (request.Channel == ReportSendChannel.Email
+                    && (mailbox is null || string.IsNullOrWhiteSpace(mailbox.MailboxIdentity)))
+                {
+                    throw new InvalidOperationException("A From mailbox is required.");
+                }
+
+                List<Guid> matches = mailbox is null
+                    ? []
+                    : await MatchingReportEvidenceAsync(context, request.CaseId, workId, request.GenerationId, mailbox, cancellationToken);
+                var selectedEvidenceId = request.EvidenceId ?? (matches.Count == 1 ? matches[0] : null);
+                if (matches.Count > 1 && selectedEvidenceId is null)
+                {
+                    throw new InvalidOperationException("Choose the detected e-mail.");
+                }
+                if (selectedEvidenceId is { } evidenceId)
+                {
+                    if (!matches.Contains(evidenceId))
+                    {
+                        throw new InvalidOperationException("That e-mail is no longer available for this report.");
+                    }
+                    var evaluation = await EvaluateReportEvidenceLinkAsync(
+                        context, workflow, work, evidenceId, now, cancellationToken);
+                    if (evaluation.Evidence is null)
+                    {
+                        throw new InvalidOperationException("That e-mail is no longer available for this report.");
+                    }
+                    ApplyReportEvidenceLink(workflow, work, evaluation.Evidence, request.Actor, now);
+                    evidenceLinked = true;
+                    linkedEvidenceId = evidenceId;
+                    replacementBound = await BindReplacementDeclarationAsync(
+                        context, workId, request.GenerationId, evaluation.Evidence, cancellationToken);
+                    replacementBound = await BindPairedReplacementsAsync(
+                            context, request.CaseId, evaluation.Evidence, cancellationToken)
+                        || replacementBound;
+                }
+                else
+                {
+                    var declaration = new CaseDeclaredReportSendEntity
+                    {
+                        Id = declarationId,
+                        WorkId = workId,
+                        Channel = request.Channel.ToString(),
+                        MailboxId = mailbox?.Id,
+                        MailboxAddress = mailbox?.Address,
+                        MarkedAtUtc = now,
+                        MarkedByKind = request.Actor.Kind.ToString(),
+                        MarkedBySubjectId = request.Actor.SubjectId,
+                        MarkedViaConnector = request.Actor.ViaConnector,
+                        CreditedEngineerId = engineerId,
+                        GenerationId = request.GenerationId
+                    };
+                    markedMailboxAddress = mailbox?.Address;
+                    context.Set<CaseDeclaredReportSendEntity>().Add(declaration);
+                    if (work is null)
+                    {
+                        workflow.IsUrgent = false;
+                        workflow.State = nameof(CaseLifecycleState.ReportSent);
+                        workflow.StateEnteredAtUtc = now;
+                    }
+                }
+            },
+            cancellationToken,
+            afterEvent: async (context, workflow, now) =>
+            {
+                var operationKey = request.OperationKey.Trim();
+                if (evidenceLinked && !replacementBound)
+                {
+                    var send = await ReportSentAfterSendTasks.SendOfSentEvidenceAsync(
+                        context, request.CaseId, linkedEvidenceId!.Value, cancellationToken);
+                    tasksCreated = await ReportSentAfterSendTasks.AddAsync(
+                        context, workflow, send, linkedEvidenceId.Value,
+                        operationKey, request.Actor, now, cancellationToken);
+                }
+                else if (!evidenceLinked && workId != Guid.Empty)
+                {
+                    tasksCreated = await ReportSentAfterSendTasks.AddDeclaredAsync(
+                        context, workflow, declarationId, request.AfterSendTasks,
+                        operationKey, request.Actor, now, cancellationToken);
+                }
+
+                // Each after-send task moves the Case version on past the
+                // event's own; a retry answers with the version this call
+                // committed, so the outcome records it beside the snapshot.
+                var markEvent = context.CaseWorkflowEvents.Local.Single(item =>
+                    item.CaseId == request.CaseId && item.OperationKey == operationKey);
+                var outcome = System.Text.Json.Nodes.JsonNode.Parse(
+                        markEvent.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))!
+                    .AsObject();
+                outcome[nameof(ReportMarkHistoryOutcome.CommittedVersion)] = workflow.Version;
+                markEvent.ResultJson = outcome.ToJsonString();
+            },
+            refuse: workflow => CaseMutationGuard.RequireNotArchived(workflow),
+            eventTypeSelector: _ => evidenceLinked ? "report_evidence_linked" : "report_sent_declared",
+            eventReasonSelector: _ => evidenceLinked
+                ? request.Reason.Trim()
+                : request.Channel == ReportSendChannel.WhatsApp
+                    ? "Report marked sent by WhatsApp."
+                    : $"Report marked sent from {markedMailboxAddress}.",
+            eventAfterJsonSelector: (_, afterJson) => JsonSerializer.Serialize(new
+            {
+                Workflow = JsonSerializer.Deserialize<JsonElement>(
+                    afterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot.")),
+                WorkId = workId,
+                DeclarationId = evidenceLinked ? (Guid?)null : declarationId,
+                EvidenceId = linkedEvidenceId,
+                Channel = request.Channel,
+                MailboxAddress = markedMailboxAddress,
+                GenerationId = request.GenerationId
+            }));
+
+        if (workId == Guid.Empty)
+        {
+            await using var read = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var replayEvent = await read.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+                item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey.Trim(),
+                cancellationToken);
+            if (replayEvent is not null && IsReportMarkEvent(replayEvent))
+            {
+                var replayOutcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+                    replayEvent.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+                    ?? throw new InvalidDataException("The report-sent event has no outcome.");
+                workId = replayOutcome.WorkId;
+                declarationId = replayOutcome.DeclarationId ?? Guid.Empty;
+                linkedEvidenceId = replayOutcome.EvidenceId;
+                evidenceLinked = replayOutcome.EvidenceId is not null;
+                markedMailboxAddress = replayOutcome.MailboxAddress;
+            }
+
+            if (!evidenceLinked && declarationId != Guid.Empty)
+            {
+                var declaration = await read.Set<CaseDeclaredReportSendEntity>().AsNoTracking().SingleOrDefaultAsync(
+                    item => item.Id == declarationId,
+                    cancellationToken);
+                if (declaration is null)
+                {
+                    declarationId = Guid.Empty;
+                }
+                else
+                {
+                    markedMailboxAddress = declaration.MailboxAddress;
+                }
+            }
+        }
+        return new(
+            result,
+            evidenceLinked || request.EvidenceId is not null ? Guid.Empty : declarationId,
+            tasksCreated,
+            request.Channel,
+            markedMailboxAddress)
+        {
+            GenerationId = request.GenerationId
+        };
+    }
+
+    public async Task<MarkReportSentResult?> FindMarkReportSentReplayAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var operationKey = request.OperationKey.Trim();
+        if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
+                item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
+                cancellationToken))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
+        var replay = await context.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
+            cancellationToken);
+        if (replay is null)
+        {
+            return null;
+        }
+        if (!IsReportMarkEvent(replay))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
+        var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+            replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+            ?? throw new InvalidDataException("The report-sent event has no outcome.");
+        var replayRequest = (request.GenerationId == Guid.Empty
+            ? request with { GenerationId = outcome.GenerationId }
+            : request) with { EditLeaseToken = string.Empty };
+        var replayHash = Hash(
+            $"{replayRequest.GetType().FullName}|{JsonSerializer.Serialize(replayRequest, replayRequest.GetType())}|");
+        if (!HashesMatch(replay.RequestHash, replayHash))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
+        var workflow = await WorkflowQuery(context, tracking: false)
+            .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
+        return new(
+            RestoreReportMarkWorkflow(Map(workflow), outcome),
+            outcome.DeclarationId ?? Guid.Empty,
+            [],
+            outcome.Channel ?? request.Channel,
+            outcome.MailboxAddress)
+        {
+            GenerationId = outcome.GenerationId
+        };
+    }
+
+    private static bool IsReportMarkEvent(CaseWorkflowEventEntity replay)
+    {
+        if (string.Equals(replay.EventType, "report_sent_declared", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (!string.Equals(replay.EventType, "report_evidence_linked", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(replay.ResultJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var result = JsonDocument.Parse(replay.ResultJson);
+            return result.RootElement.ValueKind == JsonValueKind.Object
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.WorkId), out _)
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.GenerationId), out _)
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.Channel), out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The workflow as the original mark answered: its state from the event's
+    /// snapshot and the version the call committed, after any after-send
+    /// tasks moved it on.
+    /// </summary>
+    private static CaseWorkflowRecord RestoreReportMarkWorkflow(
+        CaseWorkflowRecord workflow,
+        ReportMarkHistoryOutcome outcome)
+    {
+        var state = Enum.Parse<CaseLifecycleState>(
+            outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.State)).GetString()!,
+            ignoreCase: false);
+        var version = outcome.CommittedVersion
+            ?? outcome.Workflow.GetProperty(nameof(CaseWorkflowHistoryValue.Version)).GetInt64();
+        return workflow with { State = state, Version = version };
+    }
+
+    private sealed record ReportMarkHistoryOutcome(
+        JsonElement Workflow,
+        Guid WorkId,
+        Guid? DeclarationId,
+        Guid? EvidenceId,
+        ReportSendChannel? Channel,
+        string? MailboxAddress,
+        Guid GenerationId,
+        long? CommittedVersion = null);
+
+    private static async Task RequireMarkGenerationAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid workId,
+        Guid generationId,
+        CancellationToken cancellationToken)
+    {
+        var latestConfirmedGenerationId = await (
+                from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                join artifact in context.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+                    on generation.Id equals artifact.GenerationId
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on artifact.VersionId equals version.Id
+                where generation.Id == generationId
+                    && generation.CaseId == caseId
+                    && generation.WorkId == workId
+                    && generation.State == nameof(CaseReportGenerationState.Confirmed)
+                    && generation.SupersededById == null
+                    && !generation.IsInitial
+                    && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+                    && artifact.State == nameof(CaseReportArtifactStatus.Confirmed)
+                    && artifact.Sha256 == version.Sha256
+                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                orderby generation.GeneratedAtUtc descending, generation.Id descending
+                select generation.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (latestConfirmedGenerationId != generationId)
+        {
+            throw new InvalidOperationException("Generate and confirm the report before marking it sent.");
+        }
+    }
+
+    private static Task<List<Guid>> MatchingReportEvidenceAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid workId,
+        Guid generationId,
+        ApprovedMailboxEntity mailbox,
+        CancellationToken cancellationToken) =>
+        (from evidence in context.CaseReportSentEvidence.AsNoTracking()
+         join operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+             on evidence.ImmutableItemIdentity equals operation.ObservedSentImmutableMessageId
+         join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+             on generationId equals generation.Id
+         where generation.CaseId == caseId
+             && generation.WorkId == workId
+             && (evidence.CaseId == null || evidence.CaseId == caseId)
+             && evidence.MailboxIdentity == mailbox.Address
+             && operation.Purpose == StaffMailPurpose.CaseReport
+             && operation.State == StaffMailState.Sent
+             && operation.MailboxId == mailbox.Id
+             && (operation.ContextId == generationId || operation.SecondContextId == generationId)
+         orderby evidence.SentAtUtc, evidence.Id
+         select evidence.Id)
+        .Distinct()
+        .ToListAsync(cancellationToken);
+
+    private static Guid StableDeclarationId(Guid caseId, string operationKey)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(Encoding.UTF8.GetBytes($"declared-report-sent:{caseId:N}:{operationKey.Trim()}"), hash);
+        return new Guid(hash[..16]);
+    }
+
     // The created tasks are the attempt's own, so a retry never answers with
     // the tasks of an attempt that rolled back.
     private async Task<LinkReportEvidenceResult> LinkReportEvidenceOnceAsync(
@@ -1048,6 +1423,7 @@ public sealed partial class EfCaseWorkflowStore(
         CancellationToken cancellationToken)
     {
         IReadOnlyList<CaseTaskRecord> tasksCreated = [];
+        var replacementBound = false;
         var linked = await MutateOnceAsync(request, "report_evidence_linked", async (context, workflow, now) =>
         {
             var pastWork = await PastWorkAsync(context, workflow.CaseId, request.Work, cancellationToken);
@@ -1069,6 +1445,18 @@ public sealed partial class EfCaseWorkflowStore(
                 evaluation.Evidence,
                 request.Actor,
                 now);
+            var workId = pastWork?.Id
+                ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            if (await EvidenceGenerationForWorkAsync(
+                    context, workflow.CaseId, workId, evaluation.Evidence, cancellationToken)
+                is { } generationId)
+            {
+                replacementBound = await BindReplacementDeclarationAsync(
+                    context, workId, generationId, evaluation.Evidence, cancellationToken);
+            }
+            replacementBound = await BindPairedReplacementsAsync(
+                    context, workflow.CaseId, evaluation.Evidence, cancellationToken)
+                || replacementBound;
         },
         cancellationToken,
         afterEvent: async (context, workflow, now) =>
@@ -1076,20 +1464,23 @@ public sealed partial class EfCaseWorkflowStore(
             // Report sent creates the after-send tasks the send recorded, when the linked
             // Sent item is a Pegasus report send. They are a consequence of the recorded
             // Sent item, which this transaction records.
-            var send = await ReportSentAfterSendTasks.SendOfSentEvidenceAsync(
-                context,
-                workflow.CaseId,
-                request.EvidenceId,
-                cancellationToken);
-            tasksCreated = await ReportSentAfterSendTasks.AddAsync(
-                context,
-                workflow,
-                send,
-                request.EvidenceId,
-                request.OperationKey,
-                request.Actor,
-                now,
-                cancellationToken);
+            if (!replacementBound)
+            {
+                var send = await ReportSentAfterSendTasks.SendOfSentEvidenceAsync(
+                    context,
+                    workflow.CaseId,
+                    request.EvidenceId,
+                    cancellationToken);
+                tasksCreated = await ReportSentAfterSendTasks.AddAsync(
+                    context,
+                    workflow,
+                    send,
+                    request.EvidenceId,
+                    request.OperationKey,
+                    request.Actor,
+                    now,
+                    cancellationToken);
+            }
         },
         refuse: workflow => CaseLifecycleRules.RequireCanLinkReportEvidence(request.Work, StateOf(workflow)));
         return new(linked, tasksCreated);
@@ -1248,33 +1639,60 @@ public sealed partial class EfCaseWorkflowStore(
 
     public Task<CaseWorkflowRecord> UnlinkReportEvidenceAsync(
         UnlinkReportEvidenceRequest request,
-        CancellationToken cancellationToken) =>
-        MutateAsync(request, "report_evidence_unlinked", async (context, workflow, now) =>
+        CancellationToken cancellationToken)
+    {
+        var unlinkedWorkId = Guid.Empty;
+        return MutateAsync(request,
+            request.DeclarationId is null ? "report_evidence_unlinked" : "report_sent_mark_removed",
+            async (context, workflow, now) =>
         {
-            if (workflow.ReportSentEvidenceId != request.EvidenceId
-                || workflow.ReportSentEvidence is not { } evidence
-                || evidence.CaseId != workflow.CaseId)
+            unlinkedWorkId = Guid.Empty;
+            Guid workId;
+            if (request.DeclarationId is { } declarationId)
             {
-                throw new InvalidOperationException(
-                    "The selected report-Sent evidence is not the case's current association.");
+                var selectedWorkId = await CaseWorkScope.ResolveIdAsync(
+                    context, workflow.CaseId, request.Work, cancellationToken);
+                var declaration = await context.CaseDeclaredReportSends.SingleOrDefaultAsync(
+                    item => item.Id == declarationId
+                        && item.WorkId == selectedWorkId
+                        && item.UndoneAtUtc == null,
+                    cancellationToken);
+                if (declaration is null)
+                {
+                    throw new InvalidOperationException("This report has no active mark to remove.");
+                }
+                workId = declaration.WorkId;
+                unlinkedWorkId = workId;
+                declaration.UndoneAtUtc = now;
             }
+            else
+            {
+                if (workflow.ReportSentEvidenceId != request.EvidenceId
+                    || workflow.ReportSentEvidence is not { } evidence
+                    || evidence.CaseId != workflow.CaseId)
+                {
+                    throw new InvalidOperationException(
+                        "The selected report-Sent evidence is not the case's current association.");
+                }
 
-            // The Sent item of a send that carried both reports also proves
-            // the Inspection's: unlinking the current work's leaves that link,
-            // and the evidence stays the Case's while it holds.
-            if (!await context.CaseWorks.AnyAsync(
-                    work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
-                    cancellationToken))
-            {
-                evidence.CaseId = null;
-                evidence.LinkedAtUtc = null;
-                evidence.LinkedByKind = null;
-                evidence.LinkedBySubjectId = null;
-                evidence.LinkedByRolesJson = null;
+                // The Sent item of a send that carried both reports also proves
+                // the Inspection's: unlinking the current work's leaves that link,
+                // and the evidence stays the Case's while it holds.
+                if (!await context.CaseWorks.AnyAsync(
+                        work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
+                        cancellationToken))
+                {
+                    evidence.CaseId = null;
+                    evidence.LinkedAtUtc = null;
+                    evidence.LinkedByKind = null;
+                    evidence.LinkedBySubjectId = null;
+                    evidence.LinkedByRolesJson = null;
+                }
+                workflow.ReportSentEvidenceId = null;
+                workflow.ReportSentEvidence = null;
+                workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+                unlinkedWorkId = workId;
             }
-            workflow.ReportSentEvidenceId = null;
-            workflow.ReportSentEvidence = null;
-            var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                 .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
             if (snapshot is not null)
@@ -1297,7 +1715,18 @@ public sealed partial class EfCaseWorkflowStore(
         {
             CaseMutationGuard.RequireNotArchived(workflow);
             CaseLifecycleRules.RequireCanUnlinkReportEvidence(StateOf(workflow));
-        });
+        },
+        eventAfterJsonSelector: (_, afterJson) => request.DeclarationId is { } declarationId
+            ? JsonSerializer.Serialize(new
+            {
+                Workflow = JsonSerializer.Deserialize<JsonElement>(
+                    afterJson ?? throw new InvalidDataException("The report-sent removal has no state snapshot.")),
+                WorkId = unlinkedWorkId,
+                DeclarationId = declarationId,
+                EvidenceId = (Guid?)null
+            })
+            : afterJson);
+    }
 
     public Task<CaseWorkflowRecord> CloseAsync(
         CloseCaseRequest request,
@@ -1506,15 +1935,17 @@ public sealed partial class EfCaseWorkflowStore(
 
         },
         cancellationToken,
-        refuse: workflow =>
-        {
-            CaseLifecycleRules.RequireCanBeReopened(StateOf(workflow));
+        refuse: workflow => CaseLifecycleRules.RequireCanBeReopened(StateOf(workflow)),
+        refuseAsync: async (context, workflow, token) =>
             CaseLifecycleRules.RequireReopenDestinationIsAllowed(
-                request.Destination, workflow.ReportSentEvidence is not null);
-        },
-        // The destination rule was never exempt for a replay.
-        refuseReplay: workflow => CaseLifecycleRules.RequireReopenDestinationIsAllowed(
-            request.Destination, workflow.ReportSentEvidence is not null));
+                request.Destination,
+                workflow.ReportSentEvidence is not null
+                    || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)),
+        refuseReplayAsync: async (context, workflow, token) =>
+            CaseLifecycleRules.RequireReopenDestinationIsAllowed(
+                request.Destination,
+                workflow.ReportSentEvidence is not null
+                    || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)));
 
     public Task<CaseWorkflowRecord> ArchiveAsync(
         ArchiveCaseRequest request,
@@ -1728,11 +2159,17 @@ public sealed partial class EfCaseWorkflowStore(
         Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseAsync = null,
         Action? onReplay = null,
         Action<CaseWorkflowEntity>? refuseReplay = null,
-        Func<PegasusDbContext, CaseWorkflowEntity, DateTimeOffset, Task>? afterEvent = null) =>
+        Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseReplayAsync = null,
+        Func<PegasusDbContext, CaseWorkflowEntity, DateTimeOffset, Task>? afterEvent = null,
+        Func<CaseWorkflowEntity, string>? eventTypeSelector = null,
+        Func<CaseWorkflowEntity, string>? eventReasonSelector = null,
+        Func<CaseWorkflowEntity, string?, string?>? eventAfterJsonSelector = null) =>
         StoreConcurrencyRetry.ExecuteAsync(
             token => MutateOnceAsync(
                 request, eventType, apply, token, discriminator, afterEvent: afterEvent,
-                refuse: refuse, refuseAsync: refuseAsync, onReplay: onReplay, refuseReplay: refuseReplay),
+                refuse: refuse, refuseAsync: refuseAsync, onReplay: onReplay, refuseReplay: refuseReplay,
+                refuseReplayAsync: refuseReplayAsync, eventTypeSelector: eventTypeSelector,
+                eventReasonSelector: eventReasonSelector, eventAfterJsonSelector: eventAfterJsonSelector),
             cancellationToken);
 
     private async Task<CaseWorkflowRecord> MutateOnceAsync(
@@ -1745,7 +2182,11 @@ public sealed partial class EfCaseWorkflowStore(
         Action<CaseWorkflowEntity>? refuse = null,
         Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseAsync = null,
         Action? onReplay = null,
-        Action<CaseWorkflowEntity>? refuseReplay = null)
+        Action<CaseWorkflowEntity>? refuseReplay = null,
+        Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseReplayAsync = null,
+        Func<CaseWorkflowEntity, string>? eventTypeSelector = null,
+        Func<CaseWorkflowEntity, string>? eventReasonSelector = null,
+        Func<CaseWorkflowEntity, string?, string?>? eventAfterJsonSelector = null)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -1754,7 +2195,11 @@ public sealed partial class EfCaseWorkflowStore(
             request.CaseId,
             cancellationToken);
         var operationKey = request.OperationKey.Trim();
-        var hash = Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request, request.GetType())}|{discriminator}");
+        var hashRequest = request is MarkReportSentRequest markRequest
+            ? markRequest with { EditLeaseToken = string.Empty }
+            : request;
+        var hash = Hash(
+            $"{hashRequest.GetType().FullName}|{JsonSerializer.Serialize(hashRequest, hashRequest.GetType())}|{discriminator}");
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == operationKey,
@@ -1775,8 +2220,19 @@ public sealed partial class EfCaseWorkflowStore(
                 throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
             }
             var replayWorkflow = await WorkflowQuery(context, tracking: false).SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
+            if (request is MarkReportSentRequest && IsReportMarkEvent(replay))
+            {
+                var markOutcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+                    replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+                    ?? throw new InvalidDataException("The report-sent event has no outcome.");
+                return RestoreReportMarkWorkflow(Map(replayWorkflow), markOutcome);
+            }
             // The few refusals Core kept for a replay (Close, Reopen), asked of the workflow already read.
             refuseReplay?.Invoke(replayWorkflow);
+            if (refuseReplayAsync is not null)
+            {
+                await refuseReplayAsync(context, replayWorkflow, cancellationToken);
+            }
             onReplay?.Invoke();
             return Map(replayWorkflow);
         }
@@ -1827,19 +2283,22 @@ public sealed partial class EfCaseWorkflowStore(
             CaseMutationGuard.EndWriteLease(workflow);
         }
         var afterJson = JsonSerializer.Serialize(HistoryValue(workflow));
+        var recordedEventType = eventTypeSelector?.Invoke(workflow) ?? eventType;
+        var recordedReason = eventReasonSelector?.Invoke(workflow) ?? request.Reason.Trim();
+        var recordedAfterJson = eventAfterJsonSelector?.Invoke(workflow, afterJson) ?? afterJson;
         AddEvent(
             context,
             workflow,
             request.Actor,
             operationKey,
-            request.Reason.Trim(),
+            recordedReason,
             hash,
-            eventType,
+            recordedEventType,
             beforeVersion,
             workflow.Version,
             now,
             beforeJson,
-            afterJson);
+            recordedAfterJson);
         if (afterEvent is not null)
         {
             await afterEvent(context, workflow, now);
@@ -1931,6 +2390,18 @@ public sealed partial class EfCaseWorkflowStore(
         }
 
         var now = timeProvider.GetUtcNow();
+        var markBlockReason = await ReportMarkEvidenceBlockReasonAsync(
+            context,
+            workflow.CaseId,
+            request.EvidenceId,
+            request.GenerationId,
+            request.SecondGenerationId,
+            cancellationToken);
+        if (markBlockReason is not null)
+        {
+            return AutoLinkNotLinked(markBlockReason);
+        }
+
         // The works the evidence proves: the one the send's generation names,
         // the current work when the send was not Pegasus's own, and the other
         // work too when one send carried both reports (operator, 12 October
@@ -1962,6 +2433,10 @@ public sealed partial class EfCaseWorkflowStore(
                 cancellationToken);
             if (evaluation.Evidence is null)
             {
+                if (evaluation.ReasonCode == "report_mark_active")
+                {
+                    return AutoLinkNotLinked(evaluation.ReasonCode);
+                }
                 notLinkedReason ??= evaluation.ReasonCode;
                 continue;
             }
@@ -1995,7 +2470,7 @@ public sealed partial class EfCaseWorkflowStore(
             afterJson);
         // Report sent creates the after-send tasks the send recorded. The Worker holds no
         // lease, and the tasks are a consequence of the Sent item this transaction records.
-        var tasksCreated = await ReportSentAfterSendTasks.AddAsync(
+        IReadOnlyList<CaseTaskRecord> tasksCreated = await ReportSentAfterSendTasks.AddAsync(
             context,
             workflow,
             request.SendOperationId is { } sendOperationId
@@ -2022,6 +2497,183 @@ public sealed partial class EfCaseWorkflowStore(
         context.Set<CaseReportGenerationEntity>()
             .AsNoTracking()
             .AnyAsync(item => item.Id == generationId && item.CaseId == caseId, cancellationToken);
+
+    private static Task<Guid?> EvidenceGenerationForWorkAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid workId,
+        CaseReportSentEvidenceEntity evidence,
+        CancellationToken cancellationToken) =>
+        (from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+         join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+             on operation.MailboxId equals mailbox.Id
+         from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+         where operation.Purpose == StaffMailPurpose.CaseReport
+             && operation.State == StaffMailState.Sent
+             && mailbox.Address == evidence.MailboxIdentity
+             && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
+             && (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
+             && generation.CaseId == caseId
+             && generation.WorkId == workId
+         orderby operation.ObservedSentAtUtc descending
+         select (Guid?)generation.Id)
+        .FirstOrDefaultAsync(cancellationToken);
+
+    private static async Task<bool> HasActiveCurrentDeclarationAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        return await context.CaseDeclaredReportSends.AnyAsync(
+            item => item.WorkId == workId && item.UndoneAtUtc == null,
+            cancellationToken);
+    }
+
+    private static async Task<bool> BindReplacementDeclarationAsync(
+        PegasusDbContext context,
+        Guid workId,
+        Guid generationId,
+        CaseReportSentEvidenceEntity evidence,
+        CancellationToken cancellationToken)
+    {
+        var declaration = await context.CaseDeclaredReportSends.SingleOrDefaultAsync(
+            item => item.WorkId == workId
+                && item.GenerationId == generationId
+                && item.UndoneAtUtc != null
+                && (item.ReplacementEvidenceId == null || item.ReplacementEvidenceId == evidence.Id)
+                && item.MarkedAtUtc <= evidence.DiscoveredAtUtc
+                && evidence.DiscoveredAtUtc < item.UndoneAtUtc,
+            cancellationToken);
+        if (declaration is null)
+        {
+            return false;
+        }
+
+        if (declaration.ReplacementEvidenceId is null)
+        {
+            declaration.ReplacementEvidenceId = evidence.Id;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Binds the e-mail as the exact replacement of every retired mark of the
+    /// Case it may replace on any work: a mark awaiting a replacement for a
+    /// report this exact send carried, active when the e-mail was first
+    /// discovered. True when the e-mail stands as a replacement, bound now or
+    /// before. The mark's tasks stand for the send, so linking the e-mail to
+    /// either work of a send that carried both creates no second set, in
+    /// whichever order staff link them; and once bound, the mark is no other
+    /// e-mail's to replace, so a different send keeps its own tasks.
+    /// </summary>
+    private static async Task<bool> BindPairedReplacementsAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CaseReportSentEvidenceEntity evidence,
+        CancellationToken cancellationToken)
+    {
+        var declarations = await context.CaseDeclaredReportSends
+            .Where(declaration => declaration.Work.CaseId == caseId
+                && (declaration.ReplacementEvidenceId == evidence.Id
+                    || (declaration.ReplacementEvidenceId == null
+                        && declaration.UndoneAtUtc != null
+                        && declaration.MarkedAtUtc <= evidence.DiscoveredAtUtc
+                        && evidence.DiscoveredAtUtc < declaration.UndoneAtUtc
+                        && (from operation in context.Set<StaffMailSendOperationEntity>()
+                            join mailbox in context.Set<ApprovedMailboxEntity>()
+                                on operation.MailboxId equals mailbox.Id
+                            where operation.Purpose == StaffMailPurpose.CaseReport
+                                && operation.State == StaffMailState.Sent
+                                && mailbox.Address == evidence.MailboxIdentity
+                                && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
+                                && (operation.ContextId == declaration.GenerationId
+                                    || operation.SecondContextId == declaration.GenerationId)
+                            select operation.Id).Any())))
+            .ToListAsync(cancellationToken);
+        foreach (var declaration in declarations.Where(item => item.ReplacementEvidenceId is null))
+        {
+            declaration.ReplacementEvidenceId = evidence.Id;
+        }
+        return declarations.Count > 0;
+    }
+
+    private static async Task<string?> ReportMarkEvidenceBlockReasonAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid evidenceId,
+        Guid? firstGenerationId,
+        Guid? secondGenerationId,
+        CancellationToken cancellationToken)
+    {
+        var generationIds = new[] { firstGenerationId, secondGenerationId }.OfType<Guid>().Distinct().ToArray();
+        if (generationIds.Length == 0)
+        {
+            return null;
+        }
+
+        return await (
+            from evidence in context.CaseReportSentEvidence.AsNoTracking()
+            from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            where evidence.Id == evidenceId
+                && generation.CaseId == caseId
+                && generationIds.Contains(generation.Id)
+                && declaration.MarkedAtUtc <= evidence.DiscoveredAtUtc
+                && (declaration.UndoneAtUtc == null || evidence.DiscoveredAtUtc < declaration.UndoneAtUtc)
+            select declaration.UndoneAtUtc == null
+                ? "report_mark_active"
+                : "report_mark_replacement_requires_staff")
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task<bool> IsPairedEvidenceForWorkReuseAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid targetWorkId,
+        CaseReportSentEvidenceEntity evidence,
+        CancellationToken cancellationToken)
+    {
+        var linkedWorkIds = await context.CaseWorks.AsNoTracking()
+            .Where(work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id)
+            .Select(work => work.Id)
+            .ToListAsync(cancellationToken);
+        if (workflow.ReportSentEvidenceId == evidence.Id)
+        {
+            linkedWorkIds.Add(await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken));
+        }
+
+        var otherWorkIds = linkedWorkIds.Where(workId => workId != targetWorkId).Distinct().ToArray();
+        if (otherWorkIds.Length == 0)
+        {
+            return false;
+        }
+
+        return await (
+            from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                on operation.MailboxId equals mailbox.Id
+            join firstGeneration in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on operation.ContextId equals firstGeneration.Id
+            join secondGeneration in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on operation.SecondContextId equals (Guid?)secondGeneration.Id
+            where operation.Purpose == StaffMailPurpose.CaseReport
+                && operation.State == StaffMailState.Sent
+                && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
+                && mailbox.Address == evidence.MailboxIdentity
+                && ((firstGeneration.CaseId == workflow.CaseId
+                        && firstGeneration.WorkId == targetWorkId
+                        && secondGeneration.CaseId == workflow.CaseId
+                        && otherWorkIds.Contains(secondGeneration.WorkId))
+                    || (secondGeneration.CaseId == workflow.CaseId
+                        && secondGeneration.WorkId == targetWorkId
+                        && firstGeneration.CaseId == workflow.CaseId
+                        && otherWorkIds.Contains(firstGeneration.WorkId)))
+            select operation.Id)
+            .AnyAsync(cancellationToken);
+    }
 
     /// <summary>
     /// Whether <paramref name="evidenceId"/> may be linked as the report-Sent
@@ -2055,6 +2707,15 @@ public sealed partial class EfCaseWorkflowStore(
                 "The retained approved-mailbox Sent evidence does not exist.");
         }
 
+        var workId = pastWork?.Id
+            ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        if (await context.CaseDeclaredReportSends.AnyAsync(
+                item => item.WorkId == workId && item.UndoneAtUtc == null,
+                cancellationToken))
+        {
+            return new(null, "report_mark_active", "The report has an active sent mark.");
+        }
+
         var evidenceAggregateId = evidence.Id.ToString("D");
         var hasAuthoritativeRetention =
             evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
@@ -2084,7 +2745,20 @@ public sealed partial class EfCaseWorkflowStore(
                 "case_already_has_report_evidence",
                 "The case already has current report-Sent evidence.");
         }
-        if (evidence.CaseId is not null)
+        if (evidence.CaseId is { } existingCaseId && existingCaseId != workflow.CaseId)
+        {
+            return new(
+                null,
+                "evidence_already_linked",
+                "The retained approved-mailbox Sent evidence is already linked to a case.");
+        }
+        if (evidence.CaseId == workflow.CaseId
+            && !await IsPairedEvidenceForWorkReuseAsync(
+                context,
+                workflow,
+                workId,
+                evidence,
+                cancellationToken))
         {
             return new(
                 null,
@@ -2159,11 +2833,14 @@ public sealed partial class EfCaseWorkflowStore(
         ActionActor actor,
         DateTimeOffset linkedAtUtc)
     {
-        evidence.CaseId = workflow.CaseId;
-        evidence.LinkedAtUtc = linkedAtUtc;
-        evidence.LinkedByKind = actor.Kind.ToString();
-        evidence.LinkedBySubjectId = actor.SubjectId;
-        evidence.LinkedByRolesJson = RolesJson(actor);
+        if (evidence.CaseId is null)
+        {
+            evidence.CaseId = workflow.CaseId;
+            evidence.LinkedAtUtc = linkedAtUtc;
+            evidence.LinkedByKind = actor.Kind.ToString();
+            evidence.LinkedBySubjectId = actor.SubjectId;
+            evidence.LinkedByRolesJson = RolesJson(actor);
+        }
         if (pastWork is not null)
         {
             // The Inspection report's evidence, once the Audit drives the

@@ -5,6 +5,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
@@ -217,6 +218,23 @@ public sealed partial class DetailsModel
             CurrentReportGeneration = await generation;
             OtherReportGeneration = otherGeneration is null ? null : await otherGeneration;
             OriginalReport = ReadOriginalReport();
+            using (var markReads = new BoundedReads(cancellationToken))
+            {
+                var markGeneration = CurrentReportGeneration is
+                    { State: CaseReportGenerationState.Confirmed, IsInitial: false } generationForMark
+                        ? generationForMark
+                        : null;
+                var senders = markGeneration is not null
+                    ? markReads.Start(token => caseMailSenders.OptionsAsync(id, token))
+                    : null;
+                var matchingEvidence = markGeneration is not null && availableSentEvidence is not null
+                    ? markReads.Start(token => availableSentEvidence.ListMatchingReportAsync(
+                        id, work, markGeneration.Id, token))
+                    : null;
+                await markReads.WhenAllAsync();
+                ReportSenders = senders is null ? CaseMailSenderOptions.None : await senders;
+                ReportSentEvidenceMatches = matchingEvidence is null ? [] : await matchingEvidence;
+            }
             AiDrafts = AiDraftPolicy.Drafts(await caseAiJobs, Case.Data.RequiredAiDraftTargetDays);
             if (activeLease is not null)
             {

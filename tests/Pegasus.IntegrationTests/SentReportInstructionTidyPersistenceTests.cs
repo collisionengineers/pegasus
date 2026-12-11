@@ -19,6 +19,38 @@ public sealed class SentReportInstructionTidyPersistenceTests
     private const long WorkflowVersion = 4;
 
     [Fact]
+    public async Task ADeclaredWhatsAppSendCreatesNoMailReplyOrTidyCandidates()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var declarationId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = declarationId,
+                WorkId = estate.CaseId,
+                GenerationId = estate.GenerationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = NowUtc,
+                MarkedByKind = "Staff",
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        Assert.Empty(await new EfSentReportInstructionTidyStore(factory).ListDueAsync(10, CancellationToken.None));
+        Assert.Empty(await new EfSentCaseCorrespondenceTidyStore(factory).ListDueAsync(10, CancellationToken.None));
+        await using var verify = await factory.CreateDbContextAsync();
+        Assert.True(await verify.CaseDeclaredReportSends.AnyAsync(item => item.Id == declarationId));
+        Assert.False(await verify.Set<StaffMailSendOperationEntity>().AnyAsync(item => item.ContextId == estate.GenerationId));
+        Assert.False(await verify.CaseReportSentEvidence.AnyAsync(item => item.CaseId == estate.CaseId));
+    }
+
+    [Fact]
     public async Task OnlyAConfirmedReportSendThatAnsweredARetainedInstructionIsDueOldestFirst()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

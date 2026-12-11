@@ -341,7 +341,10 @@ only reference and provenance differ ([cases](cases.md) owns references).
   report's repair cost, salvage value on a total loss and Engineer's Value
   with its frozen guide in brackets (an older generation shows its one
   guide, or no brackets).
-- Each report counts once, at its first send ([work-centre](work-centre.md),
+- Each report counts once, at its earliest send. An e-mail uses its Outlook
+  Sent time; a report-sent mark uses the time it was marked. The e-mail is
+  credited to its sender and a report-sent mark to the Engineer frozen on the
+  mark. Each later send is a Re-send ([work-centre](work-centre.md),
   [administration](administration.md)).
 
 ## Report names
@@ -577,14 +580,22 @@ draft or staff note never does.
   Case it belongs to the report carried; a send of both links to both works.
   What a link does to the Case is in [cases](cases.md). An initial report's
   Sent item marks its send Sent and is not kept or linked as evidence.
-- A report counts as sent only when sent through Pegasus; a report sent from
-  Outlook outside Pegasus is not detected as Report sent evidence. A Pegasus
-  report send whose Sent item cannot auto-link waits unlinked for staff.
+- Pegasus records exact Sent evidence only for a report e-mail it detects in
+  an approved sending mailbox. A report sent outside Pegasus has no detected
+  Sent evidence. Staff may separately record **Mark report sent** from the
+  Case after sending by E-mail or WhatsApp; without a matching retained
+  e-mail this is a report-sent mark, not Sent evidence. A Pegasus report send
+  whose Sent item cannot auto-link waits unlinked for staff.
 - Staff link, unlink and relink with a reason; history keeps every link, and
   a confirmed link survives Outlook moving the item. The Sent Items poll is
   [mailbox](mailbox.md)'s.
 - Each report send observed Sent writes one `management_event` on the Case
   (sender, report kinds, distinct recipients), read only in Action logs.
+  A staff report-sent mark has no observed message identity, reply identity,
+  observed-mail Action log or Sent Items tidy candidate. Removing the mark
+  preserves its History and after-send tasks; a later exact e-mail can
+  replace it only when its original discovery time fell within the mark's
+  active interval.
 
 ## Delete case correspondence
 

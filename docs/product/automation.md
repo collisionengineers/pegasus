@@ -270,9 +270,16 @@ and other Case work.
   report stale. An estimate imported through MCP stays a Draft until a
   member of staff uses it. Citing an AI job is optional
   ([estimates](estimates.md)).
-- The Automation Actor may record report approval, which sends nothing. An
-  approval, archive or evidence link it records reads back as the
-  Automation actor.
+- The Automation Actor may record report approval or mark a report sent;
+  approval and marking send nothing. An approval, archive, evidence link or
+  report-sent mark it records reads back as the Automation actor.
+- `mark_report_sent` in `pegasus_report_action` records that the selected
+  confirmed report was sent by E-mail or WhatsApp; E-mail requires an
+  approved sending mailbox and can link the exact retained message. It does
+  not send mail. `pegasus_report_list` includes the active mark's channel and
+  time. `unlink_sent_evidence` removes a mark by its listed `declarationId`
+  with a reason after Return to Engineer, or removes linked evidence as
+  before.
 - Two deliberate differences from the pages: an upload's discard call is
   its own confirmation, with no counterpart of the page's consequences tick;
   and a Claim source contact named with a newly chosen Claim source is that
@@ -287,8 +294,9 @@ and other Case work.
   tools take `work`: `current` (the default, the Audit once a Case has one),
   or the first report's own key, `inspection` on an Inspection + Audit Case
   and `primary` on a standalone Audit Case that has its second Audit. Any
-  other value is refused, naming the Case's own two, and
-  `unlink_sent_evidence` takes `current` only.
+  other value is refused, naming the Case's own two. `unlink_sent_evidence`
+  removes linked evidence on `current`; a `declarationId` from the selected
+  work's report list removes that active mark.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`

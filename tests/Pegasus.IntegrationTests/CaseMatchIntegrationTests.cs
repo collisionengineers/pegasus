@@ -928,6 +928,55 @@ public sealed class CaseMatchIntegrationTests
         Assert.Equal([caseId], evidence!.ReplyCaseIds);
     }
 
+    [Fact]
+    public async Task ADeclaredReportSendSuppliesNoReplyIdentity()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("mail-reply-declared-send-accept")).Identity.CaseId;
+        var generationId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+                SnapshotJson = "{}",
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = StartUtc,
+                Version = 1
+            });
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = caseId,
+                GenerationId = generationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = StartUtc,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var store = new EfIntakeMutationStore(harness.Factory);
+        var reply = await harness.SeedRetainedMailReceiptAsync(
+            "reply-declared-report-send",
+            null,
+            null,
+            messageIdentity: "<reply-to-declaration@example.test>",
+            replyIdentities: ["declaration-has-no-message-id@example.test"]);
+
+        var evidence = await store.GetAsync(reply, null, CancellationToken.None);
+
+        Assert.Empty(evidence!.ReplyCaseIds);
+    }
+
     /// <summary>
     /// An initial report records no Sent evidence, so a reply to it reaches
     /// its Case through the send operation its Message-ID names.

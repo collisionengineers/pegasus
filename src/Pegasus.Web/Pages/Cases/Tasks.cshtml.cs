@@ -18,6 +18,7 @@ public sealed class TasksModel(
     IRecordManualCaseChase recordManualCaseChase,
     IAddCaseNote addCaseNote,
     ILinkReportEvidence linkReportEvidence,
+    MarkReportSent markReportSent,
     IUnlinkReportEvidence unlinkReportEvidence,
     TimeProvider timeProvider,
     ICaseWorkflowQueries workflows,
@@ -158,32 +159,119 @@ public sealed class TasksModel(
                 ? caseId => RedirectToPrimaryReport(caseId, primaryView)
                 : null);
 
+    public Task<IActionResult> OnPostMarkReportSentAsync(
+        Guid id,
+        Guid generationId,
+        string channel,
+        Guid? mailboxId,
+        Guid? evidenceId,
+        long expectedVersion,
+        string operationKey,
+        string? editLeaseToken,
+        string? view,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "mark_report_sent",
+            async (actor, lease) =>
+            {
+                var parsedChannel = channel?.Trim() switch
+                {
+                    "E-mail" or "Email" => ReportSendChannel.Email,
+                    "WhatsApp" => ReportSendChannel.WhatsApp,
+                    _ => throw new InvalidOperationException("Choose E-mail or WhatsApp.")
+                };
+                var result = await markReportSent.ExecuteAsync(
+                    new(
+                        id,
+                        expectedVersion,
+                        actor,
+                        operationKey,
+                        string.Empty,
+                        lease,
+                        DetailsModel.WorkOf(view),
+                        generationId,
+                        parsedChannel,
+                        mailboxId,
+                        evidenceId),
+                    cancellationToken);
+                if (result.DeclarationId == Guid.Empty)
+                {
+                    return "The exact retained report-Sent evidence was linked.";
+                }
+                if (result.Channel == ReportSendChannel.WhatsApp)
+                {
+                    return "Report marked sent by WhatsApp.";
+                }
+                return $"Report marked sent from {result.MailboxAddress}.";
+            },
+            MarkReportSentFailure,
+            DetailsModel.ViewRouteOf(view) is { } primaryView
+                ? caseId => RedirectToPrimaryReport(caseId, primaryView)
+                : null);
+
     /// <summary>The primary view's Report section, where Mark report sent posted from it is read back.</summary>
     private RedirectToPageResult RedirectToPrimaryReport(Guid id, string view) =>
         RedirectToPage("/Cases/Details", new { id, section = "report", view });
 
+    /// <summary>The approved refusals of Mark report sent, stated as Core and the store word them.</summary>
+    private static readonly string[] MarkReportSentRefusals =
+    [
+        "Mark report sent is available only With Engineer.",
+        "Report preparation requires an assigned Engineer.",
+        "Generate and confirm the report before marking it sent.",
+        "Choose E-mail or WhatsApp.",
+        "A From mailbox is required.",
+        "Choose the detected e-mail.",
+        "That e-mail is no longer available for this report.",
+        "This report is already marked sent."
+    ];
+
+    /// <summary>The approved refusal of Remove report sent mark.</summary>
+    private static readonly string[] RemoveReportSentMarkRefusals =
+    [
+        "This report has no active mark to remove."
+    ];
+
+    private static string MarkReportSentFailure(Exception exception) =>
+        ApprovedRefusal(exception, MarkReportSentRefusals);
+
     public Task<IActionResult> OnPostUnlinkReportEvidenceAsync(
         Guid id,
         Guid evidenceId,
+        Guid? declarationId,
         long expectedVersion,
         string operationKey,
         string reason,
         string? editLeaseToken,
+        string? view,
         CancellationToken cancellationToken) =>
         ExecuteCaseCommandUnderLeaseAsync(
             id,
             expectedVersion,
             editLeaseToken,
             "unlink_report_evidence",
-            (actor, lease) => unlinkReportEvidence.ExecuteAsync(
-                new(
-                    id,
-                    expectedVersion,
-                    actor,
-                    operationKey,
-                    reason,
-                    lease,
-                    evidenceId),
-                cancellationToken),
-            "The report-Sent evidence was unlinked; retained evidence and history were preserved.");
+            async (actor, lease) =>
+            {
+                await unlinkReportEvidence.ExecuteAsync(
+                    new(
+                        id,
+                        expectedVersion,
+                        actor,
+                        operationKey,
+                        reason,
+                        lease,
+                        evidenceId,
+                        declarationId,
+                        declarationId is null ? CaseWorkSelector.Current : DetailsModel.WorkOf(view)),
+                    cancellationToken);
+                return declarationId is null
+                    ? "The report-Sent evidence was unlinked; retained evidence and history were preserved."
+                    : "Report sent mark removed.";
+            },
+            exception => declarationId is null
+                ? CaseCommandRefused
+                : ApprovedRefusal(exception, RemoveReportSentMarkRefusals));
 }

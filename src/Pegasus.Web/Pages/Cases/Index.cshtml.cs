@@ -948,7 +948,8 @@ public sealed class IndexModel(
         var reportSent = false;
         var hasOpenTasks = false;
         var readsTheReport = CaseNextAction.ReadsTheReport(workflow);
-        var readsOpenTasks = workflow.ReportSentEvidence is not null;
+        var readsOpenTasks = workflow.ReportSentEvidence is not null
+            || frame.Works?.Current.DeclaredReportSent is not null;
         var readsTakeover = CaseTaskSchedule.CanReplaceNextAction(workflow);
         CaseOpenTask? takeoverTask = null;
         if (readsTheReport || readsOpenTasks || readsTakeover)

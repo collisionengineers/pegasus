@@ -190,7 +190,7 @@ Europe/London, both to the instant of the read. All are office-wide.
 | --- | --- |
 | New cases | Cases created in the window, Triage Cases excluded, as the New cases tab counts them; links to that tab when it is shown |
 | Sent to Engineer | Cases whose first entry into With Engineer falls in the window; a later return is not counted |
-| Reports sent | Reports whose first Pegasus send falls in the window, each once: an Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
+| Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
 | E-mails received | Mailbox receipts; uploads and other channels are not counted |
 
 Each card reads on its own. A failed read shows the card's unavailable
@@ -449,7 +449,10 @@ the open row.
   Cancelled Triage Case leaves the queue and is found through Search.
   Triage Cases never appear in the Case queues.
 - **Report sent** has no queue. Cancellation, rejection and Created in
-  error are recorded dispositions, not a Closed queue.
+  error are recorded dispositions, not a Closed queue. A staff report-sent
+  mark counts as a report send for Work Centre activity and Management
+  Reports; removing it removes that mark from current send counts while
+  preserving its History and tasks.
 
 **Rows.** Each queue keeps its own row shape:
 
