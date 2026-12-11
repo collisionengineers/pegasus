@@ -149,6 +149,28 @@ public sealed class PchMailClassificationTests
         Assert.Null(result.StandaloneAuditReport);
     }
 
+    /// <summary>
+    /// A recognised report with scanned pages still waiting for OCR is not
+    /// named from its readable pages alone: the scanned pages may show a
+    /// second report signature in the same file.
+    /// </summary>
+    [Fact]
+    public void ARecognisedReportWithScannedPagesWaitingForOcrIsNotNamedYet()
+    {
+        var waiting = Read(
+                ("Montgomery.pdf", MontgomeryReport + "\nRepairable"),
+                ("Report.pdf", "Total Loss Report")) with
+        {
+            RequiresOcr = true,
+            OcrCandidates = [new("pch.eml, attachment Montgomery.pdf", 2)]
+        };
+
+        var result = Classify(waiting, Read(AuditRequest).Content);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
     /// <summary>A companion that is not a report does not compete with the one report.</summary>
     [Fact]
     public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()

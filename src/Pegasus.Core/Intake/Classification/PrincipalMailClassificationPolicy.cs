@@ -451,8 +451,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // - one recognised report is the original when it states its outcome,
         //   and recognition records it after filing when it does not;
         // - with none recognised, the one attachment stating an outcome is.
-        // An attachment whose scanned pages wait for OCR may be a report, so
-        // nothing is named until its text is read with the rest.
+        // An attachment whose scanned pages wait for OCR may be a report, or a
+        // report its readable pages do not fully show, so nothing is named
+        // until its text is read with the rest.
         var recognised = attachments
             .Where(group => !group.HasInstruction && IsRecognisedReport(group.Fragments))
             .Select(group => group.AssetSourceLabel)
@@ -464,8 +465,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var awaitingOcr = readResult.ScannedPdfPages
             .Select(page => AssetSourceLabel(page.SourceLabel))
             .Any(label => label.Contains(", attachment ", StringComparison.Ordinal)
-                && !instructions.Contains(label)
-                && !recognised.Contains(label, StringComparer.Ordinal));
+                && !instructions.Contains(label));
         if (awaitingOcr || recognised.Length > 1)
         {
             return null;
