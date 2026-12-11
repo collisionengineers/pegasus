@@ -1913,7 +1913,6 @@ public sealed class QdosAllocationRecoveryTests
         var secondCaseId = Assert.IsType<Guid>(second.AcceptedCaseId);
         Assert.NotEqual(firstCaseId, secondCaseId);
         Assert.Equal(secondCaseId, second.CurrentCaseId);
-        Assert.Null(second.ManualAssociationVersion);
         await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, second.Id, secondCaseId);
 
         await mail.Processor.ExecuteAsync(staged);
@@ -2271,7 +2270,17 @@ public sealed class QdosAllocationRecoveryTests
         await using var context = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync();
-        Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == secondReceiptId));
+        // The receipt's one association row is its own allocation's, written
+        // as its Case was accepted, never a mail association to the first.
+        var association = await context.IntakeManualAssociations
+            .AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == secondReceiptId);
+        Assert.Equal(secondCaseId, association.CaseId);
+        Assert.True(association.IsActive);
+        Assert.Equal(0L, association.Version);
+        Assert.Equal("Case created from received item.", association.Reason);
+        Assert.Null(association.MatchPolicyKey);
+        Assert.DoesNotContain("mail-case-association:", association.LastOperationKey, StringComparison.Ordinal);
         Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == secondReceiptId
             && item.EventType == "intake_case_linked_automatic"));
         Assert.False(await context.CaseIntakeLinks.AnyAsync(item => item.CaseId == firstCaseId
