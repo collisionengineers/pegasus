@@ -14,7 +14,7 @@ function baseEnv(overrides: Record<string, string | undefined> = {}): Record<str
     ANTHROPIC_API_KEY: "sk-ant-test",
     PEGASUS_MCP_URL: `${AuthorizedHostedTestOrigin}/mcp`,
     PEGASUS_TOKEN_URL: `${AuthorizedHostedTestOrigin}/connect/token`,
-    PEGASUS_CLIENT_ID: "pegasus-automation",
+    PEGASUS_CLIENT_ID: "whatsapp-classifier-fixture",
     PEGASUS_CLIENT_SECRET: "secret",
     ...overrides,
   };

@@ -502,13 +502,14 @@ others.
 | Limit | Value |
 | --- | --- |
 | Per file | 100 MB (100,000,000 bytes) |
-| Files per upload | 20 |
+| Files per upload | 75 |
 | Per upload | 200 MB (200,000,000 bytes) |
 | Kinds | PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4, MOV |
 
 - `IntakeEnvelopeLimits` in Core owns these figures; host limits may tighten,
   never raise them. Actual bytes are counted, and the page checks the same
-  limits before posting.
+  limits before posting. WhatsApp bursts and Principal API submissions each
+  have their own 20-file limits.
 - A video's extension, declared type and header must agree.
 - While files transfer from the browser, Upload shows byte progress
   (`Uploading · …`), switches to `Saving upload…` once the bytes are sent

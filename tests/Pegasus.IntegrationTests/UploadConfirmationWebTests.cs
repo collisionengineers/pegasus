@@ -493,7 +493,7 @@ public sealed class UploadConfirmationWebTests
             var picker = await IntakeWebDriver.GetHtmlAsync(client, url);
             Assert.DoesNotContain("up-subtitle", picker, StringComparison.Ordinal);
             Assert.DoesNotContain("up-explainer", picker, StringComparison.Ordinal);
-            Assert.Contains("20 files maximum", picker, StringComparison.Ordinal);
+            Assert.Contains("75 files maximum", picker, StringComparison.Ordinal);
             Assert.Contains("100.0 MB per file", picker, StringComparison.Ordinal);
             Assert.Contains("200.0 MB per upload", picker, StringComparison.Ordinal);
             Assert.Contains("data-max-bytes=\"100000000\"", picker, StringComparison.Ordinal);

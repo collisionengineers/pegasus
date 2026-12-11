@@ -737,7 +737,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
       () => new StreamableHttpMcpInvoker({
         mcpUrl: "https://other.tail432b53.ts.net/mcp",
         tokenUrl: "https://other.tail432b53.ts.net/connect/token",
-        clientId: "pegasus-automation",
+        clientId: "whatsapp-classifier-fixture",
         clientSecret: "secret",
       }),
       /forbidden/i,
@@ -752,7 +752,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
       {
         mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
         tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
-        clientId: "pegasus-automation",
+        clientId: "whatsapp-classifier-fixture",
         clientSecret: "secret",
       },
       redirectTokenFetch,
@@ -777,7 +777,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
       {
         mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
         tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
-        clientId: "pegasus-automation",
+        clientId: "whatsapp-classifier-fixture",
         clientSecret: "secret",
       },
       mcpFetchMock,
@@ -1015,7 +1015,7 @@ it("requests the WhatsApp scope, caches a fresh token and refreshes a short one"
   const invoker = new StreamableHttpMcpInvoker({
     mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
     tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
-    clientId: "pegasus-automation",
+    clientId: "whatsapp-classifier-fixture",
     clientSecret: "secret",
   }, fetchImpl);
   assert.equal(await invoker.accessToken(), "token-1");

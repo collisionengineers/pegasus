@@ -1711,55 +1711,136 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// <summary>
     /// The length a part decodes to, measured from its encoded bytes without
     /// decoding it: base64's characters less its padding (line breaks are not
-    /// characters), or the whole of a stream that is not encoded. Null for a
+    /// characters), quoted-printable's bytes counted as MimeKit's decoder
+    /// writes them, or the whole of a stream that is not encoded. Null for a
     /// stream that cannot be read again or an encoding only decoding measures.
     /// </summary>
-    private static long? MeasuredDecodedLength(IMimeContent? content)
+    internal static long? MeasuredDecodedLength(IMimeContent? content)
     {
         if (content?.Stream is not { CanSeek: true } stream)
         {
             return null;
         }
 
-        if (content.Encoding != ContentEncoding.Base64)
+        return content.Encoding switch
         {
-            return content.Encoding is ContentEncoding.Default
+            ContentEncoding.Default
                 or ContentEncoding.SevenBit
                 or ContentEncoding.EightBit
-                or ContentEncoding.Binary
-                ? stream.Length
-                : null;
-        }
+                or ContentEncoding.Binary => stream.Length,
+            ContentEncoding.Base64 => FromStart(stream, Base64DecodedLength),
+            ContentEncoding.QuotedPrintable => FromStart(stream, QuotedPrintableDecodedLength),
+            _ => null
+        };
+    }
 
+    /// <summary>Measures a stream from its first byte and leaves it where it was.</summary>
+    private static long FromStart(Stream stream, Func<Stream, long> measure)
+    {
         var start = stream.Position;
         stream.Position = 0;
         try
         {
-            long characters = 0;
-            var padding = 0;
-            var buffer = new byte[81920];
-            int read;
-            while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
-            {
-                for (var index = 0; index < read; index++)
-                {
-                    var value = buffer[index];
-                    if (value is (byte)'\r' or (byte)'\n' or (byte)' ' or (byte)'\t')
-                    {
-                        continue;
-                    }
-
-                    characters++;
-                    padding = value == '=' ? padding + 1 : 0;
-                }
-            }
-
-            return characters * 3 / 4 - padding;
+            return measure(stream);
         }
         finally
         {
             stream.Position = start;
         }
+    }
+
+    private static long Base64DecodedLength(Stream stream)
+    {
+        long characters = 0;
+        var padding = 0;
+        var buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            for (var index = 0; index < read; index++)
+            {
+                var value = buffer[index];
+                if (value is (byte)'\r' or (byte)'\n' or (byte)' ' or (byte)'\t')
+                {
+                    continue;
+                }
+
+                characters++;
+                padding = value == '=' ? padding + 1 : 0;
+            }
+        }
+
+        return characters * 3 / 4 - padding;
+    }
+
+    /// <summary>
+    /// The bytes MimeKit's quoted-printable decoder writes, counted step for
+    /// step without writing them: an escape of two hex digits is one byte, a
+    /// soft line break none, and a malformed escape passes through as it is.
+    /// A sequence the stream ends inside writes nothing, as in the decoder.
+    /// </summary>
+    private static long QuotedPrintableDecodedLength(Stream stream)
+    {
+        long length = 0;
+        var state = QuotedPrintableState.Text;
+        var buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            for (var index = 0; index < read; index++)
+            {
+                var value = buffer[index];
+                switch (state)
+                {
+                    case QuotedPrintableState.Text:
+                        if (value == '=')
+                        {
+                            state = QuotedPrintableState.EqualSign;
+                        }
+                        else
+                        {
+                            length++;
+                        }
+
+                        break;
+                    case QuotedPrintableState.EqualSign:
+                        if (char.IsAsciiHexDigit((char)value))
+                        {
+                            state = QuotedPrintableState.FirstHexDigit;
+                        }
+                        else if (value == '=')
+                        {
+                            // "==": the first passes through, the second starts again.
+                            length++;
+                        }
+                        else if (value == '\r')
+                        {
+                            state = QuotedPrintableState.SoftBreak;
+                        }
+                        else if (value == '\n')
+                        {
+                            state = QuotedPrintableState.Text;
+                        }
+                        else
+                        {
+                            length += 2;
+                            state = QuotedPrintableState.Text;
+                        }
+
+                        break;
+                    case QuotedPrintableState.SoftBreak:
+                        length += value == '\n' ? 0 : 3;
+                        state = QuotedPrintableState.Text;
+                        break;
+                    case QuotedPrintableState.FirstHexDigit:
+                        length += char.IsAsciiHexDigit((char)value) ? 1 : 3;
+                        state = QuotedPrintableState.Text;
+                        break;
+                }
+            }
+        }
+
+        return length;
     }
 
     /// <summary>
@@ -2271,6 +2352,15 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             : IntakeUploadFilePolicy.Mp4MediaType;
 
     private static string SourceLabel(string fileName) => $"uploaded {Path.GetFileName(fileName)}";
+
+    /// <summary>Where <see cref="QuotedPrintableDecodedLength"/> stands in an escape.</summary>
+    private enum QuotedPrintableState
+    {
+        Text,
+        EqualSign,
+        SoftBreak,
+        FirstHexDigit
+    }
 
     private enum SourceFormat
     {

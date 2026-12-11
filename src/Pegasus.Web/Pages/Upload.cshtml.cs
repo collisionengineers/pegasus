@@ -44,7 +44,7 @@ public sealed partial class UploadModel(
     ILogger<UploadModel> logger) : StaffPageModel
 {
     /// <summary>The limits the picker states and upload.js checks before posting, from their one owner.</summary>
-    public static int MaximumFileCount => IntakeEnvelopeLimits.MaximumBatchFileCount;
+    public static int MaximumFileCount => IntakeEnvelopeLimits.MaximumManualUploadFileCount;
 
     public static long MaximumFileBytes => IntakeEnvelopeLimits.MaximumContentLength;
 
