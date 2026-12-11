@@ -136,17 +136,27 @@ public sealed class ClosureModel(
             expectedVersion,
             editLeaseToken,
             "reopen",
-            (actor, lease) => reopenCase.ExecuteAsync(
-                new(
-                    id,
-                    expectedVersion,
-                    actor,
-                    operationKey,
-                    reason,
-                    lease,
-                    destination),
-                cancellationToken),
-            "The case was reopened through the selected destination gates.");
+            async (actor, lease) =>
+            {
+                await reopenCase.ExecuteAsync(
+                    new(
+                        id,
+                        expectedVersion,
+                        actor,
+                        operationKey,
+                        reason,
+                        lease,
+                        destination),
+                    cancellationToken);
+                return "The case was reopened through the selected destination gates.";
+            },
+            exception => ApprovedRefusal(exception, ReopenRefusals));
+
+    /// <summary>The approved refusal of Return to work, worded by Core.</summary>
+    private static readonly string[] ReopenRefusals =
+    [
+        "Report sent requires a linked report e-mail or a report marked sent."
+    ];
 
     public Task<IActionResult> OnPostReturnToEngineerAsync(
         Guid id,

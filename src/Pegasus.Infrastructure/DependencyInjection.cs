@@ -764,6 +764,7 @@ public static class DependencyInjection
         services.AddScoped<ITransitionCase, TransitionCase>();
         services.AddScoped<IRecordCaseReportApproval, RecordCaseReportApproval>();
         services.AddScoped<ILinkReportEvidence, LinkReportEvidence>();
+        services.AddScoped<MarkReportSent>();
         services.AddScoped<IAutoLinkReportEvidence, AutoLinkReportEvidence>();
         services.AddScoped<IUnlinkReportEvidence, UnlinkReportEvidence>();
         services.AddScoped<ICloseCase, CloseCase>();

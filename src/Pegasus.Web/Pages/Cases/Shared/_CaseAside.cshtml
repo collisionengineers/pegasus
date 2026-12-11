@@ -147,7 +147,8 @@
                     {
                         <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute">@primaryName</a>
                     }
-                    @if (Model.Works?.Primary.ReportSentEvidence is not null)
+                    @if (Model.Works?.Primary.ReportSentEvidence is not null
+                        || Model.Works?.Primary.DeclaredReportSent is not null)
                     {
                         @* No chip when the Audit was created before the primary
                            report was sent (operator, 1 October 2026). *@

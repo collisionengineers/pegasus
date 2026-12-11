@@ -859,6 +859,38 @@ public sealed class CaseDetailsWebTests
             entry => Assert.Equal("alex — State report preparation — Inspection work started", entry));
     }
 
+    [Fact]
+    public async Task ReportMarkHistoryUsesTheApprovedActWordsInHistory()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        var occurredAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        var store = new RecordingCaseDetailsStore
+        {
+            HistoryEntries =
+            [
+                TimelineEntry("report_sent_declared", ActorKind.Staff, "alex", occurredAtUtc,
+                    "Report marked sent from instructions@example.invalid."),
+                TimelineEntry("report_sent_mark_removed", ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-1),
+                    "The mark was recorded in error.")
+            ]
+        };
+        using var factory = NotesFactory(baseFactory, store);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=notes");
+        var (_, history) = NotesPanels(html);
+        var entries = HistoryEntryWords(history);
+
+        Assert.Collection(
+            entries,
+            entry => Assert.Equal("alex — Report marked sent from instructions@example.invalid.", entry),
+            entry => Assert.Equal("alex — Report sent mark removed.", entry));
+    }
+
     /// <summary>
     /// Each tab shows 50 entries at a time with no ceiling: Newer and
     /// Older are addresses that keep the section and name the tab, the

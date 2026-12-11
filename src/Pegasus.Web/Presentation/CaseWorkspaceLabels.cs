@@ -1141,10 +1141,13 @@ public static class CaseWorkspaceLabels
         /// The words on a History entry or note, without its actor and time.
         /// </summary>
         public static string? EntryWords(string eventType, string? reason) =>
-            eventType == $"state_{CaseLifecycleState.ReportPreparation}"
+            eventType == "report_sent_mark_removed"
+                ? "Report sent mark removed."
+                : eventType == $"state_{CaseLifecycleState.ReportPreparation}"
                 && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)
                 ? reason
                 : eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
+                    or "report_sent_declared"
                     or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
                     ? reason
                     : Words(OperatorLabels.HistoryEvent(eventType), reason);
@@ -1425,6 +1428,12 @@ public static class CaseWorkspaceLabels
     /// </summary>
     public static class ReportDelivery
     {
+        public const string SentBy = "Sent by";
+        public const string EmailChannel = "E-mail";
+        public const string WhatsAppChannel = "WhatsApp";
+        public const string FromMailbox = "From mailbox";
+        public const string DetectedEmail = "Detected e-mail";
+        public const string RemoveReportSentMark = "Remove report sent mark";
         public const string GenerateReport = "Generate report";
 
         /// <summary>

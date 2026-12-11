@@ -2813,6 +2813,10 @@ public sealed class EfImageIntakeCaseCandidates(
         from index in indices.DefaultIfEmpty()
         where EligibleStates.Contains(workflow.State)
             && workflow.ReportSentEvidenceId == null
+            && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
+                && declaration.WorkId == (context.CaseWorks
+                    .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
+                    .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId))
             && workflow.ArchivedAtUtc == null
         select new EligibleCase
         {

@@ -142,28 +142,14 @@ public sealed class CaseReportApprovalWebTests
     }
 
     [Theory]
-    [InlineData(CaseLifecycleState.ReportPreparation, true, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, false, false)]
-    [InlineData(CaseLifecycleState.Review, true, false)]
-    public async Task ReportSentRendersOnlyWithDetectedEvidenceWhileWithEngineer(
+    [InlineData(CaseLifecycleState.ReportPreparation, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false)]
+    [InlineData(CaseLifecycleState.Review, true)]
+    public async Task ReportSentNeedsAConfirmedGenerationBeforeOfferingDetectedEvidence(
         CaseLifecycleState state,
-        bool hasEvidence,
-        bool offersConfirmation)
+        bool hasEvidence)
     {
-        var evidence = new RetainedApprovedMailboxReportSentEvidence(
-            Guid.NewGuid(),
-            "reports@collisionengineers.example",
-            "sent-folder-handle",
-            "immutable-item-handle",
-            "internet-message-handle",
-            "conversation-handle",
-            "reply-chain-handle",
-            "source-occurrence-handle",
-            new string('b', 64),
-            new string('c', 64),
-            new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2031, 5, 6, 9, 5, 0, TimeSpan.Zero),
-            ActionActor.SystemWorker("sent-mail-worker"));
+        var evidence = DetectedEvidence();
         var store = new RecordingCaseDetailsStore
         {
             State = state,
@@ -173,21 +159,136 @@ public sealed class CaseReportApprovalWebTests
 
         var html = await workspace.GetWorkspaceAsync();
 
-        Assert.Equal(
-            offersConfirmation,
-            RecordBar(html).Contains("Mark report sent", StringComparison.Ordinal));
-        Assert.Equal(
-            offersConfirmation,
-            html.Contains("handler=LinkReportEvidence", StringComparison.Ordinal));
-        if (offersConfirmation)
+        Assert.DoesNotContain("Mark report sent", RecordBar(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=LinkReportEvidence", html, StringComparison.Ordinal);
+        var visible = VisibleText(html);
+        Assert.DoesNotContain("reports@collisionengineers.example", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Mark report sent dialog posts the confirmed generation, offers the
+    /// send-ready mailboxes as From mailbox and asks which detected e-mail
+    /// only when one mailbox has several matches; a single match is linked
+    /// without asking.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReportSentOfferShowsConfirmedGenerationAndMatchingDetectedEvidence(int matches)
+    {
+        var evidence = Enumerable.Range(0, matches)
+            .Select(index => DetectedEvidence() with
+            {
+                SentAtUtc = new DateTimeOffset(2031, 5, 6, 9, index, 0, TimeSpan.Zero)
+            })
+            .ToArray();
+        var mailbox = new ApprovedMailbox(
+            Guid.NewGuid(),
+            "reports@collisionengineers.example",
+            [ApprovedMailboxRouteScope.Outgoing],
+            "reports-mailbox",
+            "inbox",
+            "sent-items",
+            IdentityIsBound: true,
+            ActivatedAtUtc: new DateTimeOffset(2031, 5, 1, 9, 0, 0, TimeSpan.Zero),
+            Version: 1,
+            Generation: 1);
+        var store = new RecordingCaseDetailsStore
         {
-            var visible = VisibleText(html);
-            Assert.Contains("reports@collisionengineers.example", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
-            Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
-            Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
+            State = CaseLifecycleState.ReportPreparation,
+            AssignedEngineerId = Guid.NewGuid(),
+            AvailableReportSentEvidence = evidence
+        };
+        var generations = new CaseViewsWebTests.ReportsPerWork(store.CaseId);
+        using var workspace = await EnterEngineerEditModeAsync(
+            store,
+            services =>
+            {
+                Substitute<ICaseReportGenerationStore>(services, generations);
+                Substitute<IAvailableReportSentEvidenceQueries>(services, new MatchingReportEvidenceQueries(evidence));
+                Substitute<IApprovedMailboxStore>(services, new ReportSenderMailboxes(mailbox));
+            },
+            keepDatabase: true);
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?view=inspection");
+        var visible = VisibleText(html);
+
+        Assert.Contains("Mark report sent", RecordBar(html), StringComparison.Ordinal);
+        Assert.Contains("handler=MarkReportSent", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=LinkReportEvidence", html, StringComparison.Ordinal);
+        Assert.Contains(
+            $"name=\"generationId\" value=\"{generations.Inspection!.Id:D}\"",
+            html,
+            StringComparison.Ordinal);
+        Assert.Contains($"<option value=\"{mailbox.Id:D}\">", html, StringComparison.Ordinal);
+        Assert.Contains("reports@collisionengineers.example", visible, StringComparison.Ordinal);
+        if (matches == 1)
+        {
+            Assert.DoesNotContain("name=\"evidenceId\"", html, StringComparison.Ordinal);
         }
+        else
+        {
+            Assert.Contains("name=\"evidenceId\"", html, StringComparison.Ordinal);
+            Assert.All(evidence, item => Assert.Contains(
+                $"<option value=\"{item.EvidenceId:D}\" data-report-mailbox=\"{mailbox.Id:D}\">",
+                html,
+                StringComparison.Ordinal));
+        }
+        Assert.DoesNotContain("immutable-item-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("internet-message-handle", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 64), visible, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('c', 64), visible, StringComparison.Ordinal);
+    }
+
+    private static RetainedApprovedMailboxReportSentEvidence DetectedEvidence() => new(
+        Guid.NewGuid(),
+        "reports@collisionengineers.example",
+        "sent-folder-handle",
+        "immutable-item-handle",
+        "internet-message-handle",
+        "conversation-handle",
+        "reply-chain-handle",
+        "source-occurrence-handle",
+        new string('b', 64),
+        new string('c', 64),
+        new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero),
+        new DateTimeOffset(2031, 5, 6, 9, 5, 0, TimeSpan.Zero),
+        ActionActor.SystemWorker("sent-mail-worker"));
+
+    private sealed class MatchingReportEvidenceQueries(
+        RetainedApprovedMailboxReportSentEvidence[] evidence) : IAvailableReportSentEvidenceQueries
+    {
+        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>>(evidence);
+
+        public Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListMatchingReportAsync(
+            Guid caseId,
+            CaseWorkSelector work,
+            Guid generationId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>>(evidence);
+    }
+
+    /// <summary>The send-ready mailboxes the report dialogs offer as From mailbox.</summary>
+    private sealed class ReportSenderMailboxes(params ApprovedMailbox[] mailboxes) : IApprovedMailboxStore
+    {
+        public Task<IReadOnlyList<ApprovedMailbox>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ApprovedMailbox>>(mailboxes);
+
+        public Task<ApprovedMailbox> UpdateAsync(
+            UpdateApprovedMailboxRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> IsApprovedAsync(
+            string mailboxAddress, ApprovedMailboxRouteScope routeScope, CancellationToken cancellationToken) =>
+            Task.FromResult(mailboxes.Any(mailbox =>
+                string.Equals(mailboxAddress, mailbox.Address, StringComparison.OrdinalIgnoreCase)
+                && mailbox.RouteScopes.Contains(routeScope)));
     }
 
     /// <summary>

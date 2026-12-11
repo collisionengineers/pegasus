@@ -17,7 +17,9 @@ says what the pages let an Administrator do and see.
   Automation & AI are simply written when they change.
 - Settings changes are attributed permanent history, read in Action logs;
   unroadworthy wordings are the one exception.
-- Management Reports count reports by sending, never by Generate.
+- Management Reports count reports by sending, never by Generate. A current
+  report-sent mark is counted as a send; removing the mark removes it from
+  current send counts.
 
 ## Areas
 
@@ -527,9 +529,12 @@ the same way ([work-centre](work-centre.md)).
 - A report is one work's report: an Inspection report, or an Audit report
   (one on an unpaired standalone Audit, two on a paired standalone Audit or
   an Inspection + Audit Case).
-- A report counts once in Reports sent, at the first Pegasus report e-mail
-  that carried it, seen in Sent Items; one e-mail carrying both is a send of
-  each. Each later send is a Re-send. Generating again changes nothing.
+- A report counts once in Reports sent, at its earliest send. An e-mail uses
+  its Outlook Sent time, falling back to when Pegasus first observed it if
+  that time is absent; a report-sent mark uses the time it was marked. One
+  e-mail carrying both works is a send of each. Credit the e-mail to its
+  sender and a report-sent mark to the Engineer frozen on the mark; each
+  later send is a Re-send. Generating again changes nothing.
 - An [initial report](reports-and-sending.md#the-initial-report)'s send is
   counted nowhere: not in Reports sent, Re-sends, fees, outcomes, sender
   credit or turnaround. The real report after it counts as a first send.

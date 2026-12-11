@@ -17,6 +17,7 @@ pegasus_web_runtime_role,D,DELETE,AspNetUserTokens
 pegasus_web_runtime_role,D,DELETE,CaseAlertAcknowledgements
 pegasus_web_runtime_role,D,DELETE,CaseAlerts
 pegasus_web_runtime_role,D,DELETE,CaseDataSnapshots
+pegasus_web_runtime_role,D,DELETE,CaseDeclaredReportSends
 pegasus_web_runtime_role,D,DELETE,CaseDocuments
 pegasus_web_runtime_role,D,DELETE,CaseDueChasers
 pegasus_web_runtime_role,D,DELETE,CaseDueWork
@@ -173,6 +174,7 @@ pegasus_web_runtime_role,G,INSERT,CaseAlertAcknowledgements
 pegasus_web_runtime_role,G,INSERT,CaseAlerts
 pegasus_web_runtime_role,G,INSERT,CaseAssessmentFields
 pegasus_web_runtime_role,G,INSERT,CaseDataFields
+pegasus_web_runtime_role,G,INSERT,CaseDeclaredReportSends
 pegasus_web_runtime_role,G,INSERT,CaseDataSnapshots
 pegasus_web_runtime_role,G,INSERT,CaseDocuments
 pegasus_web_runtime_role,G,INSERT,CaseDueWork
@@ -302,6 +304,7 @@ pegasus_web_runtime_role,G,SELECT,CaseAlertAcknowledgements
 pegasus_web_runtime_role,G,SELECT,CaseAlerts
 pegasus_web_runtime_role,G,SELECT,CaseAssessmentFields
 pegasus_web_runtime_role,G,SELECT,CaseDataFields
+pegasus_web_runtime_role,G,SELECT,CaseDeclaredReportSends
 pegasus_web_runtime_role,G,SELECT,CaseDataSnapshots
 pegasus_web_runtime_role,G,SELECT,CaseDocuments
 pegasus_web_runtime_role,G,SELECT,CaseDueChasers
@@ -441,6 +444,7 @@ pegasus_web_runtime_role,G,UPDATE,AspNetUsers
 pegasus_web_runtime_role,G,UPDATE,CaseAlerts
 pegasus_web_runtime_role,G,UPDATE,CaseAssessmentFields
 pegasus_web_runtime_role,G,UPDATE,CaseDataFields
+pegasus_web_runtime_role,G,UPDATE,CaseDeclaredReportSends
 pegasus_web_runtime_role,G,UPDATE,CaseDataSnapshots
 pegasus_web_runtime_role,G,UPDATE,CaseDueWork
 pegasus_web_runtime_role,G,UPDATE,CaseEstimateLines
@@ -537,6 +541,7 @@ pegasus_worker_runtime_role,D,DELETE,AspNetUsers
 pegasus_worker_runtime_role,D,DELETE,CaseAlertAcknowledgements
 pegasus_worker_runtime_role,D,DELETE,CaseAlerts
 pegasus_worker_runtime_role,D,DELETE,CaseDataFields
+pegasus_worker_runtime_role,D,DELETE,CaseDeclaredReportSends
 pegasus_worker_runtime_role,D,DELETE,CaseDataSnapshots
 pegasus_worker_runtime_role,D,DELETE,CaseDocuments
 pegasus_worker_runtime_role,D,DELETE,CaseDueChasers
@@ -755,6 +760,7 @@ pegasus_worker_runtime_role,G,SELECT,ApprovedSentPollOutcomes
 pegasus_worker_runtime_role,G,SELECT,ApprovedSentPollStates
 pegasus_worker_runtime_role,G,SELECT,CaseAssessmentFields
 pegasus_worker_runtime_role,G,SELECT,CaseDataFields
+pegasus_worker_runtime_role,G,SELECT,CaseDeclaredReportSends
 pegasus_worker_runtime_role,G,SELECT,CaseDataSnapshots
 pegasus_worker_runtime_role,G,SELECT,CaseDocuments
 pegasus_worker_runtime_role,G,SELECT,CaseDueChasers
