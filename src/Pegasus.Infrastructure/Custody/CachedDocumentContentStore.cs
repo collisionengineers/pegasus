@@ -127,11 +127,21 @@ internal sealed partial class CachedDocumentContentStore(
     {
         ValidateRequest(request);
         RequireStaffRight(request.Actor);
-        if (request.BeforeCustody
-            && request.IntakeAssetId is { } assetId
-            && await OpenRetainedBeforeCustodyAsync(request, assetId, cancellationToken) is { } retained)
+        if (request.BeforeCustody && request.IntakeAssetId is { } assetId)
         {
-            return retained;
+            IntakeAssetEntity asset;
+            DocumentContentCacheEntryEntity? assetEntry;
+            await using (var db = await dbContextFactory.CreateDbContextAsync(cancellationToken))
+            {
+                (asset, assetEntry) = await LoadAuthorizedIntakeAssetAsync(db, assetId, request, cancellationToken);
+            }
+            if (!IsCustodyConfirmed(asset))
+            {
+                return await OpenRetainedBeforeCustodyAsync(request, asset, cancellationToken);
+            }
+            var confirmed = ConfirmedIntakeSource(asset);
+            return await ServeAsync(
+                request, confirmed, CachedReader(assetEntry, confirmed, request.Seekable), cancellationToken);
         }
         var (source, entry) = await ResolveAuthorizedSourceAsync(request, cancellationToken);
         return await ServeAsync(
@@ -142,30 +152,18 @@ internal sealed partial class CachedDocumentContentStore(
     /// A system read of a received file while its Box custody is not yet
     /// confirmed: the copy intake retained, which is what custody files from,
     /// verified and handed over without a cache entry (the cache holds
-    /// confirmed copies only). <c>null</c> once custody is confirmed, so the
-    /// read is served as any other. No retained copy is the same refusal a
-    /// read without the flag gets, so the caller retries as before.
+    /// confirmed copies only). No retained copy is the same refusal a read
+    /// without the flag gets, so the caller retries as before.
     /// </summary>
-    private async Task<LogicalDocumentContent?> OpenRetainedBeforeCustodyAsync(
+    private async Task<LogicalDocumentContent> OpenRetainedBeforeCustodyAsync(
         ReadLogicalDocumentVersionRequest request,
-        Guid assetId,
-        CancellationToken cancellationToken)
-    {
-        IntakeAssetEntity asset;
-        await using (var db = await dbContextFactory.CreateDbContextAsync(cancellationToken))
-        {
-            (asset, _) = await LoadAuthorizedIntakeAssetAsync(db, assetId, request, cancellationToken);
-        }
-        if (IsCustodyConfirmed(asset))
-        {
-            return null;
-        }
-        return intakeArtifacts is not null
+        IntakeAssetEntity asset,
+        CancellationToken cancellationToken) =>
+        intakeArtifacts is not null
             && await RetainedIntakeCopy.OpenAsync(intakeArtifacts, asset, request, cancellationToken) is { } retained
             ? retained
             : throw new IntakeCustodyUnavailableException(
                 "Durable custody has not confirmed the retained intake file and no retained copy is held.");
-    }
 
     /// <summary>
     /// The lookups for several versions of one Case in two SQL calls whatever
@@ -545,6 +543,23 @@ internal sealed partial class CachedDocumentContentStore(
         return (asset, row.Entry);
     }
 
+    /// <summary>
+    /// The confirmed copy is wherever custody filed it: the holding folder,
+    /// the Case folder or the Vehicle images folder. Box then checks the file
+    /// really sits there.
+    /// </summary>
+    private static ResolvedSource ConfirmedIntakeSource(IntakeAssetEntity asset) =>
+        ResolvedSource.Create(
+            documentVersionId: null,
+            asset.Id,
+            asset.BoxFileId,
+            asset.BoxVersionId,
+            asset.ContentHash,
+            asset.ContentLength,
+            asset.FileName,
+            asset.MediaType,
+            asset.BoxParentFolderId);
+
     /// <summary>Box custody confirmed the asset, with its file, version and folder recorded.</summary>
     private static bool IsCustodyConfirmed(IntakeAssetEntity asset) =>
         string.Equals(asset.CustodyStatus, "confirmed", StringComparison.Ordinal)
@@ -564,27 +579,12 @@ internal sealed partial class CachedDocumentContentStore(
         if (request.IntakeAssetId is { } assetId)
         {
             var (asset, entry) = await LoadAuthorizedIntakeAssetAsync(db, assetId, request, cancellationToken);
-            // The confirmed copy is wherever custody filed it: the holding
-            // folder, the Case folder or the Vehicle images folder. Box then
-            // checks the file really sits there.
-            var expectedParentId = asset.BoxParentFolderId;
             if (!IsCustodyConfirmed(asset))
             {
                 throw new IntakeCustodyUnavailableException(
                     "Durable custody has not confirmed the retained intake file.");
             }
-            return (
-                ResolvedSource.Create(
-                    documentVersionId: null,
-                    asset.Id,
-                    asset.BoxFileId,
-                    asset.BoxVersionId,
-                    asset.ContentHash,
-                    asset.ContentLength,
-                    asset.FileName,
-                    asset.MediaType,
-                    expectedParentId),
-                entry);
+            return (ConfirmedIntakeSource(asset), entry);
         }
 
         var version = await (
