@@ -133,9 +133,11 @@ internal static class V1FoundationModelConfiguration
             // The frozen fee stands beside the snapshot, so the activity
             // reads take it from a narrow index on the Id instead of opening
             // each snapshot (#2674). Guarded by ISJSON, a snapshot that is not
-            // JSON is still written and still fails where it is read.
+            // JSON is still written and still fails where it is read. Not
+            // persisted: the value is kept only in the index, so adding the
+            // column rewrites no row.
             e.Property(x => x.FrozenAgreedFee)
-                .HasComputedColumnSql(FrozenReportSnapshot.AgreedFeeColumnSql, stored: true);
+                .HasComputedColumnSql(FrozenReportSnapshot.AgreedFeeColumnSql, stored: false);
             e.HasIndex(x => x.Id).IncludeProperties(x => new { x.FrozenAgreedFee });
         });
         builder.Entity<GeneratedCaseArtifactEntity>(e =>
