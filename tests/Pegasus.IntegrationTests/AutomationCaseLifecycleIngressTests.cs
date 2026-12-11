@@ -1215,6 +1215,9 @@ public sealed class AutomationCaseLifecycleIngressTests
                 occurrenceId, versionId, semanticRole = "8", reason }, "The set_type action needs semanticRole"),
             (53, new { caseId, expectedVersion = version, operationKey = "mcp:type-original-source", action = "set_type",
                 occurrenceId, versionId, semanticRole = "OriginalSource", reason }, "The set_type action needs semanticRole"),
+            // Engineer report is no longer a type (operator, 11 December 2026).
+            (59, new { caseId, expectedVersion = version, operationKey = "mcp:type-engineer-report", action = "set_type",
+                occurrenceId, versionId, semanticRole = "EngineerReport", reason }, "The set_type action needs semanticRole"),
             (54, new { caseId, expectedVersion = version, operationKey = "mcp:type-no-version", action = "set_type",
                 occurrenceId, semanticRole = "Other", reason }, "The set_type action needs versionId."),
         })

@@ -1080,7 +1080,7 @@ public sealed partial class AssessmentEstimateImportWebTests
         store.RateCards.Add(new LabourRateCard(Guid.NewGuid(), LabourRateCardAdministration.Standard, 80m, 1));
         var generated = store.SeedCaseFile(
             "QDOS-2026-00042 report.pdf", "application/pdf", AudatexEstimateFixture.Build(),
-            DocumentSource.Generated, DocumentSemanticRole.EngineerReport);
+            DocumentSource.Generated, DocumentSemanticRole.Other);
         var text = store.SeedCaseFile(
             "repair notes.txt", "text/plain", "Front bumper and wing."u8.ToArray(), DocumentSource.StaffUpload);
         var letter = store.SeedCaseFile(
@@ -1153,7 +1153,7 @@ public sealed partial class AssessmentEstimateImportWebTests
             "Second Audatex report.pdf", "application/pdf", "%PDF-1.4 not yet read"u8.ToArray());
         var generated = store.SeedCaseFile(
             "QDOS-2026-00042 report.pdf", "application/pdf", "%PDF-1.4 generated report"u8.ToArray(),
-            DocumentSource.Generated, DocumentSemanticRole.EngineerReport);
+            DocumentSource.Generated, DocumentSemanticRole.Other);
         var text = store.SeedCaseFile(
             "repair notes.txt", "text/plain", "Front bumper and wing."u8.ToArray(), DocumentSource.StaffUpload);
         var storing = store.SeedCaseFile(

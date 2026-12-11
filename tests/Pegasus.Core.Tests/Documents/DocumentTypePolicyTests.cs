@@ -24,7 +24,6 @@ public sealed class DocumentTypePolicyTests
             DocumentSemanticRole.Instruction,
             DocumentSemanticRole.Image,
             DocumentSemanticRole.Correspondence,
-            DocumentSemanticRole.EngineerReport,
             DocumentSemanticRole.AuditReport,
             DocumentSemanticRole.CeEstimate,
             DocumentSemanticRole.ExternalEstimate,
@@ -48,7 +47,6 @@ public sealed class DocumentTypePolicyTests
         [
             DocumentSemanticRole.Instruction,
             DocumentSemanticRole.Correspondence,
-            DocumentSemanticRole.EngineerReport,
             DocumentSemanticRole.CeEstimate,
             DocumentSemanticRole.ExternalEstimate,
             DocumentSemanticRole.RepairInvoice,
@@ -63,15 +61,15 @@ public sealed class DocumentTypePolicyTests
 
     [Theory]
     [InlineData("estimate.pdf", DocumentSemanticRole.Other, "application/pdf",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
     [InlineData("instruction.pdf", DocumentSemanticRole.Instruction, "application/pdf",
-        "Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     [InlineData("photo.png", DocumentSemanticRole.Other, "image/png",
-        "Instruction,Image,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
+        "Instruction,Image,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
     [InlineData("front.jpg", DocumentSemanticRole.Image, "image/jpeg",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     [InlineData("original-report.pdf", DocumentSemanticRole.AuditReport, "application/pdf",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     public void ARowOffersEveryChoosableTypeItMayTake(
         string fileName,
         DocumentSemanticRole current,

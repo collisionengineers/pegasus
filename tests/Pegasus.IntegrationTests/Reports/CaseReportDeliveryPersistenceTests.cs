@@ -1570,7 +1570,7 @@ public sealed class CaseReportDeliveryPersistenceTests
                     CaseId = caseId,
                     DocumentId = documentId,
                     VersionId = versionId,
-                    SemanticRole = DocumentSemanticRole.EngineerReport,
+                    SemanticRole = DocumentSemanticRole.Other,
                     Source = DocumentSource.Generated,
                     SourceOccurrenceIdentity = $"delivery:{occurrenceId:N}",
                     RecordedAtUtc = StartUtc,
