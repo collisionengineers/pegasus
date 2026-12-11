@@ -278,9 +278,10 @@ Case's Original report document.
   original report.".
 - The Worker records, or changes to Other, only a file whose type nobody
   chose, as the [Audatex header](#type-read-from-an-audatex-estimates-header)
-  rule says: never a type staff or the Automation Actor chose when filing it
-  (a type chosen for a file added from the Case page included) or changed
-  since.
+  rule says, and a file uploaded on its own and attached to the Case, filed
+  as its Original source: never a type staff or the Automation Actor chose
+  when filing it (a type chosen for a file added from the Case page included)
+  or changed since.
 - Where the Worker cannot tell (the same file filed twice, a file that could
   not be read, staff marking an original before the Worker read the files),
   it records and changes nothing more: the Case shows Original report

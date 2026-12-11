@@ -1129,8 +1129,13 @@ internal sealed class EfDocumentCustodyStore(
                 && item.AfterJson != null
                 && item.AfterJson.Contains(occurrenceKey),
             cancellationToken);
-        return FiledEstimateTypePolicy.MayType(
-            occurrence.Source, occurrence.SemanticRole, occurrence.SourceOccurrenceIdentity, typeChanged);
+        // A file uploaded on its own and attached to the Case is filed as its
+        // own Original source: a type nobody chose, and the one a report staff
+        // add that way is recognised from (#901).
+        return occurrence is { Source: DocumentSource.Intake, SemanticRole: DocumentSemanticRole.OriginalSource }
+            ? !typeChanged
+            : FiledEstimateTypePolicy.MayType(
+                occurrence.Source, occurrence.SemanticRole, occurrence.SourceOccurrenceIdentity, typeChanged);
     }
 
     Task ISetDocumentTypeStore.SetDocumentTypeAsync(
