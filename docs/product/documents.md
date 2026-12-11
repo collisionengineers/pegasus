@@ -126,7 +126,8 @@ recorded on the receipt.
 - OCR, and the instruction reading that follows it, read the copy intake
   retained while the file's Box custody is still pending, checked against its
   recorded hash and length, so a scan is read without waiting for Box.
-  Opening an intake file from a page still waits for custody. A source that
+  What staff open is unchanged: see [viewing and
+  downloading](#viewing-and-downloading). A source that
   is neither in custody nor retained is retried on the OCR schedule; the
   operation keeps the codes of its last twelve failures so a delay's cause
   can be read afterwards.
@@ -609,8 +610,11 @@ exact version are checked whatever the physical source.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
   never staging bytes; an unknown identity is not found. The one exception
-  is the upload review, which shows an uploaded image from its verified
-  intake bytes before custody confirms it ([intake](intake.md)).
+  for staff is the upload review, which shows an uploaded image from its
+  verified intake bytes before custody confirms it ([intake](intake.md)).
+  OCR and the instruction reading after it, which show nothing, also read
+  the retained copy before custody ([scanned pages and
+  OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
   Documents tabs list every current, non-removed file whatever its custody,
