@@ -146,21 +146,21 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.21.0 - 10 December 2026 (deployment live)
+## Release 1.22.1 - 11 December 2026 (deployment live)
 
-Release 1.21.0 deployed `dev` at the merge of #2637: 24 pull requests since `v1.20.0`, among them the urgent mark (#2605), the Cases list's Last Update column (#2616, #2621, #2625), Glass's included operations left off the report (#2624), the Close case e-mail tick starting ticked (#2637), search boxes that refresh in place (#2604), the image viewer's fit and zoom (#2602), the Sent poll's replay fix (#2587 in #2590), uploads that wait when Box says the holding folder is missing (#2596), the WhatsApp missing-file recovery (#2594), the query changes for the Work Centre, thumbnails, Reports and Contacts (#2606, #2607, #2608, #2610), report generation's phase timings (#2626), the Web's 64 ready connections (#2627) and .NET packages at 10.0.16 (#2628). Normal route after one additive migration, with provision. Approved by the operator, who asked for "a shutdown process using 10 minutes", by choosing "Approve, 10-minute countdown" on the request naming these values. The Web restarted three times, not once ([#2640](https://github.com/collisionengineers/pegasus/issues/2640)).
+Release 1.22.1 deployed `dev` at the merge of #2658: one bug fix since `v1.22.0`. A mail whose filing had begun on one Case and was then re-linked to another now files on the second, and a failed Case-filing replay attempt logs its cause (#2660, issue #2656). Normal route; no migration; no provision; one Web restart at about 00:03Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `fa76770d3226964bb68c9f2cf35c5257ee8a0a7d`, promoted from `f1f9e5a98764892aafd474aa5530f9a34367d546` after the smoke; `main` and the annotated tag `v1.21.0` read it back |
-| Packages | manifest `524DD1991A65C1C6DFC0F4BAF61BCDBE90A35FFD0DB55E0CF99B1B2D706E7F2A`; `web.zip` `1C1D46510A3FAF97D4A6644B5396378151A5DA6C288DEED5DD214980A3C8BC5B`; `worker.zip` `0F0681970E92EBC2E787C5CD9892C16EAE7BAAA4C2683077A0D579BA1E420D4C`; `classifier.zip` `A6EAC2172DBAFC1FF0EC3A03E3F92C065742DB774AB4C0ECFA9B4085E30A0FE8`; `efbundle` `1CBEFE86129C178156DC6CB6E559A9796D048022B0FD2B520FAE0B8D169421B5` |
-| Candidate CI | dev push run 48537414992 green; the preflight listed 24 pull requests, each green; nothing was waived. The preflight proposed 1.21.0 (MINOR: a migration); the test instance served the candidate and its Smoke passed |
-| Migration | head `20261208140000_SecondAuditReportNames` to `20261209120000_AddCaseUrgency`, additive: one required column, `CaseWorkflows.IsUrgent`, default false. Restore point 2026-12-10T12:29:32Z before SQL; `earliestRestoreDate` 2026-12-03T12:29:31Z |
-| Deployment | a 10 minute shutdown countdown completed (12:17Z to 12:29Z); `azd provision` succeeded in 129 s, moving the Web's `Min Pool Size` from 16 to 64, read back on the Web App. Provision's restart overlapped the Web package deploy (OneDeploy `2adb2179`), so the site started 1.20.0's process over 1.21.0's files and the run stopped at the Web read-back, at 12:37Z. The approved `web.zip` was deployed again with a restart, the troubleshooting reference's recovery (`9c7ad324`; `1.21.0` read back at 12:41Z), and the same approved line was run again without a second countdown: Web OneDeploy `3b7f9a66`, Worker `0c50309b-338d-4e47-ba71-ccf468511a5e`, classifier `9bc34471-81ab-4fea-8fde-af9c88d9bf50` |
-| Smoke | passed at 12:49:37Z; `/diagnostics/version` reads `1.21.0` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 12:45:00Z. At 12:52Z all four mailboxes' Sent polls had completed with no failure, `desk@` and `info@` among them (#2481). No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-1.21.0-fa76770d` on `cemattypc-1`; the run's logs in `artifacts/release-1.21.0/`; Query Store before window `artifacts/performance/query-store-before-1.21.0-20261210T1204Z.tsv` (24 hours to 12:04Z) |
-| After the release | from 12:47Z the new Worker's Case-filing replay listing (#2595, in #2596) was aborted at its 30 second timeout every minute: about 3.1 million page reads a run, the database at 55 to 80% of its DTU against about 10% before, staff pages slower (p50 114 ms to 292 ms) with no 5xx, and linked mail's files not filed by that step ([#2641](https://github.com/collisionengineers/pegasus/issues/2641)). The operator chose "Fix forward only": a PATCH, with no Worker rollback |
-| Owed | the Case-filing replay fix released as 1.21.1 (#2641); the Query Store after window and the after-release readings of the query changes (#2639); the release script's restart overlap (#2640) |
+| Source | `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa`, promoted from `16410141897f21b362a121e752d289abdc9abca8` after the smoke; `main` and the annotated tag `v1.22.1` read it back |
+| Packages | manifest `9F9EBC6333C74C8B53F3A5E214ADA5A96ED98BC41754E984488B166ED7E42DAF`; `web.zip` `CD49C339D296B48784B00E7B4C010E5B6FBEF8A1371D89B7EDE2A79B5714FEA0`; `worker.zip` `8F3668FBAD9833AC9F558AF76D04E1A32A287B8FC7A15ABBC24E4303CAED0EAE` |
+| Candidate CI | dev push run 48675460179 green; the preflight listed two pull requests (#2658, #2660), each green; nothing was waived. The preflight proposed 1.23.0 because the record pull request #2658 closes no issue; the packages were built as 1.22.1 with `-Version`, the range being one bug fix and a docs record. The test instance served the candidate and its Smoke passed |
+| Migration | none (head `20261210160136_AddGlassVehicleChoices`) |
+| Deployment | on the operator's order of 10 December 2026, "2656 should be a resolve immediately and redeploy"; a 1 minute shutdown countdown completed; started 23:59:07Z on 10 December; Web OneDeploy `b3d43cf7-85f4-4cd4-abfe-d2257ff2b035` (succeeded 00:03:35Z); Worker `6c08cc66-bca9-433e-a6b0-28aa5bb23638`; classifier `b4e8c669-6fe7-4bf8-8a79-6f22f183ddef`; provision not run |
+| Smoke | passed at 00:09:31Z; `/diagnostics/version` reads `1.22.1` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:05:00Z |
+| Focused check | the three receipts the defect had stranded were read on production before any re-drive: `ACSP26003-p` already held all ten of its mail's files by content (added through the connector on 10 December), and `a.ULA26010-p` 26 of 28 from each of two mails, so nothing was re-driven and nothing but the release was written |
+| Evidence | `artifacts/releases/release-1.22.1-2d1e9c7d` on `cemattypc-1`; the run's logs in `artifacts/releases/_logs/` |
+| Owed | Release 1.22.0's checks stand (#2657) |
 
 ## Retained evidence and recovery basis
 
@@ -181,7 +181,7 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2641](https://github.com/collisionengineers/pegasus/issues/2641) | The Case-filing replay listing that times out every minute on 1.21.0: its fix released and the step seen completing on production |
+| [#2657](https://github.com/collisionengineers/pegasus/issues/2657) | Release 1.22.0's Query Store after window and its comparison, Glass's vehicle picker seen working on production, and two paths not yet proved: importing an estimate with lines for a picked vehicle, reopening after a refused return |
 | [#2639](https://github.com/collisionengineers/pegasus/issues/2639) | Release 1.21.0's Query Store after window and its comparison, with the after-release readings owed on #2500, #2501, #2503, #2504 and #2612 |
 | [#2640](https://github.com/collisionengineers/pegasus/issues/2640) | The release script: provision's restart overlaps the Web package deploy |
 | [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
