@@ -182,7 +182,8 @@
     </text>;
     @* Items D and E: one row per attachment. The include tick follows P22's
        Attach rules (the report, and a companion the Principal requires,
-       always on; the fee note and the ULA Invoice on; the rest off;
+       always on; the fee note, except an initial report's, and the ULA
+       Invoice on; the rest off;
        the other work's report off; a filed estimate on, posting nothing; an
        offered Case file off, posting its occurrence). The name opens the file
        in the Case viewer; Rename gives this send the name typed, .pdf kept,
@@ -212,7 +213,7 @@
                 {
                     <label class="choice" for="@attachId">
                         <input type="checkbox" id="@attachId" name="attach" value="@kind"
-                               checked="@(kind is CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice)"
+                               checked="@ReportDispatchPolicy.AttachesTicked(kind, generation.IsInitial)"
                                data-report-attach-choice="@kind" aria-label="@label" />
                     </label>
                 }
