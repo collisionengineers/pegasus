@@ -290,7 +290,7 @@ _Avoid_: Second report, duplicate
 **Initial report**:
 The report a Garage authorisation & invoice Audit generates once its garage
 is authorised and before its repair invoice is filed: the ordinary Audit
-report with no fee note and no ULA Invoice, named with "initial" before
+report with its fee note and no ULA Invoice, named with "initial" before
 "report". Its send is counted nowhere and proves no Report sent; the real
 report after the repair invoice is the Audit's report, named and counted as
 its first send. The initial report can be changed and regenerated after its
