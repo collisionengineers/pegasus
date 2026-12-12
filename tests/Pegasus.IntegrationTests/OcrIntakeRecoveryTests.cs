@@ -370,9 +370,11 @@ public sealed class OcrIntakeRecoveryTests
 
         Assert.Equal(IntakeOcrState.Completed, (await harness.ReadAsync()).State);
         Assert.Equal(2, harness.Provider.Analyses);
+        var kept = await harness.ReadFailureCodesAsync();
+        Assert.NotNull(kept);
         Assert.Equal(
             [ProcessIntakeOcr.SourceAwaitingCustodyCode, ProcessIntakeOcr.SourceUnreadableCode, "ocr_provider_refused"],
-            await harness.ReadFailureCodesAsync());
+            kept);
         Assert.All(harness.Documents.Requests, request => Assert.True(request.BeforeCustody));
     }
 
@@ -393,7 +395,9 @@ public sealed class OcrIntakeRecoveryTests
         var operation = await harness.ReadAsync();
         Assert.Equal(IntakeOcrState.RetryScheduled, operation.State);
         Assert.Equal(1, operation.AttemptCount);
-        Assert.Equal([ProcessIntakeOcr.SourceAwaitingCustodyCode], await harness.ReadFailureCodesAsync());
+        var kept = await harness.ReadFailureCodesAsync();
+        Assert.NotNull(kept);
+        Assert.Equal([ProcessIntakeOcr.SourceAwaitingCustodyCode], kept);
     }
 
     private sealed class Harness : IAsyncDisposable
