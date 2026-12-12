@@ -1094,11 +1094,11 @@ public sealed class ReportDispatchPolicyTests
     /// <summary>
     /// An initial report's send offers every CE estimate of the Case, drawn
     /// ticked, beside what the Offer files offer unticked, and does not warn
-    /// of a separate fee note it cannot have. Any other send offers no CE
+    /// that its separate fee note is not confirmed. Any other send offers no CE
     /// estimate. One the Estimate file already attaches is not offered again.
     /// </summary>
     [Fact]
-    public void AnInitialReportsSendOffersItsCeEstimatesTickedAndExpectsNoFeeNote()
+    public void AnInitialReportsSendOffersItsCeEstimatesTickedAndDoesNotWarnOfItsFeeNote()
     {
         var ceOffered = new OfferedCaseFile(
             Guid.NewGuid(), DocumentSemanticRole.CeEstimate, EstimateAttachment("authorised figures.pdf"));
@@ -1136,6 +1136,23 @@ public sealed class ReportDispatchPolicyTests
         Assert.Equal([recognised], attached.FiledEstimates);
         Assert.Empty(attached.OfferedFiles);
     }
+
+    /// <summary>
+    /// The separate fee note starts ticked on a send, except an initial
+    /// report's; the Principal's own invoice starts ticked; a companion staff
+    /// may add starts unticked.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseReportArtifactKind.FeeNote, false, true)]
+    [InlineData(CaseReportArtifactKind.FeeNote, true, false)]
+    [InlineData(CaseReportArtifactKind.PrincipalInvoice, false, true)]
+    [InlineData(CaseReportArtifactKind.RepairSpecification, false, false)]
+    [InlineData(CaseReportArtifactKind.RepairSpecification, true, false)]
+    [InlineData(CaseReportArtifactKind.ImagePack, false, false)]
+    [InlineData(CaseReportArtifactKind.ImagePack, true, false)]
+    public void ADocumentStaffMayLeaveOutStartsTicked(
+        CaseReportArtifactKind kind, bool initialReport, bool ticked) =>
+        Assert.Equal(ticked, ReportDispatchPolicy.AttachesTicked(kind, initialReport));
 
     /// <summary>
     /// A file the Estimate file already attaches is not offered a second time;

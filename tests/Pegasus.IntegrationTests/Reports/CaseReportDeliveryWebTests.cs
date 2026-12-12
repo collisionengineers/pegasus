@@ -1733,7 +1733,9 @@ public sealed partial class AssessmentReportDraftWebTests
         using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         var caseId = Guid.NewGuid();
         using var factory = WithCurrentGeneration(
-            baseFactory, caseId, new FakeCurrentGeneration(caseId, initial: true));
+            baseFactory,
+            caseId,
+            new FakeCurrentGeneration(caseId, feeNoteStatus: CaseReportArtifactStatus.Confirmed, initial: true));
         using var client = Client(factory);
 
         var html = await EnterEditModeAsync(client, caseId);
@@ -1752,7 +1754,7 @@ public sealed partial class AssessmentReportDraftWebTests
             $"data-alert-check=\"{labels}\" data-dialog-open=\"case-send-report-dialog\" data-report-send-open",
             section,
             StringComparison.Ordinal);
-        // It has no fee note, so nothing is left for Generate to make.
+        // It has its fee note, so nothing is left for Generate to make.
         Assert.DoesNotContain("id=\"case-generate-report-form\"", section, StringComparison.Ordinal);
         var dialog = SendDialog(html);
         Assert.Contains("initial report.pdf", dialog, StringComparison.Ordinal);
@@ -1793,6 +1795,170 @@ public sealed partial class AssessmentReportDraftWebTests
         Assert.Contains($"<strong data-next-label>{label}</strong>", html, StringComparison.Ordinal);
         Assert.Contains($"<span>{label}</span>", FormHtml(html, "GenerateReport"), StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// One press on an initial report makes the report, then its separate fee
+    /// note from the generation the report confirmed; the Send dialog then
+    /// lists the fee note unticked.
+    /// </summary>
+    [Fact]
+    public async Task GeneratingAnInitialReportMakesItsSeparateFeeNoteUnticked()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generator = new RecordingGenerationJourney(caseId, failFirst: false, initial: true);
+        using var factory = Compose(
+                baseFactory,
+                new FakeGetCase(caseId),
+                FullAssessmentProjection(caseId),
+                new FakeProjectionSource(ReadyInput(caseId) with { InitialReport = true }),
+                new FakeRenderer([1]),
+                generateReport: generator)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseReportGenerationStore>();
+                services.AddSingleton<ICaseReportGenerationStore>(generator);
+            }));
+        using var client = Client(factory);
+        var html = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(html, "GenerateReport");
+
+        using var generated = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=GenerateReport&section=report",
+            Form(
+                AntiforgeryValue(html),
+                ("id", caseId.ToString("D")),
+                ("operationKey", InputValue(form, "operationKey")),
+                ("feeNoteOperationKey", InputValue(form, "feeNoteOperationKey")),
+                ("editLeaseToken", InputValue(form, "editLeaseToken")),
+                ("expectedCaseVersion", InputValue(form, "expectedCaseVersion"))));
+
+        Assert.Equal(HttpStatusCode.Redirect, generated.StatusCode);
+        Assert.NotNull(generator.ReportGenerationId);
+        Assert.Collection(
+            generator.Requests,
+            report => Assert.Equal(CaseReportArtifactKind.AssessmentReport, report.Kind),
+            feeNote =>
+            {
+                Assert.Equal(CaseReportArtifactKind.FeeNote, feeNote.Kind);
+                Assert.Equal(InputValue(form, "feeNoteOperationKey"), feeNote.OperationKey);
+                Assert.Equal(generator.ReportGenerationId, feeNote.TargetGenerationId);
+            });
+        var confirmedHtml = await EnterEditModeAsync(client, caseId);
+        Assert.DoesNotContain("data-generate-report", confirmedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "checked", AttachChoice(confirmedHtml, CaseReportArtifactKind.FeeNote), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An initial report stored without its separate fee note is offered
+    /// Generate initial report under the report's own key, beside Send; its
+    /// Send dialog lists the report alone until the fee note is made.
+    /// </summary>
+    [Fact]
+    public async Task AnInitialReportWithoutItsFeeNoteOffersGenerateReplayingTheReport()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        using var factory = Compose(
+                baseFactory,
+                new FakeGetCase(caseId),
+                FullAssessmentProjection(caseId),
+                new FakeProjectionSource(ReadyInput(caseId) with { InitialReport = true }),
+                new FakeRenderer([1]))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseReportGenerationStore>();
+                services.AddSingleton<ICaseReportGenerationStore>(new FakeCurrentGeneration(
+                    caseId, reportOperationKey: "stored-initial-operation", initial: true));
+            }));
+        using var client = Client(factory);
+
+        var html = await EnterEditModeAsync(client, caseId);
+
+        var form = FormHtml(html, "GenerateReport");
+        Assert.Equal("stored-initial-operation", InputValue(form, "operationKey"));
+        Assert.False(string.IsNullOrWhiteSpace(InputValue(form, "feeNoteOperationKey")));
+        Assert.Contains(
+            $"<span>{Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.GenerateInitialReport}</span>",
+            form,
+            StringComparison.Ordinal);
+        Assert.Contains("data-report-send-open", ReportSection(html), StringComparison.Ordinal);
+        Assert.Equal(
+            [nameof(CaseReportArtifactKind.AssessmentReport)],
+            PostedAttach(FormHtml(html, "SendReport")));
+    }
+
+    /// <summary>
+    /// An initial report's Send dialog posted as it is drawn sends the report
+    /// without its separate fee note; ticked, the fee note goes too.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnInitialReportsSeparateFeeNoteIsSentOnlyWhenStaffTickIt(bool ticked)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var send = new RecordingSendReport(StaffMailState.Submitted);
+        using var factory = Compose(
+                baseFactory,
+                new FakeGetCase(caseId),
+                FullAssessmentProjection(caseId),
+                new FakeProjectionSource(ReadyInput(caseId) with { InitialReport = true }),
+                new FakeRenderer([1]),
+                sendReport: send)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseReportGenerationStore>();
+                services.AddSingleton<ICaseReportGenerationStore>(new FakeCurrentGeneration(
+                    caseId, feeNoteStatus: CaseReportArtifactStatus.Confirmed, initial: true));
+            }));
+        using var client = Client(factory);
+        var html = await EnterEditModeAsync(client, caseId);
+        var form = FormHtml(html, "SendReport");
+        Assert.Equal(
+            nameof(CaseReportArtifactKind.FeeNote),
+            InputValue(AttachChoice(form, CaseReportArtifactKind.FeeNote), "attach"));
+
+        var fields = new List<(string Name, string Value)>
+        {
+            ("id", caseId.ToString("D")),
+            ("operationKey", InputValue(form, "operationKey")),
+            ("editLeaseToken", InputValue(form, "editLeaseToken")),
+            ("expectedCaseVersion", InputValue(form, "expectedCaseVersion")),
+            ("generationId", InputValue(form, "generationId")),
+            ("expectedGenerationVersion", InputValue(form, "expectedGenerationVersion")),
+            ("coveringMessage", "Report attached."),
+            ("toRecipients", "reviewed@recipient.example")
+        };
+        fields.AddRange(PostedAttach(form).Select(kind => ("attach", kind)));
+        if (ticked)
+        {
+            fields.Add(("attach", nameof(CaseReportArtifactKind.FeeNote)));
+        }
+        using var response = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=SendReport&section=report",
+            Form(AntiforgeryValue(html), [.. fields]));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var request = Assert.Single(send.Requests);
+        Assert.NotNull(request.Attach);
+        CaseReportArtifactKind[] expected = ticked
+            ? [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote]
+            : [CaseReportArtifactKind.AssessmentReport];
+        Assert.Equal(expected, request.Attach);
+    }
+
+    /// <summary>What a form's attach controls post as drawn: each hidden field and each ticked box.</summary>
+    private static string[] PostedAttach(string form) =>
+    [
+        .. Regex.Matches(form, "<input[^>]*name=\"attach\"[^>]*>", RegexOptions.CultureInvariant)
+            .Select(match => match.Value)
+            .Where(tag => !tag.Contains("type=\"checkbox\"", StringComparison.Ordinal)
+                || tag.Contains("checked=\"checked\"", StringComparison.Ordinal))
+            .Select(tag => InputValue(tag, "attach"))
+    ];
 
     /// <summary>
     /// The Next action names the initial report too: Generate initial report
@@ -2579,7 +2745,7 @@ public sealed partial class AssessmentReportDraftWebTests
         bool initial = false)
         : ICaseReportGenerationStore
     {
-        private readonly CaseReportGenerationRecord record = (GenerationRecord(
+        private readonly CaseReportGenerationRecord record = Marked(GenerationRecord(
             caseId,
             feeNoteStatus,
             feeNoteOperationKey,
@@ -2594,14 +2760,8 @@ public sealed partial class AssessmentReportDraftWebTests
             principalInvoiceOperationKey,
             principalInvoice) is var generation && stale
                 ? generation with { State = CaseReportGenerationState.Stale }
-                : generation) with
-        {
-            IsInitial = initial,
-            Snapshot = generation.Snapshot with
-            {
-                Report = generation.Snapshot.Report with { InitialReport = initial }
-            }
-        };
+                : generation,
+            initial);
 
         public CaseReportGenerationRecord Record => record;
 
@@ -2642,7 +2802,7 @@ public sealed partial class AssessmentReportDraftWebTests
 
     }
 
-    private sealed class RecordingGenerationJourney(Guid caseId, bool failFirst)
+    private sealed class RecordingGenerationJourney(Guid caseId, bool failFirst, bool initial = false)
         : IGenerateCaseReport, ICaseReportGenerationStore
     {
         private CaseReportGenerationRecord? current;
@@ -2651,6 +2811,9 @@ public sealed partial class AssessmentReportDraftWebTests
 
         public CaseReportGenerationOutcome? LastOutcome { get; private set; }
 
+        /// <summary>The generation the last report request made.</summary>
+        public Guid? ReportGenerationId { get; private set; }
+
         public Task<CaseReportGenerationResult> ExecuteAsync(
             GenerateCaseReportRequest request,
             CancellationToken cancellationToken)
@@ -2658,25 +2821,26 @@ public sealed partial class AssessmentReportDraftWebTests
             Requests.Add(request);
             if (request.Kind == CaseReportArtifactKind.FeeNote)
             {
-                current = GenerationRecord(
+                current = Marked(GenerationRecord(
                     caseId,
                     feeNoteStatus: CaseReportArtifactStatus.Confirmed,
                     feeNoteOperationKey: request.OperationKey,
                     reportOperationKey: current!.Artifacts
                         .Single(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport)
-                        .OperationKey);
+                        .OperationKey), initial);
                 return Task.FromResult(new CaseReportGenerationResult(
                     CaseReportGenerationOutcome.Generated, current, []));
             }
             var status = failFirst && Requests.Count == 1
                 ? CaseReportArtifactStatus.Failed
                 : CaseReportArtifactStatus.Confirmed;
-            current = GenerationRecord(
+            current = Marked(GenerationRecord(
                 caseId,
                 feeNoteStatus: null,
                 feeNoteOperationKey: null,
                 reportStatus: status,
-                reportOperationKey: request.OperationKey);
+                reportOperationKey: request.OperationKey), initial);
+            ReportGenerationId = current.Id;
             LastOutcome = status == CaseReportArtifactStatus.Failed
                 ? CaseReportGenerationOutcome.Failed
                 : CaseReportGenerationOutcome.Generated;
@@ -2728,6 +2892,17 @@ public sealed partial class AssessmentReportDraftWebTests
             RecordCaseReportDraftPreviewedRequest request,
             CancellationToken cancellationToken) => Task.CompletedTask;
     }
+
+    /// <summary>The generation as an initial report's, or not, on its row and in its snapshot.</summary>
+    private static CaseReportGenerationRecord Marked(CaseReportGenerationRecord generation, bool initial) =>
+        generation with
+        {
+            IsInitial = initial,
+            Snapshot = generation.Snapshot with
+            {
+                Report = generation.Snapshot.Report with { InitialReport = initial }
+            }
+        };
 
     private static CaseReportGenerationRecord GenerationRecord(
         Guid caseId,

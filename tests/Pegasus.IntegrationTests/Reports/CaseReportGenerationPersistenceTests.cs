@@ -974,11 +974,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
     /// <summary>
     /// A report frozen from an authorised Garage authorisation and invoice
-    /// Audit with no Repair invoice is stored as initial, and the store
-    /// refuses it a fee note.
+    /// Audit with no Repair invoice is stored as initial. One stored without
+    /// its separate fee note gains it when the same Generate is pressed again,
+    /// the stored report untouched, and a corrected initial report gets a fee
+    /// note of its own.
     /// </summary>
     [Fact]
-    public async Task AnAuthorisedGarageAuditFreezesAnInitialReportWithNoFeeNote()
+    public async Task AnAuthorisedGarageAuditFreezesAnInitialReportWithItsFeeNote()
     {
         await using var harness = await Harness.CreateAsync(database);
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -1000,15 +1002,34 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(CaseReportGenerationOutcome.Generated, report.Outcome);
         Assert.True(report.Generation!.IsInitial);
         Assert.True(report.Generation.Snapshot.Report.InitialReport);
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            generate.ExecuteAsync(
-                harness.Request(
-                    CaseReportArtifactKind.FeeNote,
-                    harness.Key("fee-note-initial"),
-                    targetGenerationId: report.Generation.Id),
-                CancellationToken.None));
-        Assert.Contains("unavailable", refusal.Message, StringComparison.Ordinal);
-        Assert.Single((await harness.GenerationRowsAsync()).Single().Artifacts);
+        var stored = Assert.Single(report.Generation.Artifacts);
+
+        // Generate pressed again replays the report without drawing it, and
+        // goes on to the fee note as both callers do.
+        var replayed = await harness.Generate(
+                new RecordingCustody(harness), new RefusingRenderer(), store: real.Store, content: real.Content)
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, replayed.Outcome);
+        var feeNoteRequest = CaseReportActs.FeeNoteRequestAfter(
+            harness.Request(), replayed, harness.Key("fee-note-initial"));
+        Assert.NotNull(feeNoteRequest);
+        Assert.Equal(report.Generation.Id, feeNoteRequest.TargetGenerationId);
+        var feeNote = await generate.ExecuteAsync(feeNoteRequest, CancellationToken.None);
+
+        Assert.Equal(CaseReportGenerationOutcome.Generated, feeNote.Outcome);
+        Assert.Equal(report.Generation.Id, feeNote.Generation!.Id);
+        Assert.Equal(2, feeNote.Generation.Artifacts.Count);
+        Assert.Equal(
+            CaseReportArtifactStatus.Confirmed,
+            Assert.Single(
+                feeNote.Generation.Artifacts,
+                artifact => artifact.Kind == CaseReportArtifactKind.FeeNote).Status);
+        var kept = Assert.Single(
+            feeNote.Generation.Artifacts,
+            artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport);
+        Assert.Equal(stored.Id, kept.Id);
+        Assert.Equal(stored.VersionId, kept.VersionId);
+        Assert.Equal(stored.Sha256, kept.Sha256);
 
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
@@ -1041,14 +1062,22 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         }
         await harness.SetPrincipalAddressAsync("12 Example Road", "AA1 1AA");
         await harness.Store.MarkStaleAsync(harness.CaseId, "test-material-change", CancellationToken.None);
-        var corrected = await generate.ExecuteAsync(
-            harness.Request(operationKey: harness.Key("corrected-initial")), CancellationToken.None);
+        var correctedRequest = harness.Request(operationKey: harness.Key("corrected-initial"));
+        var corrected = await generate.ExecuteAsync(correctedRequest, CancellationToken.None);
 
         Assert.Equal(CaseReportGenerationOutcome.Generated, corrected.Outcome);
         Assert.NotEqual(report.Generation.Id, corrected.Generation!.Id);
         Assert.True(corrected.Generation.IsInitial);
         Assert.True(corrected.Generation.Snapshot.Report.InitialReport);
         Assert.Single(corrected.Generation.Artifacts);
+        var correctedFeeNoteRequest = CaseReportActs.FeeNoteRequestAfter(
+            correctedRequest, corrected, harness.Key("fee-note-corrected-initial"));
+        Assert.NotNull(correctedFeeNoteRequest);
+        Assert.Equal(corrected.Generation.Id, correctedFeeNoteRequest.TargetGenerationId);
+        var correctedFeeNote = await generate.ExecuteAsync(correctedFeeNoteRequest, CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, correctedFeeNote.Outcome);
+        Assert.Equal(corrected.Generation.Id, correctedFeeNote.Generation!.Id);
+        Assert.Equal(2, correctedFeeNote.Generation.Artifacts.Count);
     }
 
     /// <summary>

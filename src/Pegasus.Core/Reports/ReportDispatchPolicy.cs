@@ -76,7 +76,8 @@ public sealed record ReportDispatchFacts(
     /// <summary>
     /// Whether the generation being sent is an initial report
     /// (<see cref="CaseReportGenerationRecord.IsInitial"/>): its send offers
-    /// the Case's CE estimates, ticked, and expects no fee note. Not part of
+    /// the Case's CE estimates, ticked, and its separate fee note unticked,
+    /// and does not warn when that fee note is missing. Not part of
     /// <see cref="Fingerprint"/>, since no rule reads it.
     /// </summary>
     public bool InitialReport { get; init; }
@@ -223,6 +224,19 @@ public static class ReportDispatchPolicy
         ArgumentNullException.ThrowIfNull(file);
         return file.Type == DocumentSemanticRole.CeEstimate;
     }
+
+    /// <summary>
+    /// Whether the Send report dialog draws a generated document staff may
+    /// leave out ticked: the separate fee note, except on an initial report,
+    /// and the Principal's own invoice are; any other is not until staff tick
+    /// it. The report and a required companion are not offered: they always go.
+    /// </summary>
+    public static bool AttachesTicked(CaseReportArtifactKind kind, bool initialReport) => kind switch
+    {
+        CaseReportArtifactKind.FeeNote => !initialReport,
+        CaseReportArtifactKind.PrincipalInvoice => true,
+        _ => false
+    };
 
     /// <summary>"morning" before 12:00 Europe/London, else "afternoon".</summary>
     public static string Greeting(DateTimeOffset nowUtc) =>
@@ -450,7 +464,7 @@ public static class ReportDispatchPolicy
         {
             warnings.Add(NoFiledEstimateWarning);
         }
-        // An initial report has no fee note to expect.
+        // An initial report's separate fee note is not expected with it.
         if (attach.FeeNoteSeparate
             && !facts.InitialReport
             && !facts.ConfirmedArtifacts.Contains(CaseReportArtifactKind.FeeNote))

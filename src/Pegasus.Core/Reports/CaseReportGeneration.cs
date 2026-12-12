@@ -1010,14 +1010,13 @@ public sealed class GenerateCaseReport(
     /// <summary>
     /// The generation a fee note is made for once a report request has run:
     /// the report's own, when the generation is Confirmed with a Confirmed
-    /// report artifact and no Confirmed fee note yet; null otherwise, for
-    /// any other kind, and for an initial report, which has no fee note. The
-    /// one statement of the pairing the Case page and the MCP tool both make.
+    /// report artifact and no Confirmed fee note yet; null otherwise and for
+    /// any other kind. The one statement of the pairing the Case page and the
+    /// MCP tool both make.
     /// </summary>
     public static Guid? FeeNoteTargetOf(CaseReportArtifactKind requested, CaseReportGenerationRecord? generation) =>
         requested == CaseReportArtifactKind.AssessmentReport
         && HasConfirmedReport(generation)
-        && !generation.IsInitial
         && !generation.Artifacts.Any(artifact => artifact is
         {
             Kind: CaseReportArtifactKind.FeeNote,

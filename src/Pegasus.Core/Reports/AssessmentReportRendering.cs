@@ -512,7 +512,7 @@ public sealed record AssessmentReportPresentation(
 /// <see cref="InitialReport"/> marks a Garage authorisation and invoice
 /// Audit's initial report, made before the repairer's invoice
 /// (<see cref="Pegasus.Core.Lifecycle.GarageAuthorisationPolicy.MakesInitialReport"/>): it
-/// prints no fee note pages and has no fee note and no Principal's invoice,
+/// has its fee note as any report has and no Principal's invoice,
 /// and nothing on its face says it is initial. It is stored only when true.
 /// </summary>
 public sealed record AssessmentReportSnapshot(
