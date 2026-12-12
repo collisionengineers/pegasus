@@ -574,6 +574,12 @@ public sealed class ProcessIntakeOcr(
     private static readonly ActionActor OcrActor =
         ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
 
+    /// <summary>The source was neither in Box custody nor held by intake when OCR asked for it.</summary>
+    public const string SourceAwaitingCustodyCode = "ocr_source_awaiting_custody";
+
+    /// <summary>The source could not be opened or did not match its recorded hash and length.</summary>
+    public const string SourceUnreadableCode = "ocr_source_unreadable";
+
     public async Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
     {
         if (workItemId == Guid.Empty)
@@ -733,19 +739,31 @@ public sealed class ProcessIntakeOcr(
                     CaseId: null,
                     IntakeReceiptId: request.IntakeReceiptId,
                     ExpectedSha256: request.SourceSha256,
-                    ExpectedContentLength: request.SourceContentLength),
+                    ExpectedContentLength: request.SourceContentLength,
+                    BeforeCustody: true),
                 cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
+        catch (IntakeCustodyUnavailableException)
+        {
+            // Neither confirmed Box custody nor the copy intake retained: a
+            // cause of its own, so the operation's codes show it apart from a
+            // source that could not be read or did not match. Nothing was
+            // sent; the same request may safely be made again.
+            return Failure(
+                SourceAwaitingCustodyCode,
+                "The retained source is neither in Box custody nor held by intake yet.",
+                retryable: true);
+        }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
             // Nothing was sent, so nothing is uncertain: the source could not be
             // opened this time and the same request may safely be made again.
             return Failure(
-                "ocr_source_unreadable",
+                SourceUnreadableCode,
                 "The retained source could not be opened: " + exception.GetType().Name,
                 retryable: true);
         }
@@ -996,7 +1014,13 @@ public sealed class ProcessIntakeOcr(
                         operation.IntakeAssetId,
                         new(operation.SourceSha256, ocrRequest.QualifiedPages, ocrResult)),
                     cancellationToken);
-                if (analysis.Outcome is RetainedInstructionAnalysisOutcome.Conflict
+                if (analysis is { Outcome: RetainedInstructionAnalysisOutcome.SourceUnavailable, AwaitingCustody: true })
+                {
+                    // The receipt's own source (the message) is not yet in
+                    // custody nor held by intake: the same cause as at submit.
+                    failure = new(SourceAwaitingCustodyCode, "The receipt's source is neither in Box custody nor held by intake yet.", Retryable: true);
+                }
+                else if (analysis.Outcome is RetainedInstructionAnalysisOutcome.Conflict
                     or RetainedInstructionAnalysisOutcome.SourceUnavailable)
                 {
                     failure = new("ocr_analysis_incomplete", "The retained OCR result could not be applied to the current receipt.", Retryable: true);

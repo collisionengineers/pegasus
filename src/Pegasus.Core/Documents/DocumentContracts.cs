@@ -10,10 +10,17 @@ namespace Pegasus.Core.Documents;
 /// byte-range request seeks to, from a cache copy verified when it was
 /// published (a video preview). A reader that cannot serve ranges
 /// returns verified content as for any other read.
+/// <paramref name="BeforeCustody"/> asks, for an intake asset whose Box
+/// custody is not yet confirmed, for the copy intake retained (the bytes
+/// custody files from), verified against the expected hash and length. Only
+/// system reading of a received file sets it (OCR and the instruction reading
+/// that follows); a staff read leaves it false and still waits for custody.
+/// Without a retained copy the read is refused as unavailable custody.
 /// </summary>
 public sealed record ReadLogicalDocumentVersionRequest(
     ActionActor Actor, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, Guid? CaseId,
-    Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false);
+    Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false,
+    bool BeforeCustody = false);
 
 public sealed record LogicalDocumentContent(
     Stream Content, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, string Sha256,

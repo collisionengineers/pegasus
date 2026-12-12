@@ -100,12 +100,18 @@ public sealed record RetainedInstructionAnalysis(
     DateTimeOffset CompletedAtUtc,
     IReadOnlyList<RetainedInstructionCandidate> Candidates);
 
+/// <param name="AwaitingCustody">
+/// The source was <see cref="RetainedInstructionAnalysisOutcome.SourceUnavailable"/>
+/// because it was neither in Box custody nor held by intake yet, so a caller
+/// can record that cause apart from any other.
+/// </param>
 public sealed record AnalyzeRetainedInstructionResult(
     RetainedInstructionAnalysisOutcome Outcome,
     RetainedInstructionAnalysis? Analysis,
     string Reason,
     IReadOnlyList<string> MatchingPrincipalCodes,
-    bool IsReplay)
+    bool IsReplay,
+    bool AwaitingCustody = false)
 {
     public static AnalyzeRetainedInstructionResult From(
         RetainedInstructionAnalysis analysis,
@@ -299,7 +305,9 @@ public sealed class AnalyzeRetainedInstruction(
         {
             // The immutable logical source, opened by identity with the
             // recorded hash and length as the expectation. No storage key
-            // crosses this boundary and the reader refuses a mismatch.
+            // crosses this boundary and the reader refuses a mismatch. While
+            // its Box custody is pending the source is read from the copy
+            // intake retained, so reading the file does not wait for Box.
             await using var content = await documentReader.OpenAsync(
                 new(
                     request.Actor,
@@ -309,7 +317,8 @@ public sealed class AnalyzeRetainedInstruction(
                     CaseId: null,
                     IntakeReceiptId: receipt.Id,
                     readAsset.ContentHash,
-                    readAsset.ContentLength),
+                    readAsset.ContentLength,
+                    BeforeCustody: true),
                 cancellationToken);
 
             using var buffer = new MemoryStream();
@@ -378,6 +387,18 @@ public sealed class AnalyzeRetainedInstruction(
             {
                 readResult = ordinaryReadResult;
             }
+        }
+        catch (IntakeCustodyUnavailableException)
+        {
+            // Neither in Box custody nor held by intake yet: unavailable, as
+            // below, with its cause kept for the caller. Nothing is recorded.
+            return new(
+                RetainedInstructionAnalysisOutcome.SourceUnavailable,
+                null,
+                "The retained source could not be opened or read.",
+                [],
+                false,
+                AwaitingCustody: true);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {

@@ -167,9 +167,24 @@ public sealed class AnalyzeRetainedInstructionTests
         var result = await harness.ExecuteAsync();
 
         Assert.Equal(RetainedInstructionAnalysisOutcome.SourceUnavailable, result.Outcome);
+        Assert.False(result.AwaitingCustody);
         Assert.Null(result.Analysis);
         // Nothing recorded, so the same key can still analyse later rather than
         // replaying a stored failure for ever.
+        Assert.Empty(harness.Store.Records);
+    }
+
+    [Fact]
+    public async Task ASourceAwaitingCustodyIsUnavailableWithItsCauseKept()
+    {
+        var harness = new Harness(InstructionExtractionPolicySelectorTests.Profile("QDOS", ["QDOS"]));
+        harness.Documents.AwaitingCustody = true;
+
+        var result = await harness.ExecuteAsync();
+
+        Assert.Equal(RetainedInstructionAnalysisOutcome.SourceUnavailable, result.Outcome);
+        Assert.True(result.AwaitingCustody);
+        Assert.Null(result.Analysis);
         Assert.Empty(harness.Store.Records);
     }
 
@@ -524,6 +539,8 @@ public sealed class AnalyzeRetainedInstructionTests
 
         Assert.Equal(RetainedInstructionAnalysisOutcome.Analyzed, completed.Outcome);
         Assert.Equal(harness.SourceAssetId, harness.Documents.LastRequest?.IntakeAssetId);
+        // The source is read from the copy intake retained while Box custody is pending.
+        Assert.True(harness.Documents.LastRequest?.BeforeCustody);
     }
 
     [Fact]
@@ -963,6 +980,9 @@ public sealed class AnalyzeRetainedInstructionTests
     {
         public bool FailToOpen { get; set; }
 
+        /// <summary>Every open is refused as neither in Box custody nor held by intake.</summary>
+        public bool AwaitingCustody { get; set; }
+
         public int Opens { get; private set; }
 
         public ReadLogicalDocumentVersionRequest? LastRequest { get; private set; }
@@ -976,6 +996,10 @@ public sealed class AnalyzeRetainedInstructionTests
             if (FailToOpen)
             {
                 throw new InvalidOperationException("The retained asset is not available.");
+            }
+            if (AwaitingCustody)
+            {
+                throw new IntakeCustodyUnavailableException("Neither in custody nor retained.");
             }
 
             if (!string.Equals(request.ExpectedSha256, SourceHash, StringComparison.OrdinalIgnoreCase)
