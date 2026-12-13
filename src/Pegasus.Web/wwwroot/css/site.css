@@ -36,7 +36,7 @@
   --blue:#285f88;--blue-bg:#eaf3f8;--danger:#98272c;--danger-bg:#fff0f1;
   --purple:#5b3f8f;--purple-bg:#f1ecf9;
   --focus:#d3232a;--rail:220px;--content-max:1580px;--gap:12px;--page-pad:18px;
-  --row:40px;--control:36px;--utility-h:48px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
+  --row:40px;--control:36px;--utility-h:48px;--env-banner-h:0px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
   --font:"Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
@@ -46,7 +46,7 @@
    --------------------------------------------------------------------------- */
 
 *,*::before,*::after{box-sizing:border-box}
-html{font-family:var(--font);font-size:16px;color:var(--ink);background:var(--bg);scroll-behavior:smooth;scroll-padding-top:86px;scroll-padding-bottom:44px}
+html{font-family:var(--font);font-size:16px;color:var(--ink);background:var(--bg);scroll-behavior:smooth;scroll-padding-top:calc(86px + var(--env-banner-h));scroll-padding-bottom:44px}
 body{margin:0;min-width:320px;min-height:100vh;background:var(--bg);font-size:13.5px;line-height:1.45;font-feature-settings:"cv11","ss01","tnum"}
 button,input,select,textarea{font:inherit;color:inherit}
 button,a,input,select,textarea,[tabindex]{outline:none}
@@ -61,9 +61,9 @@ button:disabled,[aria-disabled="true"]{cursor:not-allowed}
 img{max-width:100%;display:block}
 svg{display:block}
 [hidden]{display:none!important}
-main [id]{scroll-margin-top:92px}
+main [id]{scroll-margin-top:calc(92px + var(--env-banner-h))}
 .skip-link{position:fixed;top:-80px;left:16px;z-index:9999;background:#fff;color:#111;border:2px solid var(--red);padding:11px 15px;font-weight:800}
-.skip-link:focus{top:16px}
+.skip-link:focus{top:calc(var(--env-banner-h) + 16px)}
 .sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 /* The Lucide sprite is referenced through <use>; the stroke attributes on
    the sprite root do not reach the instance, so the icon class carries them. */
@@ -76,8 +76,10 @@ main [id]{scroll-margin-top:92px}
    Shell (§1.1)
    --------------------------------------------------------------------------- */
 
-.app-shell{min-height:100vh;display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
-.app-rail{position:sticky;top:0;height:100vh;z-index:35;background:linear-gradient(180deg,var(--nav),var(--nav-2));color:var(--nav-text);border-top:3px solid var(--red);display:flex;flex-direction:column;min-width:0}
+:root:has(.env-banner){--env-banner-h:28px}
+.env-banner{position:sticky;top:0;z-index:70;height:var(--env-banner-h);display:flex;align-items:center;justify-content:center;padding:0 var(--page-pad);background:var(--amber);color:var(--surface);font-size:11px;font-weight:700;letter-spacing:.1em;line-height:1;white-space:nowrap}
+.app-shell{min-height:calc(100vh - var(--env-banner-h));display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
+.app-rail{position:sticky;top:var(--env-banner-h);height:calc(100vh - var(--env-banner-h));z-index:35;background:linear-gradient(180deg,var(--nav),var(--nav-2));color:var(--nav-text);border-top:3px solid var(--red);display:flex;flex-direction:column;min-width:0}
 .app-rail::before{content:none}
 .brand{display:flex;align-items:center;gap:6px;padding:8px 14px 6px;color:inherit;text-decoration:none}
 .brand:hover{text-decoration:none;background:rgba(255,255,255,.035)}
@@ -107,8 +109,8 @@ main [id]{scroll-margin-top:92px}
 .icon-button:hover{background:rgba(255,255,255,.08)}
 .icon-button .icon{width:18px;height:18px}
 .utility-account{display:none}
-.app-column{min-width:0;min-height:100vh;display:flex;flex-direction:column}
-.utility-bar{height:var(--utility-h);padding:0 var(--page-pad);background:var(--nav);color:var(--nav-text);border-top:3px solid var(--red);display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:30}
+.app-column{min-width:0;min-height:calc(100vh - var(--env-banner-h));display:flex;flex-direction:column}
+.utility-bar{height:var(--utility-h);padding:0 var(--page-pad);background:var(--nav);color:var(--nav-text);border-top:3px solid var(--red);display:flex;align-items:center;gap:12px;position:sticky;top:var(--env-banner-h);z-index:30}
 .utility-search{position:relative;flex:1;max-width:640px}
 .utility-actions{margin-left:auto;display:flex;align-items:center;gap:7px}
 .utility-bar .btn{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.3)}
@@ -368,7 +370,7 @@ tbody tr:hover{background:#f3f6f7}
    action row and the jump-nav ride together in `.case-sticky`, whose measured
    height (`--case-sticky-h`, set by site.js) is what the section anchors and
    the context column are offset by. */
-.case-sticky{position:sticky;top:var(--utility-h);z-index:20;background:#fff;border-bottom:1px solid var(--line)}
+.case-sticky{position:sticky;top:calc(var(--env-banner-h) + var(--utility-h));z-index:20;background:#fff;border-bottom:1px solid var(--line)}
 .case-sticky .record-bar{border-bottom:0}
 /* WP6: three rows carry the whole frame — identity (with the record's own two
    controls at its end), one action row, the section nav. ~52 + ~44 + 40px, so
@@ -390,7 +392,7 @@ tbody tr:hover{background:#f3f6f7}
 @media(max-width:760px){.case-layout-switch{margin-block:4px}}
 .section-link .icon{width:16px;height:16px;flex:none}
 .case-workspace{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:10px;align-items:start;padding:14px}
-.case-context{position:sticky;top:calc(var(--utility-h) + var(--case-sticky-h,190px) + 10px)}
+.case-context{position:sticky;top:calc(var(--env-banner-h) + var(--utility-h) + var(--case-sticky-h,190px) + 10px)}
 .case-main{min-width:0;display:grid;gap:10px}
 .section-placeholder{min-height:320px;border:1px dashed var(--line);background:repeating-linear-gradient(45deg,transparent 0 11px,#f4f6f7 11px 22px)}
 .blocker-list{list-style:none;padding:0;margin:0;display:grid;gap:7px}
@@ -630,7 +632,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .admin-layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:10px;align-items:start}
 .admin-layout > .stack{min-width:0}
 .admin-content{min-width:0}
-.admin-nav{position:sticky;top:calc(var(--utility-h) + 12px);border-radius:var(--radius);overflow:hidden;padding:6px}
+.admin-nav{position:sticky;top:calc(var(--env-banner-h) + var(--utility-h) + 12px);border-radius:var(--radius);overflow:hidden;padding:6px}
 .admin-nav__group + .admin-nav__group{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
 .admin-nav__label{display:block;padding:8px 9px 4px;color:var(--quiet);font-size:10px;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
 .admin-nav a{display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 9px;border-left:3px solid transparent;border-radius:var(--radius);color:var(--ink);text-decoration:none;font-size:12px;font-weight:500;transition:background-color .13s ease}
@@ -710,7 +712,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 
 /* Two planes on a common centre line (v30 sign-in B): the charcoal identity
    panel and the white panel that carries the page's one card. */
-.external-shell{min-height:100vh;display:grid;grid-template-columns:42% 58%;max-width:1580px;margin:auto;background:var(--bg)}
+.external-shell{min-height:calc(100vh - var(--env-banner-h));display:grid;grid-template-columns:42% 58%;max-width:1580px;margin:auto;background:var(--bg)}
 .auth-identity{display:grid;grid-template-rows:1fr auto;min-width:0;padding:64px;background:var(--nav);border-top:3px solid var(--red);color:var(--nav-text)}
 .auth-brand{align-self:center;justify-self:center;display:flex;flex-direction:column;align-items:flex-start;gap:28px;width:min(100%,280px);padding-bottom:20px}
 .auth-brand img{display:block;width:96px;height:96px;object-fit:contain}
@@ -1002,7 +1004,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
    --sticky-h on the block's parent, so every offset below reads the real
    height. The aside is 285px at 1441px and above and folds into a two-up
    strip above the sections below that. */
-.sticky-block{position:sticky;top:var(--utility-h);z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
+.sticky-block{position:sticky;top:calc(var(--env-banner-h) + var(--utility-h));z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
 .ribbon{display:flex;align-items:stretch;min-height:56px;min-width:0;border-bottom:1px solid var(--line)}
 .ribbon-facts{flex:1 1 auto;display:flex;align-items:stretch;min-width:0}
 .ribbon .ribbon-item{flex:1 1 0;min-width:0;min-height:0;padding:5px 11px;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center}
@@ -1023,9 +1025,9 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .section-link .count{font-size:11px;color:var(--quiet)}
 .workspace{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:10px;align-items:start;padding:12px}
 .workspace-main{min-width:0;display:grid;gap:10px}
-.workspace-aside{position:sticky;top:calc(var(--utility-h) + var(--sticky-h,97px) + 10px);display:grid;gap:10px;min-width:0}
+.workspace-aside{position:sticky;top:calc(var(--env-banner-h) + var(--utility-h) + var(--sticky-h,97px) + 10px);display:grid;gap:10px;min-width:0}
 .workspace-aside .panel-body{padding:10px 12px}
-.record-section{scroll-margin-top:calc(var(--utility-h) + var(--sticky-h,97px) + 8px)}
+.record-section{scroll-margin-top:calc(var(--env-banner-h) + var(--utility-h) + var(--sticky-h,97px) + 8px)}
 .figures{display:grid;gap:6px;margin:0}
 .figure{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;margin:0}
 .figure dt{color:var(--muted)}
@@ -1172,7 +1174,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
   .nav-link{flex:0 0 auto;white-space:nowrap;border-left:0;border-bottom:3px solid transparent;min-height:38px;padding:7px 9px}
   .nav-link:hover{transform:none}.nav-link .icon{width:26px;height:26px}
   .nav-link[aria-current="page"]{border-left:0;border-bottom-color:var(--red)}
-  .utility-bar{top:0}
+  .utility-bar{top:var(--env-banner-h)}
   .utility-account{display:grid}
   .admin-nav{position:static;display:flex;flex-wrap:wrap;gap:2px;overflow:visible;margin-bottom:9px}
   .admin-nav__group{display:flex;flex-wrap:wrap;align-items:center;gap:2px;width:100%}
@@ -1229,7 +1231,8 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
   .nav-link[aria-current="page"],.tab[aria-selected="true"],.section-link[aria-current="true"]{outline:2px solid CanvasText}
   .btn--primary,.btn--dark{border:2px solid ButtonText}
   .app-rail::before,.brand::after,.record-head::after,.page-title h1::after{display:none}
-  .app-rail,.brand,.utility-bar,.record-head,.toast,.utility-search input,.utility-bar .btn,.btn--primary,.btn--dark,.nav-link,.nav-link[aria-current="page"],.rail-health,.avatar,.shortcut-hint{background:Canvas;color:CanvasText;text-shadow:none}
+  .env-banner,.app-rail,.brand,.utility-bar,.record-head,.toast,.utility-search input,.utility-bar .btn,.btn--primary,.btn--dark,.nav-link,.nav-link[aria-current="page"],.rail-health,.avatar,.shortcut-hint{background:Canvas;color:CanvasText;text-shadow:none}
+  .env-banner{border-bottom:1px solid CanvasText}
   .brand-copy span,.nav-label,.rail-health,.rail-user small,.shortcut-hint,.record-identity,.record-identity b{color:CanvasText}
   .app-rail,.utility-bar,.nav-link[aria-current="page"],.rail-health,.utility-search input{border-color:CanvasText}
   .utility-search:focus-within>.icon{color:CanvasText}

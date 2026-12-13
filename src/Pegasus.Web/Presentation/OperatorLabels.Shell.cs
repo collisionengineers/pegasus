@@ -341,6 +341,7 @@ public static partial class OperatorLabels
         public const string GotIt = "Got it";
         public const string ReportProblem = "Report a problem";
         public const string ReleaseNotes = "Release notes";
+        public const string TestEnvironment = "TEST ENVIRONMENT";
 
         /// <summary>"Notifications · 3 unread", the bell's accessible name while anything is unread.</summary>
         public static string BellLabel(int unread) =>

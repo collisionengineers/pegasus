@@ -78,7 +78,7 @@
    selected files and their one action bar appear under it once files are
    chosen, so nothing is stated twice and revealing them moves nothing.
    upload.js toggles has-files on the sheet as it shows the roster. */
-.up-sheet { display: flex; flex-direction: column; height: calc(100vh - var(--utility-h) - var(--page-pad) - 50px); min-height: 480px; }
+.up-sheet { display: flex; flex-direction: column; height: calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--page-pad) - 50px); min-height: 480px; }
 .up-sheet > form { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .up-sheet .record-head { padding: 18px 26px; }
 .up-sheet-title { min-width: 0; }

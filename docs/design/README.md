@@ -75,7 +75,12 @@ Vehicle images record, a photo link) keep the page header.
 ## Shell
 
 `_Layout` draws the shell: the `.app-shell` grid of a sticky 220px
-`.app-rail` beside the `.app-column`.
+`.app-rail` beside the `.app-column`. Under the `DevelopmentOffline` runtime
+profile, `_EnvironmentBanner` renders a thin sticky `.env-banner` band
+(`--env-banner-h`, `28px` when present and `0px` otherwise) in `--amber` and
+`--surface` reading **TEST ENVIRONMENT** across the top of `_Layout`,
+`_LayoutAuth` and the pop-out Case images window; in production it renders
+nothing.
 
 ### Rail
 
@@ -309,6 +314,7 @@ two radii.
 | `--row` | `40px` |
 | `--control` | `36px` |
 | `--utility-h` | `48px` (96px at 760px) |
+| `--env-banner-h` | `0px` (`28px` when `.env-banner` is present) |
 
 Spacing steps are 4, 8, 12, 18 and 24px. Panels and panes are `--gap`
 apart and panel bodies pad 12-16px.
@@ -604,6 +610,7 @@ is not vocabulary for new work.
 
 | Class | Role |
 | --- | --- |
+| `env-banner` | Sticky top **TEST ENVIRONMENT** band rendered under `DevelopmentOffline` only |
 | `app-shell`, `app-rail`, `app-column`, `app-main`, `content` | Grid, rail, column, main landmark, 1580px content |
 | `brand`, `brand-copy`, `primary-nav`, `nav-label`, `nav-link` | Rail lockup and navigation |
 | `rail-collapse`, `rail-collapsed` (on `app-shell`), `[data-rail-toggle]` | The 64px collapsed rail and its control |
@@ -687,7 +694,7 @@ record of those classes.
 
 | Partial | Role |
 | --- | --- |
-| `_Layout`, `_LayoutAuth` | The shell and the navless frame |
+| `_Layout`, `_LayoutAuth`, `_EnvironmentBanner` | The shell, the navless frame and the `DevelopmentOffline` top banner |
 | `_ShellDialogs` | Account, Notifications, command palette, What's new and Report a problem; the Account, palette and problem content (`_ShellAccountDialog`, `_ShellCommandDialog`, `_ShellProblemDialog`) is fetched when each first opens |
 | `_AdminNav` | Administration navigation |
 | `_PageHeader`, `_StatusChip`, `_RefreshButton`, `_FreshnessBanner`, `_ErrorSummary` | Page header, chip, Refresh and freshness, error summary |
