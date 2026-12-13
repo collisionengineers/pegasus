@@ -446,13 +446,32 @@ public sealed record SaveCaseWorkspaceRequest(
 
     public CaseWorkspaceCompleteness? Completeness { get; init; }
 
+    public CaseWorkspaceOriginalReport? OriginalReport { get; init; }
+
     public bool IsEmpty =>
         Overview is null && Inspection is null && Vehicle is null && Damage is null
         && ImagePreparation is null
         && Valuation is null && Estimate is null && Settlement is null && Report is null
         && ReportWording is null
-        && Completeness is null;
+        && Completeness is null && OriginalReport is null;
 }
+
+/// <summary>
+/// The values of one marked original report, named by the document staff
+/// edited it on. They are the report's, so they are saved whichever work the
+/// save writes.
+/// </summary>
+public sealed record CaseWorkspaceOriginalReport(
+    Guid OccurrenceId,
+    IReadOnlyList<CaseWorkspaceOriginalReportValue> Values);
+
+/// <summary>
+/// One of those values (<see cref="OriginalReportFields"/>): the one the
+/// editor opened on and the one posted. Only a value that differs from the one
+/// it opened on is written, so a figure read from the report after the page
+/// opened is never emptied by it.
+/// </summary>
+public sealed record CaseWorkspaceOriginalReportValue(string Path, string? Opened, string? Posted);
 
 /// <summary>
 /// The whole Case surface as it stands after the save. The version, the
@@ -919,9 +938,52 @@ public static class CaseWorkspacePolicy
             };
         }
 
+        if (validated.OriginalReport is { } originalReport)
+        {
+            validated = validated with { OriginalReport = ValidateOriginalReport(originalReport) };
+        }
+
         return validated.Estimate is { } estimate
             ? validated with { Estimate = ValidateEstimate(estimate, validated) }
             : validated;
+    }
+
+    /// <summary>
+    /// The changed values of the report, each in its field's canonical form
+    /// and in one order, so the same edit is always the same request.
+    /// </summary>
+    private static CaseWorkspaceOriginalReport ValidateOriginalReport(CaseWorkspaceOriginalReport report)
+    {
+        if (report.OccurrenceId == Guid.Empty)
+        {
+            throw new ArgumentException("A document occurrence identifier is required.", nameof(report));
+        }
+
+        var values = new SortedDictionary<string, CaseWorkspaceOriginalReportValue>(StringComparer.Ordinal);
+        foreach (var value in report.Values ?? [])
+        {
+            if (!OriginalReportFields.Definitions.TryGetValue(value.Path, out var field) || !field.IsEditable)
+            {
+                throw new ArgumentException(
+                    $"The field path '{value.Path}' is not one an original report is saved with.", nameof(report));
+            }
+
+            var normalized = new CaseWorkspaceOriginalReportValue(
+                value.Path,
+                AssessmentPolicy.NormalizeValue(field.Definition, value.Opened),
+                AssessmentPolicy.NormalizeValue(field.Definition, value.Posted));
+            if (!values.TryAdd(value.Path, normalized))
+            {
+                throw new InvalidOperationException(
+                    $"The field '{value.Path}' was submitted by more than one section of the Case save.");
+            }
+        }
+
+        return report with
+        {
+            Values = [.. values.Values.Where(value =>
+                !string.Equals(value.Opened, value.Posted, StringComparison.Ordinal))]
+        };
     }
 
     /// <summary>

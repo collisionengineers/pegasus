@@ -15,6 +15,12 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed record FirstOriginalReport(Guid? OccurrenceId);
 
 /// <summary>
+/// A marked report a Case save names. <paramref name="HoldsDetails"/> is true
+/// for a standalone Audit's first, whose four details are the Audit's cells.
+/// </summary>
+internal sealed record SavedOriginalReport(Guid OccurrenceId, bool HoldsDetails);
+
+/// <summary>
 /// The one writer of what a marked original report printed. Each value has one
 /// home: the four details of a standalone Audit's first marked report are the
 /// Audit's own cells, and every other value of a marked report is a row of its
@@ -257,21 +263,51 @@ internal static class OriginalReportValueStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caseEntity);
-        if (first?.OccurrenceId is not { } occurrenceId
-            || !OriginalReportPolicy.GivesMileageAndInspectionDate(
-                CaseTypeCodes.Parse(caseEntity.Type),
-                PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow)))
+        if (first?.OccurrenceId is not { } occurrenceId)
         {
             return null;
         }
 
-        var reportDate = OriginalReportPrefillPolicy.InspectionDateOf(
+        var dated = await FillInspectionDateFromAsync(
+            context,
+            caseEntity,
+            occurrenceId,
             await context.CaseAssessmentFields
                 .Where(item => item.WorkId == caseEntity.Id
                     && item.FieldPath == AssessmentVocabulary.OriginalReportDate)
                 .Select(item => item.Value)
-                .SingleOrDefaultAsync(cancellationToken));
-        if (reportDate is null)
+                .SingleOrDefaultAsync(cancellationToken),
+            cancellationToken);
+        if (dated is not null)
+        {
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context,
+                caseEntity.Id,
+                caseEntity.Id,
+                CaseReportStaleReasons.AssessmentFactsChanged,
+                now,
+                cancellationToken);
+        }
+
+        return dated;
+    }
+
+    /// <summary>
+    /// The same from <paramref name="printedDate"/>, the first report's date as
+    /// its cell holds it or is about to; staling the report is the caller's.
+    /// </summary>
+    public static async Task<(string? Before, string After)?> FillInspectionDateFromAsync(
+        PegasusDbContext context,
+        CaseEntity caseEntity,
+        Guid occurrenceId,
+        string? printedDate,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseEntity);
+        if (OriginalReportPrefillPolicy.InspectionDateOf(printedDate) is not { } reportDate
+            || !OriginalReportPolicy.GivesMileageAndInspectionDate(
+                CaseTypeCodes.Parse(caseEntity.Type),
+                PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow)))
         {
             return null;
         }
@@ -291,20 +327,81 @@ internal static class OriginalReportValueStore
                 where occurrence.Id == occurrenceId
                 select new { version.Id, version.FileName })
             .SingleAsync(cancellationToken);
-        var dated = OriginalReportPrefillWriter.FillInspectionDate(
+        return OriginalReportPrefillWriter.FillInspectionDate(
             snapshot, reportDate, report.Id.ToString("D"), report.FileName);
-        if (dated is not null)
+    }
+
+    /// <summary>
+    /// The marked report a Case save names. A document that is not one of this
+    /// Case's current marked reports is refused: it was unmarked, replaced or
+    /// removed after the page opened.
+    /// </summary>
+    public static async Task<SavedOriginalReport> ForSaveAsync(
+        PegasusDbContext context,
+        CaseEntity caseEntity,
+        Guid occurrenceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseEntity);
+        if (!await EfDocumentCustodyStore.CurrentAuditReports(context, caseEntity.Id)
+                .AnyAsync(item => item.Id == occurrenceId, cancellationToken))
         {
-            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
-                context,
-                caseEntity.Id,
-                caseEntity.Id,
-                CaseReportStaleReasons.AssessmentFactsChanged,
-                now,
-                cancellationToken);
+            throw new InvalidOperationException("The document occurrence is unavailable.");
         }
 
-        return dated;
+        var first = await FirstAsync(context, caseEntity, cancellationToken);
+        return new(occurrenceId, first?.OccurrenceId == occurrenceId);
+    }
+
+    /// <summary>
+    /// Writes the changed values of a marked report, each in its one home. A
+    /// figure that is cleared keeps its row, so no later reading fills it
+    /// again. <paramref name="primaryFields"/> are the primary work's tracked
+    /// fields when the save already holds them. Returns the values before and
+    /// after for the Case's history.
+    /// </summary>
+    public static async Task<(Dictionary<string, object?> Before, Dictionary<string, object?> After)> SaveAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        SavedOriginalReport report,
+        IReadOnlyList<CaseWorkspaceOriginalReportValue> changes,
+        List<CaseAssessmentFieldEntity>? primaryFields,
+        ActionActor actor,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(actor);
+        var inCells = changes
+            .Where(item => report.HoldsDetails && DetailPaths.Contains(item.Path))
+            .ToDictionary(item => item.Path, item => item.Posted, StringComparer.Ordinal);
+        var (before, after) = AssessmentWriteSet.Apply(
+            context,
+            caseId,
+            primaryFields ?? await context.CaseAssessmentFields
+                .Where(item => item.WorkId == caseId && DetailPaths.Contains(item.FieldPath))
+                .ToListAsync(cancellationToken),
+            inCells,
+            actor,
+            now);
+        var rows = await context.OriginalReportValues
+            .Where(item => item.OccurrenceId == report.OccurrenceId && item.Position == 0)
+            .ToDictionaryAsync(item => item.FieldPath, StringComparer.Ordinal, cancellationToken);
+        foreach (var change in changes.Where(item => !inCells.ContainsKey(item.Path)))
+        {
+            var row = rows.GetValueOrDefault(change.Path);
+            before[change.Path] = row?.Value;
+            after[change.Path] = change.Posted;
+            if (row is null || row.Value != change.Posted)
+            {
+                Write(
+                    context, report.OccurrenceId, row, change.Path, position: 0, change.Posted, label: null,
+                    actor.Kind.ToString(), actor.SubjectId, now);
+            }
+        }
+
+        return (before, after);
     }
 
     /// <summary>Whether the report was first before: its details were kept with it, blanks included.</summary>

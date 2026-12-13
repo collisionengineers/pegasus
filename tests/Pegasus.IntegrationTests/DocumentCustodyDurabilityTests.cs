@@ -2506,8 +2506,8 @@ public sealed class DocumentCustodyDurabilityTests
             {
                 Figures =
                 [
-                    new(OriginalReportFields.ValuationAdjustment, 0, "-100.00", "High mileage"),
-                    new(OriginalReportFields.ValuationAdjustment, 1, "-100.00", "Condition")
+                    new(OriginalReportFields.ValuationAdjustment, 0, "100.00", "High mileage"),
+                    new(OriginalReportFields.ValuationAdjustment, 1, "100.00", "Condition")
                 ]
             }),
             CancellationToken.None));
@@ -2519,9 +2519,136 @@ public sealed class DocumentCustodyDurabilityTests
             .ToArrayAsync();
         Assert.Collection(
             adjustments,
-            item => Assert.Equal(("-100.00", "High mileage"), (item.Value, item.Label)),
-            item => Assert.Equal(("-100.00", "Condition"), (item.Value, item.Label)));
+            item => Assert.Equal(("100.00", "High mileage"), (item.Value, item.Label)),
+            item => Assert.Equal(("100.00", "Condition"), (item.Value, item.Label)));
     });
+
+    /// <summary>
+    /// A Case save writes the changed values of the report it names, each in
+    /// its one home, and one history line. The same request replays; the same
+    /// key with another amount is refused, and so is a report unmarked since
+    /// the page opened.
+    /// </summary>
+    [Fact]
+    public Task ASaveNamesItsOriginalReport() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        var first = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        var second = await SeedCurrentDocumentAsync(database, caseId, 1, "laird-report.pdf");
+        await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
+        await MarkReportAsync(database, caseId, second, Read(LairdReading));
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>();
+
+        var request = await SaveReportRequestAsync(
+            database, scope.ServiceProvider, caseId, actor, second,
+            new(AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", "Corrected Assessors"),
+            new(OriginalReportFields.RepairCostIncVat, "2150.00", "2200"),
+            new(OriginalReportFields.LabourRate, null, null));
+        var saved = await store.SaveAsync(request, CancellationToken.None);
+        var replay = await store.SaveAsync(request, CancellationToken.None);
+
+        Assert.False(saved.WasReplay);
+        Assert.True(replay.WasReplay);
+        Assert.Equal(saved.Version, replay.Version);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => store.SaveAsync(
+            request with
+            {
+                OriginalReport = new(second, [new(OriginalReportFields.RepairCostIncVat, "2150.00", "2300")])
+            },
+            CancellationToken.None));
+        var rows = await ReportValuesAsync(database, second);
+        Assert.Equal("Corrected Assessors", rows[AssessmentVocabulary.OriginalReportAssessor]);
+        Assert.Equal("2200.00", rows[OriginalReportFields.RepairCostIncVat]);
+        Assert.DoesNotContain(OriginalReportFields.LabourRate, rows.Keys);
+        AssertDetails(ConnexusReading, await DetailCellsAsync(database, caseId));
+        await using (var verification = await database.CreateContextAsync())
+        {
+            var history = await verification.CaseWorkflowEvents.SingleAsync(
+                item => item.CaseId == caseId && item.EventType == "case_workspace_saved");
+            Assert.Equal("Assessor, Repair cost inc vat", history.Reason);
+        }
+
+        await ChangeTypeAsync(database, caseId, second, DocumentSemanticRole.Other);
+        var late = await SaveReportRequestAsync(
+            database, scope.ServiceProvider, caseId, actor, second,
+            new CaseWorkspaceOriginalReportValue(OriginalReportFields.RepairCostIncVat, "2200.00", "1.00"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SaveAsync(late, CancellationToken.None));
+        Assert.Equal("2200.00", (await ReportValuesAsync(database, second))[OriginalReportFields.RepairCostIncVat]);
+    });
+
+    /// <summary>
+    /// A figure the Worker read after the page opened stays when the save
+    /// posts its box as it opened, empty; a figure staff empty stays empty.
+    /// </summary>
+    [Fact]
+    public Task ASaveKeepsAFigureReadSinceThePageOpened() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database);
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        var report = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        await MarkReportAsync(database, caseId, report, Read(ConnexusReading));
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await using var scope = database.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            await SaveReportRequestAsync(
+                database, scope.ServiceProvider, caseId, actor, report,
+                new(OriginalReportFields.RepairCostIncVat, null, " "),
+                new(AssessmentVocabulary.OriginalReportOutcome, "repairable", null)),
+            CancellationToken.None);
+
+        var rows = await ReportValuesAsync(database, report);
+        Assert.Equal("6143.90", rows[OriginalReportFields.RepairCostIncVat]);
+        Assert.Null(rows[AssessmentVocabulary.OriginalReportOutcome]);
+        Assert.Contains(AssessmentVocabulary.OriginalReportOutcome, rows.Keys);
+    });
+
+    /// <summary>
+    /// Correcting the first report's date moves the Audit's Inspection date
+    /// and stales its report; a date staff set stays.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "2026-03-11")]
+    [InlineData(true, "2026-02-01")]
+    public Task CorrectingTheFirstReportsDateMovesTheInspectionDate(bool staffSetADate, string expected) =>
+        WithDatabaseAsync(async database =>
+        {
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+            var report = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+            await MarkReportAsync(database, caseId, report, Read(ConnexusReading));
+            if (staffSetADate)
+            {
+                await using var context = await database.CreateContextAsync();
+                var date = await context.CaseDataFields.SingleAsync(item =>
+                    item.WorkId == caseId && item.FieldName == CaseDataFieldNames.InspectionDate);
+                date.Value = expected;
+                date.SourceKind = CaseDataCodes.StaffCorrection;
+                await context.SaveChangesAsync();
+            }
+            var generationId = await SeedCurrentGenerationAsync(database, caseId);
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            await using var scope = database.CreateAsyncScope();
+
+            var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                await SaveReportRequestAsync(
+                    database, scope.ServiceProvider, caseId, actor, report,
+                    new CaseWorkspaceOriginalReportValue(
+                        AssessmentVocabulary.OriginalReportDate, "2026-03-09", "2026-03-11")),
+                CancellationToken.None);
+
+            Assert.Equal(expected, await InspectionDateAsync(database, caseId));
+            Assert.Equal("2026-03-11", saved.Assessment.Field(AssessmentVocabulary.OriginalReportDate)?.Value);
+            Assert.Equal("2026-03-11", (await DetailCellsAsync(database, caseId))[AssessmentVocabulary.OriginalReportDate]);
+            await using var verification = await database.CreateContextAsync();
+            Assert.Equal(
+                staffSetADate ? nameof(CaseReportGenerationState.Confirmed) : nameof(CaseReportGenerationState.Stale),
+                await verification.Set<CaseReportGenerationEntity>()
+                    .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        });
 
     private static readonly OriginalReportReading ConnexusReading = new(
         new string('a', 64), "Connexus Vehicle Assessors", "2026-03-09", "unroadworthy", "repairable", false, 28136, "miles")
@@ -2628,6 +2755,21 @@ public sealed class DocumentCustodyDurabilityTests
         var added = await store.AddAsync(command, read, CancellationToken.None);
         replayed?.Add(await store.AddAsync(command, read, CancellationToken.None));
         return added;
+    }
+
+    private static async Task<SaveCaseWorkspaceRequest> SaveReportRequestAsync(
+        LocalDbTestDatabase database,
+        IServiceProvider services,
+        Guid caseId,
+        ActionActor actor,
+        Guid occurrenceId,
+        params CaseWorkspaceOriginalReportValue[] values)
+    {
+        var lease = await ClaimLeaseAsync(database, services, caseId, actor);
+        return new(caseId, lease.Version, actor, $"save-report:{Guid.NewGuid():N}", null, lease.Token)
+        {
+            OriginalReport = new(occurrenceId, values)
+        };
     }
 
     private static async Task SetAuditWorkflowAsync(LocalDbTestDatabase database, Guid caseId, string auditWorkflow)
