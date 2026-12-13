@@ -266,10 +266,10 @@ filed by the Worker's minute step as one submission per burst, channel
   (or one WhatsApp album), at most 20. A group's image with no author is its
   own burst. It settles once its last image is 90 seconds old and every
   image's file has arrived; an unstaged file waits up to an hour from the
-  message's time when the office PC has it cached, and never less than five
+  message's time when a reader's PC has it cached, and never less than five
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
-  received (not sent from the office PC) of JPEG or PNG type count.
+  received (not sent by Collision Engineers) of JPEG or PNG type count.
 - A burst whose messages all stand linked to a Case, with exactly one Case
   common to every message's links, files its images on that Case, as a
   member of staff's choice would, and reads no plate. A message linked to no

@@ -149,15 +149,15 @@ once its answer is written into the doc that owns it.
     an album.
   - Every message with no Case link in any state, and that no Image Intake
     item was made from, is deleted after the retention days, whether or not
-    its chat is linked to a contact; a message deleted on the office PC for
+    its chat is linked to a contact; a message deleted on an office PC for
     that PC alone is kept in Pegasus until then.
   - The words Administration shows for the reader's health and settings.
   - Whether the audit's well-evidenced chat attributions start as confirmed
     links in production or all start as suggestions.
   - Image bursts: a gap of 75 seconds, 90 seconds of quiet before a burst
     settles, at most 20 images, received JPEG and PNG only; a file not yet
-    sent is waited for up to an hour from the message's time when the
-    office PC holds it, and never less than five minutes from when Pegasus
+    sent is waited for up to an hour from the message's time when a
+    reader's PC holds it, and never less than five minutes from when Pegasus
     kept the message, and a file that comes after its burst settled goes
     as a submission of its own; a burst whose messages share exactly one
     linked Case is filed on it without reading a plate; the two Intake log
@@ -194,7 +194,12 @@ once its answer is written into the doc that owns it.
     "Collision Engineers" and a colleague writing from their own number
     keeps their name; a message of a type Pegasus does not show carries a
     fallback label.
-  - What is kept from the office PC beyond the text: a message's small
+  - Several readers: the WhatsApp page and a Case's tab read current while
+    any one configured reader is current, and the notice shows only when
+    none is; a revocation or an edit time one reader sent is never cleared by
+    another's older copy, and otherwise the last report taken wins; a file
+    one reader reported cached stays so.
+  - What is kept from an office PC beyond the text: a message's small
     JPEG of at most 16 KiB, a place's words to 500 characters and its
     coordinates only as a pair on the globe, a poll's and an event's name
     to 300 characters.
