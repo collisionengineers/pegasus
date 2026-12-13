@@ -5,6 +5,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Pages.Cases;
 using Pegasus.Web.Presentation;
 using static Pegasus.IntegrationTests.CaseWebTestSupport;

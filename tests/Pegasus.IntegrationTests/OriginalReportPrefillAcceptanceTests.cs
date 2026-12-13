@@ -315,7 +315,7 @@ public sealed class OriginalReportPrefillAcceptanceTests
             var services = scope.ServiceProvider;
             var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
             var workflow = await services.GetRequiredService<ICaseWorkflowStore>().GetAsync(caseId, CancellationToken.None);
-            var lease = await services.GetRequiredService<ICaseEditLeaseStore>().ClaimAsync(
+            var lease = await services.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
                 new(caseId, workflow!.Version, actor, "claim-replacement"), CancellationToken.None);
             var replaced = await ActivatorUtilities
                 .CreateInstance<CreateLinkedReplacement>(services, new FixedReader(reading))
