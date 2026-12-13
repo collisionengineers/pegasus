@@ -1832,7 +1832,8 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// longer where its mail files (the mail was linked to another Case, or
     /// the Case stopped being a filing target). While that stays so, the
     /// sweep leaves the version pending and untouched: no further attempt and
-    /// no further row (#2678).
+    /// no further row (#2678). The sweep reaches this check only for a Case
+    /// that has its Box folder; a Case with none keeps the no-folder waits.
     /// </summary>
     private const string TargetChangedReason = "AutomaticPromotionTargetChanged";
 
@@ -1860,6 +1861,10 @@ public sealed partial class ReconcilePendingArtifactCustody
         // Left out before Take, so a version that is waiting does not use up one
         // of the slots that fresh work could have had.
         var waiting = await WaitingVersionIdsAsync(db, cancellationToken);
+        // Left out before Take as well: a file whose Case is still not its
+        // mail's target is neither tried nor counted, and never stands
+        // between the batch limit and a file that can be filed.
+        var leftAlone = await LeftAloneVersionIdsAsync(db, cancellationToken);
         // A version recorded moments ago is still being filed by the request
         // that recorded it; filing it here too races that upload in Box.
         var recordedBefore = timeProvider.GetUtcNow() - PendingCustodyRetryPolicy.InlineFilingGrace;
@@ -1875,34 +1880,17 @@ public sealed partial class ReconcilePendingArtifactCustody
                 && version.PendingContentStorageKey != null
                 && version.CreatedAtUtc <= recordedBefore
                 && !waiting.Contains(version.Id)
+                && !leftAlone.Contains(version.Id)
             let lastAttempt = db.Set<ActionHistoryEntity>()
                 .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
                     && history.AggregateId == version.Id.ToString()
                     && history.EventKind == AttemptEvent)
                 .Max(history => (DateTimeOffset?)history.OccurredAtUtc)
-            // The version's newest attempt found its Case no longer its mail's
-            // target. It is judged again below, after every other candidate,
-            // so it never takes a slot other work could have had. The read is
-            // of that one newest row, however long the version's history is.
-            let targetChangedLast = db.Set<ActionHistoryEntity>()
-                .Any(history => history.AggregateType == nameof(DocumentVersionEntity)
-                    && history.AggregateId == version.Id.ToString()
-                    && history.OccurredAtUtc == lastAttempt
-                    && history.EventKind == AttemptEvent
-                    && history.Outcome == RetainedOutcome
-                    && history.Reason == TargetChangedReason)
-            orderby targetChangedLast, lastAttempt == null descending, lastAttempt, version.CreatedAtUtc, version.Id
-            select new
-            {
-                Version = version,
-                Document = document,
-                Occurrence = occurrence,
-                Case = caseEntity,
-                LeftAlone = targetChangedLast
-            })
+            orderby lastAttempt == null descending, lastAttempt, version.CreatedAtUtc, version.Id
+            select new { Version = version, Document = document, Occurrence = occurrence, Case = caseEntity })
             .Take(maximumItems)
             .ToArrayAsync(cancellationToken);
-        var confirmed = 0; var retained = 0; var failures = 0; var leftAlone = 0;
+        var confirmed = 0; var retained = 0; var failures = 0;
         string? firstFailure = null;
         using var batch = contentStore is BoxDocumentContentStore boxStore
             ? boxStore.BeginFolderProofBatch()
@@ -1920,13 +1908,6 @@ public sealed partial class ReconcilePendingArtifactCustody
                 db, candidate.Case.Id, candidate.Occurrence.OperationKey, cancellationToken);
             if (automaticPromotion is { IsCurrent: false })
             {
-                if (candidate.LeftAlone)
-                {
-                    // Recorded already and still so: nothing is tried, read or
-                    // written, and the version is not one of this run's candidates.
-                    leftAlone++;
-                    continue;
-                }
                 await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                 retained++;
                 continue;
@@ -2063,7 +2044,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 failures++;
             }
         }
-        return new(candidates.Length - leftAlone, confirmed, retained, failures, firstFailure);
+        return new(candidates.Length, confirmed, retained, failures, firstFailure);
     }
 
     /// <summary>
@@ -2149,6 +2130,87 @@ public sealed partial class ReconcilePendingArtifactCustody
                 item.ConsecutiveFailures, item.LastFailedAtUtc!.Value, now))
             .Select(item => item.Id)
             .ToArray();
+    }
+
+    /// <summary>
+    /// The pending versions the sweep leaves alone: the newest attempt of each
+    /// found its Case no longer its mail's filing target
+    /// (<see cref="TargetChangedReason"/>), and that is still so now. Every such
+    /// version is judged here at every sweep, outside the batch limit, so one
+    /// whose mail has come back is offered again however many others stay
+    /// away. A version whose mail has no active association to its Case
+    /// cannot be a target and costs no read of its own.
+    /// </summary>
+    private static async Task<Guid[]> LeftAloneVersionIdsAsync(
+        PegasusDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var marked = await (
+            from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                on version.Id equals occurrence.VersionId
+            where version.CustodyStatus == DocumentCustodyStatus.Pending
+                && version.PendingContentStorageKey != null
+            let lastAttempt = db.Set<ActionHistoryEntity>()
+                .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
+                    && history.AggregateId == version.Id.ToString()
+                    && history.EventKind == AttemptEvent)
+                .Max(history => (DateTimeOffset?)history.OccurredAtUtc)
+            // The newest attempt row is the one read, by the attempts' time
+            // index, however long the version's history is.
+            where db.Set<ActionHistoryEntity>()
+                .Any(history => history.AggregateType == nameof(DocumentVersionEntity)
+                    && history.AggregateId == version.Id.ToString()
+                    && history.OccurredAtUtc == lastAttempt
+                    && history.EventKind == AttemptEvent
+                    && history.Outcome == RetainedOutcome
+                    && history.Reason == TargetChangedReason)
+            select new { version.Id, occurrence.CaseId, occurrence.OperationKey })
+            .ToArrayAsync(cancellationToken);
+        if (marked.Length == 0)
+        {
+            return [];
+        }
+        // Only a mail filing carries the reason; anything else is not held back.
+        var mailFilings = new List<(Guid VersionId, Guid CaseId, Guid ReceiptId, string OperationKey)>();
+        foreach (var item in marked)
+        {
+            if (EfCaseArtifactCustody.TryGetAutomaticPromotionReceiptId(
+                    item.OperationKey, item.CaseId, out var receiptId))
+            {
+                mailFilings.Add((item.Id, item.CaseId, receiptId, item.OperationKey));
+            }
+        }
+        if (mailFilings.Count == 0)
+        {
+            return [];
+        }
+        var receiptIds = mailFilings.Select(item => item.ReceiptId).Distinct().ToArray();
+        var associations = await db.IntakeManualAssociations.AsNoTracking()
+            .Where(association => association.IsActive && receiptIds.Contains(association.IntakeReceiptId))
+            .Select(association => new { association.IntakeReceiptId, association.CaseId })
+            .ToArrayAsync(cancellationToken);
+        var associated = associations
+            .Select(association => (association.IntakeReceiptId, association.CaseId))
+            .ToHashSet();
+        var leftAlone = new HashSet<Guid>();
+        foreach (var filing in mailFilings)
+        {
+            if (!associated.Contains((filing.ReceiptId, filing.CaseId)))
+            {
+                // The mail is on another Case or on none: the target rule
+                // answers the same without being asked.
+                leftAlone.Add(filing.VersionId);
+                continue;
+            }
+            var target = await AutomaticPromotionTargetAsync(
+                db, filing.CaseId, filing.OperationKey, cancellationToken);
+            if (target is { IsCurrent: false })
+            {
+                leftAlone.Add(filing.VersionId);
+            }
+        }
+        return [.. leftAlone];
     }
 
     private static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(

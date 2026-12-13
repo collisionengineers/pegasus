@@ -402,9 +402,10 @@ files from 2; the numbers are part of their Box names.
   fails stays pending and is offered again by reconciliation
   ([Retries](#retries)).
 - A file still pending on a Case when its mail is linked to another Case is
-  not filed on the first Case and is not removed from it. Reconciliation
-  records that once, then stops trying; it files the file only if the mail
-  comes back to that Case. The other Case files the mail's files as its own.
+  not filed on the first Case and is not removed from it. Once the first
+  Case has its Box folder, reconciliation records that once, then stops
+  trying; it files the file only if the mail comes back to that Case. The
+  other Case files the mail's files as its own.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 
