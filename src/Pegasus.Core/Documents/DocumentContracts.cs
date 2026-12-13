@@ -350,6 +350,19 @@ public interface IAddCaseDocument
         CancellationToken cancellationToken = default);
 }
 
+public interface IAddCaseDocumentStore
+{
+    /// <summary>
+    /// Files the document. One filed as an Audit report is an original
+    /// report, marked as it is filed, and <paramref name="read"/> gives the
+    /// values it printed; it is null for every other type.
+    /// </summary>
+    Task<AddCaseDocumentResult> AddAsync(
+        AddCaseDocumentCommand command,
+        OriginalReportRead? read,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IDownloadCaseDocument
 {
     Task<DocumentDownload?> ExecuteAsync(
@@ -374,13 +387,12 @@ public interface ILogicallyRemoveDocument
 public interface IMarkAsOriginalReportStore
 {
     /// <summary>
-    /// Records the role and fills the Original report cells from
-    /// <paramref name="reading"/> in the same transaction; a null reading
-    /// still records the role.
+    /// Records the role and the values <paramref name="read"/> gives in the
+    /// same transaction; a report that could not be read is still marked.
     /// </summary>
     Task<OriginalReportRecorded> MarkAsOriginalReportAsync(
         MarkAsOriginalReportCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken = default);
 }
 
@@ -444,13 +456,13 @@ public interface IRecogniseOriginalReportStore
 
     /// <summary>
     /// Records the role and fills the Original report cells from
-    /// <paramref name="reading"/>. Null when the Case no longer awaits its
+    /// <paramref name="read"/>. Null when the Case no longer awaits its
     /// report or the document changed; a live staff edit defers it with
     /// <see cref="Pegasus.Core.Intake.IntakeDependencyUnavailableException"/>.
     /// </summary>
     Task<OriginalReportRecorded?> RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
-        OriginalReportReading reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken = default);
 
     /// <summary>

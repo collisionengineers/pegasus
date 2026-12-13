@@ -974,7 +974,9 @@ public sealed class CreateAuditPersistenceTests
                 leaseToken,
                 occurrenceId,
                 versionId),
-            new OriginalReportReading(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles"),
+            new OriginalReportRead(
+                OriginalReportReadState.Read,
+                new(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles")),
             default);
 
         await using var verification = await harness.ContextAsync();
@@ -1007,6 +1009,125 @@ public sealed class CreateAuditPersistenceTests
                 .Where(item => item.Id == auditGenerationId)
                 .Select(item => item.State)
                 .SingleAsync());
+    }
+
+    /// <summary>
+    /// When the next marked report becomes the first of a standalone Audit
+    /// that has its later Audit, its date moves the primary work's Inspection
+    /// date and stales the primary report only.
+    /// </summary>
+    [Fact]
+    public async Task TheNextReportsDateMovesOnlyThePrimaryWork()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31012-p");
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("pair-before-next-report"), default);
+        var now = DateTimeOffset.UtcNow;
+        var sha = new string('a', 64);
+        var reports = new[]
+        {
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-03"),
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-09")
+        };
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < reports.Length; index++)
+            {
+                var documentId = Guid.NewGuid();
+                context.AddRange(
+                    new CaseDocumentEntity
+                    {
+                        Id = documentId,
+                        CaseId = harness.CaseId,
+                        Ordinal = 10 + index,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}"
+                    },
+                    new DocumentVersionEntity
+                    {
+                        Id = reports[index].VersionId,
+                        DocumentId = documentId,
+                        Version = 1,
+                        FileName = $"report-{index + 1}.pdf",
+                        MediaType = "application/pdf",
+                        ContentLength = 1234,
+                        Sha256 = sha,
+                        CustodyStatus = DocumentCustodyStatus.Confirmed,
+                        CreatedAtUtc = now,
+                        CreatedBy = "staff",
+                        IsCurrent = true
+                    },
+                    new DocumentOccurrenceEntity
+                    {
+                        Id = reports[index].OccurrenceId,
+                        CaseId = harness.CaseId,
+                        DocumentId = documentId,
+                        VersionId = reports[index].VersionId,
+                        Ordinal = 10 + index,
+                        SemanticRole = DocumentSemanticRole.Instruction,
+                        Source = DocumentSource.StaffUpload,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}",
+                        RecordedAtUtc = now,
+                        OperationKey = $"next-report-op-{documentId:N}"
+                    });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var markStore = harness.Services.GetRequiredService<IMarkAsOriginalReportStore>();
+        foreach (var (occurrenceId, versionId, date) in reports)
+        {
+            var operationKey = $"next-report-mark-{date}";
+            var (version, token) = await harness.ClaimAsync(operationKey);
+            await markStore.MarkAsOriginalReportAsync(
+                new(harness.CaseId, version, harness.Actor, operationKey, token, occurrenceId, versionId),
+                new(OriginalReportReadState.Read,
+                    new(sha, "Connexus Assessors", date, "unroadworthy", "total_loss", false, 51234, "miles")),
+                default);
+        }
+
+        Guid[] generations = [Guid.NewGuid(), Guid.NewGuid()];
+        Guid[] works = [harness.CaseId, created.AuditWorkId];
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < works.Length; index++)
+            {
+                context.Add(new CaseReportGenerationEntity
+                {
+                    Id = generations[index],
+                    CaseId = harness.CaseId,
+                    WorkId = works[index],
+                    CaseVersion = 5 + index,
+                    SnapshotHash = new string((char)('1' + index), 64),
+                    SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"next-report-{index}"),
+                    TemplateVersion = "v1",
+                    RendererVersion = "v1",
+                    State = nameof(CaseReportGenerationState.Confirmed),
+                    GeneratedAtUtc = now.AddHours(-1),
+                    Version = 1
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var (caseVersion, leaseToken) = await harness.ClaimAsync("next-report-away");
+        await harness.Services.GetRequiredService<ISetDocumentTypeStore>().SetDocumentTypeAsync(
+            new(harness.CaseId, reports[0].OccurrenceId, reports[0].VersionId, DocumentSemanticRole.Other, harness.Actor,
+                "Not an original report.", "next-report-away", caseVersion, leaseToken),
+            read: null,
+            default);
+
+        await using var verification = await harness.ContextAsync();
+        Assert.Equal("2031-05-09", await verification.CaseDataFields
+            .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.InspectionDate)
+            .Select(item => item.Value).SingleAsync());
+        Assert.False(await verification.CaseDataFields.AnyAsync(
+            item => item.WorkId == created.AuditWorkId && item.FieldName == CaseDataFieldNames.InspectionDate));
+        var states = await verification.Set<CaseReportGenerationEntity>()
+            .Where(item => generations.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.State);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), states[generations[0]]);
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), states[generations[1]]);
     }
 
     /// <summary>

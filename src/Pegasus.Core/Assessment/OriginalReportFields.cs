@@ -43,6 +43,24 @@ public enum OriginalReportReadState
 }
 
 /// <summary>
+/// How reading one report ended, and what it printed. A null
+/// <paramref name="State"/> says the reading failed for a reason that may
+/// pass, so the report is still to be read. <paramref name="Reading"/> is null
+/// unless something was read from it.
+/// </summary>
+public sealed record OriginalReportRead(OriginalReportReadState? State, OriginalReportReading? Reading = null)
+{
+    /// <summary>The reading failed for now; nothing is known of the report.</summary>
+    public static OriginalReportRead FailedForNow { get; } = new(State: null);
+
+    /// <summary>This read, or <see cref="FailedForNow"/> when it read any other bytes than the file's.</summary>
+    public OriginalReportRead ForBytes(string sha256) =>
+        Reading is null || string.Equals(Reading.Sha256, sha256, StringComparison.OrdinalIgnoreCase)
+            ? this
+            : FailedForNow;
+}
+
+/// <summary>
 /// The values kept for each report marked as an original report: the four
 /// Original report details and the report's printed figures. They belong to the
 /// report, not to the Case's own assessment, so they are not part of

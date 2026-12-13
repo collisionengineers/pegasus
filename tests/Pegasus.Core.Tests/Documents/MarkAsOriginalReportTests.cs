@@ -16,7 +16,7 @@ public sealed class MarkAsOriginalReportTests
     public async Task PerformCaseworkIsRequired()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new MarkAsOriginalReport(store, reader);
 
         await Assert.ThrowsAsync<StaffAuthorizationException>(() => sut.ExecuteAsync(
@@ -30,7 +30,7 @@ public sealed class MarkAsOriginalReportTests
     public async Task ADocumentVersionIsRequired()
     {
         var store = new RecordingStore();
-        var sut = new MarkAsOriginalReport(store, new RecordingReader(Reading));
+        var sut = new MarkAsOriginalReport(store, new RecordingReader(Read));
 
         await Assert.ThrowsAsync<ArgumentException>(() => sut.ExecuteAsync(
             Request() with { DocumentVersionId = Guid.Empty }));
@@ -43,41 +43,23 @@ public sealed class MarkAsOriginalReportTests
     {
         Assert.Throws<InvalidOperationException>(() =>
             OriginalReportPolicy.RequireEligible(
-                CaseType.Audit,
-                AuditWorkflowKind.OriginalEngineerReport,
-                CaseLifecycleState.PrincipalCancelled,
-                DocumentSemanticRole.Instruction));
-    }
-
-    [Fact]
-    public void ANonAuditCaseIsRefused()
-    {
-        Assert.Throws<InvalidOperationException>(() =>
-            OriginalReportPolicy.RequireEligible(
-                CaseType.Inspection,
-                AuditWorkflowKind.OriginalEngineerReport,
-                CaseLifecycleState.NotReady,
-                DocumentSemanticRole.Instruction));
+                CaseLifecycleState.PrincipalCancelled, DocumentSemanticRole.Instruction));
     }
 
     [Fact]
     public void AnImageOccurrenceIsRefused()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            OriginalReportPolicy.RequireEligible(
-                CaseType.Audit,
-                AuditWorkflowKind.OriginalEngineerReport,
-                CaseLifecycleState.NotReady,
-                DocumentSemanticRole.Image));
+            OriginalReportPolicy.RequireEligible(CaseLifecycleState.NotReady, DocumentSemanticRole.Image));
     }
 
     /// <summary>
-    /// A Garage authorisation and invoice Audit has no original report:
-    /// none is missing, none awaits
-    /// recognition and none may be marked.
+    /// A Garage authorisation and invoice Audit waits for no original report:
+    /// none is missing and none awaits recognition. Staff may mark one, and it
+    /// keeps its details on the Case, but gives it no mileage or Inspection date.
     /// </summary>
     [Fact]
-    public void AGarageAuthorisationAuditHasNoOriginalReport()
+    public void AGarageAuthorisationAuditWaitsForNoOriginalReport()
     {
         Assert.False(OriginalReportPolicy.IsMissing(
             CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, null, false));
@@ -85,27 +67,35 @@ public sealed class MarkAsOriginalReportTests
             CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, null));
         Assert.False(OriginalReportPolicy.AwaitsRecognition(
             CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseLifecycleState.NotReady, false, null, false));
-        var refused = Assert.Throws<InvalidOperationException>(() =>
-            OriginalReportPolicy.RequireEligible(
-                CaseType.Audit,
-                AuditWorkflowKind.GarageAuthorisationAndInvoice,
-                CaseLifecycleState.NotReady,
-                DocumentSemanticRole.Other));
-        Assert.Equal(PrincipalAuditWorkflowPolicy.NoOriginalReport, refused.Message);
+        Assert.True(OriginalReportPolicy.KeepsFirstReportsDetails(CaseType.Audit));
+        Assert.False(OriginalReportPolicy.GivesMileageAndInspectionDate(
+            CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice));
+        Assert.True(OriginalReportPolicy.GivesMileageAndInspectionDate(
+            CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport));
+    }
+
+    [Theory]
+    [InlineData(CaseType.Inspection)]
+    [InlineData(CaseType.InspectionAndAudit)]
+    public void OnlyAStandaloneAuditKeepsAReportsDetailsOnTheCase(CaseType caseType)
+    {
+        Assert.False(OriginalReportPolicy.KeepsFirstReportsDetails(caseType));
+        Assert.False(OriginalReportPolicy.GivesMileageAndInspectionDate(
+            caseType, AuditWorkflowKind.OriginalEngineerReport));
     }
 
     [Fact]
     public async Task AnOpenAuditDocumentReachesTheStoreWithItsOwnReading()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new MarkAsOriginalReport(store, reader);
         var request = Request();
 
         var result = await sut.ExecuteAsync(request);
 
         Assert.Equal(request, Assert.Single(store.Commands));
-        Assert.Equal(Reading, Assert.Single(store.Readings));
+        Assert.Equal(Read, Assert.Single(store.Reads));
         Assert.Equal(
             (request.Actor, request.CaseId, request.DocumentOccurrenceId, request.DocumentVersionId),
             Assert.Single(reader.Reads));
@@ -116,12 +106,12 @@ public sealed class MarkAsOriginalReportTests
     public async Task ADocumentThatCannotBeReadIsStillMarked()
     {
         var store = new RecordingStore();
-        var sut = new MarkAsOriginalReport(store, new RecordingReader(null));
+        var sut = new MarkAsOriginalReport(store, new RecordingReader(OriginalReportRead.FailedForNow));
 
         await sut.ExecuteAsync(Request());
 
         Assert.Single(store.Commands);
-        Assert.Null(Assert.Single(store.Readings));
+        Assert.Null(Assert.Single(store.Reads).State);
     }
 
     [Theory]
@@ -176,8 +166,9 @@ public sealed class MarkAsOriginalReportTests
                 10, new string('a', 64), "key", null, null, null, null)));
     }
 
-    private static readonly OriginalReportReading Reading =
-        new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false);
+    private static readonly OriginalReportRead Read =
+        new(OriginalReportReadState.Read,
+            new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false));
 
     private static MarkAsOriginalReportCommand Request() => new(
         Guid.NewGuid(),
@@ -188,7 +179,7 @@ public sealed class MarkAsOriginalReportTests
         Guid.NewGuid(),
         Guid.NewGuid());
 
-    private sealed class RecordingReader(OriginalReportReading? reading) : IReadOriginalReport
+    private sealed class RecordingReader(OriginalReportRead read) : IReadOriginalReport
     {
         public List<(ActionActor, Guid, Guid, Guid)> Reads { get; } = [];
 
@@ -196,12 +187,16 @@ public sealed class MarkAsOriginalReportTests
             Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken)
         {
             Reads.Add((actor, caseId, occurrenceId, versionId));
-            return Task.FromResult(reading);
+            return Task.FromResult(read);
         }
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
             Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
@@ -212,15 +207,15 @@ public sealed class MarkAsOriginalReportTests
     {
         public List<MarkAsOriginalReportCommand> Commands { get; } = [];
 
-        public List<OriginalReportReading?> Readings { get; } = [];
+        public List<OriginalReportRead> Reads { get; } = [];
 
         public Task<OriginalReportRecorded> MarkAsOriginalReportAsync(
             MarkAsOriginalReportCommand command,
-            OriginalReportReading? reading,
+            OriginalReportRead read,
             CancellationToken cancellationToken = default)
         {
             Commands.Add(command);
-            Readings.Add(reading);
+            Reads.Add(read);
             return Task.FromResult(new OriginalReportRecorded(
                 command.CaseId,
                 command.DocumentOccurrenceId,

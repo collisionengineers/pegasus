@@ -340,7 +340,7 @@ public sealed class EfCaseAcceptanceStore(
         {
             OriginalReportPrefillWriter.FillInspectionDate(
                 dataSnapshot,
-                reportReading,
+                OriginalReportPrefillPolicy.InspectionDate(reportReading),
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
             if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))

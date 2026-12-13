@@ -69,12 +69,12 @@ internal static class OriginalReportPrefillWriter
     /// </summary>
     public static (string? Before, string After)? FillInspectionDate(
         CaseDataSnapshotEntity snapshot,
-        OriginalReportReading? reading,
+        DateOnly? reportDate,
         string sourceIdentity,
         string sourceLabel)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (OriginalReportPrefillPolicy.InspectionDate(reading) is not { } date)
+        if (reportDate is not { } date)
         {
             return null;
         }

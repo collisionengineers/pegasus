@@ -129,8 +129,12 @@ public static class OriginalReportPrefillPolicy
     /// as the Original report date cell takes it; null when no reader gives one.
     /// </summary>
     public static DateOnly? InspectionDate(OriginalReportReading? reading) =>
+        InspectionDateOf(reading?.ReportDate);
+
+    /// <summary>The same from the Original report date as the Case holds it.</summary>
+    public static DateOnly? InspectionDateOf(string? reportDate) =>
         InstructionFieldEngine.ParseDate(
-            Carried(AssessmentVocabulary.OriginalReportDate, reading?.ReportDate));
+            Carried(AssessmentVocabulary.OriginalReportDate, reportDate));
 
     /// <summary>The report's date never replaces a date staff set, cleared or typed.</summary>
     public static bool FillsInspectionDate(bool hasConfirmed, bool factIsStaffs) =>

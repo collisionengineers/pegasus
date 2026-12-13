@@ -3073,9 +3073,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             var store = new EfDocumentCustodyStore(Factory,
                 scope.ServiceProvider.GetRequiredService<IDocumentContentStore>(), Clock,
                 scope.ServiceProvider.GetRequiredService<IMemoryCache>());
-            await store.ExecuteAsync(new(CaseId, "instruction.pdf", "application/pdf", Source.Content,
+            await store.AddAsync(new(CaseId, "instruction.pdf", "application/pdf", Source.Content,
                 DocumentSemanticRole.Instruction, DocumentSource.Generated, "source-change",
-                StaffActor, Key("add-source"), 1, Lease.Token), default);
+                StaffActor, Key("add-source"), 1, Lease.Token), read: null, default);
         }
 
         public async Task RemoveSourceAsync()
