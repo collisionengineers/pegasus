@@ -1242,7 +1242,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
   .brand-copy span,.nav-label,.rail-health,.rail-user small,.shortcut-hint,.record-identity,.record-identity b{color:CanvasText}
   .app-rail,.utility-bar,.nav-link[aria-current="page"],.rail-health,.utility-search input,.utility-search .case-picker-options{border-color:CanvasText}
   .utility-search .case-picker-options{background:Canvas;color:CanvasText}
-  .command-result[aria-selected="true"]{background:Highlight;color:HighlightText;outline:2px solid CanvasText;outline-offset:-2px}
+  .command-result[aria-selected="true"],.utility-search .case-picker-options .command-result[aria-selected="true"]{background:Highlight;color:HighlightText;outline:2px solid CanvasText;outline-offset:-2px}
   .utility-search:focus-within>.icon{color:CanvasText}
   .nav-link .icon,.scope-visual-icon,.admin-nav a .icon{border:1px solid CanvasText;background:Canvas;color:CanvasText}
   .nav-link[aria-current="page"] .icon,.scope-button[aria-pressed="true"] .scope-visual-icon,.admin-nav a[aria-current="page"] .icon{background:Highlight;color:HighlightText}

@@ -605,26 +605,23 @@ public sealed class ImageIntakePersistenceTests
         var byVrm = await queries.SearchQuickMatchesAsync(null, "AB12CDE", 8, CancellationToken.None);
 
         Assert.Equal(8, byVrm.Count);
-        Assert.Equal(1, statements.Count);
-        Assert.All(statements.Statements, sql =>
-        {
-            Assert.DoesNotContain("IntakeAssets", sql, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("IntakeSubmissionGroups", sql, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("IntakeManualAssociations", sql, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("CaseIntakeLinks", sql, StringComparison.OrdinalIgnoreCase);
-        });
+        var vrmRead = Assert.Single(statements.Reads);
+        Assert.Equal(8, vrmRead.Rows);
+        Assert.Contains("TOP", vrmRead.CommandText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IntakeAssets", vrmRead.CommandText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IntakeSubmissionGroups", vrmRead.CommandText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IntakeManualAssociations", vrmRead.CommandText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CaseIntakeLinks", vrmRead.CommandText, StringComparison.OrdinalIgnoreCase);
 
         statements.Reset();
         var byRef = await queries.SearchQuickMatchesAsync("AB12CDE-01", null, 8, CancellationToken.None);
 
         var matched = Assert.Single(byRef);
         Assert.Equal("AB12CDE-01", matched.ImageIntakeReference);
-        Assert.Equal(1, statements.Count);
-        Assert.All(statements.Statements, sql =>
-        {
-            Assert.DoesNotContain("IntakeAssets", sql, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("IntakeSubmissionGroups", sql, StringComparison.OrdinalIgnoreCase);
-        });
+        var refRead = Assert.Single(statements.Reads);
+        Assert.Equal(1, refRead.Rows);
+        Assert.DoesNotContain("IntakeAssets", refRead.CommandText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("IntakeSubmissionGroups", refRead.CommandText, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

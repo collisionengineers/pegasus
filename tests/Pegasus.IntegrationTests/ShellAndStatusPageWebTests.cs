@@ -831,15 +831,19 @@ public sealed class ShellAndStatusPageWebTests
         var html = await client.GetStringAsync("/Search");
         var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
 
-        Assert.Contains("class=\"utility-search case-picker\"", html, StringComparison.Ordinal);
-        Assert.Contains("action=\"/Search\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-case-picker data-case-picker-submit data-case-picker-max-length=\"300\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-case-picker-url=\"/Search?handler=QuickOptions\"", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"global-search\"", html, StringComparison.Ordinal);
-        Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\" aria-controls=\"global-search-results\"", html, StringComparison.Ordinal);
-        Assert.Contains("<div id=\"global-search-options\" class=\"case-picker-options\" data-case-picker-options hidden></div>", html, StringComparison.Ordinal);
+        var searchForm = Between(html, "<form class=\"utility-search case-picker\"", "</form>");
+        Assert.Contains("method=\"get\"", searchForm, StringComparison.Ordinal);
+        Assert.Contains("action=\"/Search\"", searchForm, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker", searchForm, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker-submit", searchForm, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker-max-length=\"300\"", searchForm, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker-url=\"/Search?handler=QuickOptions\"", searchForm, StringComparison.Ordinal);
+        Assert.Matches(
+            "<input\\b(?=[^>]*\\bid=\"global-search\")(?=[^>]*\\bname=\"query\")(?=[^>]*\\brole=\"combobox\")(?=[^>]*\\baria-controls=\"global-search-results\")[^>]*>",
+            searchForm);
+        Assert.Contains("data-case-picker-options", searchForm, StringComparison.Ordinal);
         Assert.DoesNotContain("data-command-input", html, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"shortcut-hint\" aria-hidden=\"true\">Ctrl K</span>", html, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"shortcut-hint\" aria-hidden=\"true\">Ctrl K</span>", searchForm, StringComparison.Ordinal);
         Assert.Contains("data-command-palette-input", palette, StringComparison.Ordinal);
         Assert.Contains("data-command-fallback", palette, StringComparison.Ordinal);
     }

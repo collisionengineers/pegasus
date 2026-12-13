@@ -430,56 +430,17 @@ public interface IImageIntakeQueries
     /// <summary>
     /// Bounded exact-reference and exact-registration lookup for type-ahead
     /// suggestions: reads only identity, reference, registration and lifecycle
-    /// state, newest first, capped at <paramref name="limit"/> rows, without
-    /// resolving groups, associations or asset metadata.
+    /// state, returning an exact reference match first and then registration
+    /// matches newest first, capped at <paramref name="limit"/> rows, without
+    /// resolving groups, associations or asset metadata. Default: unsupported.
     /// </summary>
-    async Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
+    Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
         string? exactReference,
         string? normalizedVehicleRegistration,
         int limit,
-        CancellationToken cancellationToken)
-    {
-        if (limit <= 0)
-        {
-            return [];
-        }
-
-        var results = new List<ImageIntakeQuickMatch>(limit);
-        var seen = new HashSet<Guid>();
-        if (!string.IsNullOrWhiteSpace(exactReference))
-        {
-            var byReference = await GetByReferenceAsync(exactReference, cancellationToken);
-            if (byReference is not null && seen.Add(byReference.Record.Id))
-            {
-                results.Add(new(
-                    byReference.Record.Id,
-                    byReference.Record.ImageIntakeReference,
-                    byReference.Record.NormalizedVehicleRegistration,
-                    byReference.State));
-            }
-        }
-
-        if (results.Count < limit && !string.IsNullOrWhiteSpace(normalizedVehicleRegistration))
-        {
-            foreach (var item in await SearchByRegistrationAsync(normalizedVehicleRegistration, cancellationToken))
-            {
-                if (seen.Add(item.Id))
-                {
-                    results.Add(new(
-                        item.Id,
-                        item.ImageIntakeReference,
-                        item.NormalizedVehicleRegistration,
-                        item.State));
-                    if (results.Count >= limit)
-                    {
-                        break;
-                    }
-                }
-            }
-        }
-
-        return results;
-    }
+        CancellationToken cancellationToken) =>
+        Task.FromException<IReadOnlyList<ImageIntakeQuickMatch>>(
+            new NotSupportedException("Image intake quick matches are not available."));
 
     Task<ImageIntakeDetail?> GetByOriginReceiptAsync(
         Guid intakeReceiptId,

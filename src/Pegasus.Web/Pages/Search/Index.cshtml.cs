@@ -404,7 +404,7 @@ public sealed partial class IndexModel(
         catch (Exception exception) when (ShellPageFilter.IsUnavailable(exception, cancellationToken))
         {
             // A failing vehicle-images read still lets Case suggestions display.
-            LogCaseSearchFailed(logger, exception);
+            LogImageQuickSearchFailed(logger, exception);
             return [];
         }
     }
@@ -773,4 +773,9 @@ public sealed partial class IndexModel(
         Level = LogLevel.Error,
         Message = "The authorized case search query failed.")]
     private static partial void LogCaseSearchFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The vehicle-images quick search query failed.")]
+    private static partial void LogImageQuickSearchFailed(ILogger logger, Exception exception);
 }

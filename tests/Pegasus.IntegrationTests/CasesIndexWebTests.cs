@@ -1663,8 +1663,7 @@ public sealed class CasesIndexWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(search.Queries.Count == 0, $"{scenario}: Case search must not run outside length bounds.");
-        Assert.Empty(images.ReferenceLookups);
-        Assert.Empty(images.RegistrationLookups);
+        Assert.Empty(images.QuickMatchCalls);
         Assert.Contains("data-case-picker-list", html, StringComparison.Ordinal);
         Assert.DoesNotContain("role=\"option\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Search Cases for", html, StringComparison.Ordinal);
@@ -1703,7 +1702,10 @@ public sealed class CasesIndexWebTests
             StringComparison.Ordinal);
         Assert.Contains("href=\"/Search?query=QDOS\"", html, StringComparison.Ordinal);
         Assert.Contains("Search Cases for QDOS", html, StringComparison.Ordinal);
-        Assert.Empty(images.ReferenceLookups);
+        var imageCall = Assert.Single(images.QuickMatchCalls);
+        Assert.Null(imageCall.ExactReference);
+        Assert.Equal("QDOS", imageCall.Registration);
+        Assert.Equal(8, imageCall.Limit);
 
         // Audit entries follow Search's own order: primary Case/PO first, Audit entry second.
         using var auditResponse = await client.GetAsync("/Search?handler=QuickOptions&q=a.QDOS3100044");
@@ -1740,7 +1742,9 @@ public sealed class CasesIndexWebTests
         var refHtml = await refResponse.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, refResponse.StatusCode);
-        Assert.Single(images.ReferenceLookups, RecordingImageIntakeQueries.Reference);
+        var refCall = Assert.Single(images.QuickMatchCalls);
+        Assert.Equal(RecordingImageIntakeQueries.Reference, refCall.ExactReference);
+        Assert.Equal(8, refCall.Limit);
         Assert.Contains($"href=\"/VehicleImages/{images.Id:D}\"", refHtml, StringComparison.Ordinal);
         Assert.Contains(RecordingImageIntakeQueries.Reference, refHtml, StringComparison.Ordinal);
         Assert.Contains("Merged into Instruction-initiated Case", refHtml, StringComparison.Ordinal);
@@ -2203,20 +2207,58 @@ public sealed class CasesIndexWebTests
         /// <summary>The active Principals Search's filter offers, in code order.</summary>
         public IReadOnlyList<string> ActivePrincipalCodes { get; set; } = [];
 
-        public List<string> ReferenceLookups { get; } = [];
-
-        public List<string> RegistrationLookups { get; } = [];
+        public List<(string? ExactReference, string? Registration, int Limit)> QuickMatchCalls { get; } = [];
 
         public ImageIntakeSummary[] RegistrationMatches { get; set; } = [];
 
         public Task<IReadOnlyList<string>> ListActivePrincipalCodesAsync(CancellationToken cancellationToken) =>
             Task.FromResult(ActivePrincipalCodes);
 
+        public Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
+            string? exactReference,
+            string? normalizedVehicleRegistration,
+            int limit,
+            CancellationToken cancellationToken)
+        {
+            QuickMatchCalls.Add((exactReference, normalizedVehicleRegistration, limit));
+            if (ThrowUnavailable)
+            {
+                throw new InvalidOperationException("sensitive store failure");
+            }
+
+            var results = new List<ImageIntakeQuickMatch>(limit);
+            var seen = new HashSet<Guid>();
+            if (string.Equals(exactReference, Reference, StringComparison.Ordinal) && seen.Add(Id))
+            {
+                results.Add(new(Id, Reference, "AB12CDE", State));
+            }
+
+            if (results.Count < limit && !string.IsNullOrWhiteSpace(normalizedVehicleRegistration))
+            {
+                foreach (var item in RegistrationMatches)
+                {
+                    if (seen.Add(item.Id))
+                    {
+                        results.Add(new(
+                            item.Id,
+                            item.ImageIntakeReference,
+                            item.NormalizedVehicleRegistration,
+                            item.State));
+                        if (results.Count >= limit)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<ImageIntakeQuickMatch>>(results);
+        }
+
         public Task<ImageIntakeDetail?> GetByReferenceAsync(
             string imageIntakeReference,
             CancellationToken cancellationToken)
         {
-            ReferenceLookups.Add(imageIntakeReference);
             if (ThrowUnavailable)
             {
                 throw new InvalidOperationException("sensitive store failure");
@@ -2245,7 +2287,6 @@ public sealed class CasesIndexWebTests
             string normalizedVehicleRegistration,
             CancellationToken cancellationToken)
         {
-            RegistrationLookups.Add(normalizedVehicleRegistration);
             if (ThrowUnavailable)
             {
                 throw new InvalidOperationException("sensitive store failure");

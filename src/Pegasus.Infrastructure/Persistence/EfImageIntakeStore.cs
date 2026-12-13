@@ -2279,9 +2279,10 @@ public sealed class EfImageIntakeStore(
 
     /// <summary>
     /// Bounded narrow read for type-ahead suggestions: selects identity,
-    /// reference, registration and lifecycle state only, taking at most
-    /// <paramref name="limit"/> rows without reading groups, associations or
-    /// asset metadata.
+    /// reference, registration and lifecycle state only, returning an exact
+    /// reference match first and then registration matches newest first, taking
+    /// at most <paramref name="limit"/> rows without reading groups,
+    /// associations or asset metadata.
     /// </summary>
     public async Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
         string? exactReference,
