@@ -54,7 +54,8 @@ public sealed record ReadMarkedOriginalReportsResult(
 /// Reads each marked original report nobody has read: one filed as the
 /// original report at intake, one marked before its figures were kept, one
 /// whose reading failed when it was marked, and a scan once its text has been
-/// read. It runs as the system worker, in the Worker's sweep.
+/// read. It runs as the system worker, in the Worker's sweep, whose time
+/// budget may end it during a report: that report is read again later.
 /// </summary>
 public sealed class ReadMarkedOriginalReports(
     IUnreadOriginalReports reports,
@@ -83,6 +84,7 @@ public sealed class ReadMarkedOriginalReports(
         string? firstFailure = null;
         foreach (var report in listed)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 var read = await ReadAsync(actor, report, cancellationToken);
@@ -117,6 +119,13 @@ public sealed class ReadMarkedOriginalReports(
                 failures++;
                 firstFailure ??= exception.GetType().Name;
                 reports.Defer(report.VersionId);
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                // The run ended during this report. It waits, so one that is
+                // always slow does not keep the older ones from being read.
+                reports.Defer(report.VersionId);
+                throw;
             }
         }
 

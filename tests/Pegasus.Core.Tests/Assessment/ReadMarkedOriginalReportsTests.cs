@@ -72,6 +72,31 @@ public sealed class ReadMarkedOriginalReportsTests
         Assert.Empty(store.Deferred);
     }
 
+    /// <summary>
+    /// The time budget ends the run during a report that reads slowly. That
+    /// report waits, so the next run reaches the older one behind it.
+    /// </summary>
+    [Fact]
+    public async Task AReportTheRunEndedDuringWaitsSoTheNextRunReadsTheOlderOne()
+    {
+        var slow = Report();
+        var older = Report();
+        var store = new Store(slow, older);
+        using var budget = new CancellationTokenSource();
+        var reader = new Reader(new(OriginalReportReadState.Read)) { EndsTheRun = budget };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Sweep(store, reader).ExecuteAsync(10, budget.Token));
+
+        Assert.Equal([slow.VersionId], store.Deferred);
+        Assert.Empty(store.Recorded);
+
+        reader.EndsTheRun = null;
+        await Sweep(store, reader).ExecuteAsync(10);
+
+        Assert.Equal(older, Assert.Single(store.Recorded).Report);
+    }
+
     private static ReadMarkedOriginalReports Sweep(Store store, Reader reader) => new(store, store, reader);
 
     private static UnreadOriginalReport Report() => new(
@@ -90,7 +115,8 @@ public sealed class ReadMarkedOriginalReportsTests
         public List<ReadLogicalDocumentVersionRequest> Requests { get; } = [];
 
         public Task<IReadOnlyList<UnreadOriginalReport>> ListAsync(int maximumItems, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<UnreadOriginalReport>>(listed);
+            Task.FromResult<IReadOnlyList<UnreadOriginalReport>>(
+                [.. listed.Where(report => !Deferred.Contains(report.VersionId))]);
 
         public Task<bool> RecordAsync(
             UnreadOriginalReport report, OriginalReportRead read, CancellationToken cancellationToken)
@@ -121,10 +147,15 @@ public sealed class ReadMarkedOriginalReportsTests
     {
         public int Reads { get; private set; }
 
+        /// <summary>The run's time budget, used up by the read; null when a read is quick.</summary>
+        public CancellationTokenSource? EndsTheRun { get; set; }
+
         public Task<OriginalReportRead> ForContentAsync(
             string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
         {
             Reads++;
+            EndsTheRun?.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(read);
         }
 
