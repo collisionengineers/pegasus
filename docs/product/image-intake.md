@@ -35,7 +35,9 @@ kept as its own asset. Its purpose is to keep vehicle photographs and filter
 out everything else a source carries: signatures, logos, letterhead,
 charts and other recurring graphics. It applies to every image a source carries: attached,
 inside an attached ZIP archive,
-inline in an e-mail body, or embedded in a PDF or Word document.
+inline in an e-mail body, or embedded in a PDF, `.docx` or OpenDocument Text
+file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
+97-2003 `.doc` binary are not read.
 
 - A directly uploaded image is always kept.
 - Any other image is a photograph only when it is a JPEG or PNG whose
@@ -45,8 +47,9 @@ inline in an e-mail body, or embedded in a PDF or Word document.
   400 pixels and a ratio below 2.5, because signature art is sent inline.
 - File size plays no part. An image whose size cannot be read is kept.
 - Letterhead art is never a photograph: an image placed on every page of a
-  PDF of two or more pages, and a picture placed in a Word document's header
-  or footer. A picture in the body of a Word document is judged by its size.
+  PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
+  document's header or footer. A picture in the body of a `.docx` or
+  OpenDocument document is judged by its size.
 - Graphics that recur across many senders' documents but pass the size rule
   (logos, a seal, report charts, signatures, a rates guide pasted into an
   e-mail's body) are named in a fixed list of known graphics and matched by
@@ -74,13 +77,14 @@ no instruction draft or extracted instruction fields, and no recognised
 non-image document. It may be an image, a PDF of photographs or an e-mail
 carrying photographs.
 
-- A source carrying a PDF, a Word document (.doc or .docx) or a report the
+- A source carrying a PDF, a Word or OpenDocument file (.doc, .docx or .odt)
+  or a report the
   third-party report profiles recognise is a **document carrier**. It is
   filed as a document and never registers an Image intake or an Unidentified
   item, whatever its issuer. A PDF counts when it is carried by an e-mail or
   has a text layer; a PDF uploaded on its own with no text layer (a PDF of
-  photographs) and a vehicle-capture document are not carriers, and a Word
-  document uploaded on its own is the source, not a carried file. A document
+  photographs) and a vehicle-capture document are not carriers, and a Word or
+  OpenDocument file uploaded on its own is the source, not a carried file. A document
   inside an attached ZIP archive is carried like an attached one.
 - A carrier's photographs are still selected. They are filed as Case images
   with it once its Case is matched, the known graphics left out.

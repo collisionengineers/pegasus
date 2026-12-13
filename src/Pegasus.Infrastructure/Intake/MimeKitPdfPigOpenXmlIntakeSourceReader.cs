@@ -29,7 +29,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 {
     private const string ReaderKey = "mimekit_pdfpig_openxml";
     internal const string ReaderVersion =
-        "mimekit-4.17.0;pdfpig-0.1.15;openxml-3.5.1;collisiondocnet-doc-msg-0.1;" + ScanPageClassifier.Version
+        "mimekit-4.17.0;pdfpig-0.1.15;openxml-3.5.1;odf-1;collisiondocnet-doc-msg-0.1;" + ScanPageClassifier.Version
         + ";" + PdfPageRasteriser.Version + ";" + ImageMeasurement.Version;
     private const int MinimumReadablePdfCharacters = 80;
     private const double ScannedPageImageCoverage = 0.8;
@@ -142,6 +142,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             case SourceFormat.Doc:
                 result.CarriesWordDocument |= !isRoot;
                 return ReadDoc(bytes, sourceLabel, result, cancellationToken);
+            case SourceFormat.Odt:
+                result.CarriesWordDocument |= !isRoot;
+                return ReadOdfDoc(bytes, sourceLabel, result, isRoot, fromLegacyDoc: false, cancellationToken);
             case SourceFormat.Msg:
                 return await ReadMsgAsync(
                     bytes,
@@ -154,7 +157,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 if (isRoot)
                 {
                     result.FailureCode = "unsupported_file_type";
-                    result.FailureReason = "Supported sources are .eml, .msg, .pdf, .doc, .docx, .jpg, .jpeg, .png.";
+                    result.FailureReason = "Supported sources are .eml, .msg, .pdf, .doc, .docx, .odt, .jpg, .jpeg, .png.";
                     return ReadOutcome.Unsupported;
                 }
 
@@ -1078,37 +1081,60 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     foreach (var cell in row.Elements<TableCell>())
                     {
                         columnNumber++;
-                        if (cellCount >= MaximumDocxTableCells)
-                        {
-                            result.IsIncomplete = true;
-                            result.Issues.Add(new(
-                                "intake_limit_exceeded",
-                                $"{sourceLabel} contains more than {MaximumDocxTableCells} table cells; the rest were not read as cells.",
-                                IntakeEvidenceSource.DocumentContent));
-                            return;
-                        }
-
-                        cellCount++;
                         var cellText = string.Join(
                             Environment.NewLine,
                             cell.Descendants<Paragraph>()
                                 .Select(paragraph => string.Concat(
                                     paragraph.Descendants<Text>().Select(item => item.Text)))
                                 .Where(value => !string.IsNullOrWhiteSpace(value)));
-                        if (string.IsNullOrWhiteSpace(cellText))
+                        if (!TryAddDocumentTableCell(
+                                result,
+                                sourceLabel,
+                                tableNumber,
+                                rowNumber,
+                                columnNumber,
+                                cellText,
+                                ref cellCount))
                         {
-                            continue;
+                            return;
                         }
-
-                        result.Content.Add(new(
-                            IntakeEvidenceSource.DocumentContent,
-                            $"{sourceLabel}, table {tableNumber} row {rowNumber} column {columnNumber}",
-                            cellText,
-                            IntakeSourceLocator.ForCell(tableNumber, rowNumber, columnNumber)));
                     }
                 }
             }
         }
+    }
+
+    private static bool TryAddDocumentTableCell(
+        ReadAccumulator result,
+        string sourceLabel,
+        int tableNumber,
+        int rowNumber,
+        int columnNumber,
+        string cellText,
+        ref int cellCount)
+    {
+        if (cellCount >= MaximumDocxTableCells)
+        {
+            result.IsIncomplete = true;
+            result.Issues.Add(new(
+                "intake_limit_exceeded",
+                $"{sourceLabel} contains more than {MaximumDocxTableCells} table cells; the rest were not read as cells.",
+                IntakeEvidenceSource.DocumentContent));
+            return false;
+        }
+
+        cellCount++;
+        if (string.IsNullOrWhiteSpace(cellText))
+        {
+            return true;
+        }
+
+        result.Content.Add(new(
+            IntakeEvidenceSource.DocumentContent,
+            $"{sourceLabel}, table {tableNumber} row {rowNumber} column {columnNumber}",
+            cellText,
+            IntakeSourceLocator.ForCell(tableNumber, rowNumber, columnNumber)));
+        return true;
     }
 
     private static void ValidateDocxPackage(MemoryStream stream)
@@ -2293,6 +2319,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return SourceFormat.Doc;
         }
 
+        if (extension.Equals(".odt", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals(IntakeUploadFilePolicy.OdtMediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            return SourceFormat.Odt;
+        }
+
         if (extension.Equals(".msg", StringComparison.OrdinalIgnoreCase)
             || mediaType.Equals("application/vnd.ms-outlook", StringComparison.OrdinalIgnoreCase))
         {
@@ -2370,6 +2402,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         Docx,
         Image,
         Doc,
+        Odt,
         Msg,
         Video,
         Zip,

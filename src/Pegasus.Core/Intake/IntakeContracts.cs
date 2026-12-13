@@ -648,9 +648,9 @@ public sealed record IntakePdfReading(
     bool HasTextLayer);
 
 /// <param name="CarriesWordDocument">
-/// Whether the source carries a Word document (.doc or .docx) rather than
-/// being one. The reader states it before it opens the file, so a Word
-/// document it could not open, or whose read a limit stopped, is still one
+/// Whether the source carries a Word or OpenDocument file (.doc, .docx or .odt) rather than
+/// being one. The reader states it before it opens the file, so a Word or OpenDocument
+/// file it could not open, or whose read a limit stopped, is still one
 /// the source carries.
 /// </param>
 public sealed record IntakeSourceReadResult(

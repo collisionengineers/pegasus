@@ -31,7 +31,7 @@ public static partial class OperatorLabels
         public const string ChooseHeading = "Choose the files for this upload";
         public const string DropHeading = "Drop files here";
         public const string AcceptedKinds = "Images, documents, emails and video";
-        public const string AcceptedExtensions = "JPG, JPEG, PNG, PDF, DOC, DOCX, EML, MSG, MP4 or MOV";
+        public const string AcceptedExtensions = "JPG, JPEG, PNG, PDF, DOC, DOCX, ODT, EML, MSG, MP4 or MOV";
         public const string Choose = "Choose files";
         public const string Clear = "Clear";
         public const string SelectedFiles = "Selected files";

@@ -845,6 +845,532 @@ public sealed class StructuredIntakeSourceReaderTests
         Assert.Contains("Collision Engineers", headerFragment.Text, StringComparison.Ordinal);
     }
 
+    private static readonly string[] RepeatedSingleBodyImage =
+    [
+        "media/image1.jpg",
+        "media/image1.jpg",
+        "https://example.test/external.jpg"
+    ];
+    private static readonly string[] SingleHeaderImage = ["media/image2.png"];
+    private static readonly string[] RepeatedTwoBodyImages =
+    [
+        "media/image1.jpg",
+        "media/image1.jpg",
+        "media/image2.jpg",
+        "media/image2.jpg"
+    ];
+
+    [Theory]
+    [InlineData("doc", "Images.doc", "application/msword")]
+    [InlineData("odt", "Images.odt", "application/vnd.oasis.opendocument.text")]
+    public async Task AnOpenDocumentExtractsBodyPicturesOnceAndDropsStylesHeaderPictures(
+        string key,
+        string fileName,
+        string mediaType)
+    {
+        Assert.False(string.IsNullOrEmpty(key));
+        var bodyPicture = Picture(SKEncodedImageFormat.Jpeg);
+        var headerPicture = Picture(SKEncodedImageFormat.Png);
+        var odf = BuildOdfDocument(
+            [
+                ("media/image1.jpg", bodyPicture, "image/jpeg"),
+                ("media/image2.png", headerPicture, "image/png")
+            ],
+            bodyText: "Synthetic OpenDocument body text",
+            bodyImagePaths: RepeatedSingleBodyImage,
+            headerImagePaths: SingleHeaderImage);
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Sender", "sender@example.test"));
+        message.To.Add(new MimeKit.MailboxAddress("Intake", "intake@example.test"));
+        message.Subject = "OpenDocument photographs";
+        var contentType = MimeKit.ContentType.Parse(mediaType);
+        message.Body = new MimeKit.Multipart("mixed")
+        {
+            new MimeKit.TextPart("plain") { Text = "See attached" },
+            new MimeKit.MimePart(contentType)
+            {
+                FileName = fileName,
+                ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Attachment),
+                ContentTransferEncoding = MimeKit.ContentEncoding.Base64,
+                Content = new MimeKit.MimeContent(new MemoryStream(odf))
+            }
+        };
+        using var serialized = new MemoryStream();
+        message.WriteTo(serialized);
+
+        var mailed = await ReadAsync(new TestEmail("letter.eml", "message/rfc822", serialized.ToArray()));
+        var uploaded = await ReadAsync(new TestEmail(fileName, mediaType, odf));
+
+        Assert.True(mailed.CarriesWordDocument);
+        Assert.False(uploaded.CarriesWordDocument);
+        foreach (var result in new[] { mailed, uploaded })
+        {
+            Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+            Assert.Contains(
+                result.Issues,
+                issue => issue.Code == "doc-odf-engine"
+                    && issue.Reason.EndsWith(
+                        "OpenDocument text and internal images were read; external links were not opened.",
+                        StringComparison.Ordinal));
+            Assert.Contains(
+                result.Content,
+                fragment => fragment.Source == IntakeEvidenceSource.DocumentContent
+                    && fragment.Text.Contains("Synthetic OpenDocument body text", StringComparison.Ordinal));
+
+            var pictures = result.AssetCandidates
+                .Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage)
+                .ToArray();
+            var header = Assert.Single(pictures, picture => picture.InHeaderOrFooter);
+            var body = Assert.Single(pictures, picture => !picture.InHeaderOrFooter);
+            Assert.Equal("image/png", header.MediaType);
+            Assert.Equal("image/jpeg", body.MediaType);
+            Assert.Equal("image1.jpg", body.FileName);
+            Assert.All(pictures, picture =>
+            {
+                Assert.Equal(640, picture.WidthPixels);
+                Assert.Equal(480, picture.HeightPixels);
+                Assert.NotNull(picture.Fingerprint);
+            });
+            Assert.Same(
+                body,
+                Assert.Single(
+                    InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result)),
+                    candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage));
+        }
+    }
+
+    [Fact]
+    public async Task APhotoOnlyOpenDocumentNamedDocExtractsEachDistinctPictureOnce()
+    {
+        var first = MultiFormatFixture.Photograph(1, SKEncodedImageFormat.Jpeg);
+        var second = MultiFormatFixture.Photograph(2, SKEncodedImageFormat.Jpeg);
+        var odf = BuildOdfDocument(
+            [
+                ("media/image1.jpg", first, "image/jpeg"),
+                ("media/image2.jpg", second, "image/jpeg")
+            ],
+            bodyText: null,
+            bodyImagePaths: RepeatedTwoBodyImages);
+
+        var result = await ReadAsync(new TestEmail("Images.doc", "application/msword", odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        Assert.Empty(result.Content);
+        var retained = InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result))
+            .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+        Assert.Equal(2, retained.Length);
+        Assert.All(retained, photo =>
+        {
+            Assert.Equal("image/jpeg", photo.MediaType);
+            Assert.Equal(640, photo.WidthPixels);
+            Assert.Equal(480, photo.HeightPixels);
+        });
+    }
+
+    private static readonly string[] CaseDistinctPicturePaths =
+    [
+        "Pictures/Front.jpg",
+        "Pictures/front.jpg"
+    ];
+    private static readonly string[] ExpectedCaseDistinctFileNames = ["Front.jpg", "front.jpg"];
+    private static readonly string[] SharedBudgetPicturePaths = ["media/shared.jpg"];
+    private static readonly string[][] LabelledTwoColumnTable =
+    [
+        ["Clients Vehicle", "AB12 CDE"],
+        ["Third Party Vehicle", "XY34 ZZZ"]
+    ];
+
+    [Fact]
+    public async Task AnOpenDocumentExceedingPackageLimitsFailsStandaloneOdtAndMarksDocIncomplete()
+    {
+        var odf = BuildOdfDocument([], extraEmptyEntries: 513);
+
+        var standaloneOdt = await ReadAsync(new TestEmail("too-many.odt", IntakeUploadFilePolicy.OdtMediaType, odf));
+        Assert.Equal(IntakeSourceReadStatus.Unsupported, standaloneOdt.Status);
+        Assert.Equal("intake_limit_exceeded", standaloneOdt.FailureCode);
+        Assert.Equal(
+            "The file is larger or more deeply nested than the processing limit allows.",
+            standaloneOdt.FailureReason);
+
+        var namedDoc = await ReadAsync(new TestEmail("too-many.doc", "application/msword", odf));
+        Assert.Equal(IntakeSourceReadStatus.Readable, namedDoc.Status);
+        Assert.True(namedDoc.IsIncomplete);
+        Assert.Contains(namedDoc.Issues, issue => issue.Code == "intake_limit_exceeded");
+    }
+
+    [Theory]
+    [InlineData("broken-xml", "<office:document-content><broken")]
+    [InlineData("missing-text-body", "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>")]
+    public async Task ACorruptStandaloneOdtIsUnsupportedWithSourceReadFailure(
+        string key,
+        string rawContentXml)
+    {
+        Assert.False(string.IsNullOrEmpty(key));
+        var odf = BuildOdfDocument([], rawContentXml: rawContentXml);
+
+        var result = await ReadAsync(new TestEmail("corrupt.odt", IntakeUploadFilePolicy.OdtMediaType, odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Unsupported, result.Status);
+        Assert.Equal("source_read_failure", result.FailureCode);
+        Assert.Equal("uploaded corrupt.odt is corrupt or otherwise unreadable.", result.FailureReason);
+    }
+
+    [Fact]
+    public async Task ACorruptAttachedOdtLeavesTheContainingMessageReadable()
+    {
+        var corruptOdt = BuildOdfDocument([], rawContentXml: "<office:document-content><broken");
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Sender", "sender@example.test"));
+        message.To.Add(new MimeKit.MailboxAddress("Intake", "intake@example.test"));
+        message.Subject = "Corrupt ODT attachment";
+        message.Body = new MimeKit.Multipart("mixed")
+        {
+            new MimeKit.TextPart("plain") { Text = "Message body still readable." },
+            new MimeKit.MimePart(MimeKit.ContentType.Parse(IntakeUploadFilePolicy.OdtMediaType))
+            {
+                FileName = "corrupt.odt",
+                ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Attachment),
+                ContentTransferEncoding = MimeKit.ContentEncoding.Base64,
+                Content = new MimeKit.MimeContent(new MemoryStream(corruptOdt))
+            }
+        };
+        using var serialized = new MemoryStream();
+        message.WriteTo(serialized);
+
+        var result = await ReadAsync(new TestEmail("letter.eml", "message/rfc822", serialized.ToArray()));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        Assert.True(result.CarriesWordDocument);
+        Assert.Contains(
+            result.Issues,
+            issue => issue.Code == "unreadable-odf-file"
+                && issue.Reason.EndsWith("is corrupt or otherwise unreadable.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ACorruptOpenDocumentNamedDocKeepsLegacyFallback()
+    {
+        var odf = BuildOdfDocument([], rawContentXml: "<office:document-content><broken");
+
+        var result = await ReadAsync(new TestEmail("corrupt.doc", "application/msword", odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        Assert.Contains(
+            result.Issues,
+            issue => issue.Code == "unreadable-doc-file"
+                && issue.Reason.EndsWith(
+                    "could not be read as a legacy Word document and is retained for review.",
+                    StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnOpenDocumentKeepsCaseDistinctPictureNamesSeparate()
+    {
+        var upper = MultiFormatFixture.Photograph(1, SKEncodedImageFormat.Jpeg);
+        var lower = MultiFormatFixture.Photograph(2, SKEncodedImageFormat.Jpeg);
+        var odf = BuildOdfDocument(
+            [
+                ("Pictures/Front.jpg", upper, "image/jpeg"),
+                ("Pictures/front.jpg", lower, "image/jpeg")
+            ],
+            bodyText: "Case-distinct photos",
+            bodyImagePaths: CaseDistinctPicturePaths);
+
+        var result = await ReadAsync(new TestEmail("case-distinct.odt", IntakeUploadFilePolicy.OdtMediaType, odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        var pictures = result.AssetCandidates
+            .Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+        Assert.Equal(2, pictures.Length);
+        Assert.Equal(ExpectedCaseDistinctFileNames, pictures.Select(picture => picture.FileName).ToArray());
+        Assert.True(pictures[0].Content.Span.SequenceEqual(upper));
+        Assert.True(pictures[1].Content.Span.SequenceEqual(lower));
+        var retained = InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result))
+            .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+        Assert.Equal(2, retained.Length);
+    }
+
+    [Fact]
+    public async Task AnOpenDocumentReadsHeaderFooterTextAndLocatedTableCellsWhileExcludingHeaderPictures()
+    {
+        var headerPicture = Picture(SKEncodedImageFormat.Png);
+        var odf = BuildOdfDocument(
+            [("media/image2.png", headerPicture, "image/png")],
+            bodyText: "Instruction body",
+            headerImagePaths: SingleHeaderImage,
+            headerText: "Header Ref HDR-2677",
+            footerText: "Footer Note FTR-2677",
+            tableRows: LabelledTwoColumnTable);
+
+        var result = await ReadAsync(new TestEmail("form.odt", IntakeUploadFilePolicy.OdtMediaType, odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        var flattened = Assert.Single(
+            result.Content,
+            fragment => fragment.Source == IntakeEvidenceSource.DocumentContent && fragment.Locator is null);
+        Assert.Contains("Instruction body", flattened.Text, StringComparison.Ordinal);
+        Assert.Contains("Header Ref HDR-2677", flattened.Text, StringComparison.Ordinal);
+        Assert.Contains("Footer Note FTR-2677", flattened.Text, StringComparison.Ordinal);
+
+        var cells = result.Content
+            .Where(fragment => fragment.Locator?.Kind == IntakeLocatorKind.TableCell)
+            .ToArray();
+        Assert.Equal(4, cells.Length);
+        Assert.Contains(cells, cell =>
+            cell.Source == IntakeEvidenceSource.DocumentContent
+            && cell.SourceLabel == "uploaded form.odt, table 1 row 1 column 1"
+            && cell.Text == "Clients Vehicle"
+            && cell.Locator == IntakeSourceLocator.ForCell(1, 1, 1));
+        Assert.Contains(cells, cell =>
+            cell.Source == IntakeEvidenceSource.DocumentContent
+            && cell.SourceLabel == "uploaded form.odt, table 1 row 1 column 2"
+            && cell.Text == "AB12 CDE"
+            && cell.Locator == IntakeSourceLocator.ForCell(1, 1, 2));
+        Assert.Contains(cells, cell =>
+            cell.Source == IntakeEvidenceSource.DocumentContent
+            && cell.SourceLabel == "uploaded form.odt, table 1 row 2 column 1"
+            && cell.Text == "Third Party Vehicle"
+            && cell.Locator == IntakeSourceLocator.ForCell(1, 2, 1));
+        Assert.Contains(cells, cell =>
+            cell.Source == IntakeEvidenceSource.DocumentContent
+            && cell.SourceLabel == "uploaded form.odt, table 1 row 2 column 2"
+            && cell.Text == "XY34 ZZZ"
+            && cell.Locator == IntakeSourceLocator.ForCell(1, 2, 2));
+
+        var headerAsset = Assert.Single(
+            result.AssetCandidates,
+            asset => asset.Kind == IntakeAssetKind.EmbeddedImage);
+        Assert.True(headerAsset.InHeaderOrFooter);
+        Assert.DoesNotContain(
+            InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result)),
+            candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage);
+    }
+
+    [Fact]
+    public async Task AnOpenDocumentPartSharedByBodyAndHeaderCountsOnceAgainstPictureBudget()
+    {
+        var jpeg = Picture(SKEncodedImageFormat.Jpeg);
+        var padded = new byte[14 * 1024 * 1024];
+        jpeg.CopyTo(padded, 0);
+        var odf = BuildOdfDocument(
+            [("media/shared.jpg", padded, "image/jpeg")],
+            bodyText: "Shared part budget check",
+            bodyImagePaths: SharedBudgetPicturePaths,
+            headerImagePaths: SharedBudgetPicturePaths);
+
+        var result = await ReadAsync(new TestEmail("shared-budget.odt", IntakeUploadFilePolicy.OdtMediaType, odf));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        var pictures = result.AssetCandidates
+            .Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+        var body = Assert.Single(pictures, picture => !picture.InHeaderOrFooter);
+        var header = Assert.Single(pictures, picture => picture.InHeaderOrFooter);
+        Assert.Equal(padded.Length, body.Content.Length);
+        Assert.Equal(body.Content, header.Content);
+        Assert.Same(
+            body,
+            Assert.Single(
+                InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result)),
+                candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage));
+    }
+
+    [Fact]
+    public async Task APlainZipNamedDocStillFallsBackAsUnreadableLegacyWord()
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var entry = archive.CreateEntry("notes.txt");
+            using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            writer.Write("not an OpenDocument file");
+        }
+
+        var result = await ReadAsync(new TestEmail("archive.doc", "application/msword", stream.ToArray()));
+
+        Assert.Equal(IntakeSourceReadStatus.Readable, result.Status);
+        Assert.Contains(result.Issues, issue => issue.Code == "unreadable-doc-file");
+        Assert.DoesNotContain(result.Issues, issue => issue.Code == "doc-odf-engine");
+    }
+
+    internal static byte[] BuildOdfDocument(
+        IReadOnlyList<(string Path, byte[] Content, string MediaType)> media,
+        string? bodyText = null,
+        IReadOnlyList<string>? bodyImagePaths = null,
+        IReadOnlyList<string>? headerImagePaths = null,
+        string? rawContentXml = null,
+        int extraEmptyEntries = 0,
+        string? headerText = null,
+        string? footerText = null,
+        IReadOnlyList<IReadOnlyList<string>>? tableRows = null)
+    {
+        var hasStyles = headerImagePaths is { Count: > 0 }
+            || !string.IsNullOrEmpty(headerText)
+            || !string.IsNullOrEmpty(footerText);
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var mimetype = archive.CreateEntry("mimetype", CompressionLevel.NoCompression);
+            using (var mimeStream = mimetype.Open())
+            {
+                mimeStream.Write("application/vnd.oasis.opendocument.text"u8);
+            }
+
+            var manifestBuilder = new StringBuilder();
+            manifestBuilder.Append(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+                + "<manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>"
+                + "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>");
+            if (hasStyles)
+            {
+                manifestBuilder.Append(
+                    "<manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>");
+            }
+
+            foreach (var (path, _, mediaType) in media)
+            {
+                manifestBuilder.Append("<manifest:file-entry manifest:full-path=\"");
+                manifestBuilder.Append(path);
+                manifestBuilder.Append("\" manifest:media-type=\"");
+                manifestBuilder.Append(mediaType);
+                manifestBuilder.Append("\"/>");
+            }
+
+            manifestBuilder.Append("</manifest:manifest>");
+            WriteUtf8Entry(archive, "META-INF/manifest.xml", manifestBuilder.ToString());
+
+            if (rawContentXml is not null)
+            {
+                WriteUtf8Entry(archive, "content.xml", rawContentXml);
+            }
+            else
+            {
+                var contentBuilder = new StringBuilder();
+                contentBuilder.Append(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<office:document-content"
+                    + " xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\""
+                    + " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\""
+                    + " xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\""
+                    + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\""
+                    + " xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+                    + "<office:body><office:text>");
+                if (!string.IsNullOrEmpty(bodyText))
+                {
+                    contentBuilder.Append("<text:p>");
+                    contentBuilder.Append(bodyText);
+                    contentBuilder.Append("</text:p>");
+                }
+
+                if (tableRows is { Count: > 0 })
+                {
+                    contentBuilder.Append("<table:table>");
+                    foreach (var row in tableRows)
+                    {
+                        contentBuilder.Append("<table:table-row>");
+                        foreach (var cell in row)
+                        {
+                            contentBuilder.Append("<table:table-cell><text:p>");
+                            contentBuilder.Append(cell);
+                            contentBuilder.Append("</text:p></table:table-cell>");
+                        }
+
+                        contentBuilder.Append("</table:table-row>");
+                    }
+
+                    contentBuilder.Append("</table:table>");
+                }
+
+                if (bodyImagePaths is not null)
+                {
+                    foreach (var path in bodyImagePaths)
+                    {
+                        contentBuilder.Append("<text:p><draw:frame><draw:image xlink:href=\"");
+                        contentBuilder.Append(path);
+                        contentBuilder.Append("\"/></draw:frame></text:p>");
+                    }
+                }
+
+                contentBuilder.Append("</office:text></office:body></office:document-content>");
+                WriteUtf8Entry(archive, "content.xml", contentBuilder.ToString());
+            }
+
+            if (hasStyles)
+            {
+                var stylesBuilder = new StringBuilder();
+                stylesBuilder.Append(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    + "<office:document-styles"
+                    + " xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\""
+                    + " xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\""
+                    + " xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\""
+                    + " xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\""
+                    + " xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+                    + "<office:master-styles><style:master-page style:name=\"Standard\">");
+                if (headerImagePaths is { Count: > 0 } || !string.IsNullOrEmpty(headerText))
+                {
+                    stylesBuilder.Append("<style:header>");
+                    if (!string.IsNullOrEmpty(headerText))
+                    {
+                        stylesBuilder.Append("<text:p>");
+                        stylesBuilder.Append(headerText);
+                        stylesBuilder.Append("</text:p>");
+                    }
+
+                    if (headerImagePaths is not null)
+                    {
+                        foreach (var path in headerImagePaths)
+                        {
+                            stylesBuilder.Append("<text:p><draw:frame><draw:image xlink:href=\"");
+                            stylesBuilder.Append(path);
+                            stylesBuilder.Append("\"/></draw:frame></text:p>");
+                        }
+                    }
+
+                    stylesBuilder.Append("</style:header>");
+                }
+
+                if (!string.IsNullOrEmpty(footerText))
+                {
+                    stylesBuilder.Append("<style:footer><text:p>");
+                    stylesBuilder.Append(footerText);
+                    stylesBuilder.Append("</text:p></style:footer>");
+                }
+
+                stylesBuilder.Append("</style:master-page></office:master-styles></office:document-styles>");
+                WriteUtf8Entry(archive, "styles.xml", stylesBuilder.ToString());
+            }
+
+            foreach (var (path, content, _) in media)
+            {
+                var entry = archive.CreateEntry(path);
+                using var entryStream = entry.Open();
+                entryStream.Write(content);
+            }
+
+            for (var index = 0; index < extraEmptyEntries; index++)
+            {
+                WriteUtf8Entry(
+                    archive,
+                    "extra/entry-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".txt",
+                    "x");
+            }
+        }
+
+        return stream.ToArray();
+    }
+
+    private static void WriteUtf8Entry(ZipArchive archive, string path, string text)
+    {
+        var entry = archive.CreateEntry(path);
+        using var entryStream = entry.Open();
+        entryStream.Write(Encoding.UTF8.GetBytes(text));
+    }
+
     [Fact]
     public async Task AnOrdinaryRtfTabNeverAcquiresTableCellAuthority()
     {

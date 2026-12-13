@@ -695,6 +695,7 @@ components:
             | `.pdf` | `application/pdf` | Document structure verified |
             | `.docx` | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | Document structure verified |
             | `.doc` | `application/msword` | Document structure verified |
+            | `.odt` | `application/vnd.oasis.opendocument.text` | Document structure verified |
             | `.msg` | `application/vnd.ms-outlook` | Message structure verified |
             | `.eml` | `message/rfc822` | Message structure verified |
             | `.jpg`, `.jpeg` | `image/jpeg` | JPEG header signature |
