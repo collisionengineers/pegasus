@@ -79,7 +79,7 @@
         var maxFiles = Number(select.getAttribute('data-max-files'));
         var maxBytes = Number(select.getAttribute('data-max-bytes'));
         var maxTotal = Number(select.getAttribute('data-max-total'));
-        var accepted = /\.(jpe?g|png|pdf|docx?|eml|msg|mp4|mov)$/i;
+        var accepted = /\.(jpe?g|png|pdf|docx?|odt|eml|msg|mp4|mov)$/i;
         var store = new DataTransfer();
         var previews = [];
         var uploading = false;

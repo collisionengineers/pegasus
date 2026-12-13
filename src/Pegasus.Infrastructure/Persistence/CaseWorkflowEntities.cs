@@ -176,6 +176,27 @@ internal sealed class CaseReportSentEvidenceEntity
     public string? LinkedByRolesJson { get; set; }
 }
 
+internal sealed class CaseDeclaredReportSendEntity
+{
+    public Guid Id { get; set; }
+    public Guid WorkId { get; set; }
+    public CaseWorkEntity Work { get; set; } = null!;
+    public required string Channel { get; set; }
+    public Guid? MailboxId { get; set; }
+    public string? MailboxAddress { get; set; }
+    public ApprovedMailboxEntity? Mailbox { get; set; }
+    public DateTimeOffset MarkedAtUtc { get; set; }
+    public required string MarkedByKind { get; set; }
+    public required string MarkedBySubjectId { get; set; }
+    public bool MarkedViaConnector { get; set; }
+    public Guid CreditedEngineerId { get; set; }
+    public Guid GenerationId { get; set; }
+    public CaseReportGenerationEntity Generation { get; set; } = null!;
+    public DateTimeOffset? UndoneAtUtc { get; set; }
+    public Guid? ReplacementEvidenceId { get; set; }
+    public CaseReportSentEvidenceEntity? ReplacementEvidence { get; set; }
+}
+
 internal sealed class CaseDueWorkEntity : IApplicationManagedConcurrencyToken
 {
     private DateTimeOffset? nextChaseAtUtc;

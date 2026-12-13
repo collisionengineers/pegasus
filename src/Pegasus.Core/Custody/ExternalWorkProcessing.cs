@@ -83,8 +83,10 @@ public static class ImageCustodyRetryPolicy
 /// attempts an hour instead of one every tick. A delaying attempt is a failed
 /// filing or one that found the item's Case with no folder yet (it can only be
 /// filed once the Case has one). An attempt retained for any other reason (the
-/// series file is contended, or the Case or its promotion target changed) is
-/// tried again at the next sweep and ends the count.
+/// series file is contended, or the Case changed) is tried again at the next
+/// sweep and ends the count. The one exception is an item whose Case is no
+/// longer where its mail files: that is recorded once, and the item is then
+/// left pending and untried until the Case is its mail's target again.
 /// </summary>
 public static class PendingCustodyRetryPolicy
 {

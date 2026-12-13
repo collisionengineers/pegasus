@@ -36,10 +36,17 @@ on and off.
 - It holds the casework right only: no Administrator, configuration,
   credential, cloud, release or deletion authority. No tool reaches a
   `Manage*` right.
-- One Automation client registration issues its tokens by client credentials,
-  for scripted callers such as the classifier agent. The same registration
-  issues a connector's tokens, which name a person and are not the Automation
-  Actor's ([Connectors](#connectors)).
+- The Automation client registration issues tokens by client credentials for
+  scripted callers. The same registration issues a connector's tokens, which
+  name a person and are not the Automation Actor's ([Connectors](#connectors)).
+  The WhatsApp classifier has its own client credentials. Its server-side tool
+  boundary permits only Case search and get, WhatsApp chat get, message list and
+  window, media download, classifier run recording, and WhatsApp link and mark.
+  Its link and mark require `eligibleOnly` and `expectedVersions`. The same
+  Automation stop control stops this client. Its client id and secret are
+  configured as `AutomationMcp:WhatsAppClassifierClientId` and
+  `AutomationMcp:WhatsAppClassifierClientSecret`; the classifier receives
+  those credentials as `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
 - Its calls are recorded in the Action logs area **Automation**; a lease
   it held is named in a take-over's history as AI.
 
@@ -81,7 +88,9 @@ differences:
   disclosure, not the gate: every call is checked again, and a missing scope
   is refused and recorded as `automation_scope_denied`.
 - The ingress (token, revocation, `/mcp`, content routes) allows 120
-  requests a minute per calling address.
+  requests a minute per calling address. A request over that is refused with
+  429 and `Retry-After: 60` before it reaches a tool, so sending it again
+  repeats nothing.
 - The server's instructions restate the cross-tool rules below and make
   none.
 
@@ -233,6 +242,11 @@ and other Case work.
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
   returns Core's refusal when Core refuses.
+- `pegasus_case_get` returns the current saved Case-detail values accepted by
+  `pegasus_case_update_details` in its `details` object, including vehicle
+  year, mileage, inspection dates, and the Case-local contact and note values.
+  Recent history carries the changed Case-data summary; it does not list every
+  separately stored workflow value, such as the Sign-off Engineer pick.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -258,9 +272,16 @@ and other Case work.
   report stale. An estimate imported through MCP stays a Draft until a
   member of staff uses it. Citing an AI job is optional
   ([estimates](estimates.md)).
-- The Automation Actor may record report approval, which sends nothing. An
-  approval, archive or evidence link it records reads back as the
-  Automation actor.
+- The Automation Actor may record report approval or mark a report sent;
+  approval and marking send nothing. An approval, archive, evidence link or
+  report-sent mark it records reads back as the Automation actor.
+- `mark_report_sent` in `pegasus_report_action` records that the selected
+  confirmed report was sent by E-mail or WhatsApp; E-mail requires an
+  approved sending mailbox and can link the exact retained message. It does
+  not send mail. `pegasus_report_list` includes the active mark's channel and
+  time. `unlink_sent_evidence` removes a mark by its listed `declarationId`
+  with a reason after Return to Engineer, or removes linked evidence as
+  before.
 - Two deliberate differences from the pages: an upload's discard call is
   its own confirmation, with no counterpart of the page's consequences tick;
   and a Claim source contact named with a newly chosen Claim source is that
@@ -275,8 +296,9 @@ and other Case work.
   tools take `work`: `current` (the default, the Audit once a Case has one),
   or the first report's own key, `inspection` on an Inspection + Audit Case
   and `primary` on a standalone Audit Case that has its second Audit. Any
-  other value is refused, naming the Case's own two, and
-  `unlink_sent_evidence` takes `current` only.
+  other value is refused, naming the Case's own two. `unlink_sent_evidence`
+  removes linked evidence on `current`; a `declarationId` from the selected
+  work's report list removes that active mark.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`
@@ -359,8 +381,9 @@ content is read. A download returns native MCP content:
   Only inline file content is charged. Up to three blob reads run ahead.
 - A `document_downloaded` row is written only for content handed back
   inline.
-- Every result carries identity, size, media type, SHA-256 and an
-  authenticated URL for the original bytes:
+- Every result but a WhatsApp download's ([WhatsApp](#whatsapp)) carries
+  identity, size, media type, SHA-256 and an authenticated URL for the
+  original bytes:
   `/automation/documents/{occurrence}/versions/{version}` (Documents scope,
   resolved inside the Case it names) or
   `/automation/intake-sources/{receipt}` (Intake scope and the casework
@@ -383,7 +406,13 @@ still apply. Adding identical bytes under a new operation key and the default
 source identity creates another document just as `contentBase64` does; there
 is no hash-only deduplication. Pegasus files
 attachments on a linked message's Case itself, so this source is for an intake
-asset that is not already on the Case.
+asset that is not already on the Case. The result carries the version's
+custody state (`Confirmed` or `Pending`). When the Case has no Box folder yet
+(initial custody still pending or failed), the verified bytes are staged and
+the version is recorded `Pending` for custody reconciliation to file once the
+folder exists; completing the Case's images for an `Image` waits until
+reconciliation confirms it in Box. Replaying the same operation key returns
+the recorded document with its current custody state.
 
 1. `pegasus_upload_begin` declares the size (1 byte to 10 MiB) and SHA-256
    under an operation key and returns an `uploadId`; the same declaration
@@ -419,9 +448,10 @@ never send. EVA submission is not part of it.
   connector or from Pegasus Desktop names the person, and a connector's carries
   its tag.
 - **Report send** ticks no hold and overrides no Stop of the Principal's
-  report sending rules. Leaving `attach` out sends every confirmed document;
-  any `attach` list, an empty one included, sends the report plus exactly
-  those documents and any companion the Principal requires (likewise
+  report sending rules. Leaving `attach` out sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any `attach` list, an empty one included, sends the report plus
+  exactly those documents and any companion the Principal requires (likewise
   `otherAttach` and the staff page). The result's `attachments` lists the
   file names the e-mail carries, in order, and the caller reports what was
   sent from it, not from what it asked for. An accepted send of an
@@ -467,11 +497,11 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
 | `pegasus_whatsapp_reader_comparison` | Read-only: compares one to three distinct `readerIds` over the `fromUtc` inclusive to `untilUtc` exclusive window. For each reader it returns message and media counts seen only by that reader or shared, mean first-receipt lag for each, and retained media PUT count and bytes including retries. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
-| `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those the office PC sent. |
+| `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those Collision Engineers sent. |
 | `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
-| `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes. |
+| `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes, and no note in the result names one: a PDF cut short to fit says to raise `maxInlineBytes`, and a file that cannot be handed over says Pegasus has no other way to hand a WhatsApp file over. |
 | `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
 | `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
@@ -947,8 +977,8 @@ plate read of its photographs.
    it an Audit; `Audit` when asked to audit or review another engineering
    firm's original report, attached or not, or auditing a garage's repair for a
    Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both, and for every PCH inspection
-   request).
+   `InspectionAndAudit` when asked for both, for every PCH inspection
+   request, and for every QDOS `ENGINEER NOTIFICATION`).
    - Before it creates a Case the agent looks for an existing job: it reads
      each attached document that is not an image and runs both of step 3's
      lookups for the e-mail, and the create tool refuses until it has
@@ -987,6 +1017,11 @@ plate read of its photographs.
    - Every type but Pre-Pegasus case belongs with a Case: when Pegasus
      refuses the Case or knows no Principal, the agent removes the type and
      the e-mail waits in No Case Found, its reason naming the refusal.
+     When the receipt could establish no sender, the refusal reads
+     “Pegasus knows no Principal for this e-mail. The e-mail waits for staff.”
+     For a proved sender that matches nothing it reads “Pegasus knows no
+     Principal for this e-mail: its sender matched no route and belongs to no
+     one active Principal Contact. The e-mail waits for staff.”
 7. **Website enquiry**: never a Triage request. One asking for work is a
    New instruction; with the customer's name and registration the agent
    creates the private customer's one-off Case and links the e-mail,

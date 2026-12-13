@@ -14,6 +14,8 @@ namespace Pegasus.Infrastructure.Custody;
 /// </summary>
 internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocumentContentStore
 {
+    public bool RequiresCaseRootFolder => true;
+
     private readonly record struct FolderProofKey(string FolderId, bool ConfiguredHoldingFolder);
     /// <summary>
     /// How many Box downloads this store has in flight at once, from

@@ -90,7 +90,8 @@
         pageNumber = Model.PageRouteValue,
         search = Model.SearchTerm,
         queue = Model.QueueFilter,
-        sort = Model.OldestFirst ? "oldest" : null,
+        sort = Model.SortRouteValue,
+        dir = Model.SortDirectionRouteValue,
         returnCase = Model.ReturnCase,
         returnSection = Model.ReturnSectionRouteValue,
     };
@@ -101,7 +102,8 @@
         new("pageNumber", Model.PageRouteValue?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
         new("search", Model.SearchTerm),
         new("queue", Model.QueueFilter),
-        new("sort", Model.OldestFirst ? "oldest" : null),
+        new("sort", Model.SortRouteValue),
+        new("dir", Model.SortDirectionRouteValue),
         new("compose", correspondenceMode),
     };
     if (Model.ReturnCase is { } returnCaseId)

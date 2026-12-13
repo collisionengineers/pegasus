@@ -677,7 +677,7 @@ public sealed class EfCaseQueryStore(
             // Once Report sent is recorded the Next action lists the open tasks and
             // they grey Mark completed and Archive (operator, 6 October 2026); a
             // Case not yet sent reads none.
-            frame.Workflow.ReportSentEvidence is not null
+            frame.Workflow.ReportSentEvidence is not null || frame.Works?.Current.DeclaredReportSent is not null
                 ? await EfCaseTaskStore.ReadOpenAsync(context, caseId, cancellationToken)
                 : [])
         {
@@ -748,6 +748,40 @@ public sealed class EfCaseQueryStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         return await ReadAvailableReportSentEvidenceAsync(context, cancellationToken);
+    }
+
+    async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListMatchingReportAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        Guid generationId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
+        var rows = await (
+                from evidence in context.CaseReportSentEvidence.AsNoTracking()
+                join operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                    on evidence.ImmutableItemIdentity equals operation.ObservedSentImmutableMessageId
+                join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                    on operation.MailboxId equals mailbox.Id
+                join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                    on generationId equals generation.Id
+                where generation.CaseId == caseId
+                    && generation.WorkId == workId
+                    && (evidence.CaseId == null || evidence.CaseId == caseId)
+                    && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
+                    && evidence.MailboxIdentity == mailbox.Address
+                    && operation.Purpose == StaffMailPurpose.CaseReport
+                    && operation.State == StaffMailState.Sent
+                    && operation.MailboxId == mailbox.Id
+                    && mailbox.AllowOutgoing
+                    && (operation.ContextId == generationId || operation.SecondContextId == generationId)
+                select evidence)
+            .Distinct()
+            .OrderBy(evidence => evidence.SentAtUtc)
+            .ThenBy(evidence => evidence.Id)
+            .ToArrayAsync(cancellationToken);
+        return rows.Select(MapRetainedEvidence).ToArray();
     }
 
     private static async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ReadAvailableReportSentEvidenceAsync(

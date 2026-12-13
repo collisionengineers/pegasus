@@ -192,7 +192,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
-| Mark report sent | With Engineer with detected or linked Sent evidence; any state on the primary view | |
+| Mark report sent | With Engineer, assigned Engineer and confirmed report generation; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
 | Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
@@ -200,6 +200,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Return to work | Closed other than Created in error, not archived | Destination stage, reason |
 | Archive | Closed, not archived; greyed "Complete or cancel every open task first." while a task is open | |
 | Unlink report evidence | With Engineer with Sent evidence recorded, as Core allows ([cases](cases.md)) | Reason |
+| Remove report sent mark | With Engineer after Return to Engineer, where the work has an active mark | Reason |
 | Send chaser | Not closed or archived, staff mail available; no lease ([reports-and-sending](reports-and-sending.md)) | |
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
@@ -223,7 +224,12 @@ report's own, a Held Case included; otherwise the first that applies:
   during a save is declined; a refused or lost save stops what waited. A
   value the browser cannot accept is not sent; the status word says so.
 - A save's answer redraws the ribbon, notices, aside and dialogs and carries
-  the version, token and key the next save sends; nothing reloads.
+  the version, token and key the next save sends; nothing reloads. A save
+  that landed while the Case moved on as its answer was read is still
+  confirmed as saved: that answer keeps the page's aside and names the
+  save's own version on every form, so the next save reconciles what system
+  work changed meanwhile, and the page catches up, aside included, once the
+  Case reads as it stands.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,
@@ -637,9 +643,9 @@ Inspection, or a standalone Audit Case's first Audit.
 - The primary view edits the primary report's own values before and after it
   is sent, changing nothing of the Case's state, due date, completeness or
   matching. Its Report generates and sends that report, and Mark report sent
-  takes its evidence, without moving the Case; a sent report may be sent
-  again. Its Next action is that report's step, gone once a send is accepted
-  unless the report goes stale.
+  records the primary report on its own work without moving the Case; a sent
+  report may be sent again. Its Next action is that report's step, gone once
+  a send is accepted unless the report goes stale.
 - Files, Notes and Tasks are shared.
 - The Original report card, on the created Audit's view, reads the newest
   primary generation's frozen snapshot: Repair cost inc VAT; Salvage value

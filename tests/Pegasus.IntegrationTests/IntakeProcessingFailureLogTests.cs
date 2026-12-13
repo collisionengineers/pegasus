@@ -79,6 +79,73 @@ public sealed class IntakeProcessingFailureLogTests
         Assert.Contains("HTTP status none", entry.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A failed Case-filing attempt is one event naming the receipt, Case,
+    /// association version, attempt and code, and every cause's exception type
+    /// and message with its root's, but never the exception object (#2656).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CaseFilingFailureIncludesTypeAndMessage(bool terminal)
+    {
+        var logger = new DiagnosticLogCapture<IntakeProcessingFailureLog>();
+        var failureLog = new IntakeProcessingFailureLog(logger);
+        var receiptId = Guid.NewGuid();
+        var caseId = Guid.NewGuid();
+        var firstAsset = Guid.NewGuid();
+        var secondAsset = Guid.NewGuid();
+        var root = new HttpRequestException("ROOT-MARKER", null, HttpStatusCode.ServiceUnavailable);
+        var conflict = new IntakeDependencyUnavailableException("OUTER-MARKER", root);
+        var missing = new FileNotFoundException("MISSING-MARKER");
+
+        failureLog.CaseFilingFailure(
+            receiptId,
+            caseId,
+            associationVersion: 7,
+            attempt: terminal ? 5 : 2,
+            maxAttempts: 5,
+            failureCode: "intake_processing_failure",
+            terminal: terminal,
+            causes:
+            [
+                new(null, "intake_processing_failure", conflict),
+                new(firstAsset, "artifact_read_failure", missing),
+                new(secondAsset, "artifact_integrity_failure", null)
+            ]);
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(terminal ? LogLevel.Error : LogLevel.Warning, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.Contains(receiptId.ToString("D"), entry.Message, StringComparison.Ordinal);
+        Assert.Contains(caseId.ToString("D"), entry.Message, StringComparison.Ordinal);
+        Assert.Contains("association version 7", entry.Message, StringComparison.Ordinal);
+        Assert.Contains(terminal ? "attempt 5 of 5" : "attempt 2 of 5", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("(intake_processing_failure)", entry.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            $"{typeof(IntakeDependencyUnavailableException).FullName}: OUTER-MARKER",
+            entry.Message, StringComparison.Ordinal);
+        Assert.Contains("root System.Net.Http.HttpRequestException: ROOT-MARKER", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP status 503", entry.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            $"asset {firstAsset:D}: artifact_read_failure System.IO.FileNotFoundException: MISSING-MARKER",
+            entry.Message, StringComparison.Ordinal);
+        Assert.Contains($"asset {secondAsset:D}: artifact_integrity_failure", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CaseFilingFailureWithNoCauseSaysNone()
+    {
+        var logger = new DiagnosticLogCapture<IntakeProcessingFailureLog>();
+        var failureLog = new IntakeProcessingFailureLog(logger);
+
+        failureLog.CaseFilingFailure(
+            Guid.NewGuid(), Guid.NewGuid(), 1, 1, 5, "case_custody_failed", true, []);
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.EndsWith("(case_custody_failed): none.", entry.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void InfrastructureRegistrationsProvideTheIntakeProcessingFailureLog()
     {

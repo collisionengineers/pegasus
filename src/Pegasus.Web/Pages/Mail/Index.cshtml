@@ -57,6 +57,14 @@
             {
                 <input type="hidden" name="queue" value="@Model.QueueFilter" />
             }
+            @if (Model.SortRouteValue is { } sort)
+            {
+                <input type="hidden" name="sort" value="@sort" />
+            }
+            @if (Model.SortDirectionRouteValue is { } direction)
+            {
+                <input type="hidden" name="dir" value="@direction" />
+            }
             <div class="inbox-search-box">
                 <label class="sr-only" for="mail-search">Search</label>
                 <input id="mail-search" type="search" name="search" value="@Model.SearchTerm" maxlength="200" placeholder="Subject, sender, reference" />
@@ -79,17 +87,6 @@
             </select>
             <div class="inbox-toolbar-meta" data-auto-submit-results="mail-toolbar-meta">
                 <span class="meta tabular">@Model.Results.TotalCount message@(Model.Results.TotalCount == 1 ? string.Empty : "s")</span>
-                <a class="btn btn--small sort-toggle"
-                   asp-page="/Mail/Index"
-                   asp-route-mailbox="@Model.MailboxFilter"
-                   asp-route-folder="@Model.FolderRouteValue"
-                   asp-route-principal="@Model.PrincipalFilter"
-                   asp-route-search="@Model.SearchTerm"
-                   asp-route-queue="@Model.QueueFilter"
-                   asp-route-sort="@(Model.OldestFirst ? null : "oldest")"
-                   aria-label="@(Model.OldestFirst ? "Received order: oldest first; activate for newest first" : "Received order: newest first; activate for oldest first")">
-                    Received @(Model.OldestFirst ? "↑" : "↓")
-                </a>
             </div>
         </form>
 
@@ -104,20 +101,26 @@
                     asp-route-principal="@Model.PrincipalFilter"
                     asp-route-search="@Model.SearchTerm"
                     asp-route-queue="@Model.QueueFilter"
-                    asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                    asp-route-sort="@Model.SortRouteValue"
+                    asp-route-dir="@Model.SortDirectionRouteValue"
                     asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)"
                     data-busy-label="@(Model.Dismissed ? OperatorLabels.Busy.Restoring : OperatorLabels.Busy.Dismissing)">
                 <span>@(Model.Dismissed ? OperatorLabels.Inbox.Restore : OperatorLabels.Inbox.Dismiss)</span>
             </button>
         </form>
 
-        <div class="inbox-ledger-head" aria-hidden="true" data-auto-submit-results="mail-ledger-head">
+        <div class="inbox-ledger-head" data-auto-submit-results="mail-ledger-head">
             <label class="inbox-row-tick"><input type="checkbox" data-mail-tick-all aria-label="Select all" /></label>
             <span>@OperatorLabels.Inbox.Case</span>
             <span>@OperatorLabels.Inbox.Type</span>
             <span>@OperatorLabels.CaseWorkspace.Subject</span>
             <span>@OperatorLabels.CaseWorkspace.Sender</span>
-            <span>@OperatorLabels.CaseWorkspace.Received</span>
+            <span>
+                <a id="cases-sort-received" href="@Model.ReceivedSortHref" aria-label="@(Model.OldestFirst ? "Received order: oldest first; activate for newest first" : "Received order: newest first; activate for oldest first")">
+                    <span>@OperatorLabels.CaseWorkspace.Received</span>
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(Model.OldestFirst ? "icon-arrow-up" : "icon-arrow-down")" /></svg>
+                </a>
+            </span>
             <span></span>
         </div>
 
@@ -220,7 +223,8 @@
                                        asp-route-principal="@Model.PrincipalFilter"
                                        asp-route-search="@Model.SearchTerm"
                                        asp-route-queue="@Model.QueueFilter"
-                                       asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                                       asp-route-sort="@Model.SortRouteValue"
+                                       asp-route-dir="@Model.SortDirectionRouteValue"
                                        asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)">@subject</a>
                                     @if (item.AttachmentCount > 0)
                                     {
@@ -256,6 +260,9 @@
                                        asp-route-principal="@Model.PrincipalFilter"
                                        asp-route-search="@Model.SearchTerm"
                                        asp-route-queue="@Model.QueueFilter"
+                                       asp-route-sort="@Model.SortRouteValue"
+                                       asp-route-dir="@Model.SortDirectionRouteValue"
+                                       asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)"
                                        title="@OperatorLabels.StaffMail.Reply" aria-label="@OperatorLabels.StaffMail.Reply @subject">
                                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
                                     </a>
@@ -291,7 +298,8 @@
                             <a class="btn btn--small" asp-page="/Mail/Index"
                                asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                                asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
-                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue"
+                               asp-route-dir="@Model.SortDirectionRouteValue"
                                asp-route-pageNumber="@(currentPage - 1)">Previous</a>
                         }
                         @if (currentPage < totalPages)
@@ -299,7 +307,8 @@
                             <a class="btn btn--small" asp-page="/Mail/Index"
                                asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                                asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
-                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue"
+                               asp-route-dir="@Model.SortDirectionRouteValue"
                                asp-route-pageNumber="@(currentPage + 1)">Next</a>
                         }
                     </div>

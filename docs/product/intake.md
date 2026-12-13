@@ -98,9 +98,10 @@ non-image Automation material that cannot be placed gets no item.
 **Document carriers.** A PDF is filed as a file and never itself becomes an
 Image Intake or Unidentified item, whatever its issuer or text layer; its
 photographs are still vehicle images ([image-intake](image-intake.md)). An
-e-mail carrying a PDF or a Word document (.doc, .docx), attached directly or
+e-mail carrying a PDF, a Word document (.doc, .docx) or an OpenDocument Text
+file (.odt), attached directly or
 inside a ZIP archive, is a document carrier,
-even when its read stopped at a bound: its loose photographs open nothing and
+even when that document's own read stopped at a bound: its loose photographs open nothing and
 file with it once a Case is matched, and with no Case it waits in No Case
 Found.
 
@@ -167,8 +168,12 @@ mode comes only from an exact extracted instruction.
 
 **Case type.** An e-mail instruction's type comes from its Principal's tells
 ([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
 Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
-with the original report or without it.
+with the original report or without it. A third-party engineer's report that
+arrives with an Audit's instruction is the report being audited: it is filed
+as the Original report, or as Other when there are two or more for staff to
+choose between, never as an Instruction ([documents](documents.md#type-at-filing)).
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
@@ -232,6 +237,13 @@ Pegasus abstains when nothing has a candidate, the signals disagree or leave
 several, the evidence changes before the write, the case match was
 Ambiguous, or the target is a Case the case match eliminated.
 
+An e-mail that is itself a new instruction with its own claim reference and
+registration creates its own Case, even when it replies to an e-mail on
+another Case. For a definitive instruction with both recorded keys, a no-match
+case decision and no claim-reference or registration candidates after date
+narrowing, thread and reply headers alone do not associate it. Allocation
+follows the existing gates; an e-mail left without a Case waits in No Case Found.
+
 - The subject's registration is read for every sender, so a follow-up with
   no instruction (an insurer's report forwarded under "Your Reg: …") files on
   the one Case that carries it. It is a current, prefix or suffix plate,
@@ -244,9 +256,11 @@ Ambiguous, or the target is a Case the case match eliminated.
   registration two Cases share files nothing, and a thread or reply header
   that names one of them decides between them.
 - The thread is the exact mailbox conversation id, with no
-  Principal-and-registration refusal.
+  Principal-and-registration refusal; a new instruction of its own (above)
+  is not linked by it.
 - Thread and reply headers can name a Triage: a reply into a thread that
-  holds a Triage links to it, whichever Triage. Claim reference and
+  holds a Triage links to it, whichever Triage, unless the reply is a new
+  instruction of its own (above). Claim reference and
   registration never name one. An automatic link to a Triage files nothing
   and raises no notice.
 - The write is append-only and idempotent; any earlier association row, a
@@ -492,13 +506,14 @@ others.
 | Limit | Value |
 | --- | --- |
 | Per file | 100 MB (100,000,000 bytes) |
-| Files per upload | 20 |
+| Files per upload | 75 |
 | Per upload | 200 MB (200,000,000 bytes) |
-| Kinds | PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4, MOV |
+| Kinds | PDF, DOCX, DOC, ODT, MSG, EML, JPEG, PNG, MP4, MOV |
 
 - `IntakeEnvelopeLimits` in Core owns these figures; host limits may tighten,
   never raise them. Actual bytes are counted, and the page checks the same
-  limits before posting.
+  limits before posting. WhatsApp bursts and Principal API submissions each
+  have their own 20-file limits.
 - A video's extension, declared type and header must agree.
 - While files transfer from the browser, Upload shows byte progress
   (`Uploading · …`), switches to `Saving upload…` once the bytes are sent
@@ -576,8 +591,16 @@ through the staff link and is bound to the page operation id and the
 reviewed receipt and target versions; a typed reference shows its exact
 target first. A replay succeeds only for the identical decision; a stale
 version, competing lease, unavailable target or incomplete group changes
-nothing. A group gets one choice, and failed or elsewhere-linked members are
-reported, not counted as success.
+nothing.
+
+A group gets one choice on its page and through Automation. Every completed
+file is linked in one transaction, including resolution of the open
+Unidentified item when every original reaches that Case. Filing starts
+only after all the links are saved. If the transaction fails, nothing is
+attached and the page says “Nothing from this submission could be added to
+that case.” If the result is uncertain, Pegasus checks the saved decisions
+before reporting it. A failed original stays unlinked and is reported
+separately. A group closed by staff stays closed.
 
 **Leave** is offered only while the upload awaits its decision and every file
 is a possible match and image-only. Pages, handlers and the Automation tool

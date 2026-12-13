@@ -913,9 +913,19 @@ public sealed class DispatchPendingIntakeWork(
 }
 
 /// <summary>
+/// One cause of a failed Case-filing attempt: the retained file it concerned,
+/// when it concerned one, its failure code, and the exception that raised it,
+/// when one did. A stored failed custody state has no exception.
+/// </summary>
+public sealed record CaseFilingFailureCause(
+    Guid? AssetId,
+    string FailureCode,
+    Exception? Exception);
+
+/// <summary>
 /// Records the cause when <see cref="ProcessQueuedIntake"/> catches a
 /// transient failure and schedules a retry or fails once retries are
-/// exhausted.
+/// exhausted, and when a <see cref="ReplayCaseFilings"/> attempt fails.
 /// </summary>
 public interface IIntakeProcessingFailureLog
 {
@@ -928,6 +938,20 @@ public interface IIntakeProcessingFailureLog
         string failureCode,
         bool terminal,
         Exception exception);
+
+    /// <summary>
+    /// One failed attempt to file a receipt on its Case, written once with
+    /// every cause the attempt had, before its failure history is recorded.
+    /// </summary>
+    void CaseFilingFailure(
+        Guid receiptId,
+        Guid caseId,
+        long associationVersion,
+        int attempt,
+        int maxAttempts,
+        string failureCode,
+        bool terminal,
+        IReadOnlyList<CaseFilingFailureCause> causes);
 }
 
 /// <summary>
@@ -2083,7 +2107,8 @@ public sealed class ReevaluateIntake(
 /// The one owner of a staff link (Add to an existing case on Upload, Link to
 /// Case on an Unidentified item, the Inbox's link): the association, which
 /// commits here, and the receipt's Unidentified item, which the link resolves
-/// through <see cref="ReconcileUnidentifiedDestinations"/>. Filing the linked
+/// through <see cref="ReconcileUnidentifiedDestinations"/>. Group attachments
+/// commit all links and the open group resolution together. Filing the linked
 /// material on the Case continues in the Worker: the link enqueues the
 /// receipt's staged work, whose replay files through
 /// <see cref="PromoteAssociatedIntakeCaseEvidence"/>. The
@@ -2117,29 +2142,56 @@ public sealed class LinkIntake(
         await IntakeCommandValidation.RequireSortableAsync(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
         await store.LinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
+        await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
+        await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
+        await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
+    }
+
+    public async Task ExecuteGroupAsync(
+        LinkIntakeGroupRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Members);
+        IntakeCommandValidation.RequireCase(request.CaseId, request.ExpectedCaseVersion, request.EditLeaseToken);
+        if (request.GroupId == Guid.Empty || request.Members.Count == 0)
+        {
+            throw new IntakeVersionConflictException();
+        }
+        foreach (var member in request.Members)
+        {
+            IntakeCommandValidation.RequireStaffLinkMutation(
+                member.ReceiptId, member.ExpectedIntakeVersion, request.Actor, member.OperationKey, reason: null);
+        }
+
+        // The group owns one Unidentified item. The store resolves it with
+        // the links. Pairing and Worker replay can now see the whole decision.
+        await store.LinkGroupAsync(request, timeProvider.GetUtcNow(), cancellationToken);
+        foreach (var member in request.Members)
+        {
+            await NotifyAndPairAsync(request.CaseId, member.ReceiptId, request.Actor, cancellationToken);
+            await HandFilingToWorkerAsync(member.ReceiptId, cancellationToken);
+        }
+    }
+
+    private async Task NotifyAndPairAsync(Guid caseId, Guid receiptId, ActionActor actor, CancellationToken cancellationToken)
+    {
         if (caseNotifier is not null)
         {
             // Work Centre D10 cause 3: the Case's engineer learns an e-mail (or a
             // query) arrived, unless they linked it themself.
-            await caseNotifier.NotifyMailArrivalAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
+            await caseNotifier.NotifyMailArrivalAsync(caseId, receiptId, actor, cancellationToken);
         }
 
         // The reasoned link committed. The same observable owner completes
         // untouched group members and merge, or leaves durable timer recovery.
-        var pairing = await casePairing.PairRegisteredReceiptAsync(request.ReceiptId, cancellationToken);
+        var pairing = await casePairing.PairRegisteredReceiptAsync(receiptId, cancellationToken);
         Activity.Current?.SetTag("image_intake.pairing_failures", pairing.Failures);
         Activity.Current?.SetTag("image_intake.failure_type", pairing.FirstFailure);
         if (pairing.Failures > 0)
         {
             Activity.Current?.SetStatus(ActivityStatusCode.Error, "image_pairing_failed");
         }
-
-        if (request.SettleUnidentified)
-        {
-            await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
-        }
-
-        await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
     }
 
     /// <summary>

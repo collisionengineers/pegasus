@@ -234,7 +234,12 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
             .ToDictionary(group => group.Key, group =>
             {
                 var first = group.Single(item => item.IsFirst).Send;
-                return new SendRow(first.SentAtUtc, first.ActorKind, first.ActorSubjectId, first.GenerationId, group.Count() - 1);
+                return new SendRow(
+                    first.SentAtUtc,
+                    Enum.Parse<Pegasus.Core.Identity.ActorKind>(first.ActorKind, ignoreCase: true),
+                    first.ActorSubjectId,
+                    first.GenerationId,
+                    group.Count() - 1);
             });
     }
 

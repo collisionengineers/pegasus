@@ -113,10 +113,9 @@ public static class GarageAuthorisationPolicy
     /// Whether the report such an Audit would generate next is its initial
     /// report: the ordinary Audit report, made from the Current repair spec
     /// once the garage is authorised and before the repairer's invoice, with
-    /// no fee note and no ULA Invoice. It is while the Outcome does not waive
+    /// its fee note and no ULA Invoice. It is while the Outcome does not waive
     /// the invoice, the garage is authorised, no confirmed Repair invoice is
-    /// filed and no initial report has been sent; the report after the
-    /// invoice is the real one.
+    /// filed; the report after the invoice is the real one.
     /// </summary>
     public static bool MakesInitialReport(CaseGarageFacts garage) =>
         garage is
@@ -125,7 +124,7 @@ public static class GarageAuthorisationPolicy
             Waived: false,
             Authorised: true,
             RepairInvoiceFiled: false,
-            InitialReportSent: false,
+            InitialAndRealReportSent: false,
         };
 
     /// <summary>

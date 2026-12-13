@@ -991,10 +991,15 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("return !!chosen && chosen.hasAttribute('data-typed-choice');", script, StringComparison.Ordinal);
 
         var shared = Path.Combine(root, "src", "Pegasus.Web", "Pages", "Cases", "Shared");
+        // Only Manual entry carries the attribute: Razor writes a data-
+        // attribute even for a null value, so a conditional value put it on
+        // every option and no pick saved (#2479).
+        var inspection = File.ReadAllText(Path.Combine(shared, "_CaseInspectionAddress.cshtml"));
         Assert.Contains(
-            "data-typed-choice=\"@(choice.Kind == InspectionAddressChoiceKind.ManualEntry ? string.Empty : null)\"",
-            File.ReadAllText(Path.Combine(shared, "_CaseInspectionAddress.cshtml")),
+            "data-address=\"@choice.Address\" data-typed-choice",
+            inspection,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("data-typed-choice=\"@(", inspection, StringComparison.Ordinal);
         Assert.Contains(
             "data-rate-custom data-typed-choice />",
             File.ReadAllText(Path.Combine(shared, "_CaseEstimate.cshtml")),
@@ -1171,5 +1176,23 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (!carrier.value && !emptied) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (assigned.indexOf(row) < 0) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (identity) { identity.value = ''; }", grid, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Send report (operator, 13 December 2026): the other report's documents
+    /// can be ticked only while its report is, and unticking the report
+    /// unticks them, on first draw and on every change.
+    /// </summary>
+    [Fact]
+    public void TheOtherReportsDocumentsWaitForItsReportsTick()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var bind = FunctionBody(script, "    function bindOtherReport(root) {", "    ");
+        Assert.Contains("choice.disabled = !report.checked;", bind, StringComparison.Ordinal);
+        Assert.Contains("if (!report.checked) { choice.checked = false; }", bind, StringComparison.Ordinal);
+        Assert.Contains("report.addEventListener('change', follow);", bind, StringComparison.Ordinal);
+        Assert.Contains("window.pegasusMountBinders.push(bindOtherReport);", script, StringComparison.Ordinal);
     }
 }

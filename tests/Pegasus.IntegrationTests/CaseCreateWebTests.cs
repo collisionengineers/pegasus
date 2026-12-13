@@ -4,12 +4,15 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.SqlClient;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
@@ -663,6 +666,79 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal(new DateOnly(2031, 3, 20), caseData.Inspection.InspectionDate.Confirmed?.Value);
         Assert.Null(caseData.Inspection.InspectionDate.Fact);
         Assert.Equal(0, await CountAsync(factory.Services, "CaseIntakeLinks"));
+    }
+
+    [Fact]
+    public async Task ManualCustodyReloadsWhenAnotherWriterAdvancesTheCase()
+    {
+        var collision = new CustodyConfirmationCollision();
+        using var factory = new IntakeWebApplicationFactory("Development", true, saveChangesInterceptor: collision);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+        Guid workId;
+        long version;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            workId = await db.ExternalWorkItems.Where(item => item.CaseId == caseId
+                && item.Kind == ExternalWorkKinds.CreateCaseCustody).Select(item => item.Id).SingleAsync();
+            version = await db.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .Select(item => item.Version).SingleAsync();
+        }
+        collision.Armed = true;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IProcessQueuedCustody>()
+                .ExecuteAsync(workId, CancellationToken.None);
+        }
+        Assert.True(collision.Advanced);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            var created = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+            var work = await db.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == workId);
+            var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId);
+            Assert.Equal("confirmed", created.CustodyState);
+            Assert.False(string.IsNullOrWhiteSpace(created.CustodyRootRemoteId));
+            Assert.Equal("completed", work.State);
+            Assert.Equal(version + 2, workflow.Version);
+            Assert.Equal(1, await db.CaseHistory.CountAsync(item => item.CaseId == caseId
+                && item.EventType == "manual_case_folder_created"));
+            Assert.False(await db.CaseHistory.AnyAsync(item => item.CaseId == caseId
+                && item.EventType == "custody_failed"));
+        }
+    }
+
+    private sealed class CustodyConfirmationCollision : SaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+        public bool Advanced { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var context = eventData.Context;
+            var history = context?.ChangeTracker.Entries<CaseHistoryEntity>()
+                .FirstOrDefault(entry => entry.State == EntityState.Added
+                    && entry.Entity.EventType == "manual_case_folder_created");
+            if (Armed && context is not null && history is not null)
+            {
+                Armed = false;
+                await using var connection = new SqlConnection(context.Database.GetConnectionString());
+                await connection.OpenAsync(cancellationToken);
+                await using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE CaseWorkflows SET Version = Version + 1, ConcurrencyToken = NEWID() WHERE CaseId = @caseId";
+                command.Parameters.AddWithValue("@caseId", history.Entity.CaseId);
+                Advanced = await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+            }
+            return result;
+        }
     }
 
     /// <summary>

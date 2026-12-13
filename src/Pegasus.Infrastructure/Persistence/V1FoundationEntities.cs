@@ -302,6 +302,10 @@ internal sealed class CaseReportGenerationEntity
     // before its repair invoice, whose sends are counted nowhere. Set from
     // the snapshot when the generation is created.
     public bool IsInitial { get; set; }
+    // The agreed fee frozen in the snapshot, as the database reads it there
+    // (FrozenReportSnapshot.AgreedFeePath); null when the snapshot is not a
+    // JSON object or has no fee at that path. Computed by the database.
+    public string? FrozenAgreedFee { get; private set; }
 }
 
 internal sealed class GeneratedCaseArtifactEntity

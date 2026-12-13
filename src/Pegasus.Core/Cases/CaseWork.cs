@@ -25,6 +25,25 @@ public enum CaseWorkSelector
     Primary = 1
 }
 
+public enum ReportSendChannel
+{
+    Email,
+    WhatsApp
+}
+
+public sealed record DeclaredReportSend(
+    Guid Id,
+    Guid WorkId,
+    ReportSendChannel Channel,
+    Guid? MailboxId,
+    string? MailboxAddress,
+    DateTimeOffset MarkedAtUtc,
+    string MarkedByKind,
+    string MarkedBySubjectId,
+    bool MarkedViaConnector,
+    Guid CreditedEngineerId,
+    Guid? GenerationId);
+
 /// <summary>
 /// One work of a Case. The primary work's id is the Case id. The primary work
 /// keeps the Inspection report's approval and sent evidence once an Audit
@@ -36,7 +55,8 @@ public sealed record CaseWork(
     CaseWorkKind Kind,
     DateTimeOffset CreatedAtUtc,
     ReportApprovalEvidence? ReportApproval = null,
-    ApprovedMailboxReportSentEvidence? ReportSentEvidence = null);
+    ApprovedMailboxReportSentEvidence? ReportSentEvidence = null,
+    DeclaredReportSend? DeclaredReportSent = null);
 
 /// <summary>The works of one Case: its primary work and, at most, one Audit work.</summary>
 public sealed record CaseWorkSet(CaseWork Primary, CaseWork? Audit)

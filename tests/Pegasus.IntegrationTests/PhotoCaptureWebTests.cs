@@ -1755,12 +1755,12 @@ public sealed partial class PhotoCaptureWebTests
             .ToArrayAsync();
     }
 
-    /// <summary>Whether the receipt's automatic Case filing recorded its completion.</summary>
+    /// <summary>Whether the receipt's automatic Case filing recorded its completion, on whichever Case.</summary>
     private static async Task<bool> PromotionCompletedAsync(IntakeWebApplicationFactory factory, Guid receiptId)
     {
         await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
-        var completionKey = $"case-intake-promotion-complete:{receiptId:N}";
-        return await db.IntakeMutationHistory.AsNoTracking().AnyAsync(item => item.OperationKey == completionKey);
+        return await db.IntakeMutationHistory.AsNoTracking().AnyAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_evidence_promotion_completed");
     }
 
     /// <summary>

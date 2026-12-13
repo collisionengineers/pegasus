@@ -25,6 +25,14 @@
 }
 .inbox-ledger-head > span:nth-child(6),
 .inbox-ledger-head > span:nth-child(7) { text-align: right; }
+.inbox-ledger-head > span:nth-child(6) > a {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+.inbox-ledger-head > span:nth-child(6) > a .icon { width: 12px; height: 12px; }
 .inbox-row-tick { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; cursor: pointer; }
 .inbox-row-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--navy); cursor: pointer; }
 .inbox-row.inbox-ledger-row {
@@ -86,7 +94,10 @@
   .inbox-row.inbox-ledger-row .inbox-row-actions { transition: none; }
 }
 @media (max-width: 1100px) {
-  .inbox-ledger-head { display: none; }
+  .inbox-ledger-head { grid-template-columns: minmax(0, 1fr); }
+  .inbox-ledger-head > :not(:nth-child(6)) { display: none; }
+  .inbox-ledger-head > span:nth-child(6) { text-align: left; }
+  .inbox-ledger-head > span:nth-child(6) > a { justify-content: flex-start; }
   .inbox-row.inbox-ledger-row {
     grid-template-columns: 34px 150px 1fr auto;
     grid-template-areas:

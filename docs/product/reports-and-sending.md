@@ -156,10 +156,9 @@ takes the edit lease for that one generation (a colleague's live lease
 refuses it); in edit mode it saves first. The Automation Actor's
 `generate_report` runs the same command. In order it makes:
 
-1. the report, which ends with its fee note in the same file (an
-   [initial report](#the-initial-report) has none);
+1. the report, which ends with its fee note in the same file;
 2. once the report is confirmed, the separate fee note from the same frozen
-   date and fee, except for an initial report;
+   date and fee;
 3. the ULA Invoice where due ([below](#the-ula-invoice));
 4. each companion the Principal's sending rules would require at send, the
    images document before the figure breakdown.
@@ -238,12 +237,14 @@ could not be generated."
 ### The initial report
 
 A Garage authorisation & invoice Audit whose garage is authorised, with no
-confirmed Repair invoice, no waiving Outcome and no initial report sent,
-generates its **initial report**: the ordinary Audit report from the Current
-repair spec, frozen as any generation is, with no fee note page, no separate
-fee note and no ULA Invoice. Nothing on its face says initial. The next
-report after a Repair invoice is confirmed, or after an initial report has
-been sent, is the real report, which makes them.
+confirmed Repair invoice and no waiving Outcome generates its **initial report**:
+the ordinary Audit report from the Current repair spec, frozen as any
+generation is, with its fee note, included and separate, and no ULA Invoice.
+Nothing on its face says initial. The report can be changed and regenerated
+after its first send. The next report after a Repair invoice is confirmed is
+the real report, which has its own fee note and, where due, the ULA Invoice.
+If an initial and a real report have been sent and the confirmed Repair
+invoice is removed, Generate waits for a confirmed Repair invoice.
 
 - **Not counted.** Its send shows only in the Case's history and
   correspondence. It is not a report sent in any figure or list, it is not
@@ -297,11 +298,8 @@ switches' commentary and unrelated damage.
   Accounts.
 - A Garage authorisation & invoice Audit, unless Total loss or Cash in lieu,
   also waits for "Authorise garage" ("Case record · The garage has not been
-  authorised.", cleared by the Next action's Mark done). Once an initial
-  report has been sent, Generate is refused with "Repair invoice" ("Case
-  files · No Repair invoice is filed on the Case.") until one is filed. Not
-  ready names "External estimate incomplete". They hold Generate, not the
-  preview.
+  authorised.", cleared by the Next action's Mark done). Not ready names
+  "External estimate incomplete". They hold Generate, not the preview.
 - The agreed fee starts as the Principal's default fee
   ([principals](principals.md)). No blocker names a value for who recorded
   it (a lookup, an extraction or the Automation Actor).
@@ -335,14 +333,21 @@ only reference and provenance differ ([cases](cases.md) owns references).
   ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
   report as its own tick, each keeping its own name and send count (a
-  custom name collision between the two numbers the later attachment).
+  custom name collision between the two numbers the later attachment). The
+  other report's other documents cannot be ticked until that report is, and
+  unticking the report unticks them; a send from the dialogue that names one of
+  them without the report is refused with the "no longer available" sentence
+  below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
   reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
   standalone Audit), and an "Original report" card shows the primary
   report's repair cost, salvage value on a total loss and Engineer's Value
   with its frozen guide in brackets (an older generation shows its one
   guide, or no brackets).
-- Each report counts once, at its first send ([work-centre](work-centre.md),
+- Each report counts once, at its earliest send. An e-mail uses its Outlook
+  Sent time; a report-sent mark uses the time it was marked. The e-mail is
+  credited to its sender and a report-sent mark to the Engineer frozen on the
+  mark. Each later send is a Re-send ([work-centre](work-centre.md),
   [administration](administration.md)).
 
 ## Report names
@@ -391,9 +396,10 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   also offers each confirmed current CE estimate, ticked. Required
   companions are ticked and fixed; the send is refused while one is not
   generated.
-- **Choice.** No choice (Automation only) sends every confirmed document; any
-  choice, an empty one included, sends the report plus exactly the chosen
-  documents and the required companions.
+- **Choice.** No choice (Automation only) sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any choice, an empty one included, sends the report plus exactly
+  the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
   become `_`; over 120 characters is refused with "A file name cannot exceed
@@ -473,9 +479,10 @@ numbered rules, each "If … Then …". Send from,
   this Case." The offered files list each confirmed current External
   estimate or Repair invoice not already attached, and on an initial report
   each CE estimate, Glass's files included. A confirmed separate fee note
-  and ULA Invoice are offered ticked; Attach Separate fee note with no fee
-  note confirmed warns "This Principal expects the fee note as a separate
-  document and none is confirmed.", except on an initial report.
+  and ULA Invoice are offered ticked, an initial report's separate fee note
+  unticked; Attach Separate fee note with no fee note confirmed warns "This
+  Principal expects the fee note as a separate document and none is
+  confirmed.", except on an initial report.
 - **Hold** must be ticked Done or the send is refused. **Stop** refuses it
   unless staff with casework rights give a reason. Both are recorded.
 - **Add a Case task** becomes a Case task once the report is sent
@@ -578,14 +585,22 @@ draft or staff note never does.
   Case it belongs to the report carried; a send of both links to both works.
   What a link does to the Case is in [cases](cases.md). An initial report's
   Sent item marks its send Sent and is not kept or linked as evidence.
-- A report counts as sent only when sent through Pegasus; a report sent from
-  Outlook outside Pegasus is not detected as Report sent evidence. A Pegasus
-  report send whose Sent item cannot auto-link waits unlinked for staff.
+- Pegasus records exact Sent evidence only for a report e-mail it detects in
+  an approved sending mailbox. A report sent outside Pegasus has no detected
+  Sent evidence. Staff may separately record **Mark report sent** from the
+  Case after sending by E-mail or WhatsApp; without a matching retained
+  e-mail this is a report-sent mark, not Sent evidence. A Pegasus report send
+  whose Sent item cannot auto-link waits unlinked for staff.
 - Staff link, unlink and relink with a reason; history keeps every link, and
   a confirmed link survives Outlook moving the item. The Sent Items poll is
   [mailbox](mailbox.md)'s.
 - Each report send observed Sent writes one `management_event` on the Case
   (sender, report kinds, distinct recipients), read only in Action logs.
+  A staff report-sent mark has no observed message identity, reply identity,
+  observed-mail Action log or Sent Items tidy candidate. Removing the mark
+  preserves its History and after-send tasks; a later exact e-mail can
+  replace it only when its original discovery time fell within the mark's
+  active interval.
 
 ## Delete case correspondence
 

@@ -122,7 +122,7 @@ package carries one version, set when the operator asks for a release.
 | `CollisionEngineers.CompoundDocuments` | Legacy Word `.doc` and Outlook `.msg` readers with resource limits | Not referenced; `Infrastructure/Intake/DocumentExtraction` holds Pegasus's own copy |
 | `CollisionEngineers.Money` | Exact GBP rounding, whole-pence checks, `£` formatting and VAT splits | Not referenced; Pegasus rounds in its own policies |
 | `CollisionEngineers.Phone` | A UK mobile in E.164 and the keys numbers are compared by | Not referenced; Pegasus keeps its own (`UkMobile`, `NormalizePhone`) |
-| `CollisionEngineers.WhatsApp.Contracts` | The JSON the office PC's WhatsApp reader sends and Pegasus answers, with its routes and limits | Not referenced; Core's `WhatsApp…Input` records are Pegasus's side of the same JSON |
+| `CollisionEngineers.WhatsApp.Contracts` | The JSON an office PC's WhatsApp reader sends and Pegasus answers, with its routes and limits | Not referenced; Core's `WhatsApp…Input` records are Pegasus's side of the same JSON |
 | `CollisionEngineers.WhatsAppReader` | The read-only reader of WhatsApp Desktop's storage; `WhatsAppSync.exe` is built from its `tools/WhatsAppReader.Cli` | Not referenced; runs on the office PC ([runbook](runbook.md)) |
 | `CollisionEngineers.Valuation` | Collision Engineers' own valuation model | Not used; Pegasus values through its outside providers |
 
@@ -242,7 +242,7 @@ Where a change belongs:
   fresh database holds exactly it. **Why.** Least privilege stated once and
   checked by CI and the release.
 - **Decision.** WhatsApp chats and messages are stored in Pegasus, sent by the
-  office PC's reader, never read from WhatsApp at view time. The chat
+  office PCs' readers, never read from WhatsApp at view time. The chat
   directory is permanent; a message nobody linked to a Case is deleted after
   the retention setting's days, and a linked one never is. Provider message
   ids and JIDs are compared byte for byte, so a replayed batch stores once.
@@ -333,9 +333,10 @@ Where a change belongs:
   reads only its range, pinned to the ETag verified at publication. **Why.**
   The cache never fails or stalls a filing, and a slice cannot be checked
   against the whole file's hash.
-- **Decision.** MimeKit, PdfPig, the Open XML SDK and an in-house
+- **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
+  (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
-  (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX and PDF budgets, a
+  (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX/OpenDocument and PDF budgets, a
   30-second PDF deadline) and record their versions; PDFium renders a page
   only when PdfPig cannot decode a possible photograph's raster. **Why.**
   Proven parsers, hostile inputs cannot exhaust the host, and JPEG 2000,

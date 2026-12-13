@@ -140,6 +140,17 @@ public sealed class CaseCustodyWebTests
     }
 
     /// <summary>
+    /// The original report's type carries the requirement's name, Original
+    /// report, and keeps its stored name (operator, 11 December 2026).
+    /// </summary>
+    [Fact]
+    public void TheOriginalReportTypeIsShownToStaffAsOriginalReport()
+    {
+        Assert.Equal("Original report", OperatorLabels.DocumentRole(DocumentSemanticRole.AuditReport));
+        Assert.Equal("AuditReport", DocumentSemanticRole.AuditReport.ToString());
+    }
+
+    /// <summary>
     /// Change type on a Documents row: while editing, a row offers the button and its dialog, whose
     /// choices are Core's for that row and never Audit report; the dialog
     /// posts the type and a reason under the session's lease and comes back

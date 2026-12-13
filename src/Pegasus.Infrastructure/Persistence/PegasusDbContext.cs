@@ -76,6 +76,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<CaseEditLeaseOperationEntity>();
     internal DbSet<CaseReportApprovalEntity> CaseReportApprovals => Set<CaseReportApprovalEntity>();
     internal DbSet<CaseReportSentEvidenceEntity> CaseReportSentEvidence => Set<CaseReportSentEvidenceEntity>();
+    internal DbSet<CaseDeclaredReportSendEntity> CaseDeclaredReportSends => Set<CaseDeclaredReportSendEntity>();
     internal DbSet<CaseDueWorkEntity> CaseDueWork => Set<CaseDueWorkEntity>();
     internal DbSet<CaseManualChaseEntity> CaseManualChases => Set<CaseManualChaseEntity>();
     internal DbSet<CaseTaskEntity> CaseTasks => Set<CaseTaskEntity>();

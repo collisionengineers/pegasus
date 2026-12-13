@@ -184,7 +184,11 @@ public sealed class EfTriageStore(
                 .Where(workflow => targetIds.Contains(workflow.CaseId))
                 .Select(workflow => new LinkTarget(
                     workflow.CaseId, workflow.Case.PrincipalId, workflow.Version, workflow.State,
-                    workflow.ReportSentEvidenceId != null,
+                    workflow.ReportSentEvidenceId != null
+                        || context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
+                            && declaration.WorkId == (context.CaseWorks
+                                .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
+                                .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)),
                     workflow.ArchivedAtUtc, workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc))
                 .ToListAsync(cancellationToken))
             .ToDictionary(target => target.CaseId);
@@ -376,11 +380,18 @@ public sealed class EfTriageStore(
         var target = await context.Cases.AsNoTracking().SingleOrDefaultAsync(item => item.Id == targetId, cancellationToken);
         var workflow = await context.CaseWorkflows.AsNoTracking().SingleOrDefaultAsync(
             item => item.CaseId == targetId, cancellationToken);
+        var targetWorkId = workflow is null
+            ? Guid.Empty
+            : await CaseWorkScope.CurrentIdAsync(context, targetId.Value, cancellationToken);
+        var hasActiveDeclaredSend = workflow is not null
+            && await context.CaseDeclaredReportSends.AnyAsync(
+                declaration => declaration.UndoneAtUtc == null && declaration.WorkId == targetWorkId,
+                cancellationToken);
         return LinkCandidate(triage, origin, policy, target is null || workflow is null
             ? null
             : new LinkTarget(
                 target.Id, target.PrincipalId, workflow.Version, workflow.State,
-                workflow.ReportSentEvidenceId != null,
+                workflow.ReportSentEvidenceId != null || hasActiveDeclaredSend,
                 workflow.ArchivedAtUtc, workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc));
     }
 

@@ -491,10 +491,12 @@ the same words is not the tell. Nested messages are excluded.
 | Subject opening "Engineer Triage" past any forward or reply prefix | subject | Triage request |
 | Attached letter with "Triage Only Request", "Our Ref", "Our Client", "Registration", the line asking for an initial assessment of whether the vehicle is roadworthy and repairable, and "official inspection instruction will follow" | attachment | Triage request |
 | "AUDIT REPORT NOTIFICATION" | attached document | New instruction, standalone Audit |
-| "ENGINEER NOTIFICATION" | attached document | New instruction, Inspection |
-| "ENGINEER NOTIFICATION" with "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection and Audit (provable from the letter alone) |
+| "ENGINEER NOTIFICATION", with or without "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection and Audit |
 | "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query; not a category |
 
+- Every QDOS "ENGINEER NOTIFICATION" instruction is an Inspection and Audit Case.
+- An automated route never creates a QDOS e-mail as a plain Inspection. Automatic allocation and the Automation Actor's accept make it Inspection and Audit, including retries of an item they first attempted. A member of staff's own choice and its retries stand; the Principal API keeps its declared type. Existing Cases are never retyped.
+- A mail carrying both a plain and a combined engineer letter remains Unclassified.
 - The body, subject and first attached Triage rendering are one Triage
   candidate; a further distinct Triage letter is a second candidate.
 - More than one candidate is Unclassified with the candidates named, never a

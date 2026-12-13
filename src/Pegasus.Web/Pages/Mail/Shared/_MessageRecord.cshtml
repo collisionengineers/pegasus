@@ -256,7 +256,7 @@
             <form method="post" asp-page-handler="@(Model.IsDismissed ? "Restore" : "Dismiss")" asp-route-id="@summary.Id"
                   asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
                   asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
-                  asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                  asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
                   data-message-dismissal="@(Model.IsDismissed ? "restore" : "dismiss")">
@@ -279,7 +279,7 @@
                 <a class="btn" asp-page="/Mail/Message" asp-route-id="@summary.Id"
                    asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                    asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
-                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="reply"
                    asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
@@ -288,7 +288,7 @@
                 <a class="btn" asp-page="/Mail/Message" asp-route-id="@summary.Id"
                    asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                    asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
-                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="reply-all"
                    asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.ReplyAll</a>
             }
@@ -297,7 +297,7 @@
                 <a class="btn" asp-page="/Mail/Message" asp-route-id="@summary.Id"
                    asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                    asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
-                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="forward"
                    asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.Forward</a>
             }
@@ -312,7 +312,7 @@
                 <a class="btn btn--dark" asp-page="/Mail/Message" asp-route-id="@summary.Id"
                    asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
                    asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
-                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="reply" asp-route-correspondenceCaseReference="@draftCase.Summary.Reference"
                    asp-route-markQueryDone="true" asp-route-aiJob="@readyJob.JobId"
                    asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
@@ -334,7 +334,7 @@
                       asp-route-pageNumber="@Model.PageRouteValue"
                       asp-route-search="@Model.SearchTerm"
                       asp-route-queue="@Model.QueueFilter"
-                      asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                      asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                       asp-route-dialog="@(Model.InDialog ? "true" : null)"
                       asp-route-returnCase="@Model.ReturnCase"
                       asp-route-returnSection="@Model.ReturnSectionRouteValue">

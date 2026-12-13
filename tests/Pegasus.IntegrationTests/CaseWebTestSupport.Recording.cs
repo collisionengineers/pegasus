@@ -126,6 +126,10 @@ internal static partial class CaseWebTestSupport
         public List<MarkAsOriginalReportCommand> OriginalReportMarks { get; } = [];
         public List<SetDocumentTypeCommand> DocumentTypeChanges { get; } = [];
 
+        Task<AddCaseDocumentResult?> IAddCaseDocument.FindReplayAsync(
+            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
+            Task.FromResult<AddCaseDocumentResult?>(null);
+
         Task<AddCaseDocumentResult> IAddCaseDocument.ExecuteAsync(
             AddCaseDocumentCommand command,
             CancellationToken cancellationToken)

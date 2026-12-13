@@ -428,7 +428,9 @@ public sealed partial class DetailsModel
                 BlockerSectionKey,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
-                ReportSendHistory.Accepted);
+                // A partial answer reads no send history; the work's active
+                // mark is a send all the same.
+                ReportSendHistory.Accepted || Works?.Primary.DeclaredReportSent is not null);
         }
         var details = Case!;
         var next = CaseNextAction.Of(
@@ -439,7 +441,7 @@ public sealed partial class DetailsModel
             ReportDraftNotReady ? ReportDraftReasons : [],
             BlockerSectionKey,
             CurrentReportGeneration,
-            ReportSendHistory.Accepted,
+            ReportSendHistory.Accepted || Works?.Current.DeclaredReportSent is not null,
             OpenTasks.Count > 0,
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,

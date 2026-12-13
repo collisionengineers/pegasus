@@ -251,6 +251,26 @@ internal static class CaseWorkflowModelConfiguration
             entity.HasOne<CaseEntity>().WithMany().HasForeignKey(item => item.CaseId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        builder.Entity<CaseDeclaredReportSendEntity>(entity =>
+        {
+            entity.ToTable("CaseDeclaredReportSends", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_CaseDeclaredReportSends_ChannelMailbox",
+                    "([Channel] = N'Email' AND [MailboxId] IS NOT NULL AND [MailboxAddress] IS NOT NULL) OR ([Channel] = N'WhatsApp' AND [MailboxId] IS NULL AND [MailboxAddress] IS NULL)");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Channel).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.MailboxAddress).HasMaxLength(320);
+            entity.Property(item => item.MarkedByKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.MarkedBySubjectId).HasMaxLength(200).IsRequired();
+            entity.HasIndex(item => item.WorkId).IsUnique().HasFilter("[UndoneAtUtc] IS NULL");
+            entity.HasOne(item => item.Generation).WithMany().HasForeignKey(item => item.GenerationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.Mailbox).WithMany().HasForeignKey(item => item.MailboxId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.ReplacementEvidence).WithMany().HasForeignKey(item => item.ReplacementEvidenceId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.Work).WithMany().HasForeignKey(item => item.WorkId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         builder.Entity<CaseDueWorkEntity>(entity =>
         {
             entity.ToTable("CaseDueWork", table =>

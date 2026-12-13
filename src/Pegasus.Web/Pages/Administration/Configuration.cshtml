@@ -93,6 +93,9 @@
                                 <span asp-validation-for="@whatsAppSetting.Field" class="field-error"></span>
                             </div>
                         </div>
+                        <div class="panel-body">
+                            <label class="choice"><input type="checkbox" name="WhatsAppAutoIngestLinkedChatImages" value="true" checked="@Model.WhatsAppAutoIngestLinkedChatImages" /> <span>@Labels.AutomaticImageIntake</span></label>
+                        </div>
                     </form>
                 </section>
             }

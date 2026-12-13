@@ -1552,6 +1552,295 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == oldCompletion));
     }
 
+    /// <summary>
+    /// A receipt's plan made before #2656 (the receipt's one key) or since
+    /// (its key on the Case), partly or wholly filed, is resumed when the
+    /// receipt is linked to the same Case again: its occurrence, version and
+    /// stored identity are reused, no second plan is made, a pending file is
+    /// filed by reconciliation (a retain leaves it pending), and it completes
+    /// under its own plan's completion key. A changed request still
+    /// conflicts. A completion an earlier build recorded on another Case does
+    /// not complete the new Case's filing.
+    /// </summary>
+    [Theory]
+    [InlineData("old", "partial-retain")]
+    [InlineData("old", "partial-reconcile")]
+    [InlineData("old", "complete")]
+    [InlineData("new", "partial-retain")]
+    [InlineData("new", "partial-reconcile")]
+    [InlineData("new", "complete")]
+    [InlineData("old", "completed-on-another-case")]
+    public async Task OldAndCaseScopedPlansReplayOnTheSameCase(string plan, string state)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var content = "same case evidence"u8.ToArray();
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, expectedCaseVersion: 0, content);
+        var receiptId = request.IntakeReceiptId!.Value;
+        var assetId = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var plans = new EfIntakeMutationStore(factory);
+        var partial = state.StartsWith("partial", StringComparison.Ordinal);
+        var store = new IdentifiedContentStore(failures: partial ? 1 : 0);
+        var artifacts = new MemoryArtifactStore();
+        var custody = new EfCaseArtifactCustody(factory, store, artifacts, TimeProvider.System);
+
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready,
+            (await plans.PrepareAsync(new(receiptId, caseId, [assetId], false), default)).Disposition);
+        if (partial)
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => custody.RetainAsync(
+                request with { Content = new MemoryStream(content, writable: false) }, default));
+        }
+        else
+        {
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await custody.RetainAsync(
+                request with { Content = new MemoryStream(content, writable: false) }, default)).Disposition);
+        }
+        if (plan == "old")
+        {
+            await RecordAsPreChangePlanAsync(database, receiptId, caseId);
+        }
+        var planKey = plan == "old"
+            ? AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId)
+            : AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId);
+        var completionKey = plan == "old"
+            ? AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null)
+            : AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
+
+        if (state == "completed-on-another-case")
+        {
+            await AssertAnotherCasesCompletionCannotCompleteAsync(
+                database, plans, store, artifacts, request, content, caseId);
+            return;
+        }
+
+        DocumentVersionEntity before;
+        Guid occurrenceId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            before = await db.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
+            occurrenceId = (await db.Set<DocumentOccurrenceEntity>().AsNoTracking().SingleAsync()).Id;
+            Assert.Equal(partial ? DocumentCustodyStatus.Pending : DocumentCustodyStatus.Confirmed, before.CustodyStatus);
+            // The same Case again, as a new association generation.
+            await db.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.Version, item => item.Version + 2));
+        }
+        var writesBefore = store.WriteCount;
+
+        var again = await plans.PrepareAsync(new(receiptId, caseId, [assetId], false), default);
+        if (state != "partial-reconcile")
+        {
+            // The resumed plan retains its file again. A file already filed
+            // answers Confirmed; one left pending answers Pending and writes
+            // nothing, leaving its upload to reconciliation.
+            var retained = await custody.RetainAsync(
+                request with { Content = new MemoryStream(content, writable: false) }, default);
+            Assert.Equal(
+                partial ? CaseArtifactCustodyDisposition.Pending : CaseArtifactCustodyDisposition.Confirmed,
+                retained.Disposition);
+            Assert.Equal(writesBefore, store.WriteCount);
+        }
+        if (partial)
+        {
+            var reconciled = await new ReconcilePendingArtifactCustody(
+                factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(10, default);
+            Assert.Equal(1, reconciled.Confirmed);
+        }
+
+        Assert.Equal(
+            partial
+                ? AutomaticCaseEvidencePromotionPreparationDisposition.Ready
+                : AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable,
+            again.Disposition);
+        Assert.Equal(writesBefore + (partial ? 1 : 0), store.WriteCount);
+        await using (var db = await database.CreateContextAsync())
+        {
+            var after = await db.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
+            Assert.Equal(before.Id, after.Id);
+            Assert.Equal(occurrenceId, (await db.Set<DocumentOccurrenceEntity>().AsNoTracking().SingleAsync()).Id);
+            Assert.Equal(DocumentCustodyStatus.Confirmed, after.CustodyStatus);
+            if (!partial)
+            {
+                Assert.Equal((before.BoxFileId, before.BoxVersionId), (after.BoxFileId, after.BoxVersionId));
+            }
+            var started = Assert.Single(await db.IntakeMutationHistory.AsNoTracking()
+                .Where(item => item.IntakeReceiptId == receiptId
+                    && item.EventType == "intake_case_evidence_promotion_started")
+                .ToArrayAsync());
+            Assert.Equal(planKey, started.OperationKey);
+            var completed = Assert.Single(await db.IntakeMutationHistory.AsNoTracking()
+                .Where(item => item.IntakeReceiptId == receiptId
+                    && item.EventType == "intake_case_evidence_promotion_completed")
+                .ToArrayAsync());
+            Assert.Equal((completionKey, (Guid?)caseId), (completed.OperationKey, completed.CaseId));
+        }
+
+        await Assert.ThrowsAsync<IntakeOperationConflictException>(
+            () => plans.PrepareAsync(new(receiptId, caseId, [assetId], true), default));
+    }
+
+    /// <summary>
+    /// The receipt's filing completed on Case A under the receipt's one key,
+    /// as before #2656, and the receipt is now linked to Case B: B is planned
+    /// and filed afresh and completes under its own key; A's plan and
+    /// completion stay as they were.
+    /// </summary>
+    private static async Task AssertAnotherCasesCompletionCannotCompleteAsync(
+        LocalDbTestDatabase database,
+        EfIntakeMutationStore plans,
+        IdentifiedContentStore store,
+        MemoryArtifactStore artifacts,
+        CaseArtifactCustodyRequest request,
+        byte[] content,
+        Guid caseA)
+    {
+        var receiptId = request.IntakeReceiptId!.Value;
+        var assetId = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        var caseB = await SeedCaseAsync(database, sequence: 2);
+        await RelinkAsync(database, receiptId, caseB);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        var preparation = await plans.PrepareAsync(new(receiptId, caseB, [assetId], false), default);
+        var filed = await new EfCaseArtifactCustody(factory, store, artifacts, TimeProvider.System).RetainAsync(
+            request with
+            {
+                CaseId = caseB,
+                OperationKey = AutomaticCaseEvidencePromotionOperationKey.For(caseB, receiptId, assetId),
+                Content = new MemoryStream(content, writable: false)
+            },
+            default);
+
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, filed.Disposition);
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal(1, await db.Set<DocumentOccurrenceEntity>().CountAsync(item => item.CaseId == caseB));
+        var rows = await db.IntakeMutationHistory.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId
+                && (item.EventType == "intake_case_evidence_promotion_started"
+                    || item.EventType == "intake_case_evidence_promotion_completed"))
+            .Select(item => new { item.OperationKey, item.CaseId })
+            .ToArrayAsync();
+        Assert.Equal(
+            new[]
+            {
+                (AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId), (Guid?)caseA),
+                (AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null), (Guid?)caseA),
+                (AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseB), (Guid?)caseB),
+                (AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseB), (Guid?)caseB)
+            }.Order(),
+            rows.Select(row => (row.OperationKey, row.CaseId)).Order());
+    }
+
+    /// <summary>
+    /// A file left pending on Case A under the receipt's one plan key, as
+    /// before #2656, is not filed on A once the receipt is linked to Case B:
+    /// reconciliation keeps it pending with the target-changed reason and
+    /// writes nothing, and B's own filing still goes ahead.
+    /// </summary>
+    [Fact]
+    public async Task RelinkLeavesOldPendingVersionsRetained()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseA = await SeedCaseAsync(database);
+        var caseB = await SeedCaseAsync(database, sequence: 2);
+        var content = "relinked evidence"u8.ToArray();
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseA, ActorKind.Staff, expectedCaseVersion: 0, content);
+        var receiptId = request.IntakeReceiptId!.Value;
+        var assetId = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var plans = new EfIntakeMutationStore(factory);
+        var store = new IdentifiedContentStore(failures: 1);
+        var artifacts = new MemoryArtifactStore();
+        var custody = new EfCaseArtifactCustody(factory, store, artifacts, TimeProvider.System);
+        await plans.PrepareAsync(new(receiptId, caseA, [assetId], false), default);
+        await Assert.ThrowsAnyAsync<Exception>(() => custody.RetainAsync(
+            request with { Content = new MemoryStream(content, writable: false) }, default));
+        await RecordAsPreChangePlanAsync(database, receiptId, caseA);
+        Guid pendingVersionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            var pending = await db.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync();
+            Assert.Equal(DocumentCustodyStatus.Pending, pending.CustodyStatus);
+            pendingVersionId = pending.Id;
+        }
+        await RelinkAsync(database, receiptId, caseB);
+        var writesBefore = store.WriteCount;
+
+        var reconciled = await new ReconcilePendingArtifactCustody(
+            factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(10, default);
+
+        Assert.Equal((0, 1), (reconciled.Confirmed, reconciled.Retained));
+        Assert.Equal(writesBefore, store.WriteCount);
+        // The next sweep leaves it alone: the one row below stays the only one.
+        var again = await new ReconcilePendingArtifactCustody(
+            factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(10, default);
+        Assert.Equal((0, 0), (again.Candidates, again.Retained));
+        Assert.Equal(writesBefore, store.WriteCount);
+        await using (var db = await database.CreateContextAsync())
+        {
+            Assert.Equal(DocumentCustodyStatus.Pending, await db.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == pendingVersionId).Select(item => item.CustodyStatus).SingleAsync());
+            Assert.Equal("AutomaticPromotionTargetChanged", await db.Set<ActionHistoryEntity>()
+                .Where(item => item.AggregateType == nameof(DocumentVersionEntity)
+                    && item.AggregateId == pendingVersionId.ToString()
+                    && item.EventKind == "ArtifactCustodyReconciliationAttempt")
+                .Select(item => item.Reason)
+                .SingleAsync());
+        }
+
+        var preparation = await plans.PrepareAsync(new(receiptId, caseB, [assetId], false), default);
+        var filed = await custody.RetainAsync(request with
+        {
+            CaseId = caseB,
+            OperationKey = AutomaticCaseEvidencePromotionOperationKey.For(caseB, receiptId, assetId),
+            Content = new MemoryStream(content, writable: false)
+        }, default);
+
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, filed.Disposition);
+        await using var verify = await database.CreateContextAsync();
+        Assert.Equal(DocumentCustodyStatus.Pending, await verify.Set<DocumentVersionEntity>()
+            .Where(item => item.Id == pendingVersionId).Select(item => item.CustodyStatus).SingleAsync());
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseB);
+        Assert.Equal(caseB, (await verify.IntakeMutationHistory.AsNoTracking()
+            .SingleAsync(item => item.OperationKey == completionKey)).CaseId);
+    }
+
+    /// <summary>
+    /// The receipt's plan, and any completion, written as a build before
+    /// #2656 wrote them: under the receipt's one key, whatever its Case. The
+    /// rows are otherwise exactly as this build writes them.
+    /// </summary>
+    private static async Task RecordAsPreChangePlanAsync(LocalDbTestDatabase database, Guid receiptId, Guid caseId)
+    {
+        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId);
+        var oldPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
+        var oldCompletionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null);
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal(1, await db.IntakeMutationHistory.Where(item => item.OperationKey == planKey)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.OperationKey, oldPlanKey)));
+        await db.IntakeMutationHistory.Where(item => item.OperationKey == completionKey)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.OperationKey, oldCompletionKey));
+    }
+
+    /// <summary>The receipt's one association moved to another Case, as a new generation.</summary>
+    private static async Task RelinkAsync(LocalDbTestDatabase database, Guid receiptId, Guid caseId)
+    {
+        await using var db = await database.CreateContextAsync();
+        await db.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(item => item.CaseId, caseId)
+                .SetProperty(item => item.Version, item => item.Version + 1)
+                .SetProperty(item => item.LastOperationKey, $"relink:{receiptId:N}:{caseId:N}"));
+    }
+
     [Fact]
     public async Task ReturningToTheSameCaseDuringUploadCannotConfirmTheEarlierGeneration()
     {
@@ -1673,12 +1962,12 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using var db = await database.CreateContextAsync();
         var plan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(
             (await db.IntakeMutationHistory.AsNoTracking()
-                .SingleAsync(item => item.OperationKey == AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId)))
+                .SingleAsync(item => item.OperationKey == AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId)))
             .AfterJson!);
         Assert.Equal(defers, plan!.DefersCaseImageCompletion);
         Assert.True(plan.HasSelectedPhotographs);
         Assert.True(await db.IntakeMutationHistory.AnyAsync(
-            item => item.OperationKey == $"case-intake-promotion-complete:{receiptId:N}"));
+            item => item.OperationKey == AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId)));
         Assert.Equal(
             !defers,
             await db.Cases.Where(item => item.Id == caseId).Select(item => item.ImagesComplete).SingleAsync());
@@ -2210,6 +2499,89 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     /// <summary>
+    /// A version waits only on a delaying attempt inside the longest wait,
+    /// counted with the delays before it back to the last other retained
+    /// outcome however old: three failures, two of them long past, wait 4
+    /// minutes where the newest alone would wait 1. A retained outcome at the
+    /// same moment as the newest failure, or one with no reason, ends the
+    /// count (#2674).
+    /// </summary>
+    [Fact]
+    public async Task OlderFailuresCountAcrossTheCutoffAndAResetOnTheSameMomentWins()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid counted;
+        Guid tied;
+        Guid unreasoned;
+        await using (var db = await database.CreateContextAsync())
+        {
+            counted = AddPendingVersion(db, caseId, 1);
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddMinutes(-25));
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddMinutes(-12));
+            AddAttempt(db, counted, "Failed", clock.GetUtcNow().AddSeconds(-90));
+            tied = AddPendingVersion(db, caseId, 2);
+            AddAttempt(db, tied, "Failed", clock.GetUtcNow().AddSeconds(-30));
+            AddAttempt(db, tied, "Retained", clock.GetUtcNow().AddSeconds(-30));
+            unreasoned = AddPendingVersion(db, caseId, 3);
+            AddAttempt(db, unreasoned, "Failed", clock.GetUtcNow().AddSeconds(-30));
+            AddAttempt(db, unreasoned, "Retained", clock.GetUtcNow().AddSeconds(-10));
+            db.ChangeTracker.Entries<ActionHistoryEntity>()
+                .Single(entry => entry.Entity.AggregateId == unreasoned.ToString() && entry.Entity.Outcome == "Retained")
+                .Entity.Reason = null;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(50, default);
+
+        Assert.Equal(2, result.Candidates);
+        Assert.Equal(2, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        Assert.Equal(
+            DocumentCustodyStatus.Pending,
+            await verify.Set<DocumentVersionEntity>().Where(value => value.Id == counted)
+                .Select(value => value.CustodyStatus).SingleAsync());
+        Assert.Equal(3, await verify.ActionHistory.CountAsync(value => value.AggregateId == counted.ToString()));
+    }
+
+    /// <summary>
+    /// With no delaying attempt inside the longest wait, the waiting read is
+    /// one read of the recent attempts and no pending version's history is
+    /// read for it, however many versions are pending (#2674).
+    /// </summary>
+    [Fact]
+    public async Task ASweepWithNoRecentDelayReadsNoVersionsHistoryForTheWait()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        await using (var db = await database.CreateContextAsync())
+        {
+            var versionId = AddPendingVersion(db, caseId, 1);
+            AddAttempt(db, versionId, "Failed", clock.GetUtcNow().AddMinutes(-20));
+            AddPendingVersion(db, caseId, 2);
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        counter.Reset();
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), new CountingArtifactStore(), clock).ExecuteAsync(50, default);
+
+        Assert.Equal(2, result.Candidates);
+        var waitRead = Assert.Single(counter.Statements, text => text.Contains("CaseRootUnavailable", StringComparison.Ordinal));
+        Assert.DoesNotContain("[DocumentVersions]", waitRead, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The version that is still waiting sorts ahead of the fresh one, so it would
     /// take the only slot if the wait were decided after Take.
     /// </summary>
@@ -2247,6 +2619,152 @@ public sealed class CaseArtifactCustodyRecoveryTests
             .ToArrayAsync();
         Assert.Equal(5, attempts.Count(value => value.AggregateId == waitingId.ToString()));
         Assert.Equal(2, attempts.Count(value => value.AggregateId == freshId.ToString()));
+    }
+
+    /// <summary>
+    /// A file whose mail no longer belongs to its Case is recorded once as
+    /// retained with the target-changed reason. Every later sweep leaves it
+    /// pending and untouched: nothing is read, nothing more is recorded, and
+    /// it is not one of the run's candidates (#2678).
+    /// </summary>
+    [Fact]
+    public async Task AFileWhoseMailLeftItsCaseIsRecordedOnceAndThenLeftAlone()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1, MailFiledElsewhereKey(caseId));
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+        var reconciler = new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock);
+
+        var first = await reconciler.ExecuteAsync(50, default);
+        var second = await reconciler.ExecuteAsync(50, default);
+        var third = await reconciler.ExecuteAsync(50, default);
+
+        Assert.Equal((1, 0, 1, 0), (first.Candidates, first.Confirmed, first.Retained, first.Failures));
+        Assert.Equal((0, 0, 0, 0), (second.Candidates, second.Confirmed, second.Retained, second.Failures));
+        Assert.Equal((0, 0, 0, 0), (third.Candidates, third.Confirmed, third.Retained, third.Failures));
+        Assert.Equal(0, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(item => item.Id == versionId);
+        Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+        Assert.Equal("pending-1", version.PendingContentStorageKey);
+        var attempt = await verify.ActionHistory.AsNoTracking()
+            .SingleAsync(value => value.EventKind == "ArtifactCustodyReconciliationAttempt");
+        Assert.Equal("Retained", attempt.Outcome);
+        Assert.Equal("AutomaticPromotionTargetChanged", attempt.Reason);
+        Assert.Equal(versionId.ToString(), attempt.AggregateId);
+    }
+
+    /// <summary>
+    /// A left-alone file is not one of the sweep's candidates. Its last
+    /// attempt is the older of the two here, so it would take the only slot
+    /// if it were ordered with the rest.
+    /// </summary>
+    [Fact]
+    public async Task ALeftAloneFileDoesNotUseUpASlot()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid leftAloneId;
+        Guid otherId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            leftAloneId = AddPendingVersion(db, caseId, 1, MailFiledElsewhereKey(caseId));
+            AddAttempt(db, leftAloneId, "Retained", clock.GetUtcNow().AddMinutes(-30),
+                retainedReason: "AutomaticPromotionTargetChanged");
+            otherId = AddPendingVersion(db, caseId, 2);
+            AddAttempt(db, otherId, "Retained", clock.GetUtcNow().AddMinutes(-1));
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(1, default);
+
+        Assert.Equal(1, result.Candidates);
+        Assert.Equal(1, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        var attempts = await verify.ActionHistory
+            .Where(value => value.EventKind == "ArtifactCustodyReconciliationAttempt")
+            .ToArrayAsync();
+        Assert.Equal(1, attempts.Count(value => value.AggregateId == leftAloneId.ToString()));
+        Assert.Equal(2, attempts.Count(value => value.AggregateId == otherId.ToString()));
+    }
+
+    /// <summary>
+    /// A file left alone is filed once its mail is back on its Case, even
+    /// with a batch of one and an earlier file whose mail stays away. The
+    /// files left alone are judged outside the batch limit, so the earlier
+    /// one neither takes the only slot nor gets another row.
+    /// </summary>
+    [Fact]
+    public async Task AFileWhoseMailComesBackIsFiledPastOnesThatStayAway()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseA = await SeedCaseAsync(database);
+        var caseB = await SeedCaseAsync(database, sequence: 2);
+        var content = "returned evidence"u8.ToArray();
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseA, ActorKind.Staff, expectedCaseVersion: 0, content);
+        var receiptId = request.IntakeReceiptId!.Value;
+        var assetId = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var plans = new EfIntakeMutationStore(factory);
+        var store = new IdentifiedContentStore(failures: 1);
+        var artifacts = new MemoryArtifactStore();
+        var custody = new EfCaseArtifactCustody(factory, store, artifacts, TimeProvider.System);
+        await plans.PrepareAsync(new(receiptId, caseA, [assetId], false), default);
+        await Assert.ThrowsAnyAsync<Exception>(() => custody.RetainAsync(
+            request with { Content = new MemoryStream(content, writable: false) }, default));
+        Guid returningId;
+        Guid stayingId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            returningId = await db.Set<DocumentVersionEntity>().AsNoTracking().Select(item => item.Id).SingleAsync();
+            // Its last attempt is the older of the two, so it would be reached first.
+            stayingId = AddPendingVersion(db, caseA, 50, MailFiledElsewhereKey(caseA));
+            AddAttempt(db, stayingId, "Retained", DateTimeOffset.UtcNow.AddHours(-1),
+                retainedReason: "AutomaticPromotionTargetChanged");
+            await db.SaveChangesAsync();
+        }
+        await RelinkAsync(database, receiptId, caseB);
+        var away = await new ReconcilePendingArtifactCustody(
+            factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(1, default);
+        Assert.Equal((1, 0, 1), (away.Candidates, away.Confirmed, away.Retained));
+        await RelinkAsync(database, receiptId, caseA);
+        await plans.PrepareAsync(new(receiptId, caseA, [assetId], false), default);
+        var writesBefore = store.WriteCount;
+
+        var back = await new ReconcilePendingArtifactCustody(
+            factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(1, default);
+
+        Assert.Equal((1, 1, 0, 0), (back.Candidates, back.Confirmed, back.Retained, back.Failures));
+        Assert.Equal(writesBefore + 1, store.WriteCount);
+        await using var verify = await database.CreateContextAsync();
+        var returned = await verify.Set<DocumentVersionEntity>().AsNoTracking()
+            .SingleAsync(item => item.Id == returningId);
+        Assert.Equal(DocumentCustodyStatus.Confirmed, returned.CustodyStatus);
+        Assert.Null(returned.PendingContentStorageKey);
+        Assert.Equal(DocumentCustodyStatus.Pending, await verify.Set<DocumentVersionEntity>().AsNoTracking()
+            .Where(item => item.Id == stayingId).Select(item => item.CustodyStatus).SingleAsync());
+        var attempts = await verify.ActionHistory.AsNoTracking()
+            .Where(value => value.EventKind == "ArtifactCustodyReconciliationAttempt")
+            .ToArrayAsync();
+        Assert.Equal(1, attempts.Count(value => value.AggregateId == stayingId.ToString()));
+        Assert.Equal(1, attempts.Count(value => value.AggregateId == returningId.ToString()));
     }
 
     /// <summary>
@@ -2320,7 +2838,167 @@ public sealed class CaseArtifactCustodyRecoveryTests
             && entry.Message.Contains("could not be recorded", StringComparison.Ordinal));
     }
 
-    private static Guid AddPendingVersion(PegasusDbContext db, Guid caseId, int ordinal)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationCompletesImagesAndEndsGarageWaitForPendingDirectAdditions(
+        bool retypeDuringWrite)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var clock = new FixedClock(new DateTimeOffset(2031, 6, 3, 12, 0, 0, TimeSpan.Zero));
+        var artifacts = new MemoryArtifactStore();
+
+        var imageCaseId = await SeedCaseAsync(database, sequence: 1);
+        var garageCaseId = await SeedCaseAsync(database, sequence: 2);
+        var imageBytes = "pending-image-bytes"u8.ToArray();
+        var imageHash = Convert.ToHexStringLower(SHA256.HashData(imageBytes));
+        var imageStorageKey = await artifacts.StoreAsync(imageHash, imageBytes, CancellationToken.None);
+        var invoiceBytes = "pending-invoice-bytes"u8.ToArray();
+        var invoiceHash = Convert.ToHexStringLower(SHA256.HashData(invoiceBytes));
+        var invoiceStorageKey = await artifacts.StoreAsync(invoiceHash, invoiceBytes, CancellationToken.None);
+
+        await using (var db = await database.CreateContextAsync())
+        {
+            db.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = imageCaseId,
+                CompletenessPolicyKey = "case_completeness",
+                CompletenessPolicyVersion = 1,
+                CompletenessPolicySatisfied = false,
+                AcceptedAtUtc = clock.GetUtcNow().AddMinutes(-10)
+            });
+            var imageDocId = Guid.NewGuid();
+            var imageVersionId = Guid.NewGuid();
+            db.Add(new CaseDocumentEntity
+            {
+                Id = imageDocId,
+                CaseId = imageCaseId,
+                Ordinal = 2,
+                SourceOccurrenceIdentity = "automation:reconcile-image"
+            });
+            db.Add(new DocumentVersionEntity
+            {
+                Id = imageVersionId,
+                DocumentId = imageDocId,
+                Version = 1,
+                FileName = "damage.jpg",
+                MediaType = "image/jpeg",
+                ContentLength = imageBytes.Length,
+                Sha256 = imageHash,
+                PendingContentStorageKey = imageStorageKey,
+                CustodyStatus = DocumentCustodyStatus.Pending,
+                CreatedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                CreatedBy = "Automation:pegasus-automation",
+                IsCurrent = true
+            });
+            db.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = imageCaseId,
+                DocumentId = imageDocId,
+                VersionId = imageVersionId,
+                Ordinal = 2,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.Image,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation:reconcile-image",
+                RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                OperationKey = "mcp:reconcile-image"
+            });
+
+            var heldAt = clock.GetUtcNow().AddMinutes(-10);
+            var garageCase = await db.Cases.SingleAsync(value => value.Id == garageCaseId);
+            garageCase.Type = CaseTypeCodes.Audit;
+            garageCase.AuditWorkflow = PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode;
+            garageCase.ImagesComplete = true;
+            var garageWorkflow = await db.CaseWorkflows.SingleAsync(value => value.CaseId == garageCaseId);
+            // Held by its initial report's send, as the hold leaves it.
+            garageWorkflow.State = nameof(CaseLifecycleState.Held);
+            garageWorkflow.PreHoldState = nameof(CaseLifecycleState.ReportPreparation);
+            garageWorkflow.HeldAtUtc = heldAt;
+            garageWorkflow.HoldReason = GarageAuthorisationPolicy.AwaitingRepairInvoice;
+            garageWorkflow.HoldAwaitsRepairInvoice = true;
+            garageWorkflow.StateEnteredAtUtc = heldAt;
+            garageWorkflow.GarageAuthorisedAtUtc = heldAt;
+
+            var invoiceDocId = Guid.NewGuid();
+            var invoiceVersionId = Guid.NewGuid();
+            db.Add(new CaseDocumentEntity
+            {
+                Id = invoiceDocId,
+                CaseId = garageCaseId,
+                Ordinal = 2,
+                SourceOccurrenceIdentity = "automation:reconcile-invoice"
+            });
+            db.Add(new DocumentVersionEntity
+            {
+                Id = invoiceVersionId,
+                DocumentId = invoiceDocId,
+                Version = 1,
+                FileName = "repair-invoice.pdf",
+                MediaType = "application/pdf",
+                ContentLength = invoiceBytes.Length,
+                Sha256 = invoiceHash,
+                PendingContentStorageKey = invoiceStorageKey,
+                CustodyStatus = DocumentCustodyStatus.Pending,
+                CreatedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                CreatedBy = "Automation:pegasus-automation",
+                IsCurrent = true
+            });
+            db.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = garageCaseId,
+                DocumentId = invoiceDocId,
+                VersionId = invoiceVersionId,
+                Ordinal = 2,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.RepairInvoice,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation:reconcile-invoice",
+                RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                OperationKey = "mcp:reconcile-invoice"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        // The candidate is already loaded. Commit the type change through a
+        // separate context before the Box write returns its identities.
+        async Task RetypeAsync(ManagedDocumentContentAddress address)
+        {
+            await using var edit = await database.CreateContextAsync();
+            var occurrence = await edit.Set<DocumentOccurrenceEntity>()
+                .SingleAsync(item => item.Id == address.OccurrenceId);
+            occurrence.SemanticRole = address.CaseId == imageCaseId
+                ? DocumentSemanticRole.Image
+                : DocumentSemanticRole.RepairInvoice;
+            await edit.SaveChangesAsync();
+        }
+
+        var store = new IdentifiedContentStore { DuringWrite = retypeDuringWrite ? RetypeAsync : null };
+        var reconciler = new ReconcilePendingArtifactCustody(factory, store, artifacts, clock);
+
+        var result = await reconciler.ExecuteAsync(10, CancellationToken.None);
+        Assert.Equal(2, result.Confirmed);
+        Assert.Equal(0, result.Failures);
+
+        await using var verify = await database.CreateContextAsync();
+        var confirmedImageCase = await verify.Cases.AsNoTracking().SingleAsync(value => value.Id == imageCaseId);
+        Assert.True(confirmedImageCase.ImagesComplete);
+        var confirmedImageWorkflow = await verify.CaseWorkflows.AsNoTracking().SingleAsync(value => value.CaseId == imageCaseId);
+        Assert.Equal(1, confirmedImageWorkflow.Version);
+        Assert.Equal(1, await verify.CaseWorkflowEvents.CountAsync(
+            value => value.CaseId == imageCaseId
+                && value.EventType == EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind));
+
+        var releasedGarageWorkflow = await verify.CaseWorkflows.AsNoTracking().SingleAsync(value => value.CaseId == garageCaseId);
+        Assert.Equal(nameof(CaseLifecycleState.ReportPreparation), releasedGarageWorkflow.State);
+        Assert.False(releasedGarageWorkflow.HoldAwaitsRepairInvoice);
+        Assert.Equal(1, releasedGarageWorkflow.Version);
+    }
+
+    private static Guid AddPendingVersion(
+        PegasusDbContext db, Guid caseId, int ordinal, string? operationKey = null)
     {
         var documentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
@@ -2357,10 +3035,17 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Source = DocumentSource.Generated,
             SourceOccurrenceIdentity = $"pending-{ordinal}",
             RecordedAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(ordinal),
-            OperationKey = $"pending-{ordinal}"
+            OperationKey = operationKey ?? $"pending-{ordinal}"
         });
         return versionId;
     }
+
+    /// <summary>
+    /// The filing key of a mail's file on this Case when the mail has no
+    /// active association to it, as after the mail was linked to another Case.
+    /// </summary>
+    private static string MailFiledElsewhereKey(Guid caseId) =>
+        AutomaticCaseEvidencePromotionOperationKey.For(caseId, Guid.NewGuid(), Guid.NewGuid());
 
     /// <summary>
     /// A retained attempt defaults to a reason that does not delay the version
@@ -2784,7 +3469,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// A Case with its origin receipt: a workflow Case in Not ready, or a
     /// Triage Case, which has a Triage row and no workflow.
     /// </summary>
-    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool triage = false)
+    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool triage = false, int sequence = 1)
     {
         await using var db = await database.CreateContextAsync();
         var seeded = await SeededPrincipals.QdosAsync(db);
@@ -2839,8 +3524,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 PrincipalId = seeded.Id,
                 SequenceLineageId = seeded.SequenceLineageId,
                 Year = 2031,
-                Sequence = 1,
-                Reference = "QDOS001",
+                Sequence = sequence,
+                Reference = $"QDOS{sequence:000}",
                 Type = triage ? "triage" : "inspection",
                 InitialState = triage ? null : "NotReady",
                 CustodyState = "confirmed",
@@ -3158,6 +3843,46 @@ public sealed class CaseArtifactCustodyRecoveryTests
             throw new NotSupportedException();
         public Task DeleteAsync(Guid caseId, string caseReference, Guid versionId, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("A failed save must not delete remote content.");
+    }
+
+    /// <summary>
+    /// A content store that refuses its first <paramref name="failures"/>
+    /// writes and answers each later one with a stored identity of its own.
+    /// </summary>
+    private sealed class IdentifiedContentStore(int failures = 0) : IDocumentContentStore
+    {
+        private int writes;
+        public int WriteCount => writes;
+        public Func<ManagedDocumentContentAddress, Task>? DuringWrite { get; init; }
+
+        public async Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, ReadOnlyMemory<byte> content,
+            string expectedSha256, CancellationToken cancellationToken)
+        {
+            if (DuringWrite is not null)
+            {
+                await DuringWrite(address);
+            }
+
+            return await WriteAsync();
+        }
+
+        public Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, Stream content, long contentLength,
+            string expectedSha256, CancellationToken cancellationToken) => WriteAsync();
+
+        private Task<DocumentContentWriteResult> WriteAsync()
+        {
+            var write = Interlocked.Increment(ref writes);
+            return write <= failures
+                ? Task.FromException<DocumentContentWriteResult>(new IOException("Injected write failure."))
+                : Task.FromResult(new DocumentContentWriteResult(
+                    DocumentContentWriteDisposition.Created, $"file-{write}", $"version-{write}"));
+        }
+
+        public Task StoreAsync(Guid caseId, string caseReference, Guid versionId, ReadOnlyMemory<byte> content, string expectedSha256, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<Stream> OpenReadAsync(Guid caseId, string caseReference, Guid versionId, string expectedSha256, long expectedLength, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task DeleteAsync(Guid caseId, string caseReference, Guid versionId, CancellationToken cancellationToken) => throw new InvalidOperationException("A refiled version must not delete remote content.");
     }
 
     private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider

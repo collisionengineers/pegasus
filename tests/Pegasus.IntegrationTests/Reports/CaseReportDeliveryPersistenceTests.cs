@@ -380,6 +380,56 @@ public sealed class CaseReportDeliveryPersistenceTests
         Assert.False((await harness.FactsOfAsync(otherPrincipal)).PreviousJob);
     }
 
+    [Fact]
+    public async Task AnActiveDeclaredSendMakesAnotherSamePrincipalVehicleCaseAPreviousJobUntilUndo()
+    {
+        await using var harness = await Harness.CreateAsync(PreviousJobRules);
+        await harness.SeedRegistrationAsync(fact: "AB12 CDE", suggestion: "ZZ99 ZZZ");
+        var otherCaseId = await harness.SeedOtherCaseAsync(2, "ab12cde");
+        var generationId = Guid.NewGuid();
+        var declarationId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = otherCaseId,
+                WorkId = otherCaseId,
+                CaseVersion = 1,
+                SnapshotHash = new string('a', 64),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(otherCaseId, "declared-previous-job"),
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = StartUtc,
+                Version = 1
+            });
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = declarationId,
+                WorkId = otherCaseId,
+                GenerationId = generationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = StartUtc.AddDays(1),
+                MarkedByKind = "Staff",
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.True((await harness.FactsOfAsync(harness.CaseId)).PreviousJob);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var declaration = await context.CaseDeclaredReportSends.SingleAsync(item => item.Id == declarationId);
+            declaration.UndoneAtUtc = StartUtc.AddDays(2);
+            await context.SaveChangesAsync();
+        }
+
+        Assert.False((await harness.FactsOfAsync(harness.CaseId)).PreviousJob);
+    }
+
     /// <summary>
     /// An initial report's send makes no Previous job and is left out of the
     /// work's accepted sends; the same send of any other report is both.

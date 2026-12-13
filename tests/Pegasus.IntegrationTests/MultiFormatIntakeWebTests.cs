@@ -9,6 +9,7 @@ using Pegasus.IntegrationTests.DocumentExtraction;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
+using SkiaSharp;
 
 namespace Pegasus.IntegrationTests;
 
@@ -1104,6 +1105,135 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.Equal(2, InstructionEvidenceImages.Select(receipt.AssetRecords).Count);
         Assert.Contains(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.RecognizedNonImageDocument);
         Assert.DoesNotContain(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.AttachmentNotKept);
+    }
+
+    private static readonly string[] OdfRepeatedTwoBodyImages =
+    [
+        "media/image1.jpg",
+        "media/image1.jpg",
+        "media/image2.jpg",
+        "media/image2.jpg"
+    ];
+    private static readonly string[] OdfSingleHeaderImage = ["media/header.png"];
+    private static readonly string[] OdfSingleBodyImage = ["media/image1.jpg"];
+
+    [Theory]
+    [InlineData("doc", "vehicle-photos.doc", "application/msword")]
+    [InlineData("odt", "vehicle-photos.odt", "application/vnd.oasis.opendocument.text")]
+    public async Task AnOpenDocumentAttachmentWithPhotographsAlongsideAnInstructionRetainsOnlyDistinctBodyPhotographs(
+        string key,
+        string attachmentName,
+        string mediaType)
+    {
+        Assert.False(string.IsNullOrEmpty(key));
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var odf = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [
+                ("media/image1.jpg", MultiFormatFixture.Photograph(1, SKEncodedImageFormat.Jpeg), "image/jpeg"),
+                ("media/image2.jpg", MultiFormatFixture.Photograph(2, SKEncodedImageFormat.Jpeg), "image/jpeg"),
+                ("media/header.png", MultiFormatFixture.Photograph(3, SKEncodedImageFormat.Png), "image/png")
+            ],
+            bodyText: null,
+            bodyImagePaths: OdfRepeatedTwoBodyImages,
+            headerImagePaths: OdfSingleHeaderImage);
+        var message = CreateQdosMessage(
+            "Synthetic OpenDocument photographs",
+            "Please see the attached instruction and photographs.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-ODF-001", registration: "AB12 CDE")),
+            (attachmentName, mediaType, odf));
+
+        var result = await UploadAsync(factory, client, "odf-photographs.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        Assert.Contains(receipt.Evidence, item => item.Signal == "doc-odf-engine");
+        Assert.DoesNotContain(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Contains(receipt.AssetRecords, asset => asset.FileName == attachmentName && asset.Kind == IntakeAssetKind.Attachment);
+        var photos = InstructionEvidenceImages.Select(receipt.AssetRecords);
+        Assert.Equal(2, photos.Count);
+        Assert.All(photos, photo =>
+        {
+            Assert.Equal(IntakeAssetKind.EmbeddedImage, photo.Kind);
+            Assert.Equal("image/jpeg", photo.MediaType);
+        });
+    }
+
+    [Fact]
+    public async Task DirectOdtUploadIsAcceptedAndRetainsBodyPhotograph()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var odf = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [("media/image1.jpg", MultiFormatFixture.Photograph(4, SKEncodedImageFormat.Jpeg), "image/jpeg")],
+            bodyText: "Synthetic ODT upload",
+            bodyImagePaths: OdfSingleBodyImage);
+
+        var result = await UploadAsync(
+            factory,
+            client,
+            "vehicle-photos.odt",
+            IntakeUploadFilePolicy.OdtMediaType,
+            odf);
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Null(receipt.FailureCode);
+        Assert.Contains(receipt.Evidence, item => item.Signal == "doc-odf-engine");
+        Assert.Contains(receipt.AssetRecords, asset => asset.FileName == "vehicle-photos.odt" && asset.Kind == IntakeAssetKind.Source);
+        var photo = Assert.Single(InstructionEvidenceImages.Select(receipt.AssetRecords));
+        Assert.Equal(IntakeAssetKind.EmbeddedImage, photo.Kind);
+        Assert.Equal("image/jpeg", photo.MediaType);
+    }
+
+    [Fact]
+    public async Task MalformedOdtProducesExplicitVisibleTerminalFailure()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+
+        var result = await UploadAsync(
+            factory,
+            client,
+            "malformed.odt",
+            IntakeUploadFilePolicy.OdtMediaType,
+            "PK not a valid OpenDocument package"u8.ToArray());
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.Unsupported, receipt.Decision);
+        Assert.Equal("source_read_failure", receipt.FailureCode);
+        Assert.Equal("uploaded malformed.odt is corrupt or otherwise unreadable.", receipt.FailureReason);
+        Assert.Equal("malformed.odt", receipt.SourceFileName);
+    }
+
+    [Fact]
+    public async Task CorruptOdtAttachmentLeavesContainingEmailReadable()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var corruptOdt = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [],
+            rawContentXml: "<office:document-content><broken");
+        var message = CreateQdosMessage(
+            "Corrupt OpenDocument attachment",
+            "Please see the attached instruction.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-ODF-002", registration: "CD34 EFG")),
+            ("corrupt.odt", IntakeUploadFilePolicy.OdtMediaType, corruptOdt));
+
+        var result = await UploadAsync(factory, client, "corrupt-odt.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        Assert.Null(receipt.FailureCode);
+        Assert.Contains(
+            receipt.Evidence,
+            item => item.Signal == "unreadable-odf-file"
+                && item.Detail.EndsWith("is corrupt or otherwise unreadable.", StringComparison.Ordinal));
+        Assert.Contains(receipt.AssetRecords, asset => asset.FileName == "corrupt.odt");
     }
 
     [Fact]

@@ -6,6 +6,39 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationMcpOptionsTests
 {
     [Fact]
+    public void WhatsAppClassifierCredentialsMustBeSeparateAndComplete()
+    {
+        var values = ProductionConfiguration();
+        values["AutomationMcp:WhatsAppClassifierClientId"] = "whatsapp-classifier";
+        Assert.Throws<InvalidOperationException>(() => AutomationMcpOptions.TryCreate(Configuration(values)));
+        values["AutomationMcp:WhatsAppClassifierClientSecret"] = "test-classifier-secret-with-more-than-32-characters";
+        var options = AutomationMcpOptions.TryCreate(Configuration(values));
+        Assert.NotNull(options);
+        Assert.True(options.IsWhatsAppClassifier("whatsapp-classifier"));
+        Assert.False(options.IsWhatsAppClassifier("other-client"));
+        values["AutomationMcp:WhatsAppClassifierClientId"] = values["AutomationMcp:ClientId"];
+        Assert.Throws<InvalidOperationException>(() => AutomationMcpOptions.TryCreate(Configuration(values)));
+    }
+
+    [Fact]
+    public void RetiredClassifierTokenRemainsRestrictedWhenClientConfigurationChanges()
+    {
+        var values = ProductionConfiguration();
+        values["AutomationMcp:WhatsAppClassifierClientId"] = "classifier-before";
+        values["AutomationMcp:WhatsAppClassifierClientSecret"] = "classifier-secret-more-than-32-characters";
+        var options = AutomationMcpOptions.TryCreate(Configuration(values));
+        Assert.NotNull(options);
+        var scopes = new List<string> { AutomationMcp.CasesScope, AutomationMcp.WhatsAppScope };
+        var classifier = AutomationPrincipal.Create("classifier-before", scopes, whatsappClassifier: true);
+        var regular = AutomationPrincipal.Create(options.ClientId, scopes);
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { WhatsAppClassifierClientId = null }));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { WhatsAppClassifierClientId = "classifier-after" }));
+        Assert.True(WhatsAppClassifierTools.IsClassifier(classifier, options with { ClientId = "classifier-before", WhatsAppClassifierClientId = "classifier-after" }));
+        Assert.False(WhatsAppClassifierTools.IsClassifier(regular, options));
+    }
+
+    [Fact]
     public void ProductionRequiresSeparateVersionedSecretsFromConfiguredVault()
     {
         var values = BaseConfiguration();

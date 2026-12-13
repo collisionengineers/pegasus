@@ -907,7 +907,7 @@ public sealed class EfImageIntakeStore(
         return groups.TryGetValue(submissionGroupId, out var members) ? members : [];
     }
 
-    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<(int Ordinal, Guid ProcessedReceiptId)>>>
+    internal static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<(int Ordinal, Guid ProcessedReceiptId)>>>
         ResolveGroupMemberReceiptsAsync(
             PegasusDbContext context,
             Guid[] submissionGroupIds,
@@ -919,16 +919,23 @@ public sealed class EfImageIntakeStore(
             return new Dictionary<Guid, IReadOnlyList<(int Ordinal, Guid ProcessedReceiptId)>>();
         }
 
+        // The latest evaluation is a scalar read per member: SQL Server seeks
+        // it on (StagedReceiptId, Revision). A Take(1) join instead becomes a
+        // ROW_NUMBER over every evaluation, which reads the whole table each
+        // time (#2674). A member with no evaluation yet has no receipt.
         var rows = await (
             from member in context.IntakeSubmissionGroupMembers.AsNoTracking()
             where submissionGroupIds.Contains(member.GroupId)
-            from evaluation in context.IntakeEvaluations.AsNoTracking()
+            let processedReceiptId = context.IntakeEvaluations
                 .Where(evaluation => evaluation.StagedReceiptId == member.StagedReceiptId)
-                .OrderByDescending(evaluation => evaluation.Revision).Take(1)
+                .OrderByDescending(evaluation => evaluation.Revision)
+                .Select(evaluation => (Guid?)evaluation.ProcessedReceiptId)
+                .FirstOrDefault()
+            where processedReceiptId != null
             where !registeredOnly || context.IntakeMutationHistory.Any(history =>
-                history.IntakeReceiptId == evaluation.ProcessedReceiptId
+                history.IntakeReceiptId == processedReceiptId
                 && history.EventType == "image_intake_registered")
-            select new { member.GroupId, member.Ordinal, evaluation.ProcessedReceiptId })
+            select new { member.GroupId, member.Ordinal, ProcessedReceiptId = processedReceiptId!.Value })
             .ToArrayAsync(cancellationToken);
         return rows.GroupBy(row => row.GroupId).ToDictionary(
             group => group.Key,
@@ -2806,6 +2813,10 @@ public sealed class EfImageIntakeCaseCandidates(
         from index in indices.DefaultIfEmpty()
         where EligibleStates.Contains(workflow.State)
             && workflow.ReportSentEvidenceId == null
+            && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
+                && declaration.WorkId == (context.CaseWorks
+                    .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
+                    .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId))
             && workflow.ArchivedAtUtc == null
         select new EligibleCase
         {

@@ -259,7 +259,7 @@ public sealed class SettleWhatsAppMediaBursts(
             }
         }
 
-        var receipts = await store.LinkReceiptsAsync(maximumBursts * IntakeEnvelopeLimits.MaximumBatchFileCount, cancellationToken);
+        var receipts = await store.LinkReceiptsAsync(maximumBursts * IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount, cancellationToken);
         return new(bursts, images, receipts, skipped);
     }
 
@@ -325,7 +325,7 @@ public sealed class SettleWhatsAppMediaBursts(
         var budget = IntakeEnvelopeLimits.MaximumBatchContentLength - IntakeEnvelopeLimits.MultipartOverhead;
         foreach (var image in burst.Images.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId))
         {
-            if (files.Count == IntakeEnvelopeLimits.MaximumBatchFileCount)
+            if (files.Count == IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount)
             {
                 break;
             }

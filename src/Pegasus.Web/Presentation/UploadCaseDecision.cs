@@ -35,8 +35,7 @@ public sealed record UploadCaseSuggestion(
 public sealed record UploadCaseAttachResult(
     bool Succeeded,
     string Message,
-    Guid? CaseId = null,
-    int CompletedMembers = 0);
+    Guid? CaseId = null);
 
 /// <summary>The reviewed identity carried by an attach confirmation form.</summary>
 public sealed record UploadCaseAttachmentInput(
@@ -129,11 +128,8 @@ public interface IUploadCaseDecision
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The submission-level decision: add every completed, still-open member
-    /// of an upload group to one found case, leaving any terminally failed
-    /// member unlinked. Members already on the chosen case are counted as
-    /// done (replay safety); a member on a different case is left untouched
-    /// and reported.
+    /// Attach all completed members together, leaving failed originals
+    /// unlinked. Only the identical decision on every member is a replay.
     /// </summary>
     Task<UploadCaseAttachResult> AttachGroupAsync(
         Guid groupId,
@@ -436,166 +432,89 @@ public sealed class UploadCaseDecision(
             return new(false, "No single case matched that reference. Search and choose a case from the suggestions.");
         }
 
-        var firstReceipt = await getIntake.ExecuteAsync(new(memberReceiptIds[0], actor), cancellationToken);
-        if (firstReceipt is null)
-        {
-            return new(false, "A file in this submission is no longer available. Refresh before trying again.");
-        }
-        var destination = firstReceipt.CurrentCaseId is null
-            ? await destinations.GetAsync(firstReceipt, targetCaseId, actor, cancellationToken)
-            : null;
-        if (firstReceipt.CurrentCaseId is null
-            && (destination is null || destination.Version != expectedCaseVersion))
-        {
-            return new(false, "That case changed after it was reviewed. Refresh and choose it again.");
-        }
+        var members = memberReceiptIds.Select((id, index) => new LinkIntakeGroupMember(
+            id, expectedReceiptVersions[id],
+            DecisionOperationKey($"upload-attach-group:{groupId:N}", operationId, id, targetCaseId,
+                expectedReceiptVersions[id], expectedCaseVersion + index, actor))).ToArray();
 
-        var added = 0;
-        var alreadyThere = 0;
-        var elsewhere = 0;
-        var nextCaseVersion = expectedCaseVersion;
         try
         {
-            // A known conflict anywhere in the reviewed submission must stop
-            // before the first new link. Completed members can only be the
-            // identical decision's committed prefix; all pending members see
-            // the same current Case version until this attempt starts writing.
-            var completedPrefix = 0;
-            var pendingFound = false;
-            for (var index = 0; index < memberReceiptIds.Count; index++)
+            var receipts = await getIntake.ExecuteManyAsync(memberReceiptIds, actor, cancellationToken);
+            if (receipts.Count != members.Length)
             {
-                var receiptId = memberReceiptIds[index];
-                // The first member was read, and its destination resolved,
-                // moments ago above; reading them again would only repeat it.
-                var receipt = index == 0
-                    ? firstReceipt
-                    : await getIntake.ExecuteAsync(new(receiptId, actor), cancellationToken);
-                if (receipt is null)
-                {
-                    return PartialFailure(completedPrefix, "A file in this submission is no longer available. Refresh before trying again.");
-                }
-                if (receipt.CurrentCaseId is not null)
-                {
-                    var operationKey = DecisionOperationKey(
-                        $"upload-attach-group:{groupId:N}", operationId, receiptId, targetCaseId,
-                        expectedReceiptVersions[receiptId], expectedCaseVersion + index, actor);
-                    if (pendingFound || receipt.CurrentCaseId != targetCaseId
-                        || !string.Equals(receipt.ManualAssociationOperationKey, operationKey, StringComparison.Ordinal))
-                    {
-                        return PartialFailure(completedPrefix, "A file in this submission already has a different decision. No further files were added. Refresh to review it.");
-                    }
-                    completedPrefix++;
-                    continue;
-                }
-                pendingFound = true;
-                if (receipt.Version != expectedReceiptVersions[receiptId])
-                {
-                    return PartialFailure(completedPrefix, "A file in this submission changed after it was reviewed. Refresh to review it.");
-                }
-                var pendingDestination = index == 0
-                    ? destination
-                    : await destinations.GetAsync(receipt, targetCaseId, actor, cancellationToken);
-                if (pendingDestination is null || pendingDestination.Version != expectedCaseVersion + completedPrefix)
-                {
-                    return PartialFailure(completedPrefix, "A file in this submission can no longer be added to that case. Refresh to review it.");
-                }
+                return new(false, "A file in this submission is no longer available. Refresh before trying again.");
+            }
+            if (receipts.Any(receipt => receipt.CurrentCaseId is not null))
+            {
+                return RecordedDecision(receipts);
             }
 
-            foreach (var receiptId in memberReceiptIds)
+            var destination = await destinations.GetAuthorityAsync(targetCaseId, actor, cancellationToken);
+            if (destination is null || destination.Version != expectedCaseVersion)
             {
-                var receipt = await getIntake.ExecuteAsync(new(receiptId, actor), cancellationToken);
-                if (receipt is null)
-                {
-                    return PartialFailure(added + alreadyThere, "A file in this submission is no longer available. Refresh before trying again.");
-                }
-                var operationKey = DecisionOperationKey(
-                    $"upload-attach-group:{groupId:N}", operationId, receiptId, targetCaseId,
-                    expectedReceiptVersions[receiptId], nextCaseVersion, actor);
-                if (receipt.CurrentCaseId == targetCaseId)
-                {
-                    if (string.Equals(receipt.ManualAssociationOperationKey, operationKey, StringComparison.Ordinal))
-                    {
-                        alreadyThere++;
-                        nextCaseVersion++;
-                        continue;
-                    }
-
-                    return PartialFailure(added + alreadyThere, "A file in this submission already has a different decision for that case. Refresh to review it.");
-                }
-                if (receipt.Version != expectedReceiptVersions[receiptId])
-                {
-                    return PartialFailure(added + alreadyThere, "A file in this submission changed after it was reviewed. Refresh to review it.");
-                }
-                if (receipt.CurrentCaseId is not null)
-                {
-                    elsewhere++;
-                    continue;
-                }
-
-                var currentDestination = await destinations.GetAsync(receipt, targetCaseId, actor, cancellationToken);
-                if (currentDestination is null || currentDestination.Version != nextCaseVersion)
-                {
-                    return PartialFailure(added + alreadyThere, "A file in this submission can no longer be added to that case. Refresh to review it.");
-                }
-
-                // Each owned link consumes its lease and advances the Case by
-                // one. Carry that known result forward rather than refreshing
-                // and accidentally treating another writer as our own change.
-                // Not released when the link fails: the same confirmation
-                // retried replays this claim and carries on from here.
-                var lease = await oneCommandEdit.ClaimAsync(
-                    currentDestination.CaseId,
-                    currentDestination.IsTriageCase,
-                    nextCaseVersion,
-                    actor,
-                    $"upload-attach-lease:{operationKey}",
-                    cancellationToken);
-                await linkIntake.ExecuteAsync(
-                    new(
-                        receiptId,
-                        targetCaseId,
-                        receipt.Version,
-                        lease.Version,
-                        lease.Token,
-                        actor,
-                        operationKey,
-                        Reason: null,
-                        SettleUnidentified: receiptId == memberReceiptIds[^1]),
-                    cancellationToken);
-                added++;
-                nextCaseVersion++;
+                return new(false, "That case changed after it was reviewed. Refresh and choose it again.");
             }
+            if (receipts.Any(receipt => receipt.Version != expectedReceiptVersions[receipt.Id]))
+            {
+                return new(false, "A file in this submission changed after it was reviewed. Refresh to review it.");
+            }
+            if (receipts.Any(receipt => !IntakeAssociationDestinationPolicy.CanOffer(receipt)))
+            {
+                return new(false, "A file in this submission can no longer be added to that case. Refresh to review it.");
+            }
+
+            // The claim is released even on rollback. A retry takes a fresh
+            // claim while every member retains the original decision key.
+            await oneCommandEdit.RunAsync(targetCaseId, destination.IsTriageCase, expectedCaseVersion,
+                actor, $"upload-attach-lease:{Guid.NewGuid():N}",
+                claim => linkIntake.ExecuteGroupAsync(
+                    new(groupId, targetCaseId, expectedCaseVersion, claim.Token, actor, members), cancellationToken),
+                cancellationToken);
+            return new(true, OperatorLabels.AssociatedWithCase(destination.Reference, byStaffDecision: true), targetCaseId);
         }
-        catch (Exception exception) when (
-            exception is not StaffAuthorizationException
-            && (exception is ArgumentException or InvalidOperationException or KeyNotFoundException
-                or IntakeAssociationConflictException
-                || IntakeExceptionPolicy.IsTransientFailure(exception)))
+        catch (Exception exception) when (exception is not StaffAuthorizationException
+            && IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return PartialFailure(added + alreadyThere,
-                "The remaining files could not be added to that case. Refresh and try again.");
+            // Commit may have succeeded even if its acknowledgement or a
+            // subsequent handoff failed. Read again outside the transaction.
+            try
+            {
+                var current = await getIntake.ExecuteManyAsync(memberReceiptIds, actor, cancellationToken);
+                if (current.Count == members.Length)
+                {
+                    return RecordedDecision(current);
+                }
+            }
+            catch (Exception readFailure) when (readFailure is not StaffAuthorizationException
+                && IntakeExceptionPolicy.IsRecoverable(readFailure))
+            {
+                // Neither the write nor its read-back gave a definite result.
+            }
+            return new(false, OperatorLabels.AssociationResultUnconfirmed);
         }
 
-        if (elsewhere > 0)
+        UploadCaseAttachResult RecordedDecision(IReadOnlyList<IntakeReceipt> receipts)
         {
-            return PartialFailure(added + alreadyThere,
-                elsewhere == 1
-                    ? "One file is already on a different case and was left there."
-                    : $"{elsewhere} files are already on different cases and were left there.");
+            if (receipts.All(receipt => receipt.CurrentCaseId is null))
+            {
+                // A later reversal can also leave no active links. Only
+                // unchanged receipts prove that this write rolled back.
+                return new(false, receipts.All(receipt => receipt.Version == expectedReceiptVersions[receipt.Id])
+                    ? "Nothing from this submission could be added to that case."
+                    : "A file in this submission changed after it was reviewed. Refresh to review it.");
+            }
+            for (var index = 0; index < receipts.Count; index++)
+            {
+                var receipt = receipts[index];
+                if (receipt.CurrentCaseId != targetCaseId
+                    || !string.Equals(receipt.ManualAssociationOperationKey, members[index].OperationKey, StringComparison.Ordinal))
+                {
+                    return new(false, "A file in this submission already has a different decision. No further files were added. Refresh to review it.");
+                }
+            }
+            return new(true, OperatorLabels.AssociatedWithCase(receipts[0].CurrentCaseReference, byStaffDecision: true),
+                targetCaseId);
         }
-
-        if (added == 0 && alreadyThere == 0)
-        {
-            return new(false, "Nothing from this submission could be added to that case.");
-        }
-
-        // Each member's link (LinkIntake) commits the association and hands
-        // filing to the Worker's replay of that member's work. Only the last
-        // member's link settles the group-owned Unidentified item, once.
-        var message = OperatorLabels.AssociatedWithCase(
-            destination?.Reference ?? firstReceipt.CurrentCaseReference,
-            byStaffDecision: true);
-        return new(true, message, targetCaseId);
     }
 
     private async Task<Guid?> ResolveReferenceAsync(
@@ -632,10 +551,4 @@ public sealed class UploadCaseDecision(
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)))[..32];
         return $"upload-confirm:{hash}";
     }
-
-    private static UploadCaseAttachResult PartialFailure(int completed, string reason) =>
-        new(false, completed == 0
-            ? reason
-            : $"{completed} file{(completed == 1 ? " was" : "s were")} completed before this stopped. {reason}",
-            CompletedMembers: completed);
 }

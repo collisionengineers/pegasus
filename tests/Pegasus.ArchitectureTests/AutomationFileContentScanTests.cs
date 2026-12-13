@@ -8,6 +8,8 @@ namespace Pegasus.ArchitectureTests;
 
 public sealed class AutomationFileContentScanTests
 {
+    private const string NoOtherWay = "Pegasus has no other way to hand a WhatsApp file over.";
+
     private static readonly byte[] Pdf = "scan-pdf"u8.ToArray();
 
     [Fact]
@@ -306,6 +308,98 @@ public sealed class AutomationFileContentScanTests
         Assert.Empty(bounded.Blocks.OfType<ImageContentBlock>());
     }
 
+    [Fact]
+    public async Task ACutShortPdfOffersContentUrlOnlyWhenTheFileHasOne()
+    {
+        PdfPageText[] pages =
+        [
+            new(1, "one", NeedsOcr: false, Truncated: false),
+            new(2, "two", NeedsOcr: false, Truncated: false),
+            new(3, "three", NeedsOcr: false, Truncated: false)
+        ];
+
+        var withUrl = await PageTextAsync(new PageReader(pages).Returning(1), "/automation/file", null);
+        var withoutUrl = await PageTextAsync(new PageReader(pages).Returning(1), null, NoOtherWay);
+
+        Assert.Equal(
+            "Only 1 of 3 pages fit the inline limit of 100 characters; raise maxInlineBytes or fetch contentUrl.",
+            withUrl.Notice);
+        Assert.EndsWith(
+            " 3 page(s); text follows per page. The PDF itself is at contentUrl.",
+            Assert.IsType<TextContentBlock>(withUrl.Blocks[0]).Text,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            "Only 1 of 3 pages fit the inline limit of 100 characters; raise maxInlineBytes.",
+            withoutUrl.Notice);
+        Assert.EndsWith(
+            " 3 page(s); text follows per page.",
+            Assert.IsType<TextContentBlock>(withoutUrl.Blocks[0]).Text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            withoutUrl.Blocks.OfType<TextContentBlock>(),
+            block => block.Text.Contains("contentUrl", StringComparison.Ordinal));
+
+        static Task<AutomationFileDelivery> PageTextAsync(PageReader reader, string? contentUrl, string? noContentUrlStep) =>
+            AutomationFileContent.DeliverAsync(
+                new PageImageRenderer(),
+                reader,
+                "scan.pdf",
+                "application/pdf",
+                Pdf.Length,
+                "sha",
+                Pdf,
+                100,
+                contentUrl,
+                CancellationToken.None,
+                noContentUrlStep: noContentUrlStep);
+    }
+
+    [Fact]
+    public async Task WithNoContentUrlTheContinuationDropsTheFetchAndIsChargedExactly()
+    {
+        var first = new PdfPageText(1, new string('A', 400), NeedsOcr: false, Truncated: false);
+        var scan = new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false);
+        var third = new PdfPageText(3, "third", NeedsOcr: false, Truncated: false);
+        var all = await WithoutUrlAsync(new PageReader(first, scan, third), 100_000);
+        var header = Assert.IsType<TextContentBlock>(all.Blocks[0]).Text;
+        var page = Assert.IsType<TextContentBlock>(all.Blocks[1]).Text;
+        const string continuation = "Pages from 2 were not included; call again with fromPage=2.";
+        var limit = Encoding.UTF8.GetByteCount(header) + Encoding.UTF8.GetByteCount(page) + Encoding.UTF8.GetByteCount(continuation);
+
+        var bounded = await WithoutUrlAsync(new PageReader(first, scan, third), limit);
+
+        Assert.True(bounded.ContentIncluded);
+        Assert.Equal(continuation, bounded.Notice);
+        Assert.Equal(limit, EncodedSize(bounded.Blocks));
+        Assert.EndsWith(" 3 page(s); page text and scanned page pictures follow.", header, StringComparison.Ordinal);
+
+        var withheld = await WithoutUrlAsync(new PageReader(first, scan, third), limit - 1);
+
+        Assert.False(withheld.ContentIncluded);
+        Assert.Equal(
+            AutomationFileContent.InlineLimitNotice(Pdf.Length, "application/pdf", limit - 1, NoOtherWay),
+            withheld.Notice);
+        Assert.EndsWith(
+            "). " + withheld.Notice,
+            Assert.IsType<TextContentBlock>(Assert.Single(withheld.Blocks)).Text,
+            StringComparison.Ordinal);
+
+        static Task<AutomationFileDelivery> WithoutUrlAsync(PageReader reader, int inlineLimit) =>
+            AutomationFileContent.DeliverAsync(
+                new PageImageRenderer(),
+                reader,
+                "scan.pdf",
+                "application/pdf",
+                Pdf.Length,
+                "sha",
+                Pdf,
+                inlineLimit,
+                null,
+                CancellationToken.None,
+                renderScannedPages: true,
+                noContentUrlStep: NoOtherWay);
+    }
+
     private static Task<AutomationFileDelivery> DeliverAsync(
         PageReader reader,
         int inlineLimit,
@@ -336,8 +430,16 @@ public sealed class AutomationFileContentScanTests
     {
         private readonly HashSet<int> blank = [];
         private readonly HashSet<int> throwing = [];
+        private int? returned;
 
         public List<int> RenderedPages { get; } = [];
+
+        /// <summary>Only the first <paramref name="count"/> pages are extracted, as when the character limit stops the extractor.</summary>
+        public PageReader Returning(int count)
+        {
+            returned = count;
+            return this;
+        }
 
         public PageReader CannotDraw(int pageNumber)
         {
@@ -358,7 +460,7 @@ public sealed class AutomationFileContentScanTests
             Func<string, bool>? stopAfterPage = null,
             int fromPage = 1)
         {
-            var selected = pages.Where(page => page.Number >= fromPage).ToArray();
+            var selected = pages.Where(page => page.Number >= fromPage).Take(returned ?? int.MaxValue).ToArray();
             return Task.FromResult<PdfTextExtraction?>(new PdfTextExtraction(pages.Length, selected));
         }
 

@@ -178,7 +178,7 @@ public static class AutomationMcpExtensions
 
         // One server with every tool registered; tools/list is filtered by the
         // token's scopes.
-        var toolListing = new AutomationToolListing();
+        var toolListing = new AutomationToolListing(options);
         services.AddMcpServer(server =>
             {
                 server.ServerInfo = new()

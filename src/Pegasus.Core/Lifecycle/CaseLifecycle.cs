@@ -389,7 +389,22 @@ public sealed class UnlinkReportEvidence(ICaseWorkflowStore store) : IUnlinkRepo
         UnlinkReportEvidenceRequest request,
         CancellationToken cancellationToken)
     {
-        CaseLifecycleRules.ValidateReportEvidence(request, request.EvidenceId);
+        CaseLifecycleRules.ValidateMutation(request);
+        if (request.DeclarationId is { } declarationId)
+        {
+            if (!Enum.IsDefined(request.Work))
+            {
+                throw new ArgumentOutOfRangeException(nameof(request), "The report work is invalid.");
+            }
+            if (declarationId == Guid.Empty)
+            {
+                throw new ArgumentException("This report has no active mark to remove.", nameof(request));
+            }
+        }
+        else
+        {
+            CaseLifecycleRules.ValidateReportEvidence(request, request.EvidenceId);
+        }
         return await _store.UnlinkReportEvidenceAsync(request, cancellationToken);
     }
 }
@@ -794,12 +809,12 @@ public static class CaseLifecycleRules
     /// </summary>
     public static void RequireReopenDestinationIsAllowed(
         CaseReopenDestination? destination,
-        bool hasReportSentEvidence)
+        bool hasReportSentRecord)
     {
-        if (destination == CaseReopenDestination.ReportSent && !hasReportSentEvidence)
+        if (destination == CaseReopenDestination.ReportSent && !hasReportSentRecord)
         {
             throw new InvalidOperationException(
-                "Report sent requires retained exact report-sent evidence from an approved mailbox.");
+                "Report sent requires a linked report e-mail or a report marked sent.");
         }
     }
 

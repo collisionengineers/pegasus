@@ -75,6 +75,15 @@ internal static class AutomationTokenEndpoint
                 "The Automation client registration is disabled.");
         }
 
+        var classifier = registry.IsWhatsAppClassifier(clientId);
+        var requestedScopes = request.GetScopes().ToArray();
+        if (classifier && (staffGrant || requestedScopes.Length != 2
+            || !requestedScopes.Contains(AutomationMcp.CasesScope, StringComparer.Ordinal)
+            || !requestedScopes.Contains(AutomationMcp.WhatsAppScope, StringComparer.Ordinal)))
+        {
+            return Forbid(Errors.InvalidScope, "The automation authorization is not valid.");
+        }
+
         return staffGrant
             ? await ExchangeStaffAsync(
                 httpContext,
@@ -83,7 +92,7 @@ internal static class AutomationTokenEndpoint
                 timeProvider,
                 cancellationToken)
             : Results.SignIn(
-                AutomationPrincipal.Create(clientId, request.GetScopes()),
+                AutomationPrincipal.Create(clientId, requestedScopes, classifier),
                 properties: null,
                 OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -174,7 +183,8 @@ internal static class AutomationPrincipal
 {
     public static ClaimsPrincipal Create(
         string clientId,
-        IEnumerable<string> scopes)
+        IEnumerable<string> scopes,
+        bool whatsappClassifier = false)
     {
         var identity = new ClaimsIdentity(
             TokenValidationParameters.DefaultAuthenticationType,
@@ -182,6 +192,10 @@ internal static class AutomationPrincipal
             Claims.Role);
         identity.SetClaim(Claims.Subject, clientId);
         identity.SetClaim(AutomationMcp.GrantIdentityClaim, clientId);
+        if (whatsappClassifier)
+        {
+            identity.SetClaim(WhatsAppClassifierTools.Claim, "true");
+        }
         identity.SetScopes(scopes);
         identity.SetResources(AutomationMcp.Audience);
         identity.SetDestinations(_ => [Destinations.AccessToken]);

@@ -409,16 +409,26 @@ describe("create_case", () => {
     });
   });
 
-  it("takes the type away when Pegasus knows no Principal for it", async () => {
-    const { detail, run } = await instruction({ establishedPrincipalCode: null, senderDirectoryPrincipalCode: null, draft: null });
-    const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection.", ...facts });
-    assert.equal(result.isError, true);
-    assert.match(result.text, /knows no Principal/);
-    assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["classify"]);
-    assert.match(run.pegasus.writes[0]?.detail ?? "", /^correspondence: Classifier agent: The letter instructs an inspection\. Pegasus knows no Principal/);
-    assert.equal((await run.pegasus.get(detail.summary.id)).classification?.current.category, null);
-    assert.ok(run.outcomes.verdicts.has(detail.summary.id));
-  });
+  for (const [hasEffectiveSender, refusal] of [
+    [false, "Pegasus knows no Principal for this e-mail. The e-mail waits for staff."],
+    [true, "Pegasus knows no Principal for this e-mail: its sender matched no route and belongs to no one active Principal Contact. The e-mail waits for staff."],
+  ] as const) {
+    it(`clears the type and records the refusal for ${hasEffectiveSender ? "an unmatched" : "an unproved"} sender`, async () => {
+      const { detail, run } = await instruction({
+        establishedPrincipalCode: null, hasEffectiveSender, senderDirectoryPrincipalCode: null, draft: null,
+      });
+      const messageId = detail.summary.id;
+      const reason = "The letter instructs an inspection.";
+      const result = await run.call("create_case", { messageId, reason, ...facts });
+      assert.equal(result.isError, true);
+      assert.equal(result.text, refusal);
+      assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["classify"]);
+      assert.equal(run.pegasus.writes[0]?.detail, `correspondence: Classifier agent: ${reason} ${refusal}`);
+      assert.equal(run.outcomes.acts.get(messageId)?.refusal, refusal);
+      assert.equal((await run.pegasus.get(messageId)).classification?.current.category, null);
+      assert.ok(run.outcomes.verdicts.has(messageId));
+    });
+  }
 
   it("takes the type away when Pegasus refuses the Case", async () => {
     const receiptId = randomUUID();
@@ -739,7 +749,7 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.ok(classify?.description);
     assert.match(classify.description, /desktop or from images does not make it an Audit/);
     assert.match(classify.description, /audit or review another firm's original report, attached or not/);
-    assert.match(classify.description, /for every PCH inspection request/);
+    assert.match(classify.description, /for every PCH inspection request and every QDOS ENGINEER NOTIFICATION/);
     assert.doesNotMatch(classify.description, /never .* as Audit/i);
   });
 
@@ -1068,8 +1078,7 @@ describe("the prompt's work tells and existing-job check (#2474)", () => {
     }
     assert.match(block, /^- QDOS: /m);
     assert.match(block, /"AUDIT REPORT NOTIFICATION" is Audit/);
-    assert.match(block, /"ENGINEER NOTIFICATION" is Inspection/);
-    assert.match(block, /"REPORT \+ AUDIT REPORT" it is InspectionAndAudit/);
+    assert.match(block, /"ENGINEER NOTIFICATION" is InspectionAndAudit, with or without "REPORT \+ AUDIT REPORT"/);
   });
 
   it("pins the challenge to the firm's own report and step 4's refusal sentence", () => {

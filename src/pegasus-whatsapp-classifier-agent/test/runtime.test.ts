@@ -43,7 +43,7 @@ function testConfig(overrides: Partial<WhatsAppClassifierConfig> = {}): WhatsApp
     anthropicApiKey: "sk-ant-test",
     mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
     tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
-    clientId: "pegasus-automation",
+    clientId: "whatsapp-classifier-fixture",
     clientSecret: "secret",
     model: "claude-sonnet-5-5",
     dryRun: true,

@@ -1,13 +1,18 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Intake;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Mcp;
 using SkiaSharp;
 
@@ -144,6 +149,321 @@ public sealed class AutomationDocumentIngressTests
               AND Outcome = N'Succeeded'
               AND ActorSubjectId = N'pegasus-automation'
             """));
+    }
+
+    [Theory]
+    [InlineData("pending", false)]
+    [InlineData("failed", false)]
+    [InlineData("pending", true)]
+    public async Task AddRecordsPendingWhenCaseBoxFolderIsNotReadyAndReconcilesOnceConfirmed(
+        string initialCustodyState, bool failFirstStaging)
+    {
+        using var box = new PendingCaseBoxHandler();
+        var boxClient = CreateBoxClient(box);
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDocumentContentStore>();
+                services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
+                if (failFirstStaging)
+                {
+                    services.RemoveAll<IIntakeQuarantineArtifactStore>();
+                    services.AddSingleton<IIntakeQuarantineArtifactStore, MismatchedStagingStore>();
+                }
+            }));
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(
+            mcpFactory,
+            completeness: new(true, false));
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'{initialCustodyState}', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var caseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        var png = GreyPixelPng();
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(png));
+        var operationKey = $"mcp:add-no-folder-{initialCustodyState}";
+        var uploadId = await StageSinglePartUploadAsync(
+            client, token, png, sha256, $"mcp:upload-no-folder-{initialCustodyState}");
+        var addArguments = new
+        {
+            caseId,
+            fileName = "rear.png",
+            mediaType = "image/png",
+            semanticRole = "Image",
+            expectedCaseVersion = caseVersion,
+            operationKey,
+            uploadId
+        };
+
+        if (failFirstStaging)
+        {
+            var staging = Assert.IsType<MismatchedStagingStore>(
+                mcpFactory.Services.GetRequiredService<IIntakeQuarantineArtifactStore>());
+            staging.FailNext = true;
+            using var failed = await AutomationMcpTestSupport.PostMcpAsync(
+                client, token, AutomationMcpTestSupport.ToolCallPayload(60, "pegasus_document_add", addArguments));
+            Assert.Contains(new IntakeArtifactIntegrityException().Message,
+                await AutomationMcpTestSupport.ReadErrorTextAsync(failed), StringComparison.Ordinal);
+            Assert.Equal(caseVersion, await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId));
+            Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
+            Assert.Equal(1, await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseTokenHash IS NULL"));
+        }
+
+        Guid occurrenceId;
+        Guid versionId;
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(61, "pegasus_document_add", addArguments)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var added = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.False(added.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Pending", added.GetProperty("custodyState").GetString());
+            Assert.Equal("rear.png", added.GetProperty("fileName").GetString());
+            Assert.Equal(sha256, added.GetProperty("sha256").GetString(), ignoreCase: true);
+            Assert.Equal(png.Length, added.GetProperty("contentLength").GetInt64());
+            occurrenceId = added.GetProperty("occurrenceId").GetGuid();
+            versionId = added.GetProperty("versionId").GetGuid();
+        }
+
+        Assert.Equal(0, box.FileCount);
+        Assert.Equal("Pending", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+        Assert.False(string.IsNullOrWhiteSpace(await database.ScalarAsync<string>(
+            $"SELECT PendingContentStorageKey FROM DocumentVersions WHERE Id = '{versionId:D}'")));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT CAST(ImagesComplete AS int) FROM Cases WHERE Id = '{caseId:D}'"));
+
+        async Task AssertReplayAsync(int requestId, long version, string custody)
+        {
+            using var response = await AutomationMcpTestSupport.PostMcpAsync(
+                client, token, AutomationMcpTestSupport.ToolCallPayload(
+                    requestId, "pegasus_document_add", addArguments with { expectedCaseVersion = version }));
+            var replayed = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.True(replayed.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(custody, replayed.GetProperty("custodyState").GetString());
+            Assert.Equal(occurrenceId, replayed.GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(versionId, replayed.GetProperty("versionId").GetGuid());
+        }
+
+        var pendingVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        Assert.Equal(caseVersion + 1, pendingVersion);
+        await AssertReplayAsync(62, caseVersion, "Pending");
+        await AssertReplayAsync(63, pendingVersion, "Pending");
+        using (var changed = await AutomationMcpTestSupport.PostMcpAsync(
+            client, token, AutomationMcpTestSupport.ToolCallPayload(
+                64, "pegasus_document_add", addArguments with { fileName = "different.png" })))
+        {
+            Assert.Contains("reused with different content or metadata",
+                await AutomationMcpTestSupport.ReadErrorTextAsync(changed), StringComparison.Ordinal);
+        }
+
+        // Sweep while the Case still has no Box folder retains with CaseRootUnavailable.
+        var sweepClock = new MutableClock(
+            DateTimeOffset.UtcNow + PendingCustodyRetryPolicy.InlineFilingGrace + TimeSpan.FromMinutes(1));
+        await using (var waitingScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var waiting = await CreateReconciler(waitingScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(1, waiting.Retained);
+            Assert.Equal(0, waiting.Confirmed);
+        }
+
+        // Once the Case's Box folder is confirmed, reconciliation files the version and completes images.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'case-root', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        sweepClock.Advance(TimeSpan.FromMinutes(2));
+        await using (var confirmScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var reconciled = await CreateReconciler(confirmScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(1, reconciled.Confirmed);
+            Assert.Equal(0, reconciled.Failures);
+        }
+
+        Assert.Equal(1, box.FileCount);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM DocumentVersions WHERE Id = '{versionId:D}' AND PendingContentStorageKey IS NULL"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT CAST(ImagesComplete AS int) FROM Cases WHERE Id = '{caseId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"""
+            SELECT COUNT(*) FROM CaseWorkflowEvents
+            WHERE CaseId = '{caseId:D}'
+              AND EventType = N'{EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind}'
+            """));
+
+        var confirmedVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        Assert.Equal(pendingVersion + 1, confirmedVersion);
+        await AssertReplayAsync(65, caseVersion, "Confirmed");
+        await AssertReplayAsync(66, confirmedVersion, "Confirmed");
+
+        // Only the original write and any failed staging attempt needed edit authority.
+        Assert.Equal(failFirstStaging ? 2 : 1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}' AND OperationKind = N'claim'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseTokenHash IS NULL"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM DocumentOccurrences WHERE CaseId = '{caseId:D}'"));
+        Assert.Equal(1, box.FileCount);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM DocumentVersions v JOIN CaseDocuments d ON d.Id = v.DocumentId WHERE d.CaseId = '{caseId:D}'"));
+
+        using var download = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                67,
+                "pegasus_document_download",
+                new { caseId, occurrenceId, versionId }));
+        var (_, downloadStructured) = await AutomationMcpTestSupport.ReadToolResultAsync(download);
+        Assert.True(downloadStructured.GetProperty("contentIncluded").GetBoolean());
+        Assert.Equal(sha256, downloadStructured.GetProperty("sha256").GetString(), ignoreCase: true);
+        using var originalRequest = new HttpRequestMessage(
+            HttpMethod.Get,
+            downloadStructured.GetProperty("contentUrl").GetString());
+        originalRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var originalResponse = await client.SendAsync(originalRequest);
+        Assert.Equal(HttpStatusCode.OK, originalResponse.StatusCode);
+        Assert.Equal(png, await originalResponse.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task ConfirmingASupersededPendingImageDoesNotCompleteTheCasesImages()
+    {
+        using var box = new PendingCaseBoxHandler();
+        var boxClient = CreateBoxClient(box);
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDocumentContentStore>();
+                services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
+            }));
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(
+            mcpFactory, completeness: new(true, false));
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, AutomationMcpTestSupport.AllScopes);
+        var version = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        var (_, firstId) = await AddWithoutLeaseAsync(
+            client, token, caseId, version, "rear.png", "image/png", GreyPixelPng(), "Image", "mcp:original-photo");
+        using var replacement = await AutomationMcpTestSupport.PostMcpAsync(
+            client, token, AutomationMcpTestSupport.ToolCallPayload(2, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = "note.txt",
+                mediaType = "text/plain",
+                semanticRole = "Other",
+                contentBase64 = Convert.ToBase64String("replacement"u8),
+                sourceOccurrenceIdentity = "automation:mcp:original-photo",
+                expectedCaseVersion = version + 1,
+                operationKey = "mcp:replace-photo"
+            }));
+        var added = await AutomationMcpTestSupport.ReadStructuredContentAsync(replacement);
+        Assert.Equal(2, added.GetProperty("version").GetInt32());
+        Assert.Equal("Pending", added.GetProperty("custodyState").GetString());
+
+        // Only the old version has passed the grace period.
+        await database.ExecuteAsync($"""
+            UPDATE Cases SET CustodyRootRemoteId = N'case-root', CustodyState = N'confirmed',
+                CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}';
+            UPDATE DocumentVersions SET CreatedAtUtc = DATEADD(hour, -1, CreatedAtUtc) WHERE Id = '{firstId:D}';
+            """);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var result = await CreateReconciler(scope.ServiceProvider, new MutableClock(DateTimeOffset.UtcNow))
+            .ExecuteAsync(1, CancellationToken.None);
+        Assert.Equal(1, result.Confirmed);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{firstId:D}' AND IsCurrent = 0"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT CAST(ImagesComplete AS int) FROM Cases WHERE Id = '{caseId:D}'"));
+        Assert.Equal(version + 2, await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId));
+    }
+
+    [Fact]
+    public async Task AddBeforeInitialCustodyShiftsOrdinalAndReconciles()
+    {
+        using var box = new PendingCaseBoxHandler();
+        var boxClient = CreateBoxClient(box);
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDocumentContentStore>();
+                services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
+            }));
+        using var intakeClient = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, intakeClient, "AB12 CDE", "SHIFT-01");
+
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var caseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        var noteBytes = "added before initial custody"u8.ToArray();
+        const string operationKey = "mcp:early-add-before-custody";
+        var addArguments = new
+        {
+            caseId,
+            fileName = "early-note.txt",
+            mediaType = "text/plain",
+            semanticRole = "Other",
+            expectedCaseVersion = caseVersion,
+            operationKey,
+            contentBase64 = Convert.ToBase64String(noteBytes)
+        };
+
+        Guid documentId;
+        Guid versionId;
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(71, "pegasus_document_add", addArguments)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var added = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.Equal("Pending", added.GetProperty("custodyState").GetString());
+            documentId = added.GetProperty("documentId").GetGuid();
+            versionId = added.GetProperty("versionId").GetGuid();
+        }
+
+        var database = await factory.DatabaseAsync;
+        Assert.Equal(2, await database.ScalarAsync<int>(
+            $"SELECT Ordinal FROM CaseDocuments WHERE Id = '{documentId:D}'"));
+
+        // Initial custody claims ordinals 1 (.eml) and 2 (instruction.pdf),
+        // shifting the unfiled document from ordinal 2 to ordinal 3.
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
+
+        Assert.Equal(3, await database.ScalarAsync<int>(
+            $"SELECT Ordinal FROM CaseDocuments WHERE Id = '{documentId:D}'"));
+
+        var sweepClock = new MutableClock(
+            DateTimeOffset.UtcNow + PendingCustodyRetryPolicy.InlineFilingGrace + TimeSpan.FromMinutes(1));
+        await using (var reconcileScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var reconciled = await CreateReconciler(reconcileScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(1, reconciled.Confirmed);
+            Assert.Equal(0, reconciled.Failures);
+        }
+
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+        Assert.Contains("003 early-note.txt", box.FileNames);
     }
 
     [Fact]
@@ -1348,6 +1668,8 @@ public sealed class AutomationDocumentIngressTests
 
         public int Opens => Volatile.Read(ref opens);
 
+        public bool RequiresCaseRootFolder => inner.RequiresCaseRootFolder;
+
         public Task StoreAsync(
             Guid caseId,
             string caseReference,
@@ -1422,6 +1744,215 @@ public sealed class AutomationDocumentIngressTests
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+    }
+
+    private static async Task<Guid> StageSinglePartUploadAsync(
+        HttpClient client,
+        string token,
+        byte[] content,
+        string sha256,
+        string operationKey)
+    {
+        Guid uploadId;
+        using (var begin = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                51,
+                "pegasus_upload_begin",
+                new { totalBytes = (long)content.Length, sha256, operationKey })))
+        {
+            Assert.Equal(HttpStatusCode.OK, begin.StatusCode);
+            uploadId = (await AutomationMcpTestSupport.ReadStructuredContentAsync(begin))
+                .GetProperty("uploadId").GetGuid();
+        }
+
+        using (var part = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                52,
+                "pegasus_upload_part",
+                new
+                {
+                    uploadId,
+                    partNumber = 1,
+                    contentBase64 = Convert.ToBase64String(content),
+                    sha256
+                })))
+        {
+            Assert.Equal(HttpStatusCode.OK, part.StatusCode);
+            _ = await AutomationMcpTestSupport.ReadStructuredContentAsync(part);
+        }
+
+        return uploadId;
+    }
+
+    private static ReconcilePendingArtifactCustody CreateReconciler(
+        IServiceProvider services,
+        MutableClock clock) =>
+        new(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            services.GetRequiredService<IDocumentContentStore>(),
+            services.GetRequiredService<IIntakeArtifactStore>(),
+            clock);
+
+    private static BoxContentClient CreateBoxClient(PendingCaseBoxHandler handler) =>
+        new(
+            new(
+                new Uri("https://api.box.com/2.0/"),
+                new Uri("https://upload.box.com/api/2.0/"),
+                PendingCaseBoxHandler.RootId,
+                "test", "test", "test", "test", "test", "test", "holding-folder"),
+            new HttpClient(handler, disposeHandler: false),
+            new StaticBoxAuthorizationHeaderProvider(),
+            TimeProvider.System,
+            new MemoryCache(new MemoryCacheOptions()));
+
+    private sealed class MutableClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan delta) => now = now.Add(delta);
+    }
+
+    private sealed class StaticBoxAuthorizationHeaderProvider : IBoxAuthorizationHeaderProvider
+    {
+        public Task<string> GetAuthorizationHeaderAsync(CancellationToken cancellationToken) =>
+            Task.FromResult("Bearer test-token");
+
+        public Task<bool> RenewIfDueAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+    }
+
+    private sealed class MismatchedStagingStore(FileSystemIntakeArtifactStore inner) : IIntakeQuarantineArtifactStore
+    {
+        public bool FailNext { get; set; }
+
+        public async Task<IntakeQuarantineArtifact> StoreStreamAsync(
+            Stream content, long contentLength, CancellationToken cancellationToken)
+        {
+            var stored = await inner.StoreStreamAsync(content, contentLength, cancellationToken);
+            if (!FailNext)
+            {
+                return stored;
+            }
+
+            FailNext = false;
+            return stored with { ContentHash = new string('0', 64) };
+        }
+
+        public Task VerifyAsync(IntakeQuarantineArtifact artifact, CancellationToken cancellationToken) =>
+            inner.VerifyAsync(artifact, cancellationToken);
+    }
+
+    private sealed class PendingCaseBoxHandler : HttpMessageHandler
+    {
+        public const string RootId = "405543781910";
+        private readonly Lock gate = new();
+        private readonly List<BoxFile> files = [];
+
+        public int FileCount
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return files.Count;
+                }
+            }
+        }
+
+        public string[] FileNames
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return [.. files.Select(file => file.Name)];
+                }
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post && path == "/api/2.0/files/content")
+            {
+                var multipart = Assert.IsType<MultipartFormDataContent>(request.Content);
+                using var attributes = JsonDocument.Parse(
+                    await Part(multipart, "attributes").ReadAsStringAsync(cancellationToken));
+                var parentId = attributes.RootElement.GetProperty("parent").GetProperty("id").GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(parentId));
+                var name = attributes.RootElement.GetProperty("name").GetString()!;
+                var content = await Part(multipart, "file").ReadAsByteArrayAsync(cancellationToken);
+                lock (gate)
+                {
+                    var created = new BoxFile($"file-{files.Count + 1}", name, content, parentId);
+                    files.Add(created);
+                    return Json(new { entries = new[] { FileJson(created) } });
+                }
+            }
+
+            if (request.Method == HttpMethod.Get
+                && path.StartsWith("/2.0/folders/", StringComparison.Ordinal)
+                && !path.EndsWith("/items", StringComparison.Ordinal))
+            {
+                var folderId = Uri.UnescapeDataString(path["/2.0/folders/".Length..]);
+                return Json(new
+                {
+                    id = folderId,
+                    name = "case-folder",
+                    type = "folder",
+                    parent = new { id = RootId },
+                    trashed_at = (string?)null
+                });
+            }
+
+            lock (gate)
+            {
+                if (request.Method == HttpMethod.Get
+                    && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}") is { } found)
+                {
+                    return Json(FileJson(found));
+                }
+
+                if (request.Method == HttpMethod.Get
+                    && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}/content") is { } contentFile)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(contentFile.Content)
+                    };
+                }
+            }
+
+            throw new InvalidOperationException($"Unexpected Box request: {request.Method} {request.RequestUri}");
+        }
+
+        private static HttpContent Part(MultipartFormDataContent multipart, string name) =>
+            multipart.Single(part => part.Headers.ContentDisposition?.Name?.Trim('"') == name);
+
+        private static object FileJson(BoxFile file) => new
+        {
+            id = file.Id,
+            name = file.Name,
+            type = "file",
+            etag = "1",
+            file_version = new { id = $"{file.Id}-version" },
+            size = file.Content.LongLength,
+            parent = new { id = file.ParentId },
+            trashed_at = (string?)null
+        };
+
+        private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
+        };
+
+        private sealed record BoxFile(string Id, string Name, byte[] Content, string ParentId);
     }
 
     private static string AddPayload(

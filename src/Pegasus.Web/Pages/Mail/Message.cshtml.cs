@@ -78,8 +78,11 @@ public sealed class MessageModel(
         string? LinkText = null,
         string? Reason = null);
 
-    /// <summary>The head's outcome chip; null where there is nothing to state beyond what Type says.</summary>
+    /// <summary>The head's outcome chip, omitted when the message has no destination.</summary>
     public MailOutcome? Outcome { get; private set; }
+
+    /// <summary>The receipt's explanation beside Type when there is no Case.</summary>
+    public string? NoCaseReason { get; private set; }
 
     /// <summary>
     /// One file of a conversation message: its Type word, its glyph, and what
@@ -182,7 +185,14 @@ public sealed class MessageModel(
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortOrder { get; set; }
 
+    [BindProperty(SupportsGet = true, Name = "dir")]
+    public string? SortDirection { get; set; }
+
     public bool OldestFirst { get; private set; }
+
+    public string? SortRouteValue => OldestFirst ? "received" : null;
+
+    public string? SortDirectionRouteValue => OldestFirst ? "asc" : null;
 
     private bool NoCaseFoundFilter { get; set; }
 
@@ -945,11 +955,11 @@ public sealed class MessageModel(
     /// <summary>
     /// The message's one outcome, decided by Core from its receipt (the one
     /// the record already read is passed, to spare a second read). A message
-    /// with no receipt has nothing to state beyond its Type, and neither has
-    /// one whose receipt reached no destination of its own.
+    /// without a destination gives its reason beside the Type without a chip.
     /// </summary>
     private async Task LoadOutcomeAsync(ActionActor actor, CancellationToken cancellationToken)
     {
+        NoCaseReason = null;
         if (Detail.Summary.IntakeReceiptId is null)
         {
             Outcome = null;
@@ -960,13 +970,22 @@ public sealed class MessageModel(
         var outcome = receipt is null
             ? null
             : await messageOutcome.ExecuteAsync(actor, receipt.Id, receipt, cancellationToken);
+        if (outcome is { Kind: AttachmentOutcomeKind.NoDestination })
+        {
+            Outcome = null;
+            if (Detail.Summary.CaseId is null && Detail.Summary.ImageIntakeId is null)
+            {
+                NoCaseReason = outcome.Reason;
+            }
+            return;
+        }
+
         // When the message's Case cell and Type already name its Vehicle images
         // record (no Case link yet), omit the duplicate Vehicle images outcome
         // chip so the dialog shows the fact once.
-        Outcome = outcome is { Kind: AttachmentOutcomeKind.NoDestination }
-            || (outcome is { Kind: AttachmentOutcomeKind.VehicleImages }
-                && Detail.Summary.CaseId is null
-                && Detail.Summary.ImageIntakeId is not null)
+        Outcome = outcome is { Kind: AttachmentOutcomeKind.VehicleImages }
+            && Detail.Summary.CaseId is null
+            && Detail.Summary.ImageIntakeId is not null
             ? null
             : Describe(outcome, receipt);
     }
@@ -2424,7 +2443,8 @@ public sealed class MessageModel(
             pageNumber = PageRouteValue,
             search = SearchTerm,
             queue = QueueFilter,
-            sort = OldestFirst ? "oldest" : null,
+            sort = SortRouteValue,
+            dir = SortDirectionRouteValue,
             compose,
             mailOperationId
         });
@@ -2440,7 +2460,8 @@ public sealed class MessageModel(
             folder = FolderFilter,
             search = SearchTerm,
             queue = QueueFilter,
-            sort = OldestFirst ? "oldest" : null,
+            sort = SortRouteValue,
+            dir = SortDirectionRouteValue,
             pageNumber = PageRouteValue,
             selected = open,
             open,
@@ -2592,7 +2613,7 @@ public sealed class MessageModel(
             "This confirmation identity was already used with different details. Reload and review the action again.",
         _ when IsDefinitiveAssociationFailure(exception) =>
             "The message or case changed. Reload it, review the current target, and try again.",
-        _ => "The association result could not be confirmed. Retry this same confirmation."
+        _ => OperatorLabels.AssociationResultUnconfirmed
     };
 
     /// <summary>The refusal for a Case / PO that names no Case: the composer's existing sentence.</summary>
@@ -2642,7 +2663,7 @@ public sealed class MessageModel(
     {
         if (!IndexModel.TryParseFolder(FolderFilter, out listFolder, out var dismissed)
             || !ParseQueueFilter()
-            || !IndexModel.TryParseSort(SortOrder, out var oldestFirst))
+            || !IndexModel.TryParseSort(SortOrder, SortDirection, out var oldestFirst))
         {
             return false;
         }

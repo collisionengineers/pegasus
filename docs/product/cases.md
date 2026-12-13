@@ -15,7 +15,8 @@ Automation Actor takes the same acts through Core
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way out of Review; Report sent needs real Sent evidence.
+  the only way out of Review; Report sent requires a confirmed report and a
+  recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
 
@@ -58,7 +59,8 @@ type holds Original engineer report.
 - **Original engineer report**: while no original report is filed and no
   standalone-Audit evidence was kept at intake, the Case shows **Original
   report missing** until a filed document is recorded as the original
-  report ([documents](documents.md)). It is listed with the Case's
+  report, the Original report document type
+  ([documents](documents.md#original-report)). It is listed with the Case's
   requirements but does not hold the Case in Not ready.
 - **Garage authorisation & invoice**: the Audit of a garage's repair, with
   no original report. Original report missing never applies, and recording
@@ -387,10 +389,15 @@ Report sent Case urgent again.
 ## Report sent
 
 - **Mark report sent**, or the Worker's automatic link of the report's Sent
-  evidence, moves a With Engineer Case to Report sent. It needs exact
-  retained Sent evidence ([reports-and-sending](reports-and-sending.md)).
-  Evidence is refused when it is already linked to a Case, dated in the
-  future, or sent before the current report approval or the Case's entry
+  evidence, moves a With Engineer Case to Report sent. Staff can record the
+  act when Pegasus has not detected the e-mail: choose **E-mail** and an
+  approved sending mailbox, or **WhatsApp**. The current work must have an
+  assigned Engineer and a latest custody-confirmed, non-initial assessment
+  report generation. For E-mail, a matching retained Sent item is linked
+  automatically; when several match, staff choose one by sent time. With no
+  match, Pegasus records a report-sent mark without inventing mail evidence.
+  Exact linked evidence is refused when already linked to a Case, dated in
+  the future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit
   was created.
 - An Inspection + Audit Case or standalone Audit Case with no created Audit
@@ -404,7 +411,9 @@ Report sent Case urgent again.
   send, one open, unassigned task per description in that send's after-send
   list (from the Principal's sending rules) is created in the same
   transaction, in the sender's name; a replay creates no more. It is system
-  work: an editor keeps their session.
+  work: an editor keeps their session. A report-sent mark creates the same
+  Principal-rule tasks in the marker's name. Returning to Engineer preserves
+  them.
 - **Return to Engineer** (reason) moves Report sent to With Engineer. With no
   Engineer it returns Unassigned; an Engineer's account must exist and be
   enabled. It is not needed to receive or answer a query.
@@ -413,7 +422,16 @@ Report sent Case urgent again.
   switches require.
 - **Unlink report evidence** (reason) runs only on a With Engineer Case,
   and the Case page offers it only there: it removes the Sent link and
-  moves no state. A Report sent Case goes back by Return to Engineer first.
+  moves no state. **Remove report sent mark** (reason) also requires With
+  Engineer, after **Return to Engineer**; it retires that work's mark and
+  keeps its History and tasks. A Report sent Case goes back by Return to
+  Engineer first.
+- If an e-mail is first retained while a mark is active, it stays unlinked.
+  After staff return and remove the mark, the exact message can be linked as
+  its replacement only when its original discovery time fell inside that
+  mark's active interval. The link keeps the mark's tasks and does not add
+  them again. If no retired mark covers discovery, linking follows the usual
+  after-send task rules.
 
 ## Queries
 
@@ -542,8 +560,10 @@ stale. Each Audit work bills its own fee.
 4. **The repair invoice.** A confirmed Repair invoice releases that hold
    back to With Engineer with its Engineer, whatever that account's state;
    the next report is the real one. A hold staff placed is not released by
-   a file. Released by hand instead, the Case is With Engineer and Generate
-   is refused with "Repair invoice" until one is filed.
+   a file. Released by hand instead, the Case is With Engineer and its initial
+   report can be changed and regenerated before the invoice is filed. Once an
+   initial and a real report have been sent, removing the confirmed invoice
+   leaves Generate refused with "Repair invoice" until one is filed.
 
 **Moves.** Upload, Change type and custody confirmation move the Case in
 their own act. The Worker's one-minute sweep moves it for every other route
@@ -562,9 +582,7 @@ Held, closed or archived. Only the authorisation is taken back: the Case
 keeps its state and Engineer, and a current initial report goes stale.
 
 **Fixed wording.** Report readiness lists "Authorise garage" with "Case
-record · The garage has not been authorised." and, once an initial report
-has been sent, "Repair invoice" with "Case files · No Repair invoice is
-filed on the Case.", each until met or waived
+record · The garage has not been authorised.", until met or waived
 ([reports-and-sending](reports-and-sending.md)). Refusals: "Authorise
 garage is not offered on this Case." and "Undo garage authorisation is not
 offered on this Case." The mail classification evidence line for a ULA
@@ -639,7 +657,7 @@ destination is required; Core refuses a request without one.
 | Not ready | A fresh chase is scheduled, the reason as what is missing. |
 | Review | Refused unless the instruction and images are complete, as the switches require. |
 | With Engineer | Keeps its Engineer; with none, Unassigned. |
-| Report sent | Only with retained report Sent evidence; else Core's generic refusal. |
+| Report sent | Only with retained report Sent evidence or an active report-sent mark; otherwise Core refuses. |
 
 ### Archive
 
@@ -727,7 +745,7 @@ the Case, each file the reader passed over gets its own line, in the words
 | Not ready, Review, With Engineer | Held | Place on Hold |
 | With Engineer (garage Audit) | Held, "Awaiting repair invoice" | Initial report's send accepted (automatic) |
 | Held | Previous state, or on from Not ready | Release Hold; for the repair invoice hold also a confirmed Repair invoice |
-| With Engineer | Report sent | Report Sent evidence linked |
+| With Engineer | Report sent | Report Sent evidence linked or report marked sent |
 | Report sent | With Engineer | Return to Engineer |
 | With Engineer, Report sent | Review | Return to Review |
 | Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit, once) |

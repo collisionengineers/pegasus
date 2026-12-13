@@ -205,7 +205,7 @@ public static class PrincipalSubmissionPolicy
     public static void RequireEnvelope(IReadOnlyList<PrincipalSubmissionFile> files)
     {
         ArgumentNullException.ThrowIfNull(files);
-        if (files.Count > IntakeEnvelopeLimits.MaximumBatchFileCount
+        if (files.Count > IntakeEnvelopeLimits.MaximumPrincipalApiFileCount
             || files.Any(file => file.Content.Length > IntakeEnvelopeLimits.MaximumPrincipalApiFileLength)
             || files.Sum(file => (long)file.Content.Length)
                 > IntakeEnvelopeLimits.MaximumPrincipalApiEnvelopeLength)

@@ -349,6 +349,18 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
 
             Entries.Add(new(stagedReceiptId, workItemId, processedReceiptId, attemptCount, maxAttempts, failureCode, terminal, exception));
         }
+
+        // Queued processing never files through the replay sweep.
+        public void CaseFilingFailure(
+            Guid receiptId,
+            Guid caseId,
+            long associationVersion,
+            int attempt,
+            int maxAttempts,
+            string failureCode,
+            bool terminal,
+            IReadOnlyList<CaseFilingFailureCause> causes) =>
+            throw new InvalidOperationException("Queued processing logs no Case-filing replay failure.");
     }
 
     private sealed record LoggedFailure(

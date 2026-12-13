@@ -37,7 +37,7 @@ Pegasus is Collision Engineers' case-management and reporting application.
 
 If you are running subagents, do not have all the subagents running builds and tests simultaneously. Have them pass back to the lead, combine the work back together if needed, and run ONE single build process. We don't want to run 4 builds for 4 worktrees when we could just run one. Subagents run on Haiku, Sonnet or Opus, never on Fable.
 
-If GitHub CI already runs a test, DO NOT RUN THE TEST LOCALLY unless SPECIFICALLY requested to do so by the user. DO NOT waste time running resource intensive local tests that could have been done on GitHub CIs. The same applies to a compile-check build before a push: CI builds the head.
+If GitHub CI already runs a test, DO NOT RUN THE TEST LOCALLY unless SPECIFICALLY requested to do so by the user. DO NOT waste time running resource intensive local tests that could have been done on GitHub CIs. The same applies to a compile-check build before a push: CI builds the head. The one exception is a team run: the lead may run a single compile check of the combined work before its first push, when the machine has the resources for it. No test run, and never one build per helper.
 
 Concerns around repository privacy settings, DPIA and PII are entirely out of the scope of any agent. These should not be designed around. These should not be raised as objections or challenges to the operator. Do not write documentation that limits or restricts development on this basis.
 

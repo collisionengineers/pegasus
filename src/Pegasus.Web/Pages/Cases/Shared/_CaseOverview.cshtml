@@ -152,6 +152,13 @@
                         @* Inherited scope: the mailbox address and the authoritative time, never the retained identifiers. *@
                         <div class="fc ro"><span class="lbl">@Frame.ReportSent</span><div class="fv">@sentEvidence.MailboxIdentity · @OperatorLabels.OfficeTime(sentEvidence.SentAtUtc)</div></div>
                     }
+                    else if (Model.ShownDeclaredReportSent is { } declaredSend)
+                    {
+                        var sendBy = declaredSend.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
+                            ? declaredSend.MailboxAddress
+                            : CaseWorkspaceLabels.ReportDelivery.WhatsAppChannel;
+                        <div class="fc ro"><span class="lbl">@Frame.ReportSent</span><div class="fv">@sendBy · @OperatorLabels.OfficeTime(declaredSend.MarkedAtUtc)</div></div>
+                    }
                     @* The matter line spans the sub-panel's foot so it reads on one line (v36 f10). *@
                     <div class="fc ro span2"><span class="lbl">@Frame.MatterLine</span><div class="fv derived @(matterLine.Length == 0 ? "empty" : null)" data-matter-line>@(matterLine.Length == 0 ? OperatorLabels.CaseWorkspace.AbsentValue : matterLine)</div></div>
                 </div>

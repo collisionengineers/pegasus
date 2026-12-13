@@ -38,8 +38,6 @@ internal sealed class EfIntakeMutationStore(
             throw new ArgumentException("A receipt, Case and distinct retained assets are required.", nameof(request));
         }
 
-        var operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId, request.AssociationVersion);
-        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(request.IntakeReceiptId, request.AssociationVersion);
         var assetIds = request.AssetIds.Order().ToArray();
         // The photo link hold-back is kept in the plan but not hashed: a
         // receipt's channel never changes, and hashing it would make every
@@ -71,9 +69,31 @@ internal sealed class EfIntakeMutationStore(
             return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
         }
 
-        var replay = await context.IntakeMutationHistory
-            .AsNoTracking()
-            .SingleOrDefaultAsync(item => item.OperationKey == operationKey, cancellationToken);
+        // A filing bound to an association version has that version's plan.
+        // Any other has the receipt's plan on this Case: a plan an earlier
+        // build recorded for the receipt alone is resumed only on its own
+        // Case, so a re-linked receipt is planned afresh on its new Case
+        // (#2656).
+        string operationKey;
+        string completionKey;
+        IntakeMutationHistoryEntity? replay;
+        if (request.AssociationVersion is { } planVersion)
+        {
+            operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId, planVersion);
+            completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(request.IntakeReceiptId, planVersion);
+            replay = await context.IntakeMutationHistory
+                .AsNoTracking()
+                .SingleOrDefaultAsync(item => item.OperationKey == operationKey, cancellationToken);
+        }
+        else
+        {
+            var ordinary = await IntakePromotionTarget.FindOrdinaryPlanAsync(
+                context, request.IntakeReceiptId, request.CaseId, cancellationToken);
+            operationKey = ordinary.PlanKey;
+            completionKey = ordinary.CompletionKey;
+            replay = ordinary.Plan;
+        }
+
         if (replay is not null)
         {
             if (replay.IntakeReceiptId != request.IntakeReceiptId
@@ -83,7 +103,9 @@ internal sealed class EfIntakeMutationStore(
                 throw new IntakeOperationConflictException();
             }
             if (await context.IntakeMutationHistory.AsNoTracking().AnyAsync(
-                    item => item.OperationKey == completionKey,
+                    item => item.OperationKey == completionKey
+                        && item.IntakeReceiptId == request.IntakeReceiptId
+                        && item.CaseId == request.CaseId,
                     cancellationToken))
             {
                 return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
@@ -174,11 +196,7 @@ internal sealed class EfIntakeMutationStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         if (isManualUpload)
         {
-            await context.Database.AcquireExclusiveAppLockAsync(
-                transaction,
-                EfImageIntakeStore.ManualSettlementLockResource,
-                "The manual image intake settlement could not be serialized.",
-                cancellationToken);
+            await AcquireSettlementLockAsync(context, transaction, cancellationToken);
         }
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.ReceiptId, cancellationToken);
@@ -622,63 +640,141 @@ internal sealed class EfIntakeMutationStore(
             request.CaseId,
             request.ExpectedCaseVersion,
             request.EditLeaseToken,
-            async (context, receipt, @case, _, token) =>
-            {
-                if (@case is null)
-                {
-                    throw new InvalidOperationException("A case is required for an intake association.");
-                }
-
-                if (receipt.ManualAssociation is { IsActive: true })
-                {
-                    throw new IntakeAssociationConflictException(
-                        IntakeAssociationMessages.ActiveManualAssociation);
-                }
-
-                if (receipt.ManualAssociation is null)
-                {
-                    receipt.ManualAssociation = new IntakeManualAssociationEntity
-                    {
-                        IntakeReceiptId = receipt.Id,
-                        IntakeReceipt = receipt,
-                        CaseId = @case.Id,
-                        Case = @case,
-                        IsActive = true,
-                        Version = 0,
-                        LinkedAtUtc = occurredAtUtc,
-                        ActorKind = request.Actor.Kind.ToString(),
-                        ActorSubjectId = request.Actor.SubjectId,
-                        ActorRolesJson = RolesJson(request.Actor),
-                        Reason = reason,
-                        LastOperationKey = request.OperationKey.Trim()
-                    };
-                }
-                else
-                {
-                    ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-                    var association = receipt.ManualAssociation;
-                    association.CaseId = @case.Id;
-                    association.Case = @case;
-                    association.IsActive = true;
-                    association.Version++;
-                    association.LinkedAtUtc = occurredAtUtc;
-                    association.UnlinkedAtUtc = null;
-                    association.ActorKind = request.Actor.Kind.ToString();
-                    association.ActorSubjectId = request.Actor.SubjectId;
-                    association.ActorRolesJson = RolesJson(request.Actor);
-                    association.Reason = reason;
-                    association.LastOperationKey = request.OperationKey.Trim();
-                    // A staff relink is a staff decision: the automatic
-                    // match-policy stamp from an earlier reversed automatic
-                    // association must not carry onto it.
-                    association.MatchPolicyKey = null;
-                    association.MatchPolicyVersion = null;
-                }
-                await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
-                    receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
-            },
+            (context, receipt, @case, _, token) =>
+                ApplyLinkAsync(context, receipt, @case, request, reason, occurredAtUtc, token),
             occurredAtUtc,
             cancellationToken);
+    }
+
+    public async Task LinkGroupAsync(
+        LinkIntakeGroupRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var ids = request.Members.Select(member => member.ReceiptId).ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Serialize against discard and a change of work state as well as
+        // another association. Take the same locks, in the same order, as Link.
+        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
+        await AcquireSettlementLockAsync(context, transaction, cancellationToken);
+        foreach (var id in ids)
+        {
+            await AcquireCaseQueryLockAsync(context, transaction, request.CaseId, id, cancellationToken);
+        }
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        var authority = await CaseMutationGuard.LoadAsync(context, request.CaseId, cancellationToken)
+            ?? throw new KeyNotFoundException("The case does not exist.");
+        if (authority.Version != request.ExpectedCaseVersion)
+        {
+            throw new IntakeVersionConflictException();
+        }
+        await authority.RequireStaffAuthorityAsync(context, request.Actor, request.ExpectedCaseVersion,
+            request.EditLeaseToken, occurredAtUtc, anyLifecycleState: true, cancellationToken);
+
+        var allMembersLinked = await EfIntakeSubmissionGroupStore.RequireAttachmentRosterAsync(
+            context, request.GroupId, ids, cancellationToken);
+        var receipts = await Receipts(context).Where(item => ids.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        if (await context.CaseIntakeLinks.AnyAsync(link => ids.Contains(link.IntakeReceiptId), cancellationToken))
+        {
+            throw new IntakeVersionConflictException();
+        }
+        if (await context.UnidentifiedItems.AnyAsync(item =>
+                item.OriginKind == nameof(UnidentifiedOriginKind.Receipt)
+                && ids.Contains(item.OriginId)
+                && item.State == nameof(UnidentifiedState.Resolved)
+                && item.ResolutionTargetKind == nameof(UnidentifiedResolutionTargetKind.Closed), cancellationToken))
+        {
+            throw new IntakeUnidentifiedClosedException();
+        }
+
+        for (var index = 0; index < request.Members.Count; index++)
+        {
+            var member = request.Members[index];
+            if (!receipts.TryGetValue(member.ReceiptId, out var receipt)
+                || receipt.Version != member.ExpectedIntakeVersion)
+            {
+                throw new IntakeVersionConflictException();
+            }
+            RequireLinkable(receipt, null, authority, request.Actor);
+            var link = new LinkIntakeRequest(receipt.Id, request.CaseId, receipt.Version, authority.Version,
+                request.EditLeaseToken, request.Actor, member.OperationKey, Reason: null);
+            var beforeJson = Snapshot(receipt);
+            await ApplyLinkAsync(context, receipt, authority.Case, link, null, occurredAtUtc, cancellationToken);
+            await RecordMutationAsync(context, receipt, authority, link.ExpectedIntakeVersion, link.ExpectedCaseVersion,
+                link.Actor, link.OperationKey.Trim(), null, "intake_case_linked", RequestHash("intake_case_linked", link),
+                occurredAtUtc, beforeJson, endsCommand: index == request.Members.Count - 1, cancellationToken);
+        }
+
+        // Every linked work item is already completed. There is no pending
+        // work to bring forward. Core requests completed-work replay after commit.
+        await EfUnidentifiedStore.ResolveLinkedGroupAsync(
+            context, request.GroupId, allMembersLinked, authority, occurredAtUtc, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task ApplyLinkAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        CaseEntity? @case,
+        LinkIntakeRequest request,
+        string? reason,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken token)
+    {
+        if (@case is null)
+        {
+            throw new InvalidOperationException("A case is required for an intake association.");
+        }
+
+        if (receipt.ManualAssociation is { IsActive: true })
+        {
+            throw new IntakeAssociationConflictException(
+                IntakeAssociationMessages.ActiveManualAssociation);
+        }
+
+        if (receipt.ManualAssociation is null)
+        {
+            receipt.ManualAssociation = new IntakeManualAssociationEntity
+            {
+                IntakeReceiptId = receipt.Id,
+                IntakeReceipt = receipt,
+                CaseId = @case.Id,
+                Case = @case,
+                IsActive = true,
+                Version = 0,
+                LinkedAtUtc = occurredAtUtc,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                ActorRolesJson = RolesJson(request.Actor),
+                Reason = reason,
+                LastOperationKey = request.OperationKey.Trim()
+            };
+        }
+        else
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+            var association = receipt.ManualAssociation;
+            association.CaseId = @case.Id;
+            association.Case = @case;
+            association.IsActive = true;
+            association.Version++;
+            association.LinkedAtUtc = occurredAtUtc;
+            association.UnlinkedAtUtc = null;
+            association.ActorKind = request.Actor.Kind.ToString();
+            association.ActorSubjectId = request.Actor.SubjectId;
+            association.ActorRolesJson = RolesJson(request.Actor);
+            association.Reason = reason;
+            association.LastOperationKey = request.OperationKey.Trim();
+            // A staff relink is a staff decision: the automatic
+            // match-policy stamp from an earlier reversed automatic
+            // association must not carry onto it.
+            association.MatchPolicyKey = null;
+            association.MatchPolicyVersion = null;
+        }
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
     }
 
     public async Task ReverseLinkAsync(
@@ -1024,11 +1120,7 @@ internal sealed class EfIntakeMutationStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         if (isCoverageAssociationMutation)
         {
-            await context.Database.AcquireExclusiveAppLockAsync(
-                transaction,
-                EfImageIntakeStore.ManualSettlementLockResource,
-                "The manual image intake settlement could not be serialized.",
-                cancellationToken);
+            await AcquireSettlementLockAsync(context, transaction, cancellationToken);
         }
         if (expectedCaseId is { } lockedCaseId)
         {
@@ -1087,7 +1179,6 @@ internal sealed class EfIntakeMutationStore(
 
         CaseEntity? @case = null;
         CaseMutationGuard? caseAuthority = null;
-        long? beforeCaseVersion = null;
         if (expectedCaseId is { } caseId)
         {
             // A staff link, and its reversal, reaches every Case in any
@@ -1108,24 +1199,71 @@ internal sealed class EfIntakeMutationStore(
                 cancellationToken);
             if (eventType == "intake_case_linked")
             {
-                var sourceReceipt = EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
-                if (!IntakeAssociationDestinationPolicy.CanOffer(sourceReceipt)
-                    || (caseAuthority.Workflow is { } linkWorkflow
-                        && !IntakeAssociationDestinationPolicy.IsViable(linkWorkflow.ArchivedAtUtc is not null)))
-                {
-                    throw new IntakeAssociationConflictException(
-                        "The selected case is not currently available for this retained source.");
-                }
+                RequireLinkable(receipt, acceptedCaseId, caseAuthority, actor);
             }
             @case = caseAuthority.Case;
-            beforeCaseVersion = caseAuthority.Version;
         }
-        var caseWorkflow = caseAuthority?.Workflow;
 
-
-        var beforeVersion = receipt.Version;
         var beforeJson = Snapshot(receipt);
         await mutate(context, receipt, @case, acceptedCaseId, cancellationToken);
+        await RecordMutationAsync(context, receipt, caseAuthority, expectedVersion, expectedCaseVersion,
+            actor, operationKey, reason, eventType, requestHash, occurredAtUtc, beforeJson,
+            endsCommand: true, cancellationToken);
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            if (eventType == "intake_case_linked")
+            {
+                // The link commits with the receipt's waiting work due now;
+                // a replay of the same key returned before this point.
+                await EfIntakeWorkStore.BringForwardForLinkAsync(
+                    context, receipt.Id, occurredAtUtc, cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new IntakeVersionConflictException();
+        }
+
+        return EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
+    }
+
+    private static void RequireLinkable(
+        IntakeReceiptEntity receipt, Guid? acceptedCaseId, CaseMutationGuard authority, ActionActor actor)
+    {
+        var source = EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
+        IntakeChannelPolicy.RequireSortableBy(actor, source.SourceIdentity);
+        if (!IntakeAssociationDestinationPolicy.CanOffer(source)
+            || (authority.Workflow is { } workflow
+                && !IntakeAssociationDestinationPolicy.IsViable(workflow.ArchivedAtUtc is not null)))
+        {
+            throw new IntakeAssociationConflictException(
+                "The selected case is not currently available for this retained source.");
+        }
+    }
+
+    private static async Task RecordMutationAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        CaseMutationGuard? caseAuthority,
+        long expectedVersion,
+        long? expectedCaseVersion,
+        ActionActor actor,
+        string operationKey,
+        string? reason,
+        string eventType,
+        string requestHash,
+        DateTimeOffset occurredAtUtc,
+        string beforeJson,
+        bool endsCommand,
+        CancellationToken cancellationToken)
+    {
+        var @case = caseAuthority?.Case;
+        var caseWorkflow = caseAuthority?.Workflow;
+        var beforeCaseVersion = caseAuthority?.Version;
+        var beforeVersion = receipt.Version;
         receipt.Version++;
         var queryRaised = false;
         var queryWithdrawn = false;
@@ -1143,7 +1281,14 @@ internal sealed class EfIntakeMutationStore(
                     context, receipt, caseWorkflow, actor.Kind, actor.SubjectId, occurredAtUtc, cancellationToken);
             }
         }
-        caseAuthority?.CompleteStaffMutation(context);
+        if (endsCommand)
+        {
+            caseAuthority?.CompleteStaffMutation(context);
+        }
+        else
+        {
+            caseAuthority?.AdvanceStaffMutation();
+        }
         if (caseWorkflow is not null && beforeCaseVersion is not null)
         {
             if (queryRaised || queryWithdrawn)
@@ -1208,25 +1353,6 @@ internal sealed class EfIntakeMutationStore(
             BeforeJson = beforeJson,
             AfterJson = eventType == "intake_case_linked" ? LinkSnapshot(receipt) : Snapshot(receipt)
         });
-
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-            if (eventType == "intake_case_linked")
-            {
-                // The link commits with the receipt's waiting work due now;
-                // a replay of the same key returned before this point.
-                await EfIntakeWorkStore.BringForwardForLinkAsync(
-                    context, receipt.Id, occurredAtUtc, cancellationToken);
-            }
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw new IntakeVersionConflictException();
-        }
-
-        return EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
     }
 
     /// <summary>
@@ -1284,6 +1410,9 @@ internal sealed class EfIntakeMutationStore(
         PegasusDbContext context,
         Guid receiptId,
         CancellationToken cancellationToken) =>
+        Receipts(context).SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
+
+    private static IQueryable<IntakeReceiptEntity> Receipts(PegasusDbContext context) =>
         context.IntakeReceipts
             .Include(item => item.Assets)
             .Include(item => item.InstructionDraft)
@@ -1291,8 +1420,15 @@ internal sealed class EfIntakeMutationStore(
             .Include(item => item.MailClassificationDecision)
             .Include(item => item.CaseMatchDecision)
             .Include(item => item.ManualAssociation)
-            .AsSplitQuery()
-            .SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
+            .AsSplitQuery();
+
+    private static Task AcquireSettlementLockAsync(
+        PegasusDbContext context, IDbContextTransaction transaction, CancellationToken cancellationToken) =>
+        context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "The manual image intake settlement could not be serialized.",
+            cancellationToken);
 
     internal static Task AcquireCaseQueryLockAsync(
         PegasusDbContext context,

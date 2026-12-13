@@ -122,6 +122,7 @@ internal sealed class WhatsAppMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
+    AutomationMcpOptions options,
     IWhatsAppBridgeStates? bridge = null,
     WhatsAppReaderDirectory? readers = null)
 {
@@ -492,21 +493,19 @@ internal sealed class WhatsAppMcpTools(
                         sha256,
                         file.Content,
                         inlineLimit,
-                        NoContentUrl,
-                        cancellationToken);
+                        contentUrl: null,
+                        cancellationToken,
+                        noContentUrlStep: NoOtherWay);
                 }
                 else
                 {
-                    var notice = $"The content ({file.Content.Length} bytes, {file.ContentType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; Pegasus has no other way to hand a WhatsApp file over.";
-                    delivery = new AutomationFileDelivery(
-                        false,
-                        notice,
-                        [
-                            new TextContentBlock
-                            {
-                                Text = $"{fileName} ({file.ContentType}, {file.Content.Length} bytes, SHA-256 {sha256}). {notice}"
-                            }
-                        ]);
+                    delivery = AutomationFileContent.Withheld(
+                        fileName,
+                        file.ContentType,
+                        file.Content.Length,
+                        sha256,
+                        AutomationFileContent.InlineLimitNotice(file.Content.Length, file.ContentType, inlineLimit, NoOtherWay),
+                        contentUrl: null);
                 }
 
                 return AutomationFileContent.ToResult(
@@ -558,6 +557,10 @@ internal sealed class WhatsAppMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                if (!context.IsStaff && options.IsWhatsAppClassifier(context.Actor.SubjectId) && !eligibleOnly)
+                {
+                    throw new McpException("eligibleOnly needs the version of every message in expectedVersions, as its row gave it.");
+                }
                 var ids = (messageIds ?? []).Distinct().ToList();
                 if (ids.Count is 0 or > LinkWhatsAppMessagesToCase.MaximumMessages || ids.Contains(Guid.Empty))
                 {
@@ -738,6 +741,10 @@ internal sealed class WhatsAppMcpTools(
             operationKey,
             async (context, key) =>
             {
+                if (!context.IsStaff && options.IsWhatsAppClassifier(context.Actor.SubjectId) && !eligibleOnly)
+                {
+                    throw new McpException("eligibleOnly needs the version of every message in expectedVersions, as its row gave it.");
+                }
                 var parsed = AutomationMcpErrors.ParseName<WhatsAppTriageDecision>(
                     decision, "The decision must be NoCaseNeeded or PrePegasusCase.");
                 var ids = (messageIds ?? []).Distinct().ToList();
@@ -765,7 +772,11 @@ internal sealed class WhatsAppMcpTools(
         WhatsAppAuditCategories.All
     ];
 
-    private const string NoContentUrl = "none: WhatsApp files are handed over inline only";
+    /// <summary>
+    /// What a WhatsApp download's notice offers where another download's
+    /// offers fetching contentUrl: Pegasus offers no URL for a WhatsApp file.
+    /// </summary>
+    private const string NoOtherWay = "Pegasus has no other way to hand a WhatsApp file over.";
 
     private const string AlreadyRecordedSentence =
         "The message's link already records one: nothing was added.";

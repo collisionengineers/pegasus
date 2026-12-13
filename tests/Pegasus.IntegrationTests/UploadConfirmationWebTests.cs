@@ -1,9 +1,11 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
@@ -493,7 +495,7 @@ public sealed class UploadConfirmationWebTests
             var picker = await IntakeWebDriver.GetHtmlAsync(client, url);
             Assert.DoesNotContain("up-subtitle", picker, StringComparison.Ordinal);
             Assert.DoesNotContain("up-explainer", picker, StringComparison.Ordinal);
-            Assert.Contains("20 files maximum", picker, StringComparison.Ordinal);
+            Assert.Contains("75 files maximum", picker, StringComparison.Ordinal);
             Assert.Contains("100.0 MB per file", picker, StringComparison.Ordinal);
             Assert.Contains("200.0 MB per upload", picker, StringComparison.Ordinal);
             Assert.Contains("data-max-bytes=\"100000000\"", picker, StringComparison.Ordinal);
@@ -1499,148 +1501,142 @@ public sealed class UploadConfirmationWebTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AttachGroupAddsEveryOpenMemberToTheChosenCase(bool interruptAfterFirstMember)
+    public async Task TheFirstWorkerCompletionSeesTheWholeUploadAndCannotInterruptItsLinks(bool sameBytes)
     {
         using var factory = new IntakeWebApplicationFactory(
-            "Development",
-            true,
-            recognitionEngine: new FakeVrmRecognitionEngine());
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
-        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "XY34 ZZZ", "GROUP-ATTACH-01");
-        var caseReference = await CaseReferenceAsync(factory, caseId);
+        var (groupId, caseId, reference) = await PrepareGroupAttachmentAsync(factory, client, sameBytes);
+        // The host discards queue publications. Finish creating the Case folder
+        // before staff review the version, or the first photograph stays pending.
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var target = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+        Assert.Equal("confirmed", target.CustodyState);
+        Assert.False(string.IsNullOrWhiteSpace(target.CustodyRootRemoteId));
+        Assert.False(target.ImagesComplete);
 
-        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
-        var upload = await IntakeWebDriver.PostUploadManyAsync(
-            client,
-            form.AntiforgeryToken,
-            form.ExternalReceiptToken,
-            [
-                ("overview.png", "image/png", Convert.FromBase64String(MultiFormatFixture.TinyPngBase64)),
-                ("close-up.png", "image/png", Convert.FromBase64String(MultiFormatFixture.TinyPngBase64))
-            ]);
-        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
-        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
-        await using (var reconcileScope = factory.Services.CreateAsyncScope())
-        {
-            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(reconcileScope.ServiceProvider);
-        }
-
-        await using var linkScope = factory.Services.CreateAsyncScope();
+        var worker = new FileFirstMemberImmediately(factory, groupId, caseId);
         var custodyCalls = new CustodyCallsRefused();
         using var attachmentFactory = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
-                services.RemoveAll<ILinkIntake>();
                 services.RemoveAll<ICaseArtifactCustody>();
                 services.AddSingleton<ICaseArtifactCustody>(custodyCalls);
-                services.AddSingleton<ILinkIntake>(new InterruptSecondLink(
-                    linkScope.ServiceProvider.GetRequiredService<ILinkIntake>(), interruptAfterFirstMember));
+                services.RemoveAll<IIntakeWorkEnqueuer>();
+                services.AddSingleton<IIntakeWorkEnqueuer>(worker);
             }));
         using var attachmentClient = attachmentFactory.CreateClient(
             new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        var confirmation = await ConfirmGroupAttachAsync(
-            factory, attachmentClient, groupId, caseId, caseReference);
-        Assert.Equal(interruptAfterFirstMember ? HttpStatusCode.OK : HttpStatusCode.Redirect, confirmation.StatusCode);
-        if (interruptAfterFirstMember)
-        {
-            Assert.Contains("1 file was completed before this stopped", confirmation.Body, StringComparison.Ordinal);
-            // The review dialog is rendered open again with the same reviewed
-            // roster, so the corrected decision is the same decision.
-            Assert.Contains("data-dialog=\"upload-confirm\" data-dialog-open-on-load=\"true\"", confirmation.Body, StringComparison.Ordinal);
-            Assert.Contains($"Confirm and add to {caseReference}", confirmation.Body, StringComparison.Ordinal);
-            Assert.Equal(2, SplitOccurrences(GroupAttachForm(confirmation.Body), "name=\"receiptVersions[").Count());
-            var refreshedPage = await IntakeWebDriver.GetHtmlAsync(
-                attachmentClient, $"/Upload/Group/{groupId:D}");
-            Assert.DoesNotContain("data-dialog=\"upload-confirm\" data-dialog-open-on-load=\"true\"", refreshedPage, StringComparison.Ordinal);
-            // No receipt links on the upload confirmation (received-file page removed,
-            // 13 September): the member left open is no longer offered "Review this file".
-            Assert.DoesNotContain("Review this file", refreshedPage, StringComparison.Ordinal);
-        }
-        var confirmationPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
-        Assert.DoesNotContain("could not be added", confirmationPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("No single case matched", confirmationPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("Nothing from this submission", confirmationPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("nothing left in this submission", confirmationPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("name=\"reason\"", confirmationPage, StringComparison.Ordinal);
+        var confirmation = await ConfirmGroupAttachAsync(factory, attachmentClient, groupId, caseId, reference);
 
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
-            var group = await groups.GetAsync(groupId, CancellationToken.None);
-            Assert.NotNull(group);
-            var receipts = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
-            var statuses = scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>();
-            var linked = 0;
-            foreach (var member in group!.Members)
-            {
-                var status = await statuses.GetAsync(member.StagedReceiptId, CancellationToken.None);
-                Assert.NotNull(status);
-                var receipt = await receipts.GetAsync(
-                    status!.ProcessedReceiptId ?? status.StagedReceiptId, CancellationToken.None);
-                Assert.NotNull(receipt);
-                if (receipt!.CurrentCaseId == caseId)
-                {
-                    linked++;
-                }
-            }
-            Assert.Equal(interruptAfterFirstMember ? 1 : 2, linked);
-            if (!interruptAfterFirstMember)
-            {
-                // The last member's link settled the group-owned item itself,
-                // before any Worker replay or sweep.
-                var settled = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
-                    .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None);
-                Assert.NotNull(settled);
-                Assert.Equal(UnidentifiedState.Resolved, settled!.State);
-                Assert.Equal(caseId.ToString("N"), settled.ResolutionTargetId);
-            }
-        }
-
-        // Replay the original HTTP form after every member is complete.  The
-        // handler must not discard this exact reviewed roster merely because
-        // the page now has no open decision card.
-        var replayFields = new Dictionary<string, string>
-        {
-            ["caseId"] = caseId.ToString("D"),
-            ["reference"] = caseReference,
-            ["operationId"] = confirmation.OperationId.ToString("D"),
-            ["caseVersion"] = confirmation.CaseVersion.ToString(CultureInfo.InvariantCulture)
-        };
-        foreach (var receiptVersion in confirmation.ReceiptVersions)
-        {
-            replayFields[$"receiptVersions[{receiptVersion.Key:D}]"] = receiptVersion.Value.ToString(CultureInfo.InvariantCulture);
-        }
-        var replay = await PostGroupHandlerAsync(
-            attachmentClient, $"/Upload/Group/{groupId:D}?handler=AttachGroup", replayFields);
-        Assert.Equal(HttpStatusCode.Redirect, replay);
-        // The Web request never reached custody (and so never Box): filing is the
-        // Worker's replay of each member's work.
+        // The enqueuer runs the real Worker before returning to LinkIntake.
+        // With a transaction per member, it saw only one link, advanced the
+        // Case and invalidated the reviewed version for the next member.
+        Assert.True(worker.VersionAfterFiling > worker.VersionBeforeFiling);
+        Assert.Equal(confirmation.CaseVersion + 2, worker.VersionBeforeFiling);
+        Assert.Equal(2, worker.LinksBeforeFiling);
+        Assert.Equal(UnidentifiedState.Resolved, worker.StateBeforeFiling);
+        Assert.Equal(HttpStatusCode.Redirect, confirmation.StatusCode);
         Assert.Equal(0, custodyCalls.Calls);
-        foreach (var receiptId in confirmation.ReceiptVersions.Keys)
+        Assert.Equal(2, worker.Enqueued.Count);
+        Assert.Equal(2, worker.Enqueued.Distinct().Count());
+
+        var ids = confirmation.ReceiptVersions.Keys.ToArray();
+        var completion = await db.IntakeMutationHistory.AsNoTracking().SingleAsync(item =>
+            item.IntakeReceiptId == ids[0] && item.CaseId == caseId
+            && item.EventType == "intake_case_evidence_promotion_completed");
+        Assert.Equal(worker.VersionBeforeFiling, completion.BeforeCaseVersion);
+        Assert.Equal(worker.VersionAfterFiling, completion.AfterCaseVersion);
+        Assert.True(await db.Cases.AnyAsync(item => item.Id == caseId && item.ImagesComplete));
+        Assert.Equal(2, await db.IntakeMutationHistory.CountAsync(item =>
+            ids.Contains(item.IntakeReceiptId) && item.CaseId == caseId && item.EventType == "intake_case_linked"));
+        foreach (var id in ids)
         {
-            await AssertLinkedAsync(factory, receiptId, caseId);
-            Assert.Empty(await FiledDocumentsAsync(factory, receiptId, caseId));
-            await IntakeWebDriver.ReplayLinkedFilingAsync(linkScope.ServiceProvider, receiptId);
+            await AssertLinkedAsync(factory, id, caseId);
         }
-        var groupItem = await linkScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+        await using var scope = factory.Services.CreateAsyncScope();
+        await IntakeWebDriver.ReplayLinkedFilingAsync(scope.ServiceProvider, ids[1]);
+        var groupItem = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
             .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None);
         Assert.NotNull(groupItem);
-        Assert.Equal(UnidentifiedState.Resolved, groupItem!.State);
         Assert.Equal(UnidentifiedResolutionTargetKind.InstructionCase, groupItem.ResolutionTargetKind);
         Assert.Equal(caseId.ToString("N"), groupItem.ResolutionTargetId);
         var afterPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
         Assert.DoesNotContain("data-upload-phase=\"decision\"", afterPage, StringComparison.Ordinal);
         Assert.Contains("Added to Case", afterPage, StringComparison.Ordinal);
         Assert.Contains($"href=\"/Cases/{caseId:D}\"", afterPage, StringComparison.Ordinal);
-        await using var db = await linkScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
-            .CreateDbContextAsync();
-        var historyCount = await db.Database.SqlQueryRaw<int>(
-            "SELECT COUNT(*) AS Value FROM IntakeMutationHistory").SingleAsync();
-        Assert.Equal(HttpStatusCode.Redirect, await PostGroupHandlerAsync(
-            attachmentClient, $"/Upload/Group/{groupId:D}?handler=AttachGroup", replayFields));
-        Assert.Equal(historyCount, await db.Database.SqlQueryRaw<int>(
-            "SELECT COUNT(*) AS Value FROM IntakeMutationHistory").SingleAsync());
+        Assert.DoesNotContain("name=\"reason\"", afterPage, StringComparison.Ordinal);
+
+        var historyCount = await db.IntakeMutationHistory.CountAsync();
+        Assert.Equal(HttpStatusCode.Redirect,
+            await RetryGroupAttachmentAsync(attachmentClient, groupId, caseId, reference, confirmation));
+        Assert.Equal(historyCount, await db.IntakeMutationHistory.CountAsync());
+        Assert.Equal(2, worker.Enqueued.Count);
+        Assert.Equal(1, await db.UnidentifiedHistory.CountAsync(item =>
+            item.UnidentifiedItemId == groupItem.Id && item.NewState == nameof(UnidentifiedState.Resolved)));
+    }
+
+    [Fact]
+    public async Task FailureBeforeCommitRollsBackEveryLinkAndTheSameFormCanRetryEvenIfTheCommitReplyIsLost()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (groupId, caseId, reference) = await PrepareGroupAttachmentAsync(factory, client, sameBytes: true);
+        var worker = new FileFirstMemberImmediately(factory, groupId, caseId);
+        var faults = new InterruptGroupCommit(caseId);
+        using var attachmentFactory = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IIntakeWorkEnqueuer>();
+                services.AddSingleton<IIntakeWorkEnqueuer>(worker);
+                services.ConfigureDbContext<PegasusDbContext>(
+                    options => options.AddInterceptors(faults), ServiceLifetime.Singleton);
+            }));
+        using var attachmentClient = attachmentFactory.CreateClient(
+            new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var historyCount = await db.IntakeMutationHistory.CountAsync();
+        var confirmation = await ConfirmGroupAttachAsync(factory, attachmentClient, groupId, caseId, reference);
+        Assert.True(faults.InterruptedBeforeCommit);
+        Assert.Equal(HttpStatusCode.OK, confirmation.StatusCode);
+        Assert.Contains("Nothing from this submission could be added to that case.", confirmation.Body, StringComparison.Ordinal);
+        Assert.Contains("data-dialog=\"upload-confirm\" data-dialog-open-on-load=\"true\"", confirmation.Body, StringComparison.Ordinal);
+        Assert.Equal(2, SplitOccurrences(GroupAttachForm(confirmation.Body), "name=\"receiptVersions[").Count());
+        Assert.Equal(confirmation.CaseVersion, await CaseVersionAsync(factory, caseId));
+        Assert.Equal(historyCount, await db.IntakeMutationHistory.CountAsync());
+        Assert.Empty(worker.Enqueued);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var unidentified = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
+        var origin = UnidentifiedOrigin.SubmissionGroup(groupId);
+        Assert.Equal(UnidentifiedState.Open, (await unidentified.GetByOriginAsync(origin, CancellationToken.None))!.State);
+        foreach (var (id, version) in confirmation.ReceiptVersions)
+        {
+            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(id, CancellationToken.None);
+            Assert.Null(receipt!.CurrentCaseId);
+            Assert.Equal(version, receipt.Version);
+            Assert.Empty(await FiledDocumentsAsync(factory, id, caseId));
+        }
+
+        // The second write commits but the caller loses the reply. Only a
+        // fresh read of the identical links can acknowledge this as success.
+        Assert.Equal(HttpStatusCode.Redirect,
+            await RetryGroupAttachmentAsync(attachmentClient, groupId, caseId, reference, confirmation));
+        Assert.True(faults.InterruptedAfterCommit);
+        Assert.Empty(worker.Enqueued);
+        Assert.Equal(UnidentifiedState.Resolved, (await unidentified.GetByOriginAsync(origin, CancellationToken.None))!.State);
+        foreach (var id in confirmation.ReceiptVersions.Keys)
+        {
+            await AssertLinkedAsync(factory, id, caseId);
+        }
+
+        // The lost acknowledgement prevented the direct handoff. The
+        // Worker's ordinary sweep can see and file both committed links.
+        var replay = await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider).ExecuteAsync(50);
+        Assert.Equal(2, replay.Filed);
+        Assert.Equal(0, replay.Failures);
     }
 
     [Theory]
@@ -2702,6 +2698,46 @@ public sealed class UploadConfirmationWebTests
         return (receipt!.Version, workflow!.Version);
     }
 
+    private static async Task<(Guid GroupId, Guid CaseId, string Reference)> PrepareGroupAttachmentAsync(
+        IntakeWebApplicationFactory factory, HttpClient client, bool sameBytes)
+    {
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "XY34 ZZZ", "GROUP-ATTACH-01");
+        // The seed Case normally has all its pictures. Make filing the
+        // first photograph a real change to the Case's image completeness.
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        await db.Cases.Where(item => item.Id == caseId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.ImagesComplete, false));
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var first = MultiFormatFixture.Photograph(1, SkiaSharp.SKEncodedImageFormat.Png);
+        var second = sameBytes ? first : MultiFormatFixture.Photograph(2, SkiaSharp.SKEncodedImageFormat.Png);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, form.AntiforgeryToken, form.ExternalReceiptToken,
+            [("overview.png", "image/png", first), ("close-up.png", "image/png", second)]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+        await using var scope = factory.Services.CreateAsyncScope();
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+        return (groupId, caseId, await CaseReferenceAsync(factory, caseId));
+    }
+
+    private static Task<HttpStatusCode> RetryGroupAttachmentAsync(
+        HttpClient client, Guid groupId, Guid caseId, string reference, GroupAttachConfirmation confirmation)
+    {
+        var fields = new Dictionary<string, string>
+        {
+            ["caseId"] = caseId.ToString("D"),
+            ["reference"] = reference,
+            ["operationId"] = confirmation.OperationId.ToString("D"),
+            ["caseVersion"] = confirmation.CaseVersion.ToString(CultureInfo.InvariantCulture)
+        };
+        foreach (var (id, version) in confirmation.ReceiptVersions)
+        {
+            fields[$"receiptVersions[{id:D}]"] = version.ToString(CultureInfo.InvariantCulture);
+        }
+        return PostGroupHandlerAsync(client, $"/Upload/Group/{groupId:D}?handler=AttachGroup", fields);
+    }
+
     private static async Task<GroupAttachConfirmation> ConfirmGroupAttachAsync(
         IntakeWebApplicationFactory factory,
         HttpClient client,
@@ -2838,17 +2874,80 @@ public sealed class UploadConfirmationWebTests
         }
     }
 
-    private sealed class InterruptSecondLink(ILinkIntake inner, bool interrupt) : ILinkIntake
+    private sealed class FileFirstMemberImmediately(
+        IntakeWebApplicationFactory factory, Guid groupId, Guid caseId) : IIntakeWorkEnqueuer
     {
-        private int _calls;
+        public List<Guid> Enqueued { get; } = [];
+        public int LinksBeforeFiling { get; private set; }
+        public UnidentifiedState? StateBeforeFiling { get; private set; }
+        public long VersionBeforeFiling { get; private set; }
+        public long VersionAfterFiling { get; private set; }
 
-        public Task ExecuteAsync(LinkIntakeRequest request, CancellationToken cancellationToken = default)
+        public async Task EnqueueAsync(Guid stagedReceiptId, CancellationToken cancellationToken)
         {
-            if (interrupt && Interlocked.Increment(ref _calls) == 2)
+            Enqueued.Add(stagedReceiptId);
+            if (Enqueued.Count != 1)
             {
-                throw new InvalidOperationException("Injected interruption after the first committed member.");
+                return;
             }
-            return inner.ExecuteAsync(request, cancellationToken);
+
+            // A separate scope on the original host has the real custody
+            // implementation. Observe committed state before replay can settle anything.
+            await using var scope = factory.Services.CreateAsyncScope();
+            await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+            // Acceptance also linked the instruction. Count only this upload's
+            // processed receipts, even when two members have identical bytes.
+            LinksBeforeFiling = await (
+                from member in db.IntakeSubmissionGroupMembers
+                join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
+                join link in db.IntakeManualAssociations on work.ProcessedReceiptId equals (Guid?)link.IntakeReceiptId
+                where member.GroupId == groupId && link.CaseId == caseId && link.IsActive
+                select link.IntakeReceiptId)
+                .Distinct()
+                .CountAsync(cancellationToken);
+            StateBeforeFiling = (await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), cancellationToken))?.State;
+            VersionBeforeFiling = await CaseVersionAsync(factory, caseId);
+            await IntakeWebDriver.CreateProcessor(scope.ServiceProvider).ExecuteAsync(stagedReceiptId, cancellationToken);
+            VersionAfterFiling = await CaseVersionAsync(factory, caseId);
+        }
+    }
+
+    // Both faults occur after SaveChanges has written the two associations
+    // and the group resolution. Only the second transaction actually commits.
+    private sealed class InterruptGroupCommit(Guid caseId) : DbTransactionInterceptor
+    {
+        public bool InterruptedBeforeCommit { get; private set; }
+        public bool InterruptedAfterCommit { get; private set; }
+
+        private bool IsGroupWrite(DbContext? context) =>
+            context is PegasusDbContext db
+            && db.IntakeManualAssociations.Local.Count(item => item.CaseId == caseId && item.IsActive) == 2
+            && db.UnidentifiedHistory.Local.Any(item => item.NewState == nameof(UnidentifiedState.Resolved));
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!InterruptedBeforeCommit && IsGroupWrite(eventData.Context))
+            {
+                InterruptedBeforeCommit = true;
+                throw new TimeoutException();
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (IsGroupWrite(eventData.Context))
+            {
+                InterruptedAfterCommit = true;
+                throw new TimeoutException();
+            }
+
+            return Task.CompletedTask;
         }
     }
 

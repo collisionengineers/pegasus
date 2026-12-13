@@ -36,7 +36,8 @@ internal sealed record AutomationFileItem(
 /// budget, single-file PDF downloads return text pages and scanned-page image
 /// blocks, and a small text file returns its text. Other download tools keep
 /// the PDF's page text. Anything else, and any file past the custody bound,
-/// arrives as metadata plus the authenticated content URL. The structured
+/// arrives as metadata plus the authenticated content URL where the file has
+/// one. The structured
 /// result always carries the file's identity, size and SHA-256, so a scripted
 /// caller loses nothing.
 /// </summary>
@@ -76,6 +77,13 @@ internal static class AutomationFileContent
         && contentLength <= AutomationMcpErrors.MaximumDocumentBytes
         && (IsImage(mediaType) || IsPdf(mediaType) || (IsText(mediaType) && contentLength <= inlineLimit));
 
+    /// <summary>
+    /// One file's content. A file with no content URL (a null
+    /// <paramref name="contentUrl"/>) names no URL in any notice or tail: a
+    /// notice that would offer only fetching it offers
+    /// <paramref name="noContentUrlStep"/> in its place, and one with another
+    /// step keeps that step alone.
+    /// </summary>
     public static async Task<AutomationFileDelivery> DeliverAsync(
         IRenderImageForDelivery images,
         IExtractPdfPageText pdfText,
@@ -85,12 +93,14 @@ internal static class AutomationFileContent
         string sha256,
         ReadOnlyMemory<byte> content,
         int inlineLimit,
-        string contentUrl,
+        string? contentUrl,
         CancellationToken cancellationToken,
         int? fromPage = null,
-        bool renderScannedPages = false)
+        bool renderScannedPages = false,
+        string? noContentUrlStep = null)
     {
         var summary = Summary(fileName, mediaType, contentLength, sha256);
+        var original = Original.Of(contentUrl, noContentUrlStep);
         if (fromPage is < 1)
         {
             throw new McpException("fromPage must be 1 or greater.");
@@ -109,14 +119,14 @@ internal static class AutomationFileContent
                     true,
                     null,
                     [
-                        new TextContentBlock { Text = summary + CaptionTail(rendered.Width, rendered.Height, rendered.Downscaled) },
+                        new TextContentBlock { Text = summary + CaptionTail(rendered.Width, rendered.Height, rendered.Downscaled, original.HasUrl) },
                         ImageContentBlock.FromBytes(rendered.Content, rendered.MediaType)
                     ]);
             }
             return Withheld(
                 summary,
-                $"The image could not be rendered within {inlineLimit} bytes; fetch contentUrl with this bearer token.",
-                contentUrl);
+                $"The image could not be rendered within {inlineLimit} bytes; {original.Step}",
+                original.Url);
         }
 
         if (IsPdf(mediaType))
@@ -129,7 +139,7 @@ internal static class AutomationFileContent
                 fromPage: firstPage);
             if (extracted is null)
             {
-                return Withheld(summary, UnreadablePdfNotice, contentUrl);
+                return Withheld(summary, UnreadablePdf + original.Step, original.Url);
             }
             if (firstPage > extracted.PageCount)
             {
@@ -147,16 +157,17 @@ internal static class AutomationFileContent
                     extracted,
                     firstPage,
                     inlineLimit,
-                    contentUrl,
+                    original,
                     cancellationToken);
             }
 
             return PageText(
-                summary + PdfHeaderTail(extracted.PageCount),
+                summary + PdfHeaderTail(extracted.PageCount, hasContentUrl: original.HasUrl),
                 extracted,
                 inlineLimit,
                 firstPage,
-                renderScannedPages);
+                renderScannedPages,
+                original.HasUrl);
         }
 
         if (IsText(mediaType) && contentLength <= inlineLimit)
@@ -172,8 +183,8 @@ internal static class AutomationFileContent
 
         return Withheld(
             summary,
-            $"The content ({contentLength} bytes, {mediaType}) is not delivered inline; fetch contentUrl with this bearer token.",
-            contentUrl);
+            $"The content ({contentLength} bytes, {mediaType}) is not delivered inline; {original.Step}",
+            original.Url);
     }
 
     /// <summary>
@@ -205,14 +216,17 @@ internal static class AutomationFileContent
         PdfTextExtraction extracted,
         int inlineLimit,
         int fromPage = 1,
-        bool continuation = false)
+        bool continuation = false,
+        bool hasContentUrl = true)
     {
         var blocks = PdfBlocks(header, extracted);
         var nextPage = extracted.Pages.Count == 0 ? fromPage : extracted.Pages[^1].Number + 1;
         var notice = nextPage <= extracted.PageCount
             ? continuation
-                ? ContinuationNotice(nextPage)
-                : $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
+                ? ContinuationNotice(nextPage, hasContentUrl)
+                : hasContentUrl
+                    ? $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
+                    : $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes."
             : null;
         if (notice is not null)
         {
@@ -230,10 +244,13 @@ internal static class AutomationFileContent
         PdfTextExtraction extracted,
         int fromPage,
         int inlineLimit,
-        string contentUrl,
+        Original original,
         CancellationToken cancellationToken)
     {
-        var headerTail = PdfHeaderTail(extracted.PageCount, hasScannedPages: extracted.Pages.Any(page => page.NeedsOcr));
+        var headerTail = PdfHeaderTail(
+            extracted.PageCount,
+            hasScannedPages: extracted.Pages.Any(page => page.NeedsOcr),
+            hasContentUrl: original.HasUrl);
         var header = summary + headerTail;
         var blocks = new List<ContentBlock> { new TextContentBlock { Text = header } };
         var charged = Encoding.UTF8.GetByteCount(header);
@@ -261,7 +278,7 @@ internal static class AutomationFileContent
             var textBytes = Encoding.UTF8.GetByteCount(text);
             var hasMorePages = page.Number < extracted.PageCount;
             var followingPageNoticeBytes = hasMorePages && !wholeTextRangeFits
-                ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1))
+                ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1, original.HasUrl))
                 : 0;
             var reservedNoticeBytes = followingPageNoticeBytes;
 
@@ -367,20 +384,21 @@ internal static class AutomationFileContent
         {
             return Withheld(
                 summary,
-                InlineLimitNotice(content.Length, mediaType, inlineLimit),
-                contentUrl);
+                InlineLimitNotice(content.Length, mediaType, inlineLimit, original.Step),
+                original.Url);
         }
 
         var notice = nextPage is { } firstOmitted
-            ? ContinuationNotice(firstOmitted)
+            ? ContinuationNotice(firstOmitted, original.HasUrl)
             : null;
         if (charged + (notice is null ? 0 : Encoding.UTF8.GetByteCount(notice)) > inlineLimit)
         {
             var withheldNotice = InlineLimitNotice(
                 content.Length,
                 mediaType,
-                inlineLimit);
-            return Withheld(summary, withheldNotice, contentUrl);
+                inlineLimit,
+                original.Step);
+            return Withheld(summary, withheldNotice, original.Url);
         }
         if (notice is not null)
         {
@@ -393,17 +411,25 @@ internal static class AutomationFileContent
     private static int EncodedImageByteBound(int availableBytes) =>
         availableBytes < 4 ? 0 : availableBytes / 4 * 3;
 
-    private static string ContinuationNotice(int nextPage) =>
-        $"Pages from {nextPage} were not included; call again with fromPage={nextPage}. Fetch contentUrl with this bearer token.";
+    private static string ContinuationNotice(int nextPage, bool hasContentUrl = true) =>
+        hasContentUrl
+            ? $"Pages from {nextPage} were not included; call again with fromPage={nextPage}. Fetch contentUrl with this bearer token."
+            : $"Pages from {nextPage} were not included; call again with fromPage={nextPage}.";
 
     /// <summary>
-    /// The notice a download uses when the bytes are not handed back inline.
+    /// The notice a download uses when the bytes are not handed back inline,
+    /// ending with <paramref name="step"/>: fetching contentUrl unless the
+    /// file has none.
     /// </summary>
     public static string InlineLimitNotice(
         long contentLength,
         string mediaType,
-        int inlineLimit) =>
-        $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token.";
+        int inlineLimit,
+        string step = FetchContentUrl) =>
+        $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; {step}";
+
+    /// <summary>The step a notice offers when the file's original bytes are at contentUrl.</summary>
+    private const string FetchContentUrl = "fetch contentUrl with this bearer token.";
 
     /// <summary>The reason a batch item that does not fit whole in what remains is withheld.</summary>
     public static string DoesNotFitWholeNotice(int inlineLimit) =>
@@ -422,8 +448,10 @@ internal static class AutomationFileContent
         CultureInfo.InvariantCulture,
         $"The image is oversized (over {DeliveryImageRendering.MaximumPixels:N0} pixels); fetch contentUrl with this bearer token.");
 
-    public const string UnreadablePdfNotice =
-        "The PDF could not be read for text; fetch contentUrl with this bearer token.";
+    public const string UnreadablePdfNotice = UnreadablePdf + FetchContentUrl;
+
+    /// <summary>The reason a PDF that cannot be read is withheld, before the step the notice offers.</summary>
+    private const string UnreadablePdf = "The PDF could not be read for text; ";
 
     /// <summary>The reason a Word document with no readable rendering is withheld.</summary>
     public const string UnrenderedWordNotice =
@@ -531,14 +559,14 @@ internal static class AutomationFileContent
         return deliveries;
     }
 
-    /// <summary>The metadata-only answer, with the reason and where the bytes are.</summary>
+    /// <summary>The metadata-only answer, with the reason and where the bytes are, if the file has a content URL.</summary>
     public static AutomationFileDelivery Withheld(
         string fileName,
         string mediaType,
         long contentLength,
         string sha256,
         string notice,
-        string contentUrl) =>
+        string? contentUrl) =>
         Withheld(Summary(fileName, mediaType, contentLength, sha256), notice, contentUrl);
 
     public static CallToolResult ToResult(AutomationFileDelivery delivery, object structured) =>
@@ -770,19 +798,29 @@ internal static class AutomationFileContent
         Encoding.UTF8.GetByteCount(PdfHeaderTail(1))
         + Encoding.UTF8.GetByteCount(PageHeading(new PdfPageText(1, string.Empty, NeedsOcr: false, Truncated: false), 1));
 
-    /// <summary>What follows the summary in an image's caption.</summary>
-    private static string CaptionTail(int width, int height, bool downscaled) =>
-        downscaled
+    /// <summary>
+    /// What follows the summary in an image's caption. A file with no
+    /// content URL drops the clause naming it, so the batch's longest caption
+    /// (always with one) stays the longest.
+    /// </summary>
+    private static string CaptionTail(int width, int height, bool downscaled, bool hasContentUrl = true) =>
+        downscaled && hasContentUrl
             ? $" Shown at {width}x{height}; the original is unchanged at contentUrl."
             : $" Shown at {width}x{height}.";
 
-    /// <summary>What follows the summary in a PDF's header block.</summary>
+    /// <summary>
+    /// What follows the summary in a PDF's header block. A file with no
+    /// content URL drops the sentence naming it; the batch, whose shortest
+    /// tail this sets, always has one.
+    /// </summary>
     private static string PdfHeaderTail(
         int pageCount,
-        bool hasScannedPages = false) =>
-        hasScannedPages
-            ? $" {pageCount} page(s); page text and scanned page pictures follow. The PDF itself is at contentUrl."
-            : $" {pageCount} page(s); text follows per page. The PDF itself is at contentUrl.";
+        bool hasScannedPages = false,
+        bool hasContentUrl = true) =>
+        (hasScannedPages
+            ? $" {pageCount} page(s); page text and scanned page pictures follow."
+            : $" {pageCount} page(s); text follows per page.")
+        + (hasContentUrl ? " The PDF itself is at contentUrl." : string.Empty);
 
     /// <summary>What follows the summary in a Word document's header block.</summary>
     private static string WordHeaderTail(int pageCount) =>
@@ -794,16 +832,21 @@ internal static class AutomationFileContent
     private static AutomationFileDelivery Withheld(
         string summary,
         string notice,
-        string contentUrl) =>
+        string? contentUrl) =>
         new(false, notice,
         [new TextContentBlock
         {
             Text = summary + WithheldTail(notice, contentUrl)
         }]);
 
-    /// <summary>What follows the summary in a metadata-only line: the reason and where the bytes are.</summary>
-    private static string WithheldTail(string notice, string contentUrl) =>
-        $" {notice} contentUrl: {contentUrl}";
+    /// <summary>
+    /// What follows the summary in a metadata-only line: the reason and,
+    /// when the file has a content URL, where the bytes are.
+    /// </summary>
+    private static string WithheldTail(string notice, string? contentUrl) =>
+        contentUrl is null
+            ? $" {notice}"
+            : $" {notice} contentUrl: {contentUrl}";
 
     private static string Summary(string fileName, string mediaType, long contentLength, string sha256) =>
         $"{fileName} ({mediaType}, {contentLength} bytes, SHA-256 {sha256}).";
@@ -821,6 +864,26 @@ internal static class AutomationFileContent
     /// and whether its type and size admit its content at all.
     /// </summary>
     private readonly record struct Entry(AutomationFileItem Item, string Summary, int SummaryBytes, bool Admitted);
+
+    /// <summary>
+    /// Where a single download's original bytes are: at <see cref="Url"/>, or,
+    /// for a file with no content URL, nowhere a notice can send the caller, so
+    /// <see cref="Step"/> is the caller's own sentence in place of fetching it.
+    /// </summary>
+    private readonly record struct Original(string? Url, string Step)
+    {
+        public bool HasUrl => Url is not null;
+
+        public static Original Of(string? contentUrl, string? noContentUrlStep)
+        {
+            if (contentUrl is not null)
+            {
+                return new(contentUrl, FetchContentUrl);
+            }
+            ArgumentException.ThrowIfNullOrWhiteSpace(noContentUrlStep);
+            return new(null, noContentUrlStep);
+        }
+    }
 
     /// <summary>The largest image that fits what remains after the longest caption and base64's growth.</summary>
     private static int ImageBound(Entry entry, int remaining) =>

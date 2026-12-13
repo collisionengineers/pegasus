@@ -24,4 +24,16 @@ public sealed class IntakeUploadFilePolicyTests
 
         Assert.False(IntakeUploadFilePolicy.IsAccepted("walkaround.mov", IntakeUploadFilePolicy.Mp4MediaType, mp4));
     }
+
+    [Fact]
+    public void AcceptsOpenDocumentTextByExtensionAndMediaType()
+    {
+        var zipHeader = "PK\x03\x04"u8.ToArray();
+
+        Assert.Equal(IntakeUploadFilePolicy.OdtMediaType, IntakeUploadFilePolicy.MediaTypeFor("photos.odt"));
+        Assert.Equal(IntakeUploadFilePolicy.OdtMediaType, IntakeUploadFilePolicy.MediaTypeFor("PHOTOS.ODT"));
+        Assert.Equal(".odt", IntakeUploadFilePolicy.ExtensionFor(IntakeUploadFilePolicy.OdtMediaType));
+        Assert.True(IntakeUploadFilePolicy.IsAccepted("photos.odt", IntakeUploadFilePolicy.OdtMediaType, zipHeader));
+        Assert.Null(IntakeUploadFilePolicy.HeaderMatches("photos.odt", IntakeUploadFilePolicy.OdtMediaType, zipHeader));
+    }
 }

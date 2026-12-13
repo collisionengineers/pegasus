@@ -230,8 +230,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Equal(3, request.Files.Count);
         Assert.Equal([first.MessageId, second.MessageId, fourth.MessageId], store.Marked.Select(m => m.MessageId).ToArray());
 
-        // File-count cap takes at most MaximumBatchFileCount images per burst.
-        var many = Enumerable.Range(1, IntakeEnvelopeLimits.MaximumBatchFileCount + 2)
+        // File-count cap takes at most MaximumWhatsAppBurstFileCount images per burst.
+        var many = Enumerable.Range(1, IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 2)
             .Select(index => Image(index, At.AddSeconds(index)))
             .ToArray();
         var capStore = new FakeStore(Burst(many[0].MessageId, many));
@@ -240,8 +240,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
 
         var capSummary = await capSettle.ExecuteAsync(5, CancellationToken.None);
 
-        Assert.Equal(IntakeEnvelopeLimits.MaximumBatchFileCount, capSummary.Images);
-        Assert.Equal(IntakeEnvelopeLimits.MaximumBatchFileCount, Assert.Single(capGroup.Requests).Files.Count);
+        Assert.Equal(IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount, capSummary.Images);
+        Assert.Equal(IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount, Assert.Single(capGroup.Requests).Files.Count);
     }
 
     [Fact]

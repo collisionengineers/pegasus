@@ -21,11 +21,12 @@ the Automation Actor all file and read documents through the same rules.
 
 ## Readable files and extraction
 
-Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
+Pegasus reads PDF, DOC, DOCX, ODT, EML and MSG files, keeps attached and inline
 images and the archives attached to a message (opening ZIP ones), and keeps
 MP4 and MOV video without reading it.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
+  an in-house XML package reader for ODT (and OpenDocument files named DOC),
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
   The extraction engine, package versions and policy version are recorded
   with each reading.
@@ -40,9 +41,9 @@ MP4 and MOV video without reading it.
 - A reading returns text, images and provenance, with explicit partial,
   unsupported or failed outcomes. Corrupt, encrypted, blank and unsupported
   material are told apart from scans.
-- Each attachment, file inside an attached archive, inline image, DOCX image
-  and PDF image object is its own asset occurrence with its hash and
-  provenance. A collage is never split.
+- Each attachment, file inside an attached archive, inline image, DOCX image,
+  OpenDocument image and PDF image object is its own asset occurrence with its
+  hash and provenance. A collage is never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.
@@ -123,6 +124,14 @@ recorded on the receipt.
   and its page numbers. The provider operation, pinned API and model,
   response hash, page coordinates and confidence are kept. A blank page is a
   page, not a failure.
+- OCR, and the instruction reading that follows it, read the copy intake
+  retained while the file's Box custody is still pending, checked against its
+  recorded hash and length, so a scan is read without waiting for Box.
+  What staff open is unchanged: see [viewing and
+  downloading](#viewing-and-downloading). A source that
+  is neither in custody nor retained is retried on the OCR schedule; the
+  operation keeps the codes of its last twelve failures so a delay's cause
+  can be read afterwards.
 - The operation and its output are kept before any reading runs. A failed
   reading or a receipt version conflict retries against the kept output
   without resubmitting pages. Completion is acknowledged only after the
@@ -141,9 +150,14 @@ recorded on the receipt.
 ## Document types
 
 A Case document's type is one of: Original source, Instruction, Image,
-Correspondence, Engineer report, Audit report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no staff-added
-custom types.
+Correspondence, Engineer report, Original report, CE estimate, External
+estimate, Repair invoice, Valuation Evidence, Other. There are no
+staff-added custom types.
+
+- **Original report**: the report an Audit of an original engineer's report
+  audits ([Original report](#original-report)). It is stored, and named to
+  the Automation, as `AuditReport`; Collision Engineers' own Audit report is
+  a report Pegasus produces, not this type.
 
 - **CE estimate**: an estimate Collision Engineers produced, including a
   Glass's session's XML export, calculation sheet PDF, rejected XML and
@@ -163,10 +177,10 @@ custom types.
 | Route | Type |
 | --- | --- |
 | A new Case's received message | Original source |
-| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Audit report |
+| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Original report |
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
-| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Audit report); Other when none was chosen |
+| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Original report); Other when none was chosen |
 | A WhatsApp file filed to its Case (File to Case, or File ready media to Case from a contact's feed) | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
@@ -183,13 +197,19 @@ for it, never from its file name:
   invoice.
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Each
   photograph in it is still filed as an Image.
-- A document a report signature claims stays Instruction, and an Audatex
-  report that prints its assessment number stays Instruction for the Worker
-  to type by its header.
-- Recognising an Audaglass report changes no filed type: its signature takes
-  no part in filing, so an Audaglass report that lists its photographs by
-  file name is Other by the photo sheet rule, and any other stays
-  Instruction.
+- On an Audit of an original engineer's report, a third-party engineer's
+  report Pegasus recognises (any known report signature, Audaglass included,
+  in the reading intake recorded from the file's text or its OCR) is the
+  report being audited, never an Instruction: it is filed as Other, and
+  once the message's files are filed the Worker records the one report among
+  them as the Original report ([Original report](#original-report)). Two or
+  more stay Other for staff to choose with Mark as original report.
+- On any other Case, a document a report signature claims stays Instruction,
+  and an Audaglass report's signature takes no part in filing, so an
+  Audaglass report that lists its photographs by file name is Other by the
+  photo sheet rule, and any other stays Instruction.
+- An Audatex report that prints its assessment number stays Instruction for
+  the Worker to type by its header.
 
 A file imported from where it already sits in Case Files keeps its type.
 
@@ -207,7 +227,7 @@ External estimate, and a header that cannot be read leaves the type as filed.
   staff or by the Automation Actor, which File to Case and File ready media
   to Case offer no type for.
 - It never changes a type staff or the Automation Actor chose, a type changed
-  after filing, a generated file, an Original source or an Audit report.
+  after filing, a generated file, an Original source or an Original report.
 - A version already recorded as an estimate is never read again for its
   header.
 - The change is system work in the Case history, on the line
@@ -226,11 +246,12 @@ Staff and the Automation Actor may change a filed document's type.
   characters is required.
 - Only a JPEG or PNG file may become an Image. A file already of the chosen
   type is refused.
-- An issued report's documents and an Audit report document may be retyped.
-- The Documents tab's Change type never lists Audit report: Mark as original
-  report is the one route on the page. The Automation Actor's `set_type` may
-  name Audit report, under Mark's own rules.
-- An Audit report document changed to another type brings back Original
+- An issued report's documents and an Original report document may be
+  retyped.
+- The Documents tab's Change type never lists Original report: Mark as
+  original report is the one route on the page. The Automation Actor's
+  `set_type` may name `AuditReport`, under Mark's own rules.
+- An Original report document changed to another type brings back Original
   report missing ([cases](cases.md)).
 - A change has the same guards as any Case change (edit lease, expected Case
   version, operation key) and moves the Case version, so it is on the Case's
@@ -251,18 +272,48 @@ complete moves.
 ## Original report
 
 An Audit of an original engineer's report needs that report filed as the
-Case's Audit report document.
+Case's Original report document.
 
 - Staff set it with Mark as original report. The document is read first; a
   document that cannot be read is still marked and its cells stay hand
   entered.
 - The Worker recognises it among files filed on an open Audit whose original
-  report is missing: exactly one file matching a known report signature is
+  report is missing, the files its instruction e-mail filed when the Case was
+  created included: exactly one file matching a known report signature is
   recorded, as a staff Mark would be. None, two or more, or an unreadable
-  file leave it for staff. While the Case is being edited the recording waits
+  file leave it for staff. Two or more are each Other: one still filed as an
+  Instruction (a scan whose OCR completed after filing) is changed to Other
+  by the system, on the Document type changed line a Change type writes, with
+  the reason "More than one report was recognised, so staff choose the
+  original report.".
+- The Worker records, or changes to Other, only a file whose type nobody
+  chose, as the [Audatex header](#type-read-from-an-audatex-estimates-header)
+  rule says, and a file uploaded on its own and attached to the Case, filed
+  as its Original source: never a type staff or the Automation Actor chose
+  when filing it (a type chosen for a file added from the Case page included)
+  or changed since.
+- Where the Worker cannot tell (the same file filed twice, a file that could
+  not be read, staff marking an original before the Worker read the files),
+  it records and changes nothing more: the Case shows Original report
+  missing until staff use Mark as original report, and staff change any
+  other report's type themselves.
+- While the Case is being edited the recording, or the change to Other, waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
-  Audit report when the Case is created.
+  Original report when the Case is created. Intake decides which attachment
+  is a report by the same known report signatures the Worker reads: it
+  identifies the one recognised report when that report states its outcome,
+  or, when no attachment is a recognised report, the one attachment that
+  states an outcome. Two or more recognised reports, or an attachment whose
+  scanned pages still wait for OCR, leave it unidentified, and the Worker's
+  recognition decides once the files are filed.
+- When intake left it unidentified only because a scan waited for OCR, the
+  Worker applies the same rule once the scans are read, on the Audit that
+  message created: with no recognised report among the message's files, the
+  one file other than the instruction (the QDOS `AUDIT REPORT NOTIFICATION`
+  or PCH's Connexus Audit Report request) that states an outcome is recorded
+  as the Original report, and its outcome fills the Original report outcome.
+  Two such files, or none, leave it for staff.
 - The reading fills the Original report cells
   ([case-workspace](case-workspace.md)). A mileage the report states is a
   document figure sourced to the report, placed by the
@@ -350,7 +401,19 @@ files from 2; the numbers are part of their Box names.
   completes.
 - A version is recorded as pending before it is filed, so a filing that
   fails stays pending and is offered again by reconciliation
-  ([Retries](#retries)).
+  ([Retries](#retries)). A document added directly to a Case with no Box
+  folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
+  estimate drop or an AI market research job completion: every direct filing
+  other than Pegasus Desktop market research above) is likewise staged and
+  recorded pending for reconciliation. Confirmation in Box completes the
+  Case's images or ends a garage wait when the file qualifies. If someone
+  is editing the Case, the garage wait ends on a later sweep once the edit
+  lease is no longer held.
+- A file still pending on a Case when its mail is linked to another Case is
+  not filed on the first Case and is not removed from it. Once the first
+  Case has its Box folder, reconciliation records that once, then stops
+  trying; it files the file only if the mail comes back to that Case. The
+  other Case files the mail's files as its own.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 
@@ -560,8 +623,11 @@ exact version are checked whatever the physical source.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
   never staging bytes; an unknown identity is not found. The one exception
-  is the upload review, which shows an uploaded image from its verified
-  intake bytes before custody confirms it ([intake](intake.md)).
+  for staff is the upload review, which shows an uploaded image from its
+  verified intake bytes before custody confirms it ([intake](intake.md)).
+  OCR and the instruction reading after it, which show nothing, also read
+  the retained copy before custody ([scanned pages and
+  OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
   Documents tabs list every current, non-removed file whatever its custody,

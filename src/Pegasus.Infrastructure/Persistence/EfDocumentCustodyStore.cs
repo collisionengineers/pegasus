@@ -22,7 +22,8 @@ internal sealed class EfDocumentCustodyStore(
     IDocumentContentStore contentStore,
     TimeProvider timeProvider,
     IMemoryCache cache,
-    IDocumentContentCachePublisher? cachePublisher = null) :
+    IDocumentContentCachePublisher? cachePublisher = null,
+    IIntakeQuarantineArtifactStore? quarantineArtifactStore = null) :
     IAddCaseDocument,
     ISnapshotCaseVideo,
     IDownloadCaseDocument,
@@ -53,30 +54,52 @@ internal sealed class EfDocumentCustodyStore(
     internal const string ImageOutOfReportEventKind = "case_image_out_of_report";
     internal const string ImagesCompletedFromAddedImageEventKind = "case_images_completed_from_added_image";
 
+    public async Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken)
+    {
+        ValidateAddCommand(command);
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadAddReplayAsync(context, command, cancellationToken);
+    }
+
+    private static async Task<AddCaseDocumentResult?> ReadAddReplayAsync(
+        PegasusDbContext context,
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken)
+    {
+        var replay = await (
+            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == command.CaseId && occurrence.OperationKey == command.OperationKey
+            select new { Occurrence = occurrence, Version = version })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (replay is null)
+        {
+            return null;
+        }
+
+        // A type changed since the add is compared as the add filed it.
+        var filedRole = await FiledRoleAsync(context, replay.Occurrence, cancellationToken);
+        EnsureReplayMatches(command, replay.Occurrence, filedRole, replay.Version, ComputeSha256(command.Content.Span));
+        return new(ToOccurrence(replay.Occurrence), ToVersion(replay.Version), true);
+    }
+
     public async Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
-        var contentHash = ComputeSha256(command.Content.Span);
 
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
 
-        var replayOccurrence = await context.Set<DocumentOccurrenceEntity>()
-            .SingleOrDefaultAsync(
-                occurrence => occurrence.CaseId == command.CaseId
-                    && occurrence.OperationKey == command.OperationKey,
-                cancellationToken);
-        if (replayOccurrence is not null)
+        var replay = await ReadAddReplayAsync(context, command, cancellationToken);
+        if (replay is not null)
         {
-            var replayVersion = await context.Set<DocumentVersionEntity>()
-                .SingleAsync(version => version.Id == replayOccurrence.VersionId, cancellationToken);
-            // A type changed since the add is compared as the add filed it.
-            var filedRole = await FiledRoleAsync(context, replayOccurrence, cancellationToken);
-            EnsureReplayMatches(command, replayOccurrence, filedRole, replayVersion, contentHash);
-            return new(ToOccurrence(replayOccurrence), ToVersion(replayVersion), true);
+            return replay;
         }
         var workflow = await RequireWorkflowAsync(context, command.CaseId, cancellationToken);
         CaseMutationGuard.Require(
@@ -87,12 +110,14 @@ internal sealed class EfDocumentCustodyStore(
             timeProvider.GetUtcNow());
         var now = timeProvider.GetUtcNow();
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, command, contentHash, now, cancellationToken);
+            context, contentStore, workflow, command, ComputeSha256(command.Content.Span), now,
+            cancellationToken, quarantineArtifactStore);
+        var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Complete(workflow);
-            if (command.SemanticRole == DocumentSemanticRole.Image)
+            if (confirmed && command.SemanticRole == DocumentSemanticRole.Image)
             {
                 await CompleteAddedImageIfNeededAsync(
                     context,
@@ -108,7 +133,8 @@ internal sealed class EfDocumentCustodyStore(
             // A garage Audit's External estimate or Repair invoice moves the
             // Case in the same save, within the one version an upload takes,
             // as an image's completion does.
-            if (EndsGarageWait(command.SemanticRole)
+            if (confirmed
+                && EndsGarageWait(command.SemanticRole)
                 && await EfCaseWorkflowStore.EndGarageWaitAsync(
                     context, workflow, command.Actor, beforeVersion, now, cancellationToken))
             {
@@ -218,20 +244,23 @@ internal sealed class EfDocumentCustodyStore(
             workflow.Version,
             string.Empty);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken);
+            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore);
         try
         {
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
-            await CompleteAddedImageIfNeededAsync(
-                context,
-                workflow,
-                command.Actor,
-                operationKey,
-                $"Snapshot from {sourceVideo.FileName} completed the Case's images.",
-                beforeVersion,
-                now,
-                cancellationToken);
+            if (pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed)
+            {
+                await CompleteAddedImageIfNeededAsync(
+                    context,
+                    workflow,
+                    command.Actor,
+                    operationKey,
+                    $"Snapshot from {sourceVideo.FileName} completed the Case's images.",
+                    beforeVersion,
+                    now,
+                    cancellationToken);
+            }
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -300,7 +329,7 @@ internal sealed class EfDocumentCustodyStore(
     /// owner, so readiness is re-evaluated and an eligible Not ready Case moves
     /// to Review, and records the completion as every other one is.
     /// </summary>
-    private static async Task CompleteAddedImageIfNeededAsync(
+    internal static async Task CompleteAddedImageIfNeededAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         ActionActor actor,
@@ -332,6 +361,43 @@ internal sealed class EfDocumentCustodyStore(
             JsonSerializer.Serialize(after),
             $"{evaluation.PolicyKey}/v{evaluation.PolicyVersion}",
             now);
+    }
+
+    /// <summary>
+    /// Marks the Case's images complete inside a pending-custody
+    /// reconciliation confirmation transaction, advancing the Case version
+    /// and recording the completion through <see cref="CompleteAddedImageIfNeededAsync"/>.
+    /// </summary>
+    internal static async Task CompleteReconciledImageIfNeededAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        ActionActor actor,
+        string operationKey,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var workflow = await context.CaseWorkflows
+            .Include(value => value.Case)
+            .SingleOrDefaultAsync(value => value.CaseId == caseId, cancellationToken);
+        if (workflow is null
+            || workflow.ArchivedAtUtc is not null
+            || workflow.Case.ImagesComplete)
+        {
+            return;
+        }
+
+        var beforeVersion = workflow.Version;
+        workflow.Version++;
+        await CompleteAddedImageIfNeededAsync(
+            context,
+            workflow,
+            actor,
+            operationKey.Trim(),
+            "Confirmed image addition completed the Case's images.",
+            beforeVersion,
+            now,
+            cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
     }
     async Task<CaseDocumentMetadata?> IGetCaseDocumentMetadata.ExecuteAsync(
         GetCaseDocumentMetadataQuery query,
@@ -949,7 +1015,8 @@ internal sealed class EfDocumentCustodyStore(
             || version.IsLogicallyRemoved
             || version.Id != command.DocumentVersionId
             || version.CustodyStatus == DocumentCustodyStatus.Failed
-            || occurrence.SemanticRole == DocumentSemanticRole.Image)
+            || occurrence.SemanticRole == DocumentSemanticRole.Image
+            || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
         {
             return null;
         }
@@ -977,6 +1044,164 @@ internal sealed class EfDocumentCustodyStore(
         }
         await transaction.CommitAsync(cancellationToken);
         return result;
+    }
+
+    Task IRecogniseOriginalReportStore.FileRecognisedReportsAsOtherAsync(
+        FileRecognisedReportsAsOther command,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => FileRecognisedReportsAsOtherOnceAsync(command, token),
+            cancellationToken);
+
+    /// <summary>
+    /// Each recognised report still filed as an Instruction becomes Other on
+    /// a staff Change type's own line (<see cref="DocumentTypeSetEventKind"/>),
+    /// written by the system under the workflow lock, one replay-safe
+    /// operation key per document.
+    /// </summary>
+    private async Task FileRecognisedReportsAsOtherOnceAsync(
+        FileRecognisedReportsAsOther command,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        StaffAuthorization.Require(command.Actor, StaffAccessRight.ExecuteSystemWork);
+        ArgumentException.ThrowIfNullOrWhiteSpace(command.Reason);
+
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
+        var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
+        if (authority?.Workflow is not { } workflow
+            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        {
+            return;
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var changed = false;
+        foreach (var report in command.Reports)
+        {
+            var operationKey =
+                $"{OriginalReportRecognitionOperationKey.For(command.IntakeReceiptId)}:other:{report.DocumentOccurrenceId:N}";
+            var requestHash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                command.CaseId,
+                command.IntakeReceiptId,
+                report.DocumentOccurrenceId,
+                report.DocumentVersionId,
+                operationKey
+            }));
+            if (await CaseOperationReplay.FindAsync(
+                    context, command.CaseId, operationKey, requestHash, cancellationToken))
+            {
+                continue;
+            }
+
+            var occurrence = await context.Set<DocumentOccurrenceEntity>()
+                .SingleOrDefaultAsync(
+                    item => item.CaseId == command.CaseId && item.Id == report.DocumentOccurrenceId,
+                    cancellationToken);
+            if (occurrence is not { SemanticRole: DocumentSemanticRole.Instruction }
+                || occurrence.VersionId != report.DocumentVersionId)
+            {
+                continue;
+            }
+
+            var version = await context.Set<DocumentVersionEntity>()
+                .SingleAsync(item => item.Id == occurrence.VersionId, cancellationToken);
+            if (!version.IsCurrent
+                || version.IsLogicallyRemoved
+                || version.CustodyStatus == DocumentCustodyStatus.Failed
+                || !await NobodyChoseTheTypeAsync(context, occurrence, cancellationToken))
+            {
+                continue;
+            }
+
+            if (authority.SystemWorkYields(now))
+            {
+                throw new IntakeDependencyUnavailableException(
+                    "Original report recognition is waiting for the Case editor.");
+            }
+
+            var beforeVersion = workflow.Version;
+            occurrence.SemanticRole = DocumentSemanticRole.Other;
+            CaseMutationGuard.Advance(workflow);
+            CaseMutationHistory.Add(
+                context,
+                workflow,
+                command.Actor,
+                operationKey,
+                command.Reason,
+                DocumentTypeSetEventKind,
+                requestHash,
+                beforeVersion,
+                workflow.Version,
+                JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = DocumentSemanticRole.Instruction.ToString() }),
+                JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = occurrence.SemanticRole.ToString() }),
+                DocumentTypePolicyVersion,
+                now);
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException exception)
+        {
+            throw new IntakeDependencyUnavailableException(
+                "The Case changed while its recognised reports were filed as Other.", exception);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the occurrence's type is one nobody chose, so the Worker's
+    /// reading may set it (<see cref="FiledEstimateTypePolicy.MayType"/>): never
+    /// a type staff or the Automation Actor chose when filing it or changed
+    /// since. A file staff uploaded to the Case with a type chosen for it is
+    /// filed by intake, so its own upload's declared type says that it was
+    /// chosen, whichever receipt's reading found it.
+    /// </summary>
+    private static async Task<bool> NobodyChoseTheTypeAsync(
+        PegasusDbContext context,
+        DocumentOccurrenceEntity occurrence,
+        CancellationToken cancellationToken)
+    {
+        if (occurrence.Source == DocumentSource.Intake
+            && AutomaticCaseEvidencePromotionOperationKey.Filing(occurrence.OperationKey) is (var receiptId, var assetId)
+            && await context.Set<IntakeAssetEntity>().AnyAsync(
+                asset => asset.Id == assetId
+                    && asset.IntakeReceiptId == receiptId
+                    && asset.Kind == "source"
+                    && context.IntakeReceipts.Any(receipt => receipt.Id == receiptId && receipt.DeclaredDocumentType != null),
+                cancellationToken))
+        {
+            return false;
+        }
+
+        var caseKey = occurrence.CaseId.ToString("D");
+        var occurrenceKey = occurrence.Id.ToString("D");
+        var typeChanged = await context.ActionHistory.AnyAsync(
+            item => item.AggregateType == "case"
+                && item.AggregateId == caseKey
+                && item.EventKind == DocumentTypeSetEventKind
+                && item.AfterJson != null
+                && item.AfterJson.Contains(occurrenceKey),
+            cancellationToken);
+        // A file uploaded on its own and attached to the Case is filed as its
+        // own Original source: a type nobody chose, and the one a report staff
+        // add that way is recognised from (#901).
+        return occurrence is { Source: DocumentSource.Intake, SemanticRole: DocumentSemanticRole.OriginalSource }
+            ? !typeChanged
+            : FiledEstimateTypePolicy.MayType(
+                occurrence.Source, occurrence.SemanticRole, occurrence.SourceOccurrenceIdentity, typeChanged);
     }
 
     Task ISetDocumentTypeStore.SetDocumentTypeAsync(
@@ -1285,7 +1510,7 @@ internal sealed class EfDocumentCustodyStore(
     }
 
     /// <summary>The two types whose filing can end a Garage authorisation and invoice Audit's wait.</summary>
-    private static bool EndsGarageWait(DocumentSemanticRole role) =>
+    internal static bool EndsGarageWait(DocumentSemanticRole role) =>
         role is DocumentSemanticRole.ExternalEstimate or DocumentSemanticRole.RepairInvoice;
 
     /// <summary>The history line a Mark and a recognition write.</summary>
@@ -2198,12 +2423,55 @@ internal sealed class EfDocumentCustodyStore(
         AddCaseDocumentCommand command,
         string contentHash,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null)
     {
         var staged = await StageAddAsync(
-            context, workflow, command, contentHash, now, subfolder: null, newDocumentOrdinal: null, cancellationToken);
+            context,
+            workflow,
+            command,
+            contentHash,
+            now,
+            subfolder: null,
+            newDocumentOrdinal: null,
+            cancellationToken,
+            markSourceDocumentChanged: false);
+        if (contentStore.RequiresCaseRootFolder
+            && string.IsNullOrWhiteSpace(staged.Address.CaseRootRemoteId))
+        {
+            var pendingStorageKey = await StagePendingContentAsync(
+                quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            return staged.Deferred(pendingStorageKey);
+        }
+
+        await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
+            context, command.CaseId, command.OperationKey, now, cancellationToken);
         return staged.Written(await contentStore.StoreVersionAsync(
             staged.Address, command.Content, contentHash, cancellationToken));
+    }
+
+    private static async Task<string> StagePendingContentAsync(
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore,
+        ReadOnlyMemory<byte> content,
+        string contentHash,
+        CancellationToken cancellationToken)
+    {
+        if (quarantineArtifactStore is null)
+        {
+            throw new IntakeDependencyUnavailableException("The intake artifact dependency is unavailable.");
+        }
+
+        await using var stream = new MemoryStream(content.ToArray(), writable: false);
+        var retained = await quarantineArtifactStore.StoreStreamAsync(
+            stream, content.Length, cancellationToken);
+        if (retained.ContentLength != content.Length
+            || !string.Equals(retained.ContentHash, contentHash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IntakeArtifactIntegrityException();
+        }
+
+        await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
+        return retained.StorageKey;
     }
 
     /// <summary>
@@ -2224,7 +2492,8 @@ internal sealed class EfDocumentCustodyStore(
         DateTimeOffset now,
         string? subfolder,
         int? newDocumentOrdinal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool markSourceDocumentChanged = true)
     {
         var document = await context.Set<CaseDocumentEntity>()
             .SingleOrDefaultAsync(
@@ -2282,7 +2551,7 @@ internal sealed class EfDocumentCustodyStore(
         };
         context.Add(version);
         context.Add(occurrence);
-        if (document.CustodySubfolder is null)
+        if (markSourceDocumentChanged && document.CustodySubfolder is null)
         {
             await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
                 context, command.CaseId, command.OperationKey, now, cancellationToken);
@@ -2316,6 +2585,24 @@ internal sealed class EfDocumentCustodyStore(
                 Version,
                 contentWrite);
         }
+
+        /// <summary>
+        /// Records the version as pending custody, pointing at the verified
+        /// copy in quarantine staging for <see cref="ReconcilePendingArtifactCustody"/>
+        /// to file once the Case's Box folder exists.
+        /// </summary>
+        public PendingDocumentAdd Deferred(string pendingContentStorageKey)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(pendingContentStorageKey);
+            Version.CustodyStatus = DocumentCustodyStatus.Pending;
+            Version.PendingContentStorageKey = pendingContentStorageKey;
+            Version.BoxFileId = null;
+            Version.BoxVersionId = null;
+            return new(
+                new(ToOccurrence(Occurrence), ToVersion(Version), false),
+                Version,
+                new(DocumentContentWriteDisposition.Deferred, null));
+        }
     }
 
     internal sealed record PendingDocumentAdd(
@@ -2326,14 +2613,15 @@ internal sealed class EfDocumentCustodyStore(
     /// <summary>
     /// Publishes the read-cache copy of a version <see cref="PrepareAddAsync"/>
     /// filed, once the caller's transaction has committed it: the cache row
-    /// refers to the version row, so it cannot come earlier. Best effort.
+    /// refers to the version row, so it cannot come earlier. A pending version
+    /// is not cached until reconciliation confirms it. Best effort.
     /// </summary>
     internal static Task PublishAddedAsync(
         IDocumentContentCachePublisher? publisher,
         PendingDocumentAdd pending,
         ReadOnlyMemory<byte> content,
         CancellationToken cancellationToken) =>
-        publisher is null
+        publisher is null || pending.Version.CustodyStatus != DocumentCustodyStatus.Confirmed
             ? Task.CompletedTask
             : publisher.PublishAsync(
                 DocumentContentCacheKey.ForVersion(pending.Version.Id),

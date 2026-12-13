@@ -50,6 +50,54 @@ public sealed class CaseTasksWebTests
         Assert.Equal(evidenceId, link.EvidenceId);
         Assert.Equal(evidenceId, unlink.EvidenceId);
     }
+
+    /// <summary>
+    /// Remove report sent mark states the approved refusal for a mark that is
+    /// not active; unlinking evidence keeps the generic refusal.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemovingAMarkThatIsNotActiveStatesTheApprovedRefusal(bool namesAMark)
+    {
+        const string approvedRefusal = "This report has no active mark to remove.";
+        var store = new RecordingCaseDetailsStore();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IUnlinkReportEvidence>(services, new RefusingUnlink(approvedRefusal)));
+        (string Name, string Value) target = namesAMark
+            ? ("declarationId", Guid.NewGuid().ToString("D"))
+            : ("evidenceId", Guid.NewGuid().ToString("D"));
+
+        using var refused = await workspace.PostAsync(
+            "Tasks?handler=UnlinkReportEvidence",
+            workspace.MutationForm("remove-missing-mark", "Marked in error", target));
+
+        AssertPrg(refused, store.CaseId);
+        var html = await workspace.GetWorkspaceAsync();
+        if (namesAMark)
+        {
+            Assert.Contains(approvedRefusal, html, StringComparison.Ordinal);
+            Assert.DoesNotContain("(Parameter", html, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain(approvedRefusal, html, StringComparison.Ordinal);
+            Assert.Contains(
+                "The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
+                html,
+                StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Refuses as Core does, naming its request as the argument, so the message carries the parameter suffix.</summary>
+    private sealed class RefusingUnlink(string refusal) : IUnlinkReportEvidence
+    {
+        public Task<CaseWorkflowRecord> ExecuteAsync(
+            UnlinkReportEvidenceRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromException<CaseWorkflowRecord>(new ArgumentException(refusal, nameof(request)));
+    }
+
     /// <summary>
     /// Inspection address: the recorded value and, in edit
     /// context, an editor for it. The record renders every section
@@ -185,6 +233,34 @@ public sealed class CaseTasksWebTests
             "value=\"1 Depot Road\"",
             page[input..page.IndexOf("/>", input, StringComparison.Ordinal)],
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #2479: picking a place at Inspect at saved nothing, because every option
+    /// carried data-typed-choice (Razor writes a data- attribute even for a
+    /// null value) and the script's commit passes a typed choice by. Only
+    /// Manual entry, the choice whose address is typed next, carries it.
+    /// </summary>
+    [Fact]
+    public async Task OnlyManualEntryAtInspectAtIsATypedChoice()
+    {
+        var store = new RecordingCaseDetailsStore();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<Pegasus.Core.Address.IInspectionAddressChoicesQueries>(services, store));
+
+        var page = await GetHtmlAsync(
+            workspace.Client,
+            $"/Cases/{store.CaseId:D}?section=inspection");
+
+        var selectStart = page.IndexOf("id=\"inspection-address-choice\"", StringComparison.Ordinal);
+        Assert.True(selectStart >= 0, "The Inspect at choice is not rendered.");
+        var select = page[selectStart..page.IndexOf("</select>", selectStart, StringComparison.Ordinal)];
+        var options = Regex.Matches(select, "<option\\b[^>]*>")
+            .Select(match => match.Value)
+            .ToArray();
+        Assert.Contains(options, option => option.Contains("value=\"ImageBasedAssessment\"", StringComparison.Ordinal));
+        var typed = Assert.Single(options, option => option.Contains("data-typed-choice", StringComparison.Ordinal));
+        Assert.Contains("value=\"ManualEntry\"", typed, StringComparison.Ordinal);
     }
 
     /// <summary>
