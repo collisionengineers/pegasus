@@ -395,9 +395,10 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   also offers each confirmed current CE estimate, ticked. Required
   companions are ticked and fixed; the send is refused while one is not
   generated.
-- **Choice.** No choice (Automation only) sends every confirmed document; any
-  choice, an empty one included, sends the report plus exactly the chosen
-  documents and the required companions.
+- **Choice.** No choice (Automation only) sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any choice, an empty one included, sends the report plus exactly
+  the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
   become `_`; over 120 characters is refused with "A file name cannot exceed
