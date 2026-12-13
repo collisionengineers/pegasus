@@ -2613,7 +2613,7 @@ public sealed class MessageModel(
             "This confirmation identity was already used with different details. Reload and review the action again.",
         _ when IsDefinitiveAssociationFailure(exception) =>
             "The message or case changed. Reload it, review the current target, and try again.",
-        _ => "The association result could not be confirmed. Retry this same confirmation."
+        _ => OperatorLabels.AssociationResultUnconfirmed
     };
 
     /// <summary>The refusal for a Case / PO that names no Case: the composer's existing sentence.</summary>

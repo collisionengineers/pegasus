@@ -171,9 +171,9 @@ public sealed class ReconcileUnidentifiedDestinations(
     /// <summary>
     /// Resolves the one Unidentified item owned by a grouped manual upload
     /// only after every durable member has reached the same Case, or the
-    /// group has been registered as one Image intake. A member
-    /// link can commit before the request completes, so this is callable from
-    /// that request and from the worker sweep that recovers an interruption.
+    /// group has been registered as one Image intake. A whole-upload link
+    /// resolves the open item in its own transaction. Individual links and
+    /// later destination changes also reach this rule through the sweep.
     /// </summary>
     public async Task<bool> SynchronizeForSubmissionGroupAsync(
         Guid groupId,
@@ -412,13 +412,8 @@ public sealed class ReconcileUnidentifiedDestinations(
         // Triage Case is a staff link destination too, resolved as a Triage.
         if (receipt.CurrentCaseId is { } linkedCaseId)
         {
-            var targetKind = await triageQueries.GetRecordAsync(linkedCaseId, cancellationToken) is null
-                ? UnidentifiedResolutionTargetKind.InstructionCase
-                : UnidentifiedResolutionTargetKind.Triage;
-            return new(
-                targetKind,
-                linkedCaseId.ToString("N"),
-                receipt.CurrentCaseReference);
+            return CaseDestination(linkedCaseId, receipt.CurrentCaseReference,
+                await triageQueries.GetRecordAsync(linkedCaseId, cancellationToken) is not null);
         }
 
         return null;
@@ -457,10 +452,8 @@ public sealed class ReconcileUnidentifiedDestinations(
             && receipts.All(receipt => receipt!.CurrentCaseId == caseId))
         {
             return new(
-                new(
-                    UnidentifiedResolutionTargetKind.InstructionCase,
-                    caseId.ToString("N"),
-                    first.CurrentCaseReference),
+                CaseDestination(caseId, first.CurrentCaseReference,
+                    await triageQueries.GetRecordAsync(caseId, cancellationToken) is not null),
                 associationVersion);
         }
 
@@ -487,21 +480,43 @@ public sealed class ReconcileUnidentifiedDestinations(
         UnidentifiedDestination destination,
         CancellationToken cancellationToken) =>
         resolveUnidentified.ExecuteAsync(
-            new(
-                item.Id,
-                item.Version,
-                // UnidentifiedValidation.ValidateResolve requires Staff or
-                // Automation (unlike registration, which also accepts
-                // SystemWorker); this automatic reconciliation is authorised
-                // automation, not registration.
-                ReconciliationActor,
-                OperationKey("reconcile", item),
-                $"The receipt now has a {destination.Kind} destination; the Unidentified item is superseded.",
-                destination.Kind,
-                destination.Id,
-                destination.Reference,
-                timeProvider.GetUtcNow()),
-            cancellationToken);
+            Resolution(item, destination, timeProvider.GetUtcNow()), cancellationToken);
+
+    /// <summary>
+    /// The same transition for an upload linked in one transaction. Its caller holds the
+    /// group, its complete roster and the destination under the Case or Triage authority.
+    /// A failed original leaves the group without a common destination.
+    /// </summary>
+    public static ResolveUnidentifiedRequest? GroupCaseResolution(
+        UnidentifiedItem item,
+        bool allMembersLinked,
+        Guid caseId,
+        string caseReference,
+        bool isTriage,
+        DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return allMembersLinked && item.State == UnidentifiedState.Open
+            ? Resolution(item, CaseDestination(caseId, caseReference, isTriage), occurredAtUtc)
+            : null;
+    }
+
+    private static UnidentifiedDestination CaseDestination(Guid caseId, string? reference, bool isTriage) =>
+        new(isTriage ? UnidentifiedResolutionTargetKind.Triage : UnidentifiedResolutionTargetKind.InstructionCase,
+            caseId.ToString("N"), reference);
+
+    private static ResolveUnidentifiedRequest Resolution(
+        UnidentifiedItem item, UnidentifiedDestination destination, DateTimeOffset occurredAtUtc) =>
+        new(
+            item.Id,
+            item.Version,
+            ReconciliationActor,
+            OperationKey("reconcile", item),
+            $"The receipt now has a {destination.Kind} destination; the Unidentified item is superseded.",
+            destination.Kind,
+            destination.Id,
+            destination.Reference,
+            occurredAtUtc);
 
     /// <summary>
     /// The key for one transition out of <paramref name="item"/>'s current

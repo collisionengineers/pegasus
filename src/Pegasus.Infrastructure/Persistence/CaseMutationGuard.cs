@@ -234,14 +234,26 @@ internal sealed class CaseMutationGuard
     public void CompleteStaffMutation(PegasusDbContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        AdvanceStaffMutation();
         if (Workflow is not null)
         {
-            Complete(Workflow);
+            EndWriteLease(Workflow);
+            return;
+        }
+
+        EfEditScopeStore.Complete(context, EditScopeKind.Triage, Triage!.CaseId, Triage.Version);
+    }
+
+    /// <summary>Advance an intermediate event of one staff command without ending its authority.</summary>
+    public void AdvanceStaffMutation()
+    {
+        if (Workflow is not null)
+        {
+            Advance(Workflow);
             return;
         }
 
         Triage!.Version = checked(Triage.Version + 1);
-        EfEditScopeStore.Complete(context, EditScopeKind.Triage, Triage.CaseId, Triage.Version);
     }
 
     public static void Require(

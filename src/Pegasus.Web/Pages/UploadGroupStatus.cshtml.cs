@@ -127,9 +127,8 @@ public sealed class UploadGroupStatusModel(
     public IReadOnlyDictionary<Guid, long>? GroupConfirmationReceiptVersions { get; private set; }
 
     /// <summary>
-    /// The original Case version and roster remain on an error render.  A
-    /// partial retry is the same staff decision, not a new one based on the
-    /// page's now-smaller set of open members.
+    /// Retain the original Case version and roster on an error render so
+    /// the same confirmation can be retried.
     /// </summary>
     public long? GroupConfirmationCaseVersion { get; private set; }
 

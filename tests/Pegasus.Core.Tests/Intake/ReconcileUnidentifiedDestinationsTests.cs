@@ -267,6 +267,42 @@ public sealed class ReconcileUnidentifiedDestinationsTests
     }
 
     [Fact]
+    public async Task GroupAttachmentAndTheSweepAgreeOnATriageDestination()
+    {
+        var harness = new Harness();
+        var groupId = Guid.NewGuid();
+        var caseId = Guid.NewGuid();
+        const string reference = "t.QDOS26033";
+        harness.Triages.TriageCases[caseId] = TriageCase(caseId, reference);
+        harness.AddCompleteGroup(groupId,
+            ManuallyLinked(Receipt(Guid.NewGuid(), IntakeDecision.NeedsSorting), caseId, reference, 0),
+            ManuallyLinked(Receipt(Guid.NewGuid(), IntakeDecision.NeedsSorting), caseId, reference, 0));
+        var item = harness.AddOpenItem(6, UnidentifiedOrigin.SubmissionGroup(groupId));
+
+        var attached = ReconcileUnidentifiedDestinations.GroupCaseResolution(item, true, caseId, reference, true, Now);
+        Assert.NotNull(attached);
+        Assert.Equal(UnidentifiedResolutionTargetKind.Triage, attached.TargetKind);
+        Assert.Equal(caseId.ToString("N"), attached.TargetId);
+        await harness.Reconciler.SynchronizeForSubmissionGroupAsync(groupId, CancellationToken.None);
+        var swept = Assert.Single(harness.Resolve.Requests);
+        Assert.Equal(attached.TargetKind, swept.TargetKind);
+        Assert.Equal(attached.OperationKey, swept.OperationKey);
+    }
+
+    [Fact]
+    public void GroupAttachmentLeavesAStaffClosureAndAnIncompleteDestinationAlone()
+    {
+        var harness = new Harness();
+        var caseId = Guid.NewGuid();
+        var closed = harness.AddResolvedItem(6, UnidentifiedOrigin.SubmissionGroup(Guid.NewGuid()),
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), UnidentifiedResolutionTargetKind.Closed, "closed", null);
+        var open = harness.AddOpenItem(7, UnidentifiedOrigin.SubmissionGroup(Guid.NewGuid()));
+
+        Assert.Null(ReconcileUnidentifiedDestinations.GroupCaseResolution(closed, true, caseId, "QDOS26100", false, Now));
+        Assert.Null(ReconcileUnidentifiedDestinations.GroupCaseResolution(open, false, caseId, "QDOS26100", false, Now));
+    }
+
+    [Fact]
     public async Task AGroupRegisteredAsOneImageIntakeResolvesItsGroupOriginItem()
     {
         var harness = new Harness();
