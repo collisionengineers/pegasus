@@ -536,6 +536,17 @@ public sealed partial class ThirdPartyReportExtractionTests
     {
         var figures = Figures(MontgomeryCosts);
 
+        Assert.Equal("19277.42", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("16064.52", figures[OriginalReportFields.RepairCostExVat]);
+        Assert.Equal("3212.90", figures[OriginalReportFields.Vat]);
+        Assert.Equal("26.2", figures[OriginalReportFields.LabourHours]);
+        Assert.Equal("90.00", figures[OriginalReportFields.LabourRate]);
+        Assert.Equal("1582.20", figures[OriginalReportFields.Labour]);
+        Assert.Equal("12987.21", figures[OriginalReportFields.Parts]);
+        Assert.Equal("1228.11", figures[OriginalReportFields.PaintAndMaterials]);
+        Assert.Equal("267.00", figures[OriginalReportFields.Specialist]);
+        // Its "Valuation" is £18,880; the final "VEHICLE VALUE" is the one taken.
+        Assert.Equal("30000.00", figures[OriginalReportFields.EngineersValue]);
         Assert.Equal("115977", figures[OriginalReportFields.Mileage]);
         Assert.Equal("miles", figures[OriginalReportFields.MileageUnit]);
         Assert.Equal("Glasses", figures[OriginalReportFields.Guide]);
@@ -554,6 +565,36 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal("S", figures[OriginalReportFields.SalvageCategory]);
         Assert.Equal("990.30", figures[OriginalReportFields.SalvageValue]);
         Assert.Equal("26-1941005/2595303", figures[OriginalReportFields.Reference]);
+    }
+
+    /// <summary>
+    /// The narrative prints the repairer's first figures and the agreed ones:
+    /// the agreed ones are the report's. It prints no final value, so its
+    /// pre-accident value is taken.
+    /// </summary>
+    [Fact]
+    public void TheAgreedCostsAreTakenOverTheFirstEstimate()
+    {
+        var figures = Figures(ConnexusHeader + "\n\n" + ConnexusCosts);
+
+        Assert.Equal("6143.90", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("3351.95", figures[OriginalReportFields.Labour]);
+        Assert.Equal("859.05", figures[OriginalReportFields.PaintAndMaterials]);
+        Assert.Equal("192.95", figures[OriginalReportFields.Specialist]);
+        Assert.Equal("9267.00", figures[OriginalReportFields.EngineersValue]);
+    }
+
+    /// <summary>A supplement's costs and a contract repair's sum are not the report's repair cost.</summary>
+    [Fact]
+    public void ASupplementOrAContractRepairGivesNoRepairCost()
+    {
+        foreach (var text in new[] { LairdSupplement, SPrintContractRepairWithoutTotals })
+        {
+            var figures = Figures(text);
+
+            Assert.DoesNotContain(OriginalReportFields.RepairCostIncVat, figures.Keys);
+            Assert.DoesNotContain(OriginalReportFields.RepairCostExVat, figures.Keys);
+        }
     }
 
     /// <summary>sPrint prints one number of days, so no longest duration is given.</summary>

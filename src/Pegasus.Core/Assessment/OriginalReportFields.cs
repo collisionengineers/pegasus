@@ -121,7 +121,11 @@ public static class OriginalReportFields
     /// four details are the reading's own
     /// (<see cref="OriginalReportPrefillPolicy.Writes"/>). A figure the report
     /// did not print, printed twice differently, or printed as something its
-    /// field cannot hold is absent: it is never guessed.
+    /// field cannot hold is absent: it is never guessed. The costs are the
+    /// agreed ones, or the assessed ones when the report agrees none; never a
+    /// supplement, an initial estimate or a contract repair sum. The value is
+    /// the final one, or the pre-accident value when the report prints no final
+    /// one.
     /// </summary>
     public static IReadOnlyList<OriginalReportFigure> Figures(
         ThirdPartyReportExtractionResult extraction,
@@ -135,6 +139,23 @@ public static class OriginalReportFields
         }
 
         var figures = new List<OriginalReportFigure>();
+        var costs = Costs(ThirdPartyEstimateRole.Agreed) ?? Costs(ThirdPartyEstimateRole.Assessed);
+        AddNumber(RepairCostIncVat, costs?.Gross);
+        AddNumber(LabourHours, costs?.LabourHours);
+        AddNumber(LabourRate, costs?.LabourRate);
+        AddNumber(RepairCostExVat, costs?.Net);
+        AddNumber(Parts, costs?.Parts);
+        AddNumber(Labour, costs?.LabourAmount);
+        AddNumber(PaintAndMaterials, costs?.PaintMaterials);
+        AddNumber(Specialist, costs?.SpecialistCharges);
+        AddNumber(Vat, costs?.VatAmount);
+
+        // A final value printed twice differently is still the report's final
+        // value, so the pre-accident value does not stand in for it.
+        AddNumber(EngineersValue, candidate.Valuation.FinalValue is
+            { Source.Disposition: not SourceCandidateDisposition.Missing } final
+                ? final
+                : candidate.Valuation.PreAccidentValue);
         Add(SalvageCategory, candidate.Valuation.SalvageCategory?.Value);
         AddNumber(SalvageValue, candidate.Valuation.SalvageValue);
         Add(Mileage, reading.Mileage?.ToString(CultureInfo.InvariantCulture));
@@ -163,6 +184,9 @@ public static class OriginalReportFields
         }
 
         return figures;
+
+        ThirdPartyReportEstimate? Costs(ThirdPartyEstimateRole role) =>
+            candidate.Estimates.SingleOrDefault(estimate => estimate.Role == role);
 
         void AddNumber(string path, ThirdPartyReportFact<decimal?>? fact) =>
             Add(path, fact?.Value?.ToString(CultureInfo.InvariantCulture));
