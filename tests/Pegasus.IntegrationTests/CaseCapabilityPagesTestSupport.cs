@@ -1270,7 +1270,7 @@ internal static partial class CaseWebTestSupport
                     new(
                         InstructionComplete: true,
                         ImagesComplete: true),
-                    new(false, "case-completeness", 1)),
+                    new([], "case-completeness", 1)),
                 new(Confirmed("QDOS")),
                 new(Confirmed("Case claimant"), Empty<string>(), Empty<string>()),
                 new(Confirmed("CLM-42")),

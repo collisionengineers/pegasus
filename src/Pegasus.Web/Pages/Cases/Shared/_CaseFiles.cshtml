@@ -38,7 +38,7 @@
     var mayRetryStorage = filesWorkflow.Archive is null && !Model.ColleagueIsEditing;
     var mayRetryAuditStorage = mayRetryStorage && !CaseLifecycleRules.IsTerminal(filesWorkflow.State);
 
-    void RetryStorage(CustodyTargetKind target)
+    async Task RetryStorage(CustodyTargetKind target)
     {
         <form method="post" asp-page="/Cases/Custody" asp-page-handler="RetryStorage" asp-route-id="@filesWorkflow.CaseId" data-retry-storage="@target">
             <input type="hidden" name="target" value="@target" />
@@ -69,7 +69,7 @@
             <span class="status @(custodyState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-custody-chip>@OperatorLabels.CustodyFolderState(custodyState)</span>
             @if (custodyState == CaseCustodyState.Failed && mayRetryStorage)
             {
-                RetryStorage(CustodyTargetKind.CaseSource);
+                await RetryStorage(CustodyTargetKind.CaseSource);
             }
         }
         @if (auditCustodyConfirmed)
@@ -81,7 +81,7 @@
             <span class="status @(auditState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-audit-custody-chip>@OperatorLabels.AuditCustodyFolderState(auditState)</span>
             @if (auditState == CaseCustodyState.Failed && mayRetryAuditStorage)
             {
-                RetryStorage(CustodyTargetKind.AuditReference);
+                await RetryStorage(CustodyTargetKind.AuditReference);
             }
         }
         <div class="panel-actions">

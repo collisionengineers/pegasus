@@ -70,7 +70,7 @@ public sealed class CaseExportEvidenceReaderTests
             new DateTimeOffset(2031, 5, 1, 9, 0, 0, TimeSpan.Zero),
             7,
             CaseLifecycleState.Review,
-            new(new(true, true), new(true, "case-completeness", 1)),
+            new(new(true, true), new([], "case-completeness", 1)),
             new(Accepted("QDOS")),
             new(Empty<string>(), Empty<string>(), Empty<string>()),
             new(Empty<string>()),

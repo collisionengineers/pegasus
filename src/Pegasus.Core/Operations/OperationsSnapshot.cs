@@ -167,7 +167,7 @@ public static class NeedsAttentionPolicy
     public static (string Title, string Missing) ChaseRow(
         string reason, CaseReadinessEvaluation? readiness, string? takeoverTask) =>
         CaseChaseReasons.IsPegasusOwn(reason)
-            ? (takeoverTask ?? readiness?.Missing.FirstOrDefault()?.Title ?? NotReadyTitle,
+            ? (takeoverTask ?? (readiness is { Missing: [var first, ..] } ? first.Title : NotReadyTitle),
                 readiness?.MissingText ?? CaseReadiness.NothingMissing)
             : (reason, reason);
 
