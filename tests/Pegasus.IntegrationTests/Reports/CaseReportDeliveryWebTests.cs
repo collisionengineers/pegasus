@@ -2335,11 +2335,14 @@ public sealed partial class AssessmentReportDraftWebTests
 
     /// <summary>
     /// The other work's documents go only with its report (operator, 13
-    /// December 2026): a post naming one without it sends nothing, rather
-    /// than an e-mail short of what was ticked.
+    /// December 2026): a post naming one without it, or the report without
+    /// its version, sends nothing rather than an e-mail short of what was
+    /// ticked.
     /// </summary>
-    [Fact]
-    public async Task SendReportRefusesTheOtherWorksDocumentWithoutItsReport()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendReportRefusesAnIncompleteChoiceOfTheOtherWorksReport(bool reportTicked)
     {
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         var caseId = Guid.NewGuid();
@@ -2366,13 +2369,16 @@ public sealed partial class AssessmentReportDraftWebTests
                 ("expectedGenerationVersion", "13"),
                 ("coveringMessage", "Both reports attached."),
                 ("toRecipients", "reviewed@recipient.example"),
-                ("secondExpectedGenerationVersion", "4"),
+                reportTicked
+                    ? ("secondGenerationId", Guid.NewGuid().ToString("D"))
+                    : ("secondExpectedGenerationVersion", "4"),
                 ("secondAttach", nameof(CaseReportArtifactKind.FeeNote))));
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Empty(send.Requests);
+        Assert.Contains("dialog=send-report", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
         var reloaded = WebUtility.HtmlDecode(await GetHtmlAsync(client, response.Headers.Location!.OriginalString!));
-        Assert.Contains("The report was not sent. Retry the operation.", reloaded, StringComparison.Ordinal);
+        Assert.Contains(StaffMailAttachmentResolver.SelectionChanged, reloaded, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -995,8 +995,6 @@ public sealed partial class DetailsModel
         return File(content.Content, content.MediaType, content.FileName);
     }
 
-    private const string ReportNotSent = "The report was not sent. Retry the operation.";
-
     /// <summary>
     /// Sends the current generation's report in one step (operator, 6 October
     /// 2026): the staff-reviewed recipients, the documents chosen and the
@@ -1050,12 +1048,14 @@ public sealed partial class DetailsModel
         }
 
         // The other work's documents go only with its report (operator, 13
-        // December 2026): a post naming one without it is refused, never sent
-        // short.
-        if (secondAttach is { Length: > 0 }
-            && (secondGenerationId is null || secondExpectedGenerationVersion is null))
+        // December 2026): a post naming one without it, or its report without
+        // the version the form showed, is refused, never sent short. The
+        // version alone is every form's that offers that report.
+        if (secondGenerationId is null
+            ? secondAttach is { Length: > 0 }
+            : secondExpectedGenerationVersion is null)
         {
-            TempData["CaseError"] = ReportNotSent;
+            TempData["CaseError"] = StaffMailAttachmentResolver.SelectionChanged;
             return RedirectToReport(id, reopenSend: true);
         }
 
@@ -1113,7 +1113,9 @@ public sealed partial class DetailsModel
             or InvalidOperationException
             or KeyNotFoundException)
         {
-            TempData["CaseError"] = MutationRefusalMessage(exception, ReportNotSent);
+            TempData["CaseError"] = MutationRefusalMessage(
+                exception,
+                "The report was not sent. Retry the operation.");
             return RedirectToReport(id, reopenSend: true);
         }
 
