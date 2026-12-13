@@ -400,7 +400,12 @@ files from 2; the numbers are part of their Box names.
   completes.
 - A version is recorded as pending before it is filed, so a filing that
   fails stays pending and is offered again by reconciliation
-  ([Retries](#retries)).
+  ([Retries](#retries)). A document added directly to a Case with no Box
+  folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
+  estimate drop or an AI market research job completion — every direct filing
+  other than Pegasus Desktop market research above) is likewise staged and
+  recorded pending for reconciliation, and any images-complete or garage-wait
+  transition runs when reconciliation confirms it in Box.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 

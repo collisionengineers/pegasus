@@ -908,7 +908,7 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         // A garage Audit's External estimate or Repair invoice, an upload's
         // declared type say, moves the Case as it is filed.
-        if (occurrence.SemanticRole is DocumentSemanticRole.ExternalEstimate or DocumentSemanticRole.RepairInvoice)
+        if (EfDocumentCustodyStore.EndsGarageWait(occurrence.SemanticRole))
         {
             await EfCaseWorkflowStore.EndGarageWaitOnFilingAsync(
                 db, caseId, timeProvider.GetUtcNow(), cancellationToken);
@@ -1979,9 +1979,10 @@ public sealed partial class ReconcilePendingArtifactCustody
                         cancellationToken);
                 if (changed == 1)
                 {
+                    var confirmedAt = timeProvider.GetUtcNow();
                     await EfCaseArtifactCustody.RecordConfirmedSourceChangeAsync(
                         update, candidate.Case.Id, candidate.Occurrence.OperationKey,
-                        timeProvider.GetUtcNow(), cancellationToken);
+                        confirmedAt, cancellationToken);
                     if (automaticPromotion is { } completedPromotion)
                     {
                         await EfCaseArtifactCustody.RecordFiledIntakeAssetAsync(
@@ -1993,8 +1994,26 @@ public sealed partial class ReconcilePendingArtifactCustody
                         {
                             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                                 update, candidate.Case.Id, completedPromotion.ReceiptId,
-                                completedPromotion.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
+                                completedPromotion.ExpectedCaseVersion, confirmedAt, cancellationToken);
                         }
+                    }
+                    else if (!candidate.Version.IsLogicallyRemoved
+                        && candidate.Occurrence.SemanticRole == DocumentSemanticRole.Image
+                        && candidate.Occurrence.Source is DocumentSource.Automation or DocumentSource.StaffUpload)
+                    {
+                        await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(
+                            update,
+                            candidate.Case.Id,
+                            ActionActor.SystemWorker("artifact-custody-reconciliation"),
+                            candidate.Occurrence.OperationKey,
+                            confirmedAt,
+                            cancellationToken);
+                    }
+                    if (!candidate.Version.IsLogicallyRemoved
+                        && EfDocumentCustodyStore.EndsGarageWait(candidate.Occurrence.SemanticRole))
+                    {
+                        await EfCaseWorkflowStore.EndGarageWaitOnFilingAsync(
+                            update, candidate.Case.Id, confirmedAt, cancellationToken);
                     }
                     await confirmation.CommitAsync(cancellationToken);
                     confirmed++;

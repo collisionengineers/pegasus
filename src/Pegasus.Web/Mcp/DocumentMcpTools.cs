@@ -16,6 +16,7 @@ internal sealed record DocumentAddToolResult(
     string Sha256,
     long ContentLength,
     string SourceOccurrenceIdentity,
+    string CustodyState,
     bool IsReplay,
     string OperationKey);
 
@@ -171,6 +172,7 @@ internal sealed class DocumentMcpTools(
                     result.Version.Sha256,
                     result.Version.ContentLength,
                     result.Occurrence.SourceOccurrenceIdentity,
+                    result.Version.CustodyStatus.ToString(),
                     result.IsReplay,
                     normalizedKey);
             },

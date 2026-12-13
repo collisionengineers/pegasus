@@ -551,6 +551,14 @@ public interface IDocumentContentStore
     }
 
     /// <summary>
+    /// Whether this store files inside a Case's remote folder and therefore
+    /// needs <see cref="ManagedDocumentContentAddress.CaseRootRemoteId"/> before
+    /// bytes can be written. A store that keeps content by version identity
+    /// needs no remote folder and answers <see langword="false"/>.
+    /// </summary>
+    bool RequiresCaseRootFolder => false;
+
+    /// <summary>
     /// The folder named <paramref name="name"/> inside a Case's folder, made
     /// when it is not there yet and found when it is; its identity is the
     /// root of every address filed in it. A store that keeps content by
