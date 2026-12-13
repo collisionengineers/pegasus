@@ -2979,7 +2979,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         // Return to Review asks its state rule (With Engineer or Report sent)
         // before the readiness gate, so the Case is put in a state that passes it.
         await SetStateAsync(CaseLifecycleState.ReportPreparation);
-        var returnToReview = new ChangeCaseStateRequest(
+        var returnToReview = new ReturnCaseToReviewRequest(
             harness.CaseId,
             saved.Version,
             harness.StaffActor,
@@ -2995,7 +2995,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Assert.Equal(CaseLifecycleState.Review, returned.State);
             var assignLease = await harness.AcquireLeaseAsync(returned.Version, harness.StaffActor, "lease-assign");
             var assigned = await AssignAsync(returned.Version, assignLease.Token);
-            Assert.Equal(CaseLifecycleState.ReportPreparation, assigned.State);
+            Assert.Equal(CaseLifecycleState.ReportPreparation, assigned.Workflow.State);
             return;
         }
 
@@ -3015,7 +3015,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 $"UPDATE CaseWorkflows SET State = {state.ToString()} WHERE CaseId = {harness.CaseId}");
         }
 
-        Task<CaseWorkflowRecord> AssignAsync(long version, string token) =>
+        Task<CaseEngineerAssignment> AssignAsync(long version, string token) =>
             harness.WorkflowStore.AssignEngineerAsync(
                 new(
                     harness.CaseId,
