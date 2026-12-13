@@ -88,7 +88,7 @@ public sealed class ReadOriginalReportTests
         Assert.Equal(OriginalReportReadState.Read, read.State);
         Assert.NotNull(read.Reading);
         Assert.Equal("Connexus Vehicle Assessors", read.Reading.Assessor);
-        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570/PK"), read.Reading.Figures);
+        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570"), read.Reading.Figures);
         Assert.Equal(Staff, Assert.Single(harness.Documents.Requests).Actor);
     }
 
@@ -125,7 +125,7 @@ public sealed class ReadOriginalReportTests
         Assert.NotNull(read.Reading);
         Assert.Equal(Hash, read.Reading.Sha256);
         Assert.Equal("Connexus Vehicle Assessors", read.Reading.Assessor);
-        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570/PK"), read.Reading.Figures);
+        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570"), read.Reading.Figures);
     }
 
     [Fact]
