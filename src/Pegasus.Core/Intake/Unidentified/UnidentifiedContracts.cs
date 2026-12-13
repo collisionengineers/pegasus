@@ -897,6 +897,7 @@ public static class UnidentifiedFileKind
             _ when type.StartsWith("image/", StringComparison.Ordinal) => (BroadFileKind.Image, "Image"),
             "application/msword" or "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 => (BroadFileKind.Document, "Word document"),
+            IntakeUploadFilePolicy.OdtMediaType => (BroadFileKind.Document, null),
             "application/vnd.ms-excel" or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 => (BroadFileKind.Document, "Spreadsheet"),
             "message/rfc822" or "application/vnd.ms-outlook" => (BroadFileKind.Email, "E-mail"),

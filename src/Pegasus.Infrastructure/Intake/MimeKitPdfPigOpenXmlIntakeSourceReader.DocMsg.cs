@@ -1,6 +1,11 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using Pegasus.Core.Intake;
+using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Intake.DocumentExtraction;
 using Pegasus.Infrastructure.Intake.DocumentExtraction.Msg;
 using Pegasus.Infrastructure.Intake.DocumentExtraction.Word;
@@ -16,6 +21,23 @@ namespace Pegasus.Infrastructure.Intake;
 /// </summary>
 public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 {
+    private static readonly XNamespace OdfManifestNs = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+    private static readonly XNamespace OdfOfficeNs = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+    private static readonly XNamespace OdfTextNs = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    private static readonly XNamespace OdfDrawNs = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+    private static readonly XNamespace OdfXLinkNs = "http://www.w3.org/1999/xlink";
+
+    private static readonly XmlReaderSettings OdfXmlSettings = new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        MaxCharactersInDocument = MaximumDocxXmlPartBytes,
+        IgnoreComments = true,
+        IgnoreProcessingInstructions = true,
+    };
+
+    private static ReadOnlySpan<byte> OdfTextMimetypeBytes => "application/vnd.oasis.opendocument.text"u8;
+
     private static ReadOutcome ReadDoc(
         ReadOnlyMemory<byte> bytes,
         string sourceLabel,
@@ -25,6 +47,11 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         if (bytes.Span.StartsWith("{\\rtf"u8))
         {
             return ReadRtfDoc(bytes, sourceLabel, result, cancellationToken);
+        }
+
+        if (bytes.Span.StartsWith("PK\x03\x04"u8) && IsOpenDocumentTextZip(bytes))
+        {
+            return ReadOdfDoc(bytes, sourceLabel, result, fromLegacyDoc: true, cancellationToken);
         }
 
         WordBinaryExtractionResult parsed;
@@ -110,6 +137,385 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         }
 
         return ReadOutcome.Readable;
+    }
+
+    private static bool IsOpenDocumentTextZip(ReadOnlyMemory<byte> bytes)
+    {
+        try
+        {
+            using var stream = DocumentContentCachePublisherExtensions.StreamOf(bytes);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            return HasOpenDocumentTextMimetype(archive);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or NotSupportedException or IOException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasOpenDocumentTextMimetype(ZipArchive archive)
+    {
+        if (archive.Entries.Count == 0)
+        {
+            return false;
+        }
+
+        var first = archive.Entries[0];
+        if (!string.Equals(first.FullName, "mimetype", StringComparison.Ordinal)
+            || first.Length is <= 0 or > 256)
+        {
+            return false;
+        }
+
+        using var entryStream = first.Open();
+        var buffer = new byte[257];
+        var totalRead = 0;
+        int read;
+        while ((read = entryStream.Read(buffer, totalRead, buffer.Length - totalRead)) > 0)
+        {
+            totalRead += read;
+            if (totalRead > 256)
+            {
+                return false;
+            }
+        }
+
+        return buffer.AsSpan(0, totalRead).SequenceEqual(OdfTextMimetypeBytes);
+    }
+
+    private static ReadOutcome ReadOdfDoc(
+        ReadOnlyMemory<byte> bytes,
+        string sourceLabel,
+        ReadAccumulator result,
+        bool fromLegacyDoc,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            using var stream = DocumentContentCachePublisherExtensions.StreamOf(bytes);
+            ValidateDocxPackage(stream);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            if (!HasOpenDocumentTextMimetype(archive))
+            {
+                throw new InvalidDataException("The ZIP package is not an OpenDocument Text document.");
+            }
+
+            var entriesByPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in archive.Entries)
+            {
+                if (NormalizeOdfEntryPath(entry.FullName, out var normalizedPath))
+                {
+                    entriesByPath.TryAdd(normalizedPath, entry);
+                }
+            }
+
+            if (!entriesByPath.TryGetValue("content.xml", out var contentEntry))
+            {
+                throw new InvalidDataException("The OpenDocument package does not contain content.xml.");
+            }
+
+            var manifestTypes = ReadOdfManifestMediaTypes(entriesByPath);
+            var contentDoc = LoadOdfXml(contentEntry);
+
+            var bodyText = ExtractOdfBodyText(contentDoc);
+            if (!string.IsNullOrWhiteSpace(bodyText))
+            {
+                result.Content.Add(new(IntakeEvidenceSource.DocumentContent, sourceLabel, SanitizeText(bodyText)));
+            }
+
+            var placements = new List<(string NormalizedPath, bool InHeaderOrFooter)>();
+            CollectOdfImagePlacements(contentDoc, inHeaderOrFooter: false, placements);
+            if (entriesByPath.TryGetValue("styles.xml", out var stylesEntry))
+            {
+                var stylesDoc = LoadOdfXml(stylesEntry);
+                CollectOdfImagePlacements(stylesDoc, inHeaderOrFooter: true, placements);
+            }
+
+            long totalImageBytes = 0;
+            var imageContentByEntry = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.OrdinalIgnoreCase);
+            var seenPlacements = new HashSet<(string Path, bool InHeaderOrFooter)>();
+            var placementNumber = 0;
+            foreach (var (normalizedPath, inHeaderOrFooter) in placements)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!entriesByPath.TryGetValue(normalizedPath, out var mediaEntry))
+                {
+                    continue;
+                }
+
+                var canonicalKey = normalizedPath.ToLowerInvariant();
+                if (!seenPlacements.Add((canonicalKey, inHeaderOrFooter)))
+                {
+                    continue;
+                }
+
+                if (!imageContentByEntry.TryGetValue(canonicalKey, out var content))
+                {
+                    var remaining = MaximumDocxImageBytes - totalImageBytes;
+                    if (mediaEntry.Length > remaining)
+                    {
+                        throw new DocxLimitExceededException();
+                    }
+
+                    content = ReadBoundedZipEntry(mediaEntry, remaining);
+                    totalImageBytes += content.Length;
+                    if (totalImageBytes > MaximumDocxImageBytes)
+                    {
+                        throw new DocxLimitExceededException();
+                    }
+
+                    imageContentByEntry.Add(canonicalKey, content);
+                }
+
+                var fileName = Path.GetFileName(mediaEntry.FullName);
+                var mediaType = ResolveOdfImageMediaType(normalizedPath, manifestTypes);
+                placementNumber++;
+                result.Assets.Add(new(
+                    $"{sourceLabel}, embedded image {placementNumber}",
+                    string.IsNullOrWhiteSpace(fileName) ? $"embedded-image-{placementNumber}" : fileName,
+                    mediaType,
+                    content,
+                    IntakeAssetKind.EmbeddedImage,
+                    IntakeAssetDisposition.Embedded,
+                    InHeaderOrFooter: inHeaderOrFooter));
+            }
+
+            result.Issues.Add(new(
+                "doc-odf-engine",
+                $"{sourceLabel} OpenDocument text and internal images were read; external links were not opened.",
+                IntakeEvidenceSource.DocumentContent));
+            return ReadOutcome.Readable;
+        }
+        catch (Exception exception) when (exception is DocxLimitExceededException or DecodedLimitExceededException)
+        {
+            return AddUnreadableContainerFallback(
+                "intake_limit_exceeded",
+                fromLegacyDoc
+                    ? $"{sourceLabel} exceeds the safe legacy Word processing limits."
+                    : "The file is larger or more deeply nested than the processing limit allows.",
+                result,
+                markIncomplete: true);
+        }
+        catch (Exception exception) when (
+            exception is InvalidDataException
+                or XmlException
+                or NotSupportedException
+                or IOException)
+        {
+            return AddUnreadableContainerFallback(
+                fromLegacyDoc ? "unreadable-doc-file" : "unreadable-odf-file",
+                fromLegacyDoc
+                    ? $"{sourceLabel} could not be read as a legacy Word document and is retained for review."
+                    : $"{sourceLabel} is corrupt or otherwise unreadable.",
+                result);
+        }
+    }
+
+    private static Dictionary<string, string> ReadOdfManifestMediaTypes(
+        Dictionary<string, ZipArchiveEntry> entriesByPath)
+    {
+        var mediaTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!entriesByPath.TryGetValue("META-INF/manifest.xml", out var manifestEntry))
+        {
+            return mediaTypes;
+        }
+
+        var manifest = LoadOdfXml(manifestEntry);
+        foreach (var fileEntry in manifest.Descendants(OdfManifestNs + "file-entry"))
+        {
+            var fullPath = fileEntry.Attribute(OdfManifestNs + "full-path")?.Value;
+            var mediaType = fileEntry.Attribute(OdfManifestNs + "media-type")?.Value;
+            if (!string.IsNullOrWhiteSpace(fullPath)
+                && !string.IsNullOrWhiteSpace(mediaType)
+                && NormalizeOdfEntryPath(fullPath, out var normalized))
+            {
+                mediaTypes[normalized] = mediaType.Trim();
+            }
+        }
+
+        return mediaTypes;
+    }
+
+    private static XDocument LoadOdfXml(ZipArchiveEntry entry)
+    {
+        var bytes = ReadBoundedZipEntry(entry, MaximumDocxXmlPartBytes);
+        using var stream = DocumentContentCachePublisherExtensions.StreamOf(bytes);
+        using var reader = XmlReader.Create(stream, OdfXmlSettings);
+        return XDocument.Load(reader);
+    }
+
+    private static ReadOnlyMemory<byte> ReadBoundedZipEntry(ZipArchiveEntry entry, long maximumBytes)
+    {
+        if (entry.Length > maximumBytes)
+        {
+            throw new DocxLimitExceededException();
+        }
+
+        int? capacity = entry.Length >= 0 && entry.Length <= int.MaxValue ? (int)entry.Length : null;
+        using var buffer = new BoundedMemoryStream(capacity ?? 0, maximumBytes);
+        using var entryStream = entry.Open();
+        entryStream.CopyTo(buffer);
+        return ContentOf(buffer, capacity);
+    }
+
+    private static string ExtractOdfBodyText(XDocument contentDoc)
+    {
+        var textRoot = contentDoc.Root?
+            .Element(OdfOfficeNs + "body")?
+            .Element(OdfOfficeNs + "text");
+        if (textRoot is null)
+        {
+            return string.Empty;
+        }
+
+        var paragraphs = new List<string>();
+        var line = new StringBuilder();
+        foreach (var element in textRoot.Descendants())
+        {
+            if (element.Name != OdfTextNs + "p" && element.Name != OdfTextNs + "h")
+            {
+                continue;
+            }
+
+            line.Clear();
+            AppendOdfInlineText(element, line);
+            var text = line.ToString();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                paragraphs.Add(text);
+            }
+        }
+
+        return string.Join(Environment.NewLine, paragraphs);
+    }
+
+    private static void AppendOdfInlineText(XElement element, StringBuilder builder)
+    {
+        foreach (var node in element.Nodes())
+        {
+            if (node is XText textNode)
+            {
+                builder.Append(textNode.Value);
+            }
+            else if (node is XElement child)
+            {
+                if (child.Name == OdfTextNs + "p" || child.Name == OdfTextNs + "h")
+                {
+                    continue;
+                }
+
+                if (child.Name == OdfTextNs + "s")
+                {
+                    var countAttr = child.Attribute(OdfTextNs + "c")?.Value;
+                    var count = int.TryParse(countAttr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                        ? Math.Clamp(parsed, 1, 1024)
+                        : 1;
+                    builder.Append(' ', count);
+                }
+                else if (child.Name == OdfTextNs + "tab")
+                {
+                    builder.Append('\t');
+                }
+                else if (child.Name == OdfTextNs + "line-break")
+                {
+                    builder.Append('\n');
+                }
+                else
+                {
+                    AppendOdfInlineText(child, builder);
+                }
+            }
+        }
+    }
+
+    private static void CollectOdfImagePlacements(
+        XDocument document,
+        bool inHeaderOrFooter,
+        List<(string NormalizedPath, bool InHeaderOrFooter)> placements)
+    {
+        foreach (var image in document.Descendants(OdfDrawNs + "image"))
+        {
+            var href = image.Attribute(OdfXLinkNs + "href")?.Value;
+            if (!string.IsNullOrWhiteSpace(href) && NormalizeOdfEntryPath(href, out var normalized))
+            {
+                placements.Add((normalized, inHeaderOrFooter));
+            }
+        }
+    }
+
+    private static bool NormalizeOdfEntryPath(string rawPath, out string normalized)
+    {
+        normalized = string.Empty;
+        var trimmed = rawPath.Trim();
+        if (trimmed.Length == 0
+            || trimmed.Contains(':', StringComparison.Ordinal)
+            || trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string unescaped;
+        try
+        {
+            unescaped = Uri.UnescapeDataString(trimmed);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+
+        var slashed = unescaped.Replace('\\', '/');
+        var parts = slashed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var clean = new List<string>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (part == ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                return false;
+            }
+
+            clean.Add(part);
+        }
+
+        if (clean.Count == 0)
+        {
+            return false;
+        }
+
+        normalized = string.Join('/', clean);
+        return true;
+    }
+
+    private static string ResolveOdfImageMediaType(
+        string normalizedPath,
+        Dictionary<string, string> manifestTypes)
+    {
+        if (manifestTypes.TryGetValue(normalizedPath, out var declared)
+            && !string.IsNullOrWhiteSpace(declared))
+        {
+            return declared;
+        }
+
+        if (IntakeUploadFilePolicy.MediaTypeFor(normalizedPath) is { } known)
+        {
+            return known;
+        }
+
+        return Path.GetExtension(normalizedPath).ToLowerInvariant() switch
+        {
+            ".gif" => "image/gif",
+            ".bmp" => "image/bmp",
+            ".webp" => "image/webp",
+            ".tif" or ".tiff" => "image/tiff",
+            ".svg" => "image/svg+xml",
+            _ => "application/octet-stream",
+        };
     }
 
     private static string SecondaryStoryRole(WordStoryKind kind) => kind switch

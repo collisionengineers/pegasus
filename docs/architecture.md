@@ -333,9 +333,10 @@ Where a change belongs:
   reads only its range, pinned to the ETag verified at publication. **Why.**
   The cache never fails or stalls a filing, and a slice cannot be checked
   against the whole file's hash.
-- **Decision.** MimeKit, PdfPig, the Open XML SDK and an in-house
+- **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
+  (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
-  (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX and PDF budgets, a
+  (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX/OpenDocument and PDF budgets, a
   30-second PDF deadline) and record their versions; PDFium renders a page
   only when PdfPig cannot decode a possible photograph's raster. **Why.**
   Proven parsers, hostile inputs cannot exhaust the host, and JPEG 2000,

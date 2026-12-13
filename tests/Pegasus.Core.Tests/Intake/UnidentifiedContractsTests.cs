@@ -188,6 +188,7 @@ public sealed class UnidentifiedContractsTests
     [InlineData("image/jpeg", "front.jpg", BroadFileKind.Image, "Image")]
     [InlineData("application/pdf", "estimate.pdf", BroadFileKind.Document, "PDF")]
     [InlineData("application/msword", "letter.doc", BroadFileKind.Document, "Word document")]
+    [InlineData("application/vnd.oasis.opendocument.text", "photos.odt", BroadFileKind.Document, "ODT file")]
     [InlineData("application/vnd.ms-excel", "claim.xls", BroadFileKind.Document, "Spreadsheet")]
     [InlineData("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "claim.xlsx", BroadFileKind.Document, "Spreadsheet")]
     [InlineData("application/vnd.openxmlformats-officedocument.presentationml.presentation", "deck.pptx", BroadFileKind.Document, "PPTX file")]

@@ -98,7 +98,8 @@ non-image Automation material that cannot be placed gets no item.
 **Document carriers.** A PDF is filed as a file and never itself becomes an
 Image Intake or Unidentified item, whatever its issuer or text layer; its
 photographs are still vehicle images ([image-intake](image-intake.md)). An
-e-mail carrying a PDF or a Word document (.doc, .docx), attached directly or
+e-mail carrying a PDF, a Word document (.doc, .docx) or an OpenDocument Text
+file (.odt), attached directly or
 inside a ZIP archive, is a document carrier,
 even when its read stopped at a bound: its loose photographs open nothing and
 file with it once a Case is matched, and with no Case it waits in No Case
@@ -507,7 +508,7 @@ others.
 | Per file | 100 MB (100,000,000 bytes) |
 | Files per upload | 75 |
 | Per upload | 200 MB (200,000,000 bytes) |
-| Kinds | PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4, MOV |
+| Kinds | PDF, DOCX, DOC, ODT, MSG, EML, JPEG, PNG, MP4, MOV |
 
 - `IntakeEnvelopeLimits` in Core owns these figures; host limits may tighten,
   never raise them. Actual bytes are counted, and the page checks the same
