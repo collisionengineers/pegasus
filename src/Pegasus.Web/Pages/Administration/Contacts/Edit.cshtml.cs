@@ -9,6 +9,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Reports;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.PhotoCapture;
 using Pegasus.Web.Presentation;
 using Pegasus.Web.WhatsApp;
@@ -30,6 +31,7 @@ public sealed class EditModel(
     IUpdatePrincipalReportSending updatePrincipalReportSending,
     IApprovedMailboxStore approvedMailboxes,
     IReplacePrincipal replacePrincipal,
+    ListWorkflowProfiles listWorkflowProfiles,
     WhatsAppBridgeSettings whatsAppBridge,
     ReadWhatsAppChats readWhatsAppChats,
     DecideWhatsAppChatContactLink decideWhatsAppLink,
@@ -158,6 +160,10 @@ public sealed class EditModel(
     [BindProperty, Display(Name = OperatorLabels.Contacts.AddressField), StringLength(ContactDirectoryPolicy.MaximumDefaultInspectionAddressLength, ErrorMessage = OperatorLabels.TooLongFormat)] public string? LocationAddress { get; set; }
     [BindProperty, Display(Name = OperatorLabels.Contacts.PostcodeField), StringLength(ContactDirectoryPolicy.MaximumPostcodeLength, ErrorMessage = OperatorLabels.TooLongFormat)] public string? LocationPostcode { get; set; }
     [BindProperty] public string? SendFromMailbox { get; set; }
+    [BindProperty] public Guid? WorkflowProfileId { get; set; }
+    // Every workflow profile, the Default first, read only for a Principal's
+    // Contact tab, the one tab that draws them.
+    public IReadOnlyList<WorkflowProfile> WorkflowProfileChoices { get; private set; } = [];
     // The Outgoing mailboxes that can send, as the report send form offers
     // them, read only for a Principal's Contact tab, the one tab that draws them.
     public IReadOnlyList<string> SendFromChoices { get; private set; } = [];
@@ -462,7 +468,8 @@ public sealed class EditModel(
                     isPrincipal ? Posted(nameof(SendFromMailbox)) ? SendFromMailbox : Contact.SendFromMailbox : null,
                     Contact.Role == ContactRole.ClaimSource
                         ? Posted(nameof(AuditReports)) ? AuditReports ?? Contact.AuditReports : Contact.AuditReports
-                        : Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.AllowCode), cancellationToken);
+                        : Pegasus.Core.Lifecycle.ClaimSourceAuditReportsPolicy.AllowCode,
+                    isPrincipal && Posted(nameof(WorkflowProfileId)) ? WorkflowProfileId : null), cancellationToken);
                 TempData["AdministrationStatus"] = OperatorLabels.Contacts.Saved;
                 return RedirectToPage("Index");
             }
@@ -477,6 +484,7 @@ public sealed class EditModel(
                     nameof(SaveContactRequest.DefaultFee) => (nameof(DefaultFee), OperatorLabels.PrincipalAdministration.SubmittedValueInvalid),
                     nameof(SaveContactRequest.DefaultInspectionAddress) => (nameof(LocationAddress), OperatorLabels.PrincipalAdministration.AddressRequired),
                     nameof(SaveContactRequest.SendFromMailbox) => (nameof(SendFromMailbox), OperatorLabels.PrincipalAdministration.SubmittedValueInvalid),
+                    nameof(SaveContactRequest.WorkflowProfileId) => (nameof(WorkflowProfileId), OperatorLabels.PrincipalAdministration.SubmittedValueInvalid),
                     nameof(SaveContactRequest.AuditReports) => (nameof(AuditReports), OperatorLabels.PrincipalAdministration.SubmittedValueInvalid),
                     nameof(SaveContactRequest.PrincipalInspectionMode) => (nameof(PrincipalInspectionMode), OperatorLabels.Contacts.SelectInspectionMode),
                     _ => (string.Empty, OperatorLabels.Contacts.DetailsNotAccepted)
@@ -824,7 +832,7 @@ public sealed class EditModel(
 
     // Each tab reads only the choices it draws (#1542): a Principal's Contact
     // tab the mailboxes a new message may leave from (the Outgoing ones that
-    // can send, as the report send form offers them), any contact's Contact tab
+    // can send, as the report send form offers them) and the workflow profiles, any contact's Contact tab
     // its WhatsApp chats where WhatsApp is configured, and the Sending rules
     // tab the contacts a rule may name, then the dialog its address opens.
     private async Task LoadTabChoicesAsync(ActionActor actor, CancellationToken cancellationToken)
@@ -836,6 +844,9 @@ public sealed class EditModel(
                 .Select(mailbox => mailbox.Address)
                 .Order(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+            WorkflowProfileChoices = [.. (await listWorkflowProfiles.ExecuteAsync(actor, cancellationToken)).Select(use => use.Profile)];
+            // One removed since the form was drawn is no choice: the stored one shows.
+            if (WorkflowProfileChoices.All(profile => profile.Id != WorkflowProfileId)) WorkflowProfileId = Contact.WorkflowProfileId;
         }
         if (Principal is { IsActive: true } && CurrentTab == ReportSendingTab)
         {
@@ -929,6 +940,7 @@ public sealed class EditModel(
         LocationAddress = contact.DefaultInspectionAddress;
         LocationPostcode = contact.DefaultInspectionPostcode;
         SendFromMailbox = contact.SendFromMailbox;
+        WorkflowProfileId = contact.WorkflowProfileId;
         AuditReports = contact.AuditReports;
     }
 

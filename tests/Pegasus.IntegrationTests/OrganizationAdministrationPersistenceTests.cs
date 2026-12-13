@@ -446,9 +446,13 @@ public sealed class OrganizationAdministrationPersistenceTests
         await using var seedContext = await contextFactory.CreateDbContextAsync();
         var predecessor = await seedContext.Principals.AsNoTracking()
             .SingleAsync(item => item.Code == QdosPrincipal.Code);
+        var profileId = Guid.NewGuid();
+        seedContext.WorkflowProfiles.Add(new() { Id = profileId, Name = "Predecessor's", Version = 1 });
+        await seedContext.SaveChangesAsync();
         await seedContext.Principals
             .Where(item => item.Id == predecessor.Id)
             .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.WorkflowProfileId, profileId)
                 .SetProperty(item => item.DefaultFee, 210.00m)
                 .SetProperty(item => item.InspectionReportNameFirst, "{REG} Initial")
                 .SetProperty(item => item.FeeNoteVatNumber, "GB 123 4567 89")
@@ -529,6 +533,8 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.Equal(new PrincipalReportAddressee(PrincipalReportAddresseeMode.TypedLines,
             "The Court\nFirst street", false, true), persistedSuccessor.ReportAddressee);
         var successorRow = await seedContext.Principals.AsNoTracking().SingleAsync(item => item.Id == successor.Id);
+        // Its Cases need what its predecessor's do to reach Review.
+        Assert.Equal(profileId, successorRow.WorkflowProfileId);
         Assert.Equal("TypedLines", successorRow.ReportAddresseeMode);
         Assert.Equal("The Court\nFirst street", successorRow.ReportAddresseeLines);
         Assert.False(successorRow.ReportAddresseeReportFao);

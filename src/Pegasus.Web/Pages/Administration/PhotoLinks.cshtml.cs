@@ -112,8 +112,6 @@ public sealed class PhotoLinksModel(
             await updateWorkflowConfiguration.ExecuteAsync(
                 new(checked((int)WorkflowExpectedVersion), actor, WorkflowOperationKey)
                 {
-                    RequireInstructions = Configuration.RequireInstructions,
-                    RequireImages = Configuration.RequireImages,
                     ChaseIntervalDays = Configuration.ChaseIntervalDays,
                     UnidentifiedTargetDays = Configuration.UnidentifiedTargetDays,
                     TriageTargetDays = Configuration.TriageTargetDays,

@@ -331,6 +331,7 @@ public sealed class EfOrganizationAdministration(
             // A successor code keeps the way its Cases are referenced, so a
             // replaced Private customer code still gives registration references.
             ReferenceScheme = predecessor.ReferenceScheme,
+            WorkflowProfileId = predecessor.WorkflowProfileId,
             DefaultInspectionLocationLabel = predecessor.DefaultInspectionLocationLabel,
             DefaultInspectionAddress = predecessor.DefaultInspectionAddress,
             DefaultInspectionPostcode = predecessor.DefaultInspectionPostcode,

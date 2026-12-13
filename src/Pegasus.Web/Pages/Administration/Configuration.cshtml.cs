@@ -18,17 +18,81 @@ namespace Pegasus.Web.Pages.Administration;
 /// them and saves under the version the page was drawn with, so a save made
 /// after another Administrator's is still refused. Send a photo link's
 /// settings are on Administration › Photo links and are kept as stored.
+/// Required before Review is the table of workflow profiles: each row is a
+/// record of its own, saved under its own version.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
 public sealed class ConfigurationModel(
     GetWorkflowConfiguration getWorkflowConfiguration,
     UpdateWorkflowConfiguration updateWorkflowConfiguration,
+    ListWorkflowProfiles listWorkflowProfiles,
+    SaveWorkflowProfile saveWorkflowProfile,
+    RemoveWorkflowProfile removeWorkflowProfile,
     LabourRateCardAdministration rateCards,
     ICaseReferenceSuffixControl caseReferenceSuffix,
     WhatsAppBridgeSettings whatsApp) : AdministrationPageModel
 {
     /// <summary>The panel a post came from.</summary>
-    private enum Panel { Review, Reference, Targets, WhatsApp }
+    private enum Panel { Reference, Targets, WhatsApp }
+
+    /// <summary>One switch of a profile: the name it posts under, what staff read and how it stands.</summary>
+    public sealed record ProfileSwitch(string Field, string Label, Func<WorkflowProfileRequirements, bool> Asks);
+
+    /// <summary>The nine switches, in the order their items are asked for; Core owns each name.</summary>
+    public static IReadOnlyList<ProfileSwitch> ProfileSwitches { get; } =
+    [
+        Switch(nameof(WorkflowProfileRequirements.ClaimantName), CaseReadinessItemKey.ClaimantName, requires => requires.ClaimantName),
+        Switch(nameof(WorkflowProfileRequirements.ClaimNumber), CaseReadinessItemKey.ClaimNumber, requires => requires.ClaimNumber),
+        Switch(nameof(WorkflowProfileRequirements.VehicleRegistration), CaseReadinessItemKey.VehicleRegistration, requires => requires.VehicleRegistration),
+        Switch(nameof(WorkflowProfileRequirements.VehicleMake), CaseReadinessItemKey.VehicleMake, requires => requires.VehicleMake),
+        Switch(nameof(WorkflowProfileRequirements.VehicleModel), CaseReadinessItemKey.VehicleModel, requires => requires.VehicleModel),
+        Switch(nameof(WorkflowProfileRequirements.VehicleMileage), CaseReadinessItemKey.VehicleMileage, requires => requires.VehicleMileage),
+        Switch(nameof(WorkflowProfileRequirements.IncidentDate), CaseReadinessItemKey.IncidentDate, requires => requires.IncidentDate),
+        Switch(nameof(WorkflowProfileRequirements.InspectionAddress), CaseReadinessItemKey.InspectionAddress, requires => requires.InspectionAddress),
+        Switch(nameof(WorkflowProfileRequirements.Images), CaseReadinessItemKey.Images, requires => requires.Images)
+    ];
+
+    private static ProfileSwitch Switch(
+        string property, CaseReadinessItemKey key, Func<WorkflowProfileRequirements, bool> asks) =>
+        new($"Requires.{property}", CaseReadiness.Items.Single(item => item.Key == key).Name, asks);
+
+    /// <summary>
+    /// One row of the table: a profile as stored, or as typed when its save
+    /// was refused. Version 0 is the last row, which adds one.
+    /// </summary>
+    public sealed record ProfileRow(WorkflowProfile Profile, int Principals, string OperationKey, bool NameRefused = false)
+    {
+        public bool IsNew => Profile.Version == 0;
+
+        /// <summary>The Default's name is fixed.</summary>
+        public bool IsDefault => Profile.Id == WorkflowProfile.DefaultId;
+
+        /// <summary>Only a profile no Principal uses is removed, and never the Default.</summary>
+        public bool MayRemove => !IsNew && !IsDefault && Principals == 0;
+    }
+
+    public IReadOnlyList<WorkflowProfileUse> Profiles { get; private set; } = [];
+
+    /// <summary>The row whose save was refused, as typed.</summary>
+    private ProfileRow? postedProfile;
+
+    /// <summary>Every profile, the Default first, then the empty row, which starts with the Default's answers as stored.</summary>
+    public IReadOnlyList<ProfileRow> ProfileRows =>
+    [
+        .. Profiles.Select(use => postedProfile is { } posted && posted.Profile.Id == use.Profile.Id
+            ? posted with { Principals = use.Principals }
+            : new ProfileRow(use.Profile, use.Principals, NewOperationKey())),
+        postedProfile is { IsNew: true } added && Profiles.All(use => use.Profile.Id != added.Profile.Id)
+            ? added
+            : new(
+                new(
+                    Guid.NewGuid(),
+                    string.Empty,
+                    Profiles.Single(use => use.Profile.Id == WorkflowProfile.DefaultId).Profile.Requires,
+                    Version: 0),
+                Principals: 0,
+                NewOperationKey())
+    ];
 
     public CaseWorkflowConfiguration Configuration { get; private set; } = null!;
     public IReadOnlyList<LabourRateCard> RateCards { get; private set; } = [];
@@ -41,8 +105,6 @@ public sealed class ConfigurationModel(
 
     [BindProperty] public long WorkflowExpectedVersion { get; set; }
     [BindProperty] public string WorkflowOperationKey { get; set; } = NewOperationKey();
-    [BindProperty] public bool RequireInstructions { get; set; }
-    [BindProperty] public bool RequireImages { get; set; }
     [BindProperty] public bool CaseReferenceSuffix { get; set; }
 
     /// <summary>The switch's own version the page was drawn with; posted by the Case/PO panel alone.</summary>
@@ -104,8 +166,88 @@ public sealed class ConfigurationModel(
         return Page();
     }
 
-    public Task<IActionResult> OnPostSaveReviewAsync(CancellationToken cancellationToken) =>
-        SavePanelAsync(Panel.Review, cancellationToken);
+    /// <summary>
+    /// Saves one row of the profiles, or adds one from the last row. Every
+    /// save states all nine switches, on or off.
+    /// </summary>
+    public Task<IActionResult> OnPostSaveProfileAsync(
+        Guid profileId,
+        string? profileName,
+        int profileVersion,
+        string? profileOperationKey,
+        [FromForm(Name = "Requires")] WorkflowProfileRequirements requires,
+        CancellationToken cancellationToken)
+    {
+        // The page always posts these and its box stops at the longest name.
+        if (profileId == Guid.Empty
+            || profileVersion < 0
+            || !IsOperationKeyValid(profileOperationKey)
+            || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
+            || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)))
+        {
+            return Task.FromResult<IActionResult>(BadRequest());
+        }
+
+        return ChangeProfilesAsync(
+            actor => saveWorkflowProfile.ExecuteAsync(
+                new(profileId, profileName ?? string.Empty, requires, profileVersion, actor, profileOperationKey!),
+                cancellationToken),
+            error => postedProfile = new(
+                new(profileId, profileName ?? string.Empty, requires, profileVersion),
+                Principals: 0,
+                error == WorkflowProfileError.OperationConflict ? NewOperationKey() : profileOperationKey!,
+                NameRefused: error is WorkflowProfileError.NameMissing or WorkflowProfileError.DuplicateName),
+            cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostRemoveProfileAsync(
+        Guid profileId,
+        int profileVersion,
+        string? profileOperationKey,
+        CancellationToken cancellationToken) =>
+        profileId == Guid.Empty || profileVersion < 1 || !IsOperationKeyValid(profileOperationKey)
+            ? Task.FromResult<IActionResult>(BadRequest())
+            : ChangeProfilesAsync(
+                actor => removeWorkflowProfile.ExecuteAsync(
+                    new(profileId, profileVersion, actor, profileOperationKey!), cancellationToken),
+                _ => { },
+                cancellationToken);
+
+    /// <param name="refused">Keeps what the refused row held, so it is drawn as typed.</param>
+    private async Task<IActionResult> ChangeProfilesAsync(
+        Func<ActionActor, Task> change,
+        Action<WorkflowProfileError> refused,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        ModelState.Remove(nameof(WorkflowOperationKey));
+        try
+        {
+            await change(actor);
+            TempData["Confirmation"] = Labels.Saved;
+            return RedirectToPage();
+        }
+        catch (WorkflowProfileException exception) when (exception.Error is not WorkflowProfileError.DefaultIsFixed)
+        {
+            refused(exception.Error);
+            ModelState.AddModelError(string.Empty, exception.Error switch
+            {
+                WorkflowProfileError.NameMissing => Labels.NameMissing,
+                WorkflowProfileError.DuplicateName => Labels.NameTaken,
+                WorkflowProfileError.OperationConflict => Labels.FormUsed,
+                _ => Labels.Changed
+            });
+        }
+        catch (WorkflowProfileException)
+        {
+            // The page offers neither a new name for the Default nor its removal.
+            return BadRequest();
+        }
+
+        await LoadAsync(actor, cancellationToken);
+        DrawStored();
+        return Page();
+    }
 
     public Task<IActionResult> OnPostSaveReferenceAsync(CancellationToken cancellationToken) =>
         SavePanelAsync(Panel.Reference, cancellationToken);
@@ -125,7 +267,6 @@ public sealed class ConfigurationModel(
         // What this panel posted; every other setting is drawn as stored.
         var version = WorkflowExpectedVersion;
         var operationKey = WorkflowOperationKey;
-        var (instructions, images) = (RequireInstructions, RequireImages);
         var (suffix, suffixVersion) = (CaseReferenceSuffix, CaseReferenceSuffixVersion);
         var days = WorkflowSettings.Select(entry => entry.Posted).ToArray();
         var retention = WhatsAppRetentionDays;
@@ -135,9 +276,6 @@ public sealed class ConfigurationModel(
         WorkflowOperationKey = operationKey;
         switch (panel)
         {
-            case Panel.Review:
-                (RequireInstructions, RequireImages) = (instructions, images);
-                break;
             case Panel.Reference:
                 (CaseReferenceSuffix, CaseReferenceSuffixVersion) = (suffix, suffixVersion);
                 break;
@@ -180,8 +318,6 @@ public sealed class ConfigurationModel(
                 await updateWorkflowConfiguration.ExecuteAsync(
                     new(checked((int)WorkflowExpectedVersion), actor, WorkflowOperationKey)
                     {
-                        RequireInstructions = RequireInstructions,
-                        RequireImages = RequireImages,
                         ChaseIntervalDays = ChaseIntervalDays!.Value,
                         UnidentifiedTargetDays = UnidentifiedTargetDays!.Value,
                         TriageTargetDays = TriageTargetDays!.Value,
@@ -305,10 +441,12 @@ public sealed class ConfigurationModel(
         var configuration = getWorkflowConfiguration.ExecuteAsync(actor, cancellationToken);
         var cards = rateCards.ListAsync(actor, cancellationToken);
         var suffix = caseReferenceSuffix.ReadAsync(cancellationToken);
-        await Task.WhenAll(configuration, cards, suffix);
+        var profiles = listWorkflowProfiles.ExecuteAsync(actor, cancellationToken);
+        await Task.WhenAll(configuration, cards, suffix, profiles);
         Configuration = await configuration;
         RateCards = await cards;
         CaseReferenceSuffixStored = await suffix;
+        Profiles = await profiles;
     }
 
     /// <summary>Every panel's values as stored, with a fresh version and operation key.</summary>
@@ -316,8 +454,6 @@ public sealed class ConfigurationModel(
     {
         WorkflowExpectedVersion = Configuration.PolicyVersion;
         WorkflowOperationKey = NewOperationKey();
-        RequireInstructions = Configuration.RequireInstructions;
-        RequireImages = Configuration.RequireImages;
         CaseReferenceSuffix = CaseReferenceSuffixStored.Enabled;
         CaseReferenceSuffixVersion = CaseReferenceSuffixStored.Version;
         ChaseIntervalDays = Configuration.ChaseIntervalDays;

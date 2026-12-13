@@ -18,7 +18,7 @@ public enum ContactRole
 /// One directory organisation as the Contacts pages, a save's receipt and its
 /// history read it. A Principal contact also carries its current Principal's
 /// Case defaults, which its Save edits: the default fee, the default
-/// inspection location and the Send from mailbox.
+/// inspection location, the Send from mailbox and the workflow profile.
 /// </summary>
 public sealed record ContactDirectoryRecord(
     Guid OrganizationId,
@@ -42,7 +42,9 @@ public sealed record ContactDirectoryRecord(
     string? DefaultInspectionAddress = null,
     string? DefaultInspectionPostcode = null,
     string? SendFromMailbox = null,
-    string AuditReports = ClaimSourceAuditReportsPolicy.AllowCode);
+    string AuditReports = ClaimSourceAuditReportsPolicy.AllowCode,
+    Guid? WorkflowProfileId = null,
+    string? WorkflowProfileName = null);
 
 /// <summary>One directory organisation as a choice or a possible match offers it: the
 /// facts a Case link copies and a list draws, and the codes of the Principals it is
@@ -92,6 +94,9 @@ public sealed record ContactDirectoryPage(
 /// None of them is valid for another type. <paramref name="AuditReports"/> is a
 /// Claim Source's own setting (<see cref="ClaimSourceAuditReports"/> by its
 /// code) and is valid for no other type except as Allow.
+/// <paramref name="WorkflowProfileId"/> is the Principal's workflow profile;
+/// null states none, so the stored one is kept and a new Principal starts on
+/// the Default.
 /// </summary>
 public sealed record SaveContactRequest(
     ActionActor Actor,
@@ -114,7 +119,8 @@ public sealed record SaveContactRequest(
     string? DefaultInspectionAddress = null,
     string? DefaultInspectionPostcode = null,
     string? SendFromMailbox = null,
-    string AuditReports = ClaimSourceAuditReportsPolicy.AllowCode);
+    string AuditReports = ClaimSourceAuditReportsPolicy.AllowCode,
+    Guid? WorkflowProfileId = null);
 
 public interface IContactDirectoryQueries
 {
@@ -234,13 +240,18 @@ public static partial class ContactDirectoryPolicy
                 || !string.IsNullOrWhiteSpace(request.DefaultInspectionLocationLabel)
                 || !string.IsNullOrWhiteSpace(request.DefaultInspectionAddress)
                 || !string.IsNullOrWhiteSpace(request.DefaultInspectionPostcode)
-                || !string.IsNullOrWhiteSpace(request.SendFromMailbox)))
+                || !string.IsNullOrWhiteSpace(request.SendFromMailbox)
+                || request.WorkflowProfileId is not null))
         {
             throw new ArgumentException("A Principal's Case defaults are only valid for a principal contact.", nameof(request));
         }
         if (!Enum.IsDefined(request.PrincipalInspectionMode))
         {
             throw Refused("The inspection mode is not one of the choices.", nameof(request.PrincipalInspectionMode));
+        }
+        if (request.WorkflowProfileId == Guid.Empty)
+        {
+            throw Refused("The workflow profile is not one of the choices.", nameof(request.WorkflowProfileId));
         }
         if (!ClaimSourceAuditReportsPolicy.IsKnown(request.AuditReports))
         {

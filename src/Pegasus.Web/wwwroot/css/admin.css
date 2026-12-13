@@ -57,7 +57,16 @@
   .workflow-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workflow-panels__wide { grid-column: 1 / -1; }
 }
-.workflow-choices { gap: 8px 24px; }
+/* Every workflow profile a row and every item a column: the headings wrap so that a row ends in view. */
+.profile-table th { white-space: normal; text-transform: none; letter-spacing: 0; vertical-align: bottom; padding: 6px; }
+.profile-table td { padding: 6px; }
+.profile-table .profile-tick { text-align: center; }
+.profile-table .profile-tick input { width: 15px; height: 15px; min-width: 0; min-height: 0; padding: 0; accent-color: var(--red); }
+.profile-table .profile-name { width: 150px; }
+.profile-table .profile-name input { width: 100%; min-width: 130px; }
+.profile-table input[aria-invalid="true"] { border-color: var(--danger); }
+.profile-table .preset-actions { width: 1%; white-space: nowrap; }
+.profile-table .row-actions form { margin: 0; }
 .workflow-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); column-gap: 28px; padding-top: 4px; padding-bottom: 4px; }
 .workflow-day { display: grid; grid-template-columns: minmax(0, 1fr) 84px 34px; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--line); }
 .workflow-day label { font-weight: 600; }

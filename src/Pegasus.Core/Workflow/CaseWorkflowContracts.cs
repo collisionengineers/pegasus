@@ -84,8 +84,6 @@ public sealed record CaseWorkflowConfiguration(
     public const int MinimumTargetDays = 0;
     public const int MaximumTargetDays = 365;
 
-    public bool RequireInstructions { get; init; } = true;
-    public bool RequireImages { get; init; } = true;
     public int ChaseIntervalDays { get; init; } = 7;
 
     /// <summary>An Unidentified item is due this many days after it was received.</summary>
