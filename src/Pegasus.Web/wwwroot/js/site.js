@@ -3312,13 +3312,27 @@
         }
         picker.pegasusCasePicker = true;
 
+        var maxLengthAttr = Number(picker.getAttribute('data-case-picker-max-length'));
+        var maxLength = maxLengthAttr > 0 ? maxLengthAttr : 0;
         var timer = null;
         var controller = null;
+        var inFlightTerm = null;
         var sequence = 0;
         var index = -1;
 
         function items() {
             return Array.prototype.slice.call(options.querySelectorAll("[role='option']"));
+        }
+
+        function optionKey(item) {
+            return item.getAttribute('href')
+                || item.getAttribute('data-case-picker-choice')
+                || item.getAttribute('value')
+                || '';
+        }
+
+        function withinBounds(term) {
+            return term.length >= MIN_LENGTH && (maxLength === 0 || term.length <= maxLength);
         }
 
         // Emptying the list removes a focused option, whose focusout calls
@@ -3345,6 +3359,7 @@
                 controller.abort();
                 controller = null;
             }
+            inFlightTerm = null;
             sequence++;
             options.hidden = true;
             options.replaceChildren();
@@ -3366,24 +3381,43 @@
             list[index].scrollIntoView({ block: 'nearest' });
         }
 
-        function show(markup) {
+        function show(markup, requestedTerm) {
+            if (input.value.trim() !== requestedTerm) {
+                return;
+            }
             var fragment = new DOMParser().parseFromString(markup, 'text/html');
             var list = fragment.querySelector('[data-case-picker-list]');
             if (!list || !list.querySelector("[role='option']")) {
                 close();
                 return;
             }
+            var previousList = options.hidden ? [] : items();
+            var previousKey = previousList[index] ? optionKey(previousList[index]) : '';
             options.replaceChildren(document.importNode(list, true));
             options.hidden = false;
             input.setAttribute('aria-expanded', 'true');
+            if (previousKey) {
+                var refreshed = items();
+                for (var i = 0; i < refreshed.length; i++) {
+                    if (optionKey(refreshed[i]) === previousKey) {
+                        select(i);
+                        return;
+                    }
+                }
+            }
             input.removeAttribute('aria-activedescendant');
             index = -1;
         }
 
         function search() {
+            window.clearTimeout(timer);
+            timer = null;
             var term = input.value.trim();
-            if (term.length < MIN_LENGTH) {
+            if (!withinBounds(term)) {
                 close();
+                return;
+            }
+            if (controller && inFlightTerm === term) {
                 return;
             }
             if (controller) {
@@ -3393,6 +3427,7 @@
             var current = ++sequence;
             var requestController = typeof AbortController === 'function' ? new AbortController() : null;
             controller = requestController;
+            inFlightTerm = term;
             var fetchOptions = {
                 credentials: 'same-origin',
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -3407,8 +3442,12 @@
                         return;
                     }
                     controller = null;
+                    inFlightTerm = null;
+                    if (input.value.trim() !== term) {
+                        return;
+                    }
                     if (markup) {
-                        show(markup);
+                        show(markup, term);
                     } else {
                         close();
                     }
@@ -3416,18 +3455,22 @@
                 .catch(function () {
                     if (current === sequence) {
                         controller = null;
+                        inFlightTerm = null;
                         close();
                     }
                 });
         }
 
-        // Keep focus on the input across option clicks so focusout never
-        // closes the list before a link or submit option activates.
-        options.addEventListener('mousedown', function (event) {
-            if (event.target instanceof Element && event.target.closest("[role='option']")) {
-                event.preventDefault();
-            }
-        });
+        // For link-option pickers (utility bar search), keep focus on the input
+        // across option clicks so focusout never closes the list before the link
+        // navigates. Existing button pickers keep their original pointer focus.
+        if (picker.hasAttribute('data-case-picker-submit')) {
+            options.addEventListener('mousedown', function (event) {
+                if (event.target instanceof Element && event.target.closest("[role='option']")) {
+                    event.preventDefault();
+                }
+            });
+        }
 
         // A [data-case-picker-choice] option, or any option of a picker that
         // fills (data-case-picker-fill), takes the chosen Case / PO into its
@@ -3449,9 +3492,11 @@
         });
 
         input.addEventListener('input', function () {
-            window.clearTimeout(timer);
-            if (input.value.trim().length < MIN_LENGTH) {
-                close();
+            // Invalidate any stale options, highlight and in-flight request
+            // immediately so Enter can never follow a choice for earlier text
+            // and a delayed reply cannot land during the debounce pause.
+            close();
+            if (!withinBounds(input.value.trim())) {
                 return;
             }
             timer = window.setTimeout(search, DEBOUNCE_MS);
@@ -3468,7 +3513,7 @@
             } else if (event.key === 'ArrowUp') {
                 event.preventDefault();
                 if (!options.hidden) {
-                    select(index - 1);
+                    select(index <= 0 ? items().length - 1 : index - 1);
                 }
             } else if (event.key === 'Enter') {
                 // Single Enter rule for every picker: a highlighted option is
@@ -3513,7 +3558,6 @@
     }
 
     window.pegasusBindCasePickers = bindAll;
-    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindAll);
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function () { bindAll(document); });

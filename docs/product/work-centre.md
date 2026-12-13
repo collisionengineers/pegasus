@@ -54,15 +54,18 @@ Search and the command palette are how staff get back to a record.
 ### Utility bar, account dialog and pages outside the rail
 
 - The utility bar holds the global search box, **New case** and the bell.
-  Typing at least two characters in the global search box suggests up to
-  eight matching Cases (including Triage, Closed and Audit entries, as on
-  Search) and vehicle-images records (by exact Image reference or
-  registration), with a final **Search Cases for {text}** link to full
-  results. Choosing a suggestion opens that record directly; pressing Enter
-  with no suggestion highlighted submits straight to `/Search?query={text}`
-  (landing on Search results even when a single Case matches). Escape, an
-  outside click or moving focus away closes the list. New case opens direct
-  Case creation at `/Cases/Create`; the form is owned by [cases](cases.md).
+  Typing two to 300 characters (after trimming) in the global search box
+  suggests up to eight matches shared across record types: matching Cases
+  first (including Triage, Closed and Audit entries in Search order), then
+  matching vehicle-images records (by exact Image reference or
+  registration). When matches are shown, a final **Search Cases for {text}**
+  link opens full results; nothing matching closes the list. Choosing a
+  suggestion opens that record directly; pressing Enter with no suggestion
+  highlighted submits straight to `/Search?query={text}` (landing on Search
+  results even when a single Case matches, and opening `/Search` when the
+  box is blank). Escape, an outside click or moving focus away closes the
+  list. New case opens direct Case creation at `/Cases/Create`; the form is
+  owned by [cases](cases.md).
 - The account dialog shows the person's name, role and idle lock, and holds
   **Release notes**, **Report a problem** and **Change password**, with
   Close and Sign out. Sign-in, passwords and the idle lock are owned by

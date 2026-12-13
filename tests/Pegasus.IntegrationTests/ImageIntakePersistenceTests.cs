@@ -568,6 +568,66 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
+    /// The top search suggestion read caps vehicle-images matches at the
+    /// requested limit in SQL and reads only identity, reference, registration
+    /// and lifecycle state (never assets, submission groups or associations).
+    /// </summary>
+    [Fact]
+    public async Task QuickMatchesCapsRegistrationSearchAtLimitWithoutAssetOrGroupQueries()
+    {
+        var statements = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory("Development", true,
+            recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: statements);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var register = services.GetRequiredService<IRegisterImageIntake>();
+        var resolver = services.GetRequiredService<IImageIntakeOriginResolver>();
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var actor = StaffActor();
+
+        for (var i = 1; i <= 9; i++)
+        {
+            var receiptId = await UploadImageAsync(factory, client);
+            var origin = await resolver.ResolveOriginAsync(receiptId, CancellationToken.None);
+            Assert.NotNull(origin);
+            await register.ExecuteAsync(
+                new RegisterImageIntakeRequest(
+                    origin!,
+                    "AB12CDE",
+                    actor,
+                    $"quick-matches-seed-{i}",
+                    "Fixture image registration."),
+                CancellationToken.None);
+        }
+
+        statements.Reset();
+        var byVrm = await queries.SearchQuickMatchesAsync(null, "AB12CDE", 8, CancellationToken.None);
+
+        Assert.Equal(8, byVrm.Count);
+        Assert.Equal(1, statements.Count);
+        Assert.All(statements.Statements, sql =>
+        {
+            Assert.DoesNotContain("IntakeAssets", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("IntakeSubmissionGroups", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("IntakeManualAssociations", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("CaseIntakeLinks", sql, StringComparison.OrdinalIgnoreCase);
+        });
+
+        statements.Reset();
+        var byRef = await queries.SearchQuickMatchesAsync("AB12CDE-01", null, 8, CancellationToken.None);
+
+        var matched = Assert.Single(byRef);
+        Assert.Equal("AB12CDE-01", matched.ImageIntakeReference);
+        Assert.Equal(1, statements.Count);
+        Assert.All(statements.Statements, sql =>
+        {
+            Assert.DoesNotContain("IntakeAssets", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("IntakeSubmissionGroups", sql, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    /// <summary>
     /// An Unidentified resolve names an Image Intake destination and asks only
     /// whether it exists: one statement, where the detail read sends more.
     /// </summary>

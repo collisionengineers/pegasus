@@ -833,10 +833,10 @@ public sealed class ShellAndStatusPageWebTests
 
         Assert.Contains("class=\"utility-search case-picker\"", html, StringComparison.Ordinal);
         Assert.Contains("action=\"/Search\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-case-picker data-case-picker-submit", html, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker data-case-picker-submit data-case-picker-max-length=\"300\"", html, StringComparison.Ordinal);
         Assert.Contains("data-case-picker-url=\"/Search?handler=QuickOptions\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"global-search\"", html, StringComparison.Ordinal);
-        Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\" aria-controls=\"global-search-options\"", html, StringComparison.Ordinal);
+        Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\" aria-controls=\"global-search-results\"", html, StringComparison.Ordinal);
         Assert.Contains("<div id=\"global-search-options\" class=\"case-picker-options\" data-case-picker-options hidden></div>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-command-input", html, StringComparison.Ordinal);
         Assert.Contains("<span class=\"shortcut-hint\" aria-hidden=\"true\">Ctrl K</span>", html, StringComparison.Ordinal);
@@ -846,13 +846,14 @@ public sealed class ShellAndStatusPageWebTests
 
     /// <summary>
     /// The top search suggestion handler returns a partial fragment, so
-    /// ShellPageFilter performs no bell or release-note reads on each keystroke.
+    /// ShellPageFilter performs neither bell nor release-note reads on each keystroke.
     /// </summary>
     [Fact]
     public async Task TopSearchQuickOptionsRunsZeroShellReads()
     {
         var notifications = new StubNotifications([]);
-        using var host = FactoryWith(notifications);
+        var releaseNotes = new CountingReleaseNotes();
+        using var host = FactoryWith(notifications, releaseNotes);
         using var client = host.CreateClient();
 
         using var response = await client.GetAsync("/Search?handler=QuickOptions&q=AB12CDE");
@@ -860,6 +861,7 @@ public sealed class ShellAndStatusPageWebTests
 
         Assert.Equal(0, notifications.CountCalls);
         Assert.Equal(0, notifications.ListCalls);
+        Assert.Equal(0, releaseNotes.Calls);
     }
 
     /// <summary>The Not found page's one action is the primary button (v41 S7).</summary>
@@ -888,7 +890,9 @@ public sealed class ShellAndStatusPageWebTests
         return html[from..to];
     }
 
-    private static BellHost FactoryWith(IMyStaffNotifications notifications) => new(notifications);
+    private static BellHost FactoryWith(
+        IMyStaffNotifications notifications,
+        CountingReleaseNotes? releaseNotes = null) => new(notifications, releaseNotes);
 
     /// <summary>
     /// A host whose bell reads the given notifications. Owns the base factory
@@ -899,13 +903,18 @@ public sealed class ShellAndStatusPageWebTests
         private readonly IntakeWebApplicationFactory _base = new();
         private readonly Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> _factory;
 
-        public BellHost(IMyStaffNotifications notifications)
+        public BellHost(IMyStaffNotifications notifications, CountingReleaseNotes? releaseNotes = null)
         {
             _factory = _base.WithWebHostBuilder(builder =>
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<IMyStaffNotifications>();
                     services.AddSingleton(notifications);
+                    if (releaseNotes is not null)
+                    {
+                        services.RemoveAll<IMyReleaseNotes>();
+                        services.AddSingleton<IMyReleaseNotes>(releaseNotes);
+                    }
                 }));
         }
 
@@ -964,6 +973,23 @@ public sealed class ShellAndStatusPageWebTests
     {
         public Task<ReleaseNote?> GetUnacknowledgedAsync(ActionActor actor, CancellationToken cancellationToken) =>
             throw new InvalidOperationException(CancelledCommandWording);
+
+        public Task AcknowledgeAsync(ActionActor actor, Guid noteId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ReleaseNote>> ListPublishedAsync(ActionActor actor, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class CountingReleaseNotes : IMyReleaseNotes
+    {
+        public int Calls { get; private set; }
+
+        public Task<ReleaseNote?> GetUnacknowledgedAsync(ActionActor actor, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult<ReleaseNote?>(null);
+        }
 
         public Task AcknowledgeAsync(ActionActor actor, Guid noteId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

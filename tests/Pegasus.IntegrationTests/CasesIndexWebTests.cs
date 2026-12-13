@@ -1703,16 +1703,17 @@ public sealed class CasesIndexWebTests
             StringComparison.Ordinal);
         Assert.Contains("href=\"/Search?query=QDOS\"", html, StringComparison.Ordinal);
         Assert.Contains("Search Cases for QDOS", html, StringComparison.Ordinal);
+        Assert.Empty(images.ReferenceLookups);
 
-        // Typing an Audit reference places the Audit entry ahead of the primary entry.
+        // Audit entries follow Search's own order: primary Case/PO first, Audit entry second.
         using var auditResponse = await client.GetAsync("/Search?handler=QuickOptions&q=a.QDOS3100044");
         var auditHtml = await auditResponse.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, auditResponse.StatusCode);
-        var auditIndex = auditHtml.IndexOf(">a.QDOS3100044<", StringComparison.Ordinal);
         var primaryIndex = auditHtml.IndexOf(">QDOS3100044<", StringComparison.Ordinal);
+        var auditIndex = auditHtml.IndexOf(">a.QDOS3100044<", StringComparison.Ordinal);
         Assert.True(
-            auditIndex >= 0 && primaryIndex > auditIndex,
-            "Matching an Audit reference must list the Audit entry before the primary entry.");
+            primaryIndex >= 0 && auditIndex > primaryIndex,
+            "Audit entries must keep Search's order (Case/PO first, Audit reference second).");
 
         // Closed Cases also surface with their Closed chip.
         search.WithAuditAndTriage = false;
@@ -1739,16 +1740,17 @@ public sealed class CasesIndexWebTests
         var refHtml = await refResponse.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, refResponse.StatusCode);
+        Assert.Single(images.ReferenceLookups, RecordingImageIntakeQueries.Reference);
         Assert.Contains($"href=\"/VehicleImages/{images.Id:D}\"", refHtml, StringComparison.Ordinal);
         Assert.Contains(RecordingImageIntakeQueries.Reference, refHtml, StringComparison.Ordinal);
         Assert.Contains("Merged into Instruction-initiated Case", refHtml, StringComparison.Ordinal);
         Assert.Contains($"Search Cases for {RecordingImageIntakeQueries.Reference}", refHtml, StringComparison.Ordinal);
 
-        // With 8 Cases plus 2 exact registration vehicle-images records, total
-        // record suggestions stay capped at 8 while keeping both vehicle-images matches.
+        // Cases come first, then vehicle-images records, cut at 8 rows total:
+        // 6 Cases + 3 images -> 6 Cases + 2 images.
         var received = new DateTimeOffset(2031, 5, 1, 10, 0, 0, TimeSpan.Zero);
         search.ReturnEmpty = false;
-        search.CustomItems = Enumerable.Range(1, 8)
+        search.CustomItems = Enumerable.Range(1, 6)
             .Select(index => new CaseSearchItem(
                 Guid.NewGuid(),
                 $"QDOS310010{index}",
@@ -1766,6 +1768,7 @@ public sealed class CasesIndexWebTests
             .ToArray();
         var firstImageId = Guid.NewGuid();
         var secondImageId = Guid.NewGuid();
+        var thirdImageId = Guid.NewGuid();
         images.RegistrationMatches =
         [
             new ImageIntakeSummary(
@@ -1787,7 +1790,17 @@ public sealed class CasesIndexWebTests
                 null,
                 received,
                 null,
-                ImageInitiatedCaseState.StaffClosed)
+                ImageInitiatedCaseState.StaffClosed),
+            new ImageIntakeSummary(
+                thirdImageId,
+                Guid.NewGuid(),
+                "AB12CDE-04",
+                "AB12CDE",
+                null,
+                null,
+                received,
+                null,
+                ImageInitiatedCaseState.AwaitingInstruction)
         ];
 
         using var combinedResponse = await client.GetAsync("/Search?handler=QuickOptions&q=AB12CDE");
@@ -1797,7 +1810,31 @@ public sealed class CasesIndexWebTests
         Assert.Equal(8, Regex.Count(combinedHtml, "id=\"global-search-option-[0-9]+\""));
         Assert.Contains($"href=\"/VehicleImages/{firstImageId:D}\"", combinedHtml, StringComparison.Ordinal);
         Assert.Contains($"href=\"/VehicleImages/{secondImageId:D}\"", combinedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"href=\"/VehicleImages/{thirdImageId:D}\"", combinedHtml, StringComparison.Ordinal);
         Assert.Contains("id=\"global-search-option-all\"", combinedHtml, StringComparison.Ordinal);
+
+        // With 8 Cases, no places are reserved for vehicle-images records.
+        search.CustomItems = Enumerable.Range(1, 8)
+            .Select(index => new CaseSearchItem(
+                Guid.NewGuid(),
+                $"QDOS310020{index}",
+                null,
+                CaseType.Inspection,
+                "QDOS",
+                CaseLifecycleState.Review,
+                null,
+                "AB12CDE",
+                $"Claimant {index}",
+                $"CLM20{index}",
+                received,
+                "Email",
+                received))
+            .ToArray();
+        using var fullCasesResponse = await client.GetAsync("/Search?handler=QuickOptions&q=AB12CDE");
+        var fullCasesHtml = await fullCasesResponse.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, fullCasesResponse.StatusCode);
+        Assert.Equal(8, Regex.Count(fullCasesHtml, "id=\"global-search-option-[0-9]+\""));
+        Assert.DoesNotContain($"href=\"/VehicleImages/{firstImageId:D}\"", fullCasesHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1817,6 +1854,16 @@ public sealed class CasesIndexWebTests
         Assert.DoesNotContain("role=\"option\"", emptyHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Search Cases for", emptyHtml, StringComparison.Ordinal);
 
+        // A failing vehicle-images read still allows Case suggestions to render.
+        search.ReturnEmpty = false;
+        images.ThrowUnavailable = true;
+        using var imageFailedResponse = await client.GetAsync("/Search?handler=QuickOptions&q=AB12CDE");
+        var imageFailedHtml = await imageFailedResponse.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, imageFailedResponse.StatusCode);
+        Assert.Contains($"href=\"/Cases/{search.CaseId:D}\"", imageFailedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("sensitive store failure", imageFailedHtml, StringComparison.Ordinal);
+
+        images.ThrowUnavailable = false;
         search.ThrowUnavailable = true;
         using var failedResponse = await client.GetAsync("/Search?handler=QuickOptions&q=QDOS");
         var failedHtml = await failedResponse.Content.ReadAsStringAsync();
@@ -1995,7 +2042,7 @@ public sealed class CasesIndexWebTests
         public bool WithPairedStandaloneAudit { get; set; }
 
         /// <summary>When set, answers with these exact items instead of the default fixture rows.</summary>
-        public IReadOnlyList<CaseSearchItem>? CustomItems { get; set; }
+        public CaseSearchItem[]? CustomItems { get; set; }
 
         public Task<SearchCasesResult> ExecuteAsync(
             SearchCasesQuery query,
@@ -2160,7 +2207,7 @@ public sealed class CasesIndexWebTests
 
         public List<string> RegistrationLookups { get; } = [];
 
-        public IReadOnlyList<ImageIntakeSummary> RegistrationMatches { get; set; } = [];
+        public ImageIntakeSummary[] RegistrationMatches { get; set; } = [];
 
         public Task<IReadOnlyList<string>> ListActivePrincipalCodesAsync(CancellationToken cancellationToken) =>
             Task.FromResult(ActivePrincipalCodes);
@@ -2204,7 +2251,7 @@ public sealed class CasesIndexWebTests
                 throw new InvalidOperationException("sensitive store failure");
             }
 
-            return Task.FromResult(RegistrationMatches);
+            return Task.FromResult<IReadOnlyList<ImageIntakeSummary>>(RegistrationMatches);
         }
 
         public Task<IReadOnlyList<ImageIntakeSummary>> ListAsync(

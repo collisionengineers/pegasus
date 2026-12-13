@@ -318,9 +318,9 @@ public sealed partial class IndexModel(
 
     /// <summary>
     /// The utility bar search box's type-ahead suggestions: matching Cases
-    /// (including Triage and Closed, expanding Audit entries as on Search) and
-    /// exact-reference or registration vehicle-images records, bounded by
-    /// length and row count. Named handler returning a partial, so
+    /// (including Triage and Closed, expanding Audit entries in Search order)
+    /// then exact-reference or exact-registration vehicle-images records, cut
+    /// at eight rows. Named handler returning a partial, so
     /// <see cref="ShellPageFilter"/> runs no shell reads.
     /// </summary>
     public async Task<IActionResult> OnGetQuickOptionsAsync(
@@ -350,19 +350,19 @@ public sealed partial class IndexModel(
                     PageSize: QuickOptionsLimit),
                 cancellationToken);
 
-            var imageByRefTask = !term.Any(char.IsWhiteSpace)
-                ? imageIntakeQueries.GetByReferenceAsync(term.ToUpperInvariant(), cancellationToken)
-                : Task.FromResult<ImageIntakeDetail?>(null);
-
+            var exactReference = ImageIntakeReferenceFormat.LooksLikeReference(term)
+                ? term.ToUpperInvariant()
+                : null;
             var compactVrm = CompactRegistration(term);
-            var imageByRegTask = compactVrm.Length is >= QuickOptionsMinLength and <= 20
-                ? imageIntakeQueries.SearchByRegistrationAsync(compactVrm, cancellationToken)
-                : Task.FromResult<IReadOnlyList<ImageIntakeSummary>>([]);
+            var registration = compactVrm.Length is >= QuickOptionsMinLength and <= 20
+                ? compactVrm
+                : null;
+            var imageMatchesTask = LoadQuickImageMatchesAsync(exactReference, registration, cancellationToken);
 
-            await Task.WhenAll(caseSearchTask, imageByRefTask, imageByRegTask);
+            await Task.WhenAll(caseSearchTask, imageMatchesTask);
 
-            var caseOptions = ComposeQuickCaseOptions((await caseSearchTask).Items, term);
-            var imageOptions = ComposeQuickImageOptions(await imageByRefTask, await imageByRegTask);
+            var caseOptions = ComposeQuickCaseOptions((await caseSearchTask).Items);
+            var imageOptions = ComposeQuickImageOptions(await imageMatchesTask);
             var combined = CombineQuickOptions(caseOptions, imageOptions);
             var searchHref = QueryHelpers.AddQueryString("/Search", "query", term);
 
@@ -383,14 +383,38 @@ public sealed partial class IndexModel(
         }
     }
 
+    private async Task<IReadOnlyList<ImageIntakeQuickMatch>> LoadQuickImageMatchesAsync(
+        string? exactReference,
+        string? normalizedRegistration,
+        CancellationToken cancellationToken)
+    {
+        if (exactReference is null && normalizedRegistration is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await imageIntakeQueries.SearchQuickMatchesAsync(
+                exactReference,
+                normalizedRegistration,
+                QuickOptionsLimit,
+                cancellationToken);
+        }
+        catch (Exception exception) when (ShellPageFilter.IsUnavailable(exception, cancellationToken))
+        {
+            // A failing vehicle-images read still lets Case suggestions display.
+            LogCaseSearchFailed(logger, exception);
+            return [];
+        }
+    }
+
     private static string CompactRegistration(string raw) =>
         new(raw.ToUpperInvariant()
             .Where(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
             .ToArray());
 
-    private static List<QuickOption> ComposeQuickCaseOptions(
-        IReadOnlyList<CaseSearchItem> items,
-        string term)
+    private static List<QuickOption> ComposeQuickCaseOptions(IReadOnlyList<CaseSearchItem> items)
     {
         var options = new List<QuickOption>(items.Count);
         foreach (var item in items)
@@ -400,28 +424,16 @@ public sealed partial class IndexModel(
             if (item.AuditReference is { } auditReference)
             {
                 var primaryView = Cases.DetailsModel.PrimaryViewKeyOf(item.CaseType);
-                var primary = new QuickOption(
+                options.Add(new QuickOption(
                     item.Reference,
                     detail,
                     chip,
-                    $"/Cases/{item.CaseId:D}?view={primaryView}");
-                var audit = new QuickOption(
+                    $"/Cases/{item.CaseId:D}?view={primaryView}"));
+                options.Add(new QuickOption(
                     auditReference,
                     detail,
                     chip,
-                    $"/Cases/{item.CaseId:D}?view={AuditView}");
-                var auditMatched = auditReference.Contains(term, StringComparison.OrdinalIgnoreCase)
-                    && !item.Reference.Contains(term, StringComparison.OrdinalIgnoreCase);
-                if (auditMatched)
-                {
-                    options.Add(audit);
-                    options.Add(primary);
-                }
-                else
-                {
-                    options.Add(primary);
-                    options.Add(audit);
-                }
+                    $"/Cases/{item.CaseId:D}?view={AuditView}"));
             }
             else
             {
@@ -436,71 +448,46 @@ public sealed partial class IndexModel(
         return options;
     }
 
-    private List<QuickOption> ComposeQuickImageOptions(
-        ImageIntakeDetail? byReference,
-        IReadOnlyList<ImageIntakeSummary> byRegistration)
+    private List<QuickOption> ComposeQuickImageOptions(IReadOnlyList<ImageIntakeQuickMatch> matches)
     {
-        var options = new List<QuickOption>();
-        var seen = new HashSet<Guid>();
-        if (byReference is not null && seen.Add(byReference.Record.Id))
+        var options = new List<QuickOption>(matches.Count);
+        foreach (var item in matches)
         {
-            options.Add(ImageQuickOption(
-                byReference.Record.Id,
-                byReference.Record.ImageIntakeReference,
-                byReference.Record.NormalizedVehicleRegistration,
-                byReference.State));
-        }
-
-        foreach (var item in byRegistration)
-        {
-            if (seen.Add(item.Id))
-            {
-                options.Add(ImageQuickOption(
-                    item.Id,
-                    item.ImageIntakeReference,
-                    item.NormalizedVehicleRegistration,
-                    item.State));
-            }
+            options.Add(new QuickOption(
+                item.ImageIntakeReference,
+                item.NormalizedVehicleRegistration,
+                OperatorLabels.ImageIntakeLifecycleState(item.State),
+                Url.Page("/ImageIntake/Details", new { id = item.Id }) ?? $"/VehicleImages/{item.Id:D}"));
         }
 
         return options;
     }
 
-    private QuickOption ImageQuickOption(
-        Guid id,
-        string reference,
-        string? registration,
-        ImageInitiatedCaseState state) =>
-        new(
-            reference,
-            registration ?? string.Empty,
-            OperatorLabels.ImageIntakeLifecycleState(state),
-            Url.Page("/ImageIntake/Details", new { id }) ?? $"/VehicleImages/{id:D}");
-
-    private static IReadOnlyList<QuickOption> CombineQuickOptions(
+    private static List<QuickOption> CombineQuickOptions(
         List<QuickOption> caseOptions,
         List<QuickOption> imageOptions)
     {
-        if (imageOptions.Count == 0)
+        var combined = new List<QuickOption>(QuickOptionsLimit);
+        foreach (var option in caseOptions)
         {
-            return caseOptions.Count <= QuickOptionsLimit
-                ? caseOptions
-                : caseOptions.GetRange(0, QuickOptionsLimit);
+            if (combined.Count >= QuickOptionsLimit)
+            {
+                return combined;
+            }
+
+            combined.Add(option);
         }
 
-        if (caseOptions.Count == 0)
+        foreach (var option in imageOptions)
         {
-            return imageOptions.Count <= QuickOptionsLimit
-                ? imageOptions
-                : imageOptions.GetRange(0, QuickOptionsLimit);
+            if (combined.Count >= QuickOptionsLimit)
+            {
+                return combined;
+            }
+
+            combined.Add(option);
         }
 
-        var reservedForImages = Math.Min(imageOptions.Count, 2);
-        var caseCount = Math.Min(caseOptions.Count, QuickOptionsLimit - reservedForImages);
-        var imageCount = Math.Min(imageOptions.Count, QuickOptionsLimit - caseCount);
-        var combined = new List<QuickOption>(caseCount + imageCount);
-        combined.AddRange(caseOptions.GetRange(0, caseCount));
-        combined.AddRange(imageOptions.GetRange(0, imageCount));
         return combined;
     }
 
