@@ -194,7 +194,7 @@ public sealed class EfLinkedCaseReplacementStore(
                 CaseId = replacementCaseId,
                 Workflow = replacementWorkflow,
                 MissingMaterialReason = original.DueWork?.MissingMaterialReason
-                    ?? "Corrected replacement awaits required material",
+                    ?? CaseChaseReasons.ReplacementAwaitsMaterial,
                 DueBy = original.DueWork?.DueBy ?? original.Case.AcceptedInspectionDeadline,
                 DueBySetByStaff = original.DueWork?.DueBySetByStaff ?? false,
                 State = nameof(CaseDueWorkState.Scheduled),

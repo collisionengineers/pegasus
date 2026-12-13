@@ -44,8 +44,6 @@
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
     string SectionLabel(string key) => OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == key).Label;
     var repairSpecLabel = SectionLabel("estimate");
-    string RequirementSource(DetailsModel.CaseRequirement requirement) =>
-        requirement.Why is { Length: > 0 } why ? $"{requirement.Source} · {why}" : requirement.Source;
     // The blockers under the section that clears each, in page order: the
     // list already runs section by section, so a section's rows sit together.
     // A blocker no section clears comes last, under Accounts where it opens.
@@ -389,8 +387,7 @@
                     {
                         <div class="next-step next-step--item" data-next-step data-case-requirement>
                             <strong data-next-label>@requirement.Title</strong>
-                            <small>@RequirementSource(requirement)</small>
-                            <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@SectionLabel(requirement.SectionKey)</a>
+                            <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-tab="@requirement.Tab" data-section-field="@requirement.Field">@requirement.SectionLabel</a>
                         </div>
                     }
                     else if (nextRow.OpensAssignEngineer)
@@ -576,8 +573,8 @@
                             @foreach (var requirement in requirements)
                             {
                                 <li class="blocker" data-case-requirement>
-                                    <a class="blocker-name" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@requirement.Title</a>
-                                    <small>@RequirementSource(requirement)</small>
+                                    <a class="blocker-name" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-tab="@requirement.Tab" data-section-field="@requirement.Field">@requirement.Title</a>
+                                    <small>@requirement.SectionLabel</small>
                                 </li>
                             }
                         </ul>

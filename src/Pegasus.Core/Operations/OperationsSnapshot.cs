@@ -5,6 +5,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Notifications;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
@@ -154,6 +155,22 @@ public static class NeedsAttentionPolicy
             ? HasPersonSlot(kind) ? UnassignedOwner : NoPersonOwner
             : name;
 
+    /// <summary>The title of a chase row whose Case lacks nothing: its Next action names its stage.</summary>
+    public const string NotReadyTitle = "Not ready";
+
+    /// <summary>
+    /// A chase row's title, the Case's Next action, and what its Case is
+    /// missing. A stored reason that is not Pegasus's own is both, as typed.
+    /// Otherwise an open task that takes over the Next action is the title, or
+    /// the first missing item.
+    /// </summary>
+    public static (string Title, string Missing) ChaseRow(
+        string reason, CaseReadinessEvaluation? readiness, string? takeoverTask) =>
+        CaseChaseReasons.IsPegasusOwn(reason)
+            ? (takeoverTask ?? readiness?.Missing.FirstOrDefault()?.Title ?? NotReadyTitle,
+                readiness?.MissingText ?? CaseReadiness.NothingMissing)
+            : (reason, reason);
+
     private static bool HasPersonSlot(NeedsAttentionKind kind) => kind switch
     {
         NeedsAttentionKind.HeldDecision
@@ -172,7 +189,7 @@ public static class NeedsAttentionPolicy
 
     /// <summary>
     /// Find within Needs attention (v30 WB): a case-insensitive match on the
-    /// row's reference, title, detail or owner. Kinds are the chips' business,
+    /// row's reference, title, detail, missing items or owner. Kinds are the chips' business,
     /// so kind names are not searched.
     /// </summary>
     public static bool Matches(NeedsAttentionItem item, string? search)
@@ -184,7 +201,8 @@ public static class NeedsAttentionPolicy
             return true;
         }
 
-        return Contains(item.Reference) || Contains(item.Title) || Contains(item.Detail) || Contains(item.Owner);
+        return Contains(item.Reference) || Contains(item.Title) || Contains(item.Detail)
+            || Contains(item.Missing) || Contains(item.Owner);
 
         bool Contains(string? value) =>
             value is not null && value.Contains(term, StringComparison.OrdinalIgnoreCase);
@@ -267,6 +285,7 @@ public sealed class GetOperationsSnapshot(
     ICaseDueWorkQueries dueWorkQueries,
     IDashboardQueries dashboardQueries,
     ISearchCases searchCases,
+    ICaseReadinessQueries caseReadiness,
     IUnidentifiedStore unidentifiedStore,
     IStaffAccountQueries staffAccounts,
     ICaseWorkflowConfiguration workflowConfiguration,
@@ -288,6 +307,8 @@ public sealed class GetOperationsSnapshot(
         dashboardQueries ?? throw new ArgumentNullException(nameof(dashboardQueries));
     private readonly ISearchCases searchCases =
         searchCases ?? throw new ArgumentNullException(nameof(searchCases));
+    private readonly ICaseReadinessQueries caseReadiness =
+        caseReadiness ?? throw new ArgumentNullException(nameof(caseReadiness));
     private readonly IUnidentifiedStore unidentifiedStore =
         unidentifiedStore ?? throw new ArgumentNullException(nameof(unidentifiedStore));
     private readonly IStaffAccountQueries staffAccounts =
@@ -449,22 +470,30 @@ public sealed class GetOperationsSnapshot(
         var openTasks = await openTasksRead;
         var openQueries = await openQueriesRead;
 
+        // What the chased Cases and the Review Cases with no Engineer are
+        // missing, in one read; none is made when there are neither.
+        Guid[] decided =
+        [
+            .. dueWork.Select(item => item.CaseId),
+            .. review.Where(item => item.EngineerId is null).Select(item => item.CaseId)
+        ];
+        var readiness = decided.Length == 0
+            ? new Dictionary<Guid, CaseReadinessEvaluation>()
+            : await caseReadiness.GetAsync(decided, cancellationToken);
         var reviewPartitions = review
             .Select(item => new
             {
                 Item = item,
                 IsReadyForEngineerAssignment = item.EngineerId is null
-                    // A Case in Review has passed the vehicle gate.
-                    && CaseCompletenessPolicy.Evaluate(
-                        new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
-                        configuration,
-                        CaseVehicleGate.Open).SatisfiesPolicy
+                    && readiness.TryGetValue(item.CaseId, out var evaluation)
+                    && CaseLifecycleRules.AllowsAssignment(evaluation, item.InstructionComplete ?? false)
             })
             .ToArray();
 
         return new AttentionInputs(
             configuration,
             dueWork,
+            readiness,
             held,
             reviewPartitions.Where(partition => !partition.IsReadyForEngineerAssignment).Select(partition => partition.Item).ToArray(),
             [
@@ -522,6 +551,7 @@ public sealed class GetOperationsSnapshot(
     private readonly record struct AttentionInputs(
         CaseWorkflowConfiguration Configuration,
         IReadOnlyList<CaseDueWork> DueWork,
+        IReadOnlyDictionary<Guid, CaseReadinessEvaluation> Readiness,
         IReadOnlyList<CaseSearchItem> Held,
         IReadOnlyList<CaseSearchItem> Review,
         IReadOnlyList<CaseSearchItem> UnassignedEngineer,
@@ -554,6 +584,12 @@ public sealed class GetOperationsSnapshot(
             .GroupBy(task => task.CaseId)
             .Select(group => group.OrderBy(task => task.CreatedAtUtc).ThenBy(task => task.TaskId).ToArray())
             .ToArray();
+        // The oldest open task that takes over the Next action, as the Case
+        // page picks it.
+        var takeovers = caseTasks
+            .Select(tasks => tasks.FirstOrDefault(task => task.TakesOverNextAction))
+            .OfType<OpenCaseTask>()
+            .ToDictionary(task => task.CaseId, task => task.Description);
         var staffNames = await ActorDisplayNames.ResolveStaffNamesAsync(
             staffAccounts,
             inputs.Held.Select(item => item.EngineerId ?? Guid.Empty)
@@ -570,11 +606,15 @@ public sealed class GetOperationsSnapshot(
         foreach (var work in inputs.DueWork)
         {
             var due = CaseDuePolicy.DueAt(work.NextChaseAtUtc, work.DueBy);
+            var (title, missing) = NeedsAttentionPolicy.ChaseRow(
+                work.MissingMaterialReason,
+                inputs.Readiness.GetValueOrDefault(work.CaseId),
+                takeovers.GetValueOrDefault(work.CaseId));
             items.Add(new(
                 NeedsAttentionKind.CaseChase,
                 work.CaseId,
                 work.Reference,
-                work.MissingMaterialReason,
+                title,
                 Detail: null,
                 work.State.ToString(),
                 NeedsAttentionPolicy.Priority(due, asOfUtc, dayEndUtc),
@@ -584,6 +624,7 @@ public sealed class GetOperationsSnapshot(
                 Source: null,
                 Attempts: null)
             {
+                Missing = missing,
                 CaseId = work.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(work.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(work.CaseId),

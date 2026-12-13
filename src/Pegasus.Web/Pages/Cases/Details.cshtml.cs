@@ -303,63 +303,13 @@ public sealed partial class DetailsModel(
     public string ExportOperationKey { get; } = NewOperationKey();
 
     /// <summary>
-    /// The requirements the current configured policy reports as unmet,
-    /// accompanied by the Case's due-work reason where available, each with
-    /// the section that clears it: the original report is marked on Files
-    /// (operator, 8 October 2026); the rest arrive with the Case's details.
+    /// Everything the Case is missing, in order, each with the place that
+    /// clears it.
     /// </summary>
-    public IReadOnlyList<CaseRequirement> OutstandingRequirements
-    {
-        get
-        {
-            if (Case?.Data is not { } data)
-            {
-                return [];
-            }
+    public IReadOnlyList<CaseRequirement> OutstandingRequirements =>
+        Case?.Data is { } data ? CaseRequirement.Of(data.Completeness.RequiredEvaluation) : [];
 
-            var why = Case.Workflow.DueWork is { } dueWork
-                ? Pegasus.Web.Presentation.OperatorLabels.ChaseReason(dueWork.MissingMaterialReason)
-                : null;
-            var requirements = new List<CaseRequirement>();
-            // A failed document storage holds the Case Not ready whatever else
-            // it has, so it is the first requirement and Files clears it.
-            if (Case.Frame.CustodyState == CaseCustodyState.Failed)
-            {
-                requirements.Add(new(
-                    Labels.DocumentStorageFailed,
-                    Labels.CaseWorkspace.Sections.First(section => section.Key == "files").Label,
-                    null,
-                    "files"));
-            }
-            if (OriginalReportMissing)
-            {
-                requirements.Add(new(Labels.OriginalReportMissing, "Audit", null, "files"));
-            }
-            // The instruction row names the items still missing, by their field
-            // labels, in place of the chase reason.
-            var missingInstructionItems = data.Completeness.MissingInstructionItems;
-            // No registration or no mileage is cleared on the Vehicle section,
-            // where the Registration and Mileage boxes are; a Garage
-            // authorisation and invoice Audit's External estimate on Files,
-            // where it is filed; Instructions and Images on the overview.
-            requirements.AddRange(data.Completeness.Evaluation.MissingRequirements
-                .Select(requirement => new CaseRequirement(
-                    Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(requirement),
-                    "Case requirements",
-                    requirement == "Instructions" && missingInstructionItems.Count > 0
-                        ? string.Join(", ", missingInstructionItems)
-                        : why,
-                    requirement switch
-                    {
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleRegistrationRequirement
-                            or Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleMileageRequirement => "vehicle",
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.ExternalEstimateRequirement => "files",
-                        _ => "overview"
-                    })));
-            return requirements;
-        }
-    }
-
+    /// <summary>Whether the Files list offers Mark as original report.</summary>
     public bool OriginalReportMissing =>
         CurrentSummary is { CaseType: var caseType, AuditWorkflow: var auditWorkflow }
         && OriginalReportPolicy.IsMissing(
@@ -368,10 +318,6 @@ public sealed partial class DetailsModel(
             Case?.Data.StandaloneAuditEvidenceId ?? FilesSection?.StandaloneAuditEvidenceId,
             CaseFiles.Current(FilesSection?.Documents ?? Case?.Documents ?? [])
                 .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
-
-    /// <summary>An unmet Case requirement and the section that clears it.</summary>
-    public sealed record CaseRequirement(string Title, string Source, string? Why, string SectionKey);
-
 
     public CasePageFrame? Case { get; private set; }
 

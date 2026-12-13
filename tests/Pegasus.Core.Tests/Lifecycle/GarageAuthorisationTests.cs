@@ -15,8 +15,6 @@ public sealed class GarageAuthorisationTests
     private static readonly Guid CaseId = Guid.NewGuid();
     private static readonly Guid EngineerId = Guid.NewGuid();
     private static readonly ActionActor Actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-    private static readonly CaseWorkflowConfiguration Configuration = new("case-workflow", 1);
-    private static readonly CaseCompleteness Complete = new(true, true);
 
     private static CaseGarageFacts Garage(
         bool authorised = false,
@@ -43,56 +41,6 @@ public sealed class GarageAuthorisationTests
     [InlineData(null, false)]
     public void ATotalLossOrCashInLieuOutcomeWaivesTheMilestone(string? outcome, bool waived) =>
         Assert.Equal(waived, GarageAuthorisationPolicy.IsWaived(outcome));
-
-    /// <summary>
-    /// A new Garage authorisation and invoice Audit is Not ready until a
-    /// confirmed External estimate is filed, beside its other requirements.
-    /// Another Case never names it.
-    /// </summary>
-    [Fact]
-    public void TheWayIntoReviewNeedsAnExternalEstimate()
-    {
-        var waiting = CaseCompletenessPolicy.VehicleGate(CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage());
-        Assert.False(waiting.IsOpen);
-        Assert.Equal(
-            [CaseWorkflowConfiguration.ExternalEstimateRequirement],
-            Configuration.MissingRequirements(Complete, waiting));
-        Assert.False(CaseCompletenessPolicy.Evaluate(Complete, Configuration, waiting).SatisfiesPolicy);
-
-        var created = CaseCompletenessPolicy.VehicleGate(null, "AB12CDE", 41_500, Garage());
-        Assert.False(created.ExternalEstimateFiled);
-
-        var filed = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage(externalEstimateFiled: true));
-        Assert.True(filed.IsOpen);
-        Assert.True(CaseCompletenessPolicy.Evaluate(Complete, Configuration, filed).SatisfiesPolicy);
-
-        var other = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, CaseGarageFacts.None);
-        Assert.True(other.IsOpen);
-    }
-
-    /// <summary>The gate stands only on the way in: a Case past Not ready is never sent back for it.</summary>
-    [Theory]
-    [InlineData(CaseLifecycleState.Review)]
-    [InlineData(CaseLifecycleState.ReportPreparation)]
-    [InlineData(CaseLifecycleState.ReportSent)]
-    public void ACasePastNotReadyHasPassedTheExternalEstimateGate(CaseLifecycleState state) =>
-        Assert.True(CaseCompletenessPolicy.VehicleGate(state, null, null, Garage()).IsOpen);
-
-    /// <summary>
-    /// The garage's authorisation adds no Case requirement: the repairer's
-    /// invoice is waited for on hold, never in Not ready, so an authorised
-    /// Audit asks only what any Not ready Case asks.
-    /// </summary>
-    [Fact]
-    public void AnAuthorisedCaseHasNoRepairInvoiceRequirement()
-    {
-        var authorised = CaseCompletenessPolicy.VehicleGate(
-            CaseLifecycleState.NotReady, "AB12CDE", 41_500, Garage(authorised: true, externalEstimateFiled: true));
-        Assert.True(authorised.IsOpen);
-        Assert.Empty(Configuration.MissingRequirements(Complete, authorised));
-    }
 
     /// <summary>
     /// Authorise garage is offered while the Audit is With Engineer with an

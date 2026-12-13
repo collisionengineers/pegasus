@@ -21,7 +21,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfCaseQueryStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider timeProvider) : ICaseQueryStore, ICaseKindQueries, ICaseCircumstancesQueries, ICaseDocumentQueries, INotReadyCaseQueries, IAvailableReportSentEvidenceQueries
+    TimeProvider timeProvider) : ICaseQueryStore, ICaseKindQueries, ICaseCircumstancesQueries, ICaseDocumentQueries, ICaseReadinessQueries, IAvailableReportSentEvidenceQueries
 {
     public async Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
         IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
@@ -64,97 +64,22 @@ public sealed class EfCaseQueryStore(
     }
 
     /// <inheritdoc />
-    async Task<bool> ICaseDocumentQueries.HasCurrentAuditReportAsync(Guid caseId, CancellationToken cancellationToken)
-    {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await EfDocumentCustodyStore.CurrentAuditReports(context, caseId).AnyAsync(cancellationToken);
-    }
-
-    /// <inheritdoc />
-    async Task<IReadOnlyDictionary<Guid, NotReadyCaseBlockers>> INotReadyCaseQueries.GetBlockersAsync(
+    async Task<IReadOnlyDictionary<Guid, CaseReadinessEvaluation>> ICaseReadinessQueries.GetAsync(
         IReadOnlyCollection<Guid> caseIds,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caseIds);
         if (caseIds.Count == 0)
         {
-            return new Dictionary<Guid, NotReadyCaseBlockers>();
+            return new Dictionary<Guid, CaseReadinessEvaluation>();
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var ids = caseIds.Distinct().ToArray();
-        // The registration and the mileage are the Case's own work's accepted
-        // values, confirmed or fact, as the gate reads them
-        // (CaseInstructionCompleteness.VehicleGate); the report is the
-        // current one CurrentAuditReports names. A value staff emptied is not
-        // recorded, whatever fact stands behind it.
-        // A Garage authorisation and invoice Audit's confirmed External
-        // estimate, the one garage fact the gate reads, rides the same
-        // statement.
-        var estimates = CaseGarage.Confirmed(context, DocumentSemanticRole.ExternalEstimate);
-        var rows = await context.Set<CaseEntity>()
-            .AsNoTracking()
-            .Where(item => ids.Contains(item.Id))
-            .Select(item => new
-            {
-                item.Id,
-                item.Type,
-                item.AuditWorkflow,
-                item.CustodyState,
-                item.StandaloneAuditEvidenceId,
-                ExternalEstimateFiled = estimates.Any(estimate => estimate.CaseId == item.Id),
-                RegistrationRecorded = context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleRegistration
-                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                    && !context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleRegistration
-                        && field.ValueKind == CaseDataCodes.Confirmed
-                        && field.Value == CaseDataFieldValues.ClearedValue),
-                MileageRecorded = context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleMileage
-                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                    && !context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleMileage
-                        && field.ValueKind == CaseDataCodes.Confirmed
-                        && field.Value == CaseDataFieldValues.ClearedValue),
-                HasCurrentAuditReport = context.Set<DocumentOccurrenceEntity>().Any(occurrence =>
-                    occurrence.CaseId == item.Id
-                    && occurrence.SemanticRole == DocumentSemanticRole.AuditReport
-                    && context.Set<DocumentVersionEntity>().Any(version =>
-                        version.Id == occurrence.VersionId
-                        && version.IsCurrent
-                        && !version.IsLogicallyRemoved))
-            })
+        var facts = await CaseReadinessReads.Facts(
+                context, context.CaseWorkflows.Where(workflow => ids.Contains(workflow.CaseId)))
             .ToArrayAsync(cancellationToken);
-        return rows.ToDictionary(
-            item => item.Id,
-            item =>
-            {
-                var caseType = CaseTypeCodes.Parse(item.Type);
-                var auditWorkflow = PrincipalAuditWorkflowPolicy.Parse(item.AuditWorkflow);
-                return new NotReadyCaseBlockers(
-                    ParseCustodyState(item.CustodyState) == CaseCustodyState.Failed,
-                    // Every Case asked about here is Not ready.
-                    CaseCompletenessPolicy.VehicleGate(
-                        CaseLifecycleState.NotReady,
-                        item.RegistrationRecorded,
-                        item.MileageRecorded,
-                        new CaseGarageFacts(
-                            GarageAuthorisationPolicy.Applies(caseType, auditWorkflow),
-                            Authorised: false,
-                            Waived: false,
-                            item.ExternalEstimateFiled,
-                            RepairInvoiceFiled: false)),
-                    OriginalReportPolicy.IsMissing(
-                        caseType,
-                        auditWorkflow,
-                        item.StandaloneAuditEvidenceId,
-                        item.HasCurrentAuditReport));
-            });
+        return facts.ToDictionary(item => item.CaseId, CaseReadiness.Evaluate);
     }
 
     /// <inheritdoc />
@@ -1568,7 +1493,6 @@ public sealed class EfCaseQueryStore(
             NextChaseAtUtc = workflow == null || workflow.DueWork == null ? null : workflow.DueWork!.NextChaseAtUtc,
             DueBy = workflow == null || workflow.DueWork == null ? null : workflow.DueWork!.DueBy,
             InstructionComplete = caseEntity.InstructionComplete,
-            ImagesComplete = caseEntity.ImagesComplete,
             AuditWorkflow = caseEntity.AuditWorkflow,
             HoldReviewOn = workflow == null ? null : workflow.HoldReviewOn,
             HeldAtUtc = workflow == null ? null : workflow.HeldAtUtc,
@@ -1675,7 +1599,6 @@ public sealed class EfCaseQueryStore(
             NextChaseAtUtc = workflow.DueWork == null ? null : workflow.DueWork!.NextChaseAtUtc,
             DueBy = workflow.DueWork == null ? null : workflow.DueWork!.DueBy,
             InstructionComplete = caseEntity.InstructionComplete,
-            ImagesComplete = caseEntity.ImagesComplete,
             AuditWorkflow = caseEntity.AuditWorkflow,
             HoldReviewOn = workflow.HoldReviewOn,
             HeldAtUtc = workflow.HeldAtUtc,
@@ -1976,7 +1899,6 @@ public sealed class EfCaseQueryStore(
         item.VehicleModel)
     {
         InstructionComplete = item.InstructionComplete,
-        ImagesComplete = item.ImagesComplete,
         ReceivedBeforeChangeAtUtc = item.ReceivedBeforeChangeAtUtc,
         AuditWorkflow = PrincipalAuditWorkflowPolicy.Parse(item.AuditWorkflow),
         HoldReviewOn = item.HoldReviewOn,
@@ -2217,7 +2139,6 @@ public sealed class EfCaseQueryStore(
         public string? VehicleMake { get; init; }
         public string? VehicleModel { get; init; }
         public bool InstructionComplete { get; init; }
-        public bool ImagesComplete { get; init; }
         public required string AuditWorkflow { get; init; }
         public DateOnly? HoldReviewOn { get; init; }
         public DateTimeOffset? HeldAtUtc { get; init; }

@@ -2626,7 +2626,7 @@ public sealed class DocumentCustodyDurabilityTests
     }
 
     /// <summary>
-    /// The Not ready queue's blockers read each listed Case's documents by
+    /// What each listed Case is missing reads its documents by
     /// type: a Garage authorisation and invoice Audit has its External
     /// estimate only when one is filed and not generated, an original-report
     /// Audit has its report only when one of that type is filed, another
@@ -2634,7 +2634,7 @@ public sealed class DocumentCustodyDurabilityTests
     /// does not exist is left out (#2674).
     /// </summary>
     [Fact]
-    public async Task NotReadyBlockersReadEachCasesDocumentsByType()
+    public async Task WhatCasesAreMissingReadsEachCasesDocumentsByType()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var estimated = await SeedCaseAsync(database, "audit", sequence: 11);
@@ -2655,20 +2655,20 @@ public sealed class DocumentCustodyDurabilityTests
         await SeedCurrentDocumentAsync(database, unreported, 0, "instruction.pdf");
         await SeedCurrentDocumentAsync(database, unreported, 1, "estimate.pdf", role: DocumentSemanticRole.ExternalEstimate);
 
-        IReadOnlyDictionary<Guid, NotReadyCaseBlockers> blockers;
+        IReadOnlyDictionary<Guid, CaseReadinessEvaluation> readiness;
         await using (var scope = database.CreateAsyncScope())
         {
-            blockers = await scope.ServiceProvider.GetRequiredService<INotReadyCaseQueries>().GetBlockersAsync(
+            readiness = await scope.ServiceProvider.GetRequiredService<ICaseReadinessQueries>().GetAsync(
                 [estimated, generatedEstimate, reported, unreported, Guid.NewGuid()], CancellationToken.None);
         }
 
         Assert.Equal(
             new[] { estimated, generatedEstimate, reported, unreported }.Order(),
-            blockers.Keys.Order());
-        Assert.True(blockers[estimated].VehicleGate.ExternalEstimateFiled);
-        Assert.False(blockers[generatedEstimate].VehicleGate.ExternalEstimateFiled);
-        Assert.False(blockers[reported].OriginalReportMissing);
-        Assert.True(blockers[unreported].OriginalReportMissing);
+            readiness.Keys.Order());
+        Assert.False(readiness[estimated].Lacks(CaseReadinessItemKey.ExternalEstimate));
+        Assert.True(readiness[generatedEstimate].Lacks(CaseReadinessItemKey.ExternalEstimate));
+        Assert.False(readiness[reported].Lacks(CaseReadinessItemKey.OriginalReport));
+        Assert.True(readiness[unreported].Lacks(CaseReadinessItemKey.OriginalReport));
     }
 
     private static async Task<Guid> SeedCaseAsync(

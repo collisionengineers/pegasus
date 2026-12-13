@@ -131,6 +131,9 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Equal((2, true), (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied));
     }
 
+    private static IEnumerable<string> MissingNames(CaseDataProjection data) =>
+        data.Completeness.RequiredEvaluation.Missing.Select(item => item.Name);
+
     [Fact]
     public async Task AnAcceptedCaseWithNoMileageIsNotReadyUntilItsMileageIsRecorded()
     {
@@ -140,10 +143,10 @@ public sealed class CaseDataCompletenessPersistenceTests
         await using var harness = await CaseDataHarness.CreateAsync(mileage: null);
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.NotReady, initial.State);
-        Assert.False(initial.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.False(initial.Completeness.RequiredEvaluation.NothingHolds);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleMileageRequirement],
-            initial.Completeness.Evaluation.MissingRequirements);
+            ["Vehicle mileage"],
+            MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-mileage-gate");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -167,7 +170,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             default);
 
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
-        Assert.Empty((await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+        Assert.Empty(MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -183,8 +186,8 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Null(initial.Vehicle.Registration.Current);
         Assert.NotNull(initial.Vehicle.Mileage.Current);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleRegistrationRequirement],
-            initial.Completeness.Evaluation.MissingRequirements);
+            ["Vehicle registration"],
+            MissingNames(initial));
 
         var mileageLease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-registration-gate-mileage");
         var mileageSaved = await harness.WorkspaceStore.SaveAsync(
@@ -208,8 +211,8 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.Equal(CaseLifecycleState.NotReady, mileageSaved.Data.State);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleRegistrationRequirement],
-            (await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+            ["Vehicle registration"],
+            MissingNames(await harness.GetRequiredDataAsync()));
 
         var registrationLease = await harness.AcquireLeaseAsync(
             mileageSaved.Version, harness.StaffActor, "edit-registration-gate-registration");
@@ -233,7 +236,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             default);
 
         Assert.Equal(CaseLifecycleState.Review, registrationSaved.Data.State);
-        Assert.Empty((await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+        Assert.Empty(MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -269,9 +272,9 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.Equal(CaseLifecycleState.NotReady, saved.Data.State);
         Assert.True(saved.Data.Vehicle.Mileage.Cleared);
-        var missing = (await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements;
-        Assert.Contains(CaseWorkflowConfiguration.VehicleRegistrationRequirement, missing);
-        Assert.Contains(CaseWorkflowConfiguration.VehicleMileageRequirement, missing);
+        Assert.Equal(
+            ["Vehicle registration", "Vehicle mileage"],
+            MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -290,7 +293,8 @@ public sealed class CaseDataCompletenessPersistenceTests
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
         Assert.Null(initial.Vehicle.Registration.Current);
-        Assert.Empty(initial.Completeness.Evaluation.MissingRequirements);
+        // Named all the same: the Case stays where it is and says what it lacks.
+        Assert.Equal(["Vehicle registration"], MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-review-no-registration");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -326,7 +330,7 @@ public sealed class CaseDataCompletenessPersistenceTests
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
         Assert.Null(initial.Vehicle.Mileage.Current);
-        Assert.Empty(initial.Completeness.Evaluation.MissingRequirements);
+        Assert.Equal(["Vehicle mileage"], MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-review-no-mileage");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -766,7 +770,7 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.NotNull(projection);
         Assert.Equal(CaseLifecycleState.Review, projection.State);
-        Assert.True(projection.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.True(projection.Completeness.RequiredEvaluation.NothingHolds);
         Assert.Equal(harness.ReceiptId, projection.Origin.IntakeReceiptId);
         Assert.Equal("mailbox-item-immutable-1", projection.Origin.ExternalReceiptToken);
         Assert.Equal(harness.SourceHash, projection.Origin.SourceHash);

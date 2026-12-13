@@ -77,7 +77,16 @@ public sealed record CaseReadinessItem(
     CaseReadinessItemKey Key,
     string Name,
     string? CaseDataFieldName,
-    bool Holds);
+    bool Holds)
+{
+    /// <summary>
+    /// The item as a heading of its own. The two that are statements already
+    /// stand as they are.
+    /// </summary>
+    public string Title => Key is CaseReadinessItemKey.DocumentStorage or CaseReadinessItemKey.OriginalReport
+        ? Name
+        : $"{Name} incomplete";
+}
 
 /// <param name="Missing">Everything missing, in order, whether or not it holds the Case.</param>
 /// <param name="PolicyKey">The profile that was read, as the Case records it.</param>
@@ -88,6 +97,31 @@ public sealed record CaseReadinessEvaluation(
 {
     /// <summary>Nothing missing holds the Case, so one at Not ready may enter Review.</summary>
     public bool NothingHolds => !Missing.Any(item => item.Holds);
+
+    /// <summary>Whether the named item is missing.</summary>
+    public bool Lacks(CaseReadinessItemKey key) => Missing.Any(item => item.Key == key);
+
+    /// <summary>
+    /// Everything missing as one line, as every list names it: "Vehicle
+    /// mileage, date of incident and images". Null when nothing is missing.
+    /// </summary>
+    public string? MissingText
+    {
+        get
+        {
+            var names = Missing
+                .Select((item, index) => index == 0
+                    ? item.Name
+                    : char.ToLowerInvariant(item.Name[0]) + item.Name[1..])
+                .ToArray();
+            return names switch
+            {
+                [] => null,
+                [var only] => only,
+                [.. var others, var last] => $"{string.Join(", ", others)} and {last}"
+            };
+        }
+    }
 
     public bool Equals(CaseReadinessEvaluation? other) =>
         other is not null
@@ -110,12 +144,27 @@ public sealed record CaseReadinessEvaluation(
 }
 
 /// <summary>
+/// What each of the named Cases is missing now, in one read. Every list that
+/// names it asks here.
+/// </summary>
+public interface ICaseReadinessQueries
+{
+    /// <returns>One entry for each Case that exists.</returns>
+    Task<IReadOnlyDictionary<Guid, CaseReadinessEvaluation>> GetAsync(
+        IReadOnlyCollection<Guid> caseIds,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// The one decision of what a Case is missing. Which items are asked for is
 /// the Principal's workflow profile's to say; a failed storage and a garage
 /// Audit's External estimate have no switch.
 /// </summary>
 public static class CaseReadiness
 {
+    /// <summary>What a list says is missing on a Case at Not ready that lacks nothing.</summary>
+    public const string NothingMissing = "Review pending";
+
     // Each condition is stated once, here: a query filters by it and Evaluate runs it.
     private static readonly Rule[] Rules =
     [
@@ -143,8 +192,7 @@ public static class CaseReadiness
                 && !facts.InspectionAddressRecorded),
         new(new(CaseReadinessItemKey.Images, "Images", null, Holds: true),
             facts => facts.Requires.Images && !facts.ImagesComplete),
-        new(new(CaseReadinessItemKey.ExternalEstimate,
-                CaseWorkflowConfiguration.ExternalEstimateRequirement, null, Holds: true),
+        new(new(CaseReadinessItemKey.ExternalEstimate, "External estimate", null, Holds: true),
             facts => facts.OnTheWayIn && facts.ExternalEstimateAwaited)
     ];
 

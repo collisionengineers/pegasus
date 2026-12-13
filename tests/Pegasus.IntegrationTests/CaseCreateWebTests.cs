@@ -912,8 +912,7 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Date of incident<", html, StringComparison.Ordinal);
+            Assert.Matches("data-section-field=\"incident_date\"[^>]*>Date of incident incomplete</a>", html);
             Assert.DoesNotContain("Case completeness is not confirmed", html, StringComparison.Ordinal);
         }
 
@@ -955,7 +954,7 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("Date of incident incomplete", html, StringComparison.Ordinal);
             Assert.Contains("Images incomplete", html, StringComparison.Ordinal);
         }
 
@@ -1006,7 +1005,8 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(html, "<li class=\"blocker\" data-case-requirement"));
+            Assert.Contains("Images incomplete", html, StringComparison.Ordinal);
         }
 
         // The photographs arrive, by any route.
@@ -1073,8 +1073,7 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
+            Assert.Matches("data-section-field=\"claim_number\"[^>]*>Claim number incomplete</a>", html);
         }
 
         // The photographs arrive, by any route.
@@ -1393,7 +1392,7 @@ public sealed partial class CaseCreateWebTests
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.DoesNotContain(
-            Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing, html, StringComparison.Ordinal);
+            "Original report missing", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-section-link=\"original-report\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"section-original-report\"", html, StringComparison.Ordinal);
     }
@@ -1441,7 +1440,7 @@ public sealed partial class CaseCreateWebTests
         using var record = await client.GetAsync($"/Cases/{caseId:D}");
         Assert.Equal(HttpStatusCode.OK, record.StatusCode);
         Assert.Contains(
-            Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing,
+            "Original report missing",
             await record.Content.ReadAsStringAsync(),
             StringComparison.Ordinal);
     }
@@ -1752,8 +1751,8 @@ public sealed partial class CaseCreateWebTests
             .SingleAsync());
         using var record = await client.GetAsync($"/Cases/{caseId:D}");
         var html = await record.Content.ReadAsStringAsync();
-        Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-        Assert.Contains("Claimant name", html, StringComparison.Ordinal);
+        Assert.Contains("Claimant name incomplete", html, StringComparison.Ordinal);
+        Assert.Contains("Claim number incomplete", html, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -821,20 +821,32 @@ public static class CaseLifecycleRules
     /// </summary>
     public static void RequireReviewReadiness(CaseReadinessFacts facts, bool entersReview)
     {
-        foreach (var item in CaseReadiness.Evaluate(facts).Missing)
+        var readiness = CaseReadiness.Evaluate(facts);
+        if (entersReview
+            && readiness.Missing.FirstOrDefault(item => item.Key == CaseReadinessItemKey.DocumentStorage)
+                is { } storage)
         {
-            switch (item.Key)
-            {
-                case CaseReadinessItemKey.DocumentStorage when entersReview:
-                    throw new CaseReviewReadinessException(facts.CaseId, item.Name);
-                case CaseReadinessItemKey.Images:
-                    throw new CaseReviewReadinessException(facts.CaseId);
-                case not (CaseReadinessItemKey.DocumentStorage
-                    or CaseReadinessItemKey.OriginalReport
-                    or CaseReadinessItemKey.ExternalEstimate) when !facts.InstructionComplete:
-                    throw new CaseReviewReadinessException(facts.CaseId);
-            }
+            throw new CaseReviewReadinessException(facts.CaseId, storage.Name);
         }
+
+        if (!AllowsAssignment(readiness, facts.InstructionComplete))
+        {
+            throw new CaseReviewReadinessException(facts.CaseId);
+        }
+    }
+
+    /// <summary>Whether a Case in Review that is missing <paramref name="readiness"/> may be assigned.</summary>
+    public static bool AllowsAssignment(CaseReadinessEvaluation readiness, bool instructionComplete)
+    {
+        ArgumentNullException.ThrowIfNull(readiness);
+        return !readiness.Missing.Any(item => item.Key switch
+        {
+            CaseReadinessItemKey.Images => true,
+            CaseReadinessItemKey.DocumentStorage
+                or CaseReadinessItemKey.OriginalReport
+                or CaseReadinessItemKey.ExternalEstimate => false,
+            _ => !instructionComplete
+        });
     }
 
     private static void ValidateCaseAndVersion(Guid caseId, long expectedVersion)

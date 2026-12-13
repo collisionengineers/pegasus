@@ -13,6 +13,25 @@ public enum CaseDueWorkState
     Stopped
 }
 
+/// <summary>
+/// The reasons Pegasus itself stores on a Case's chase. They say only that
+/// something is missing, so a list names what is missing in their place; a
+/// reason staff typed, or the garage hold's, is shown as it stands.
+/// </summary>
+public static class CaseChaseReasons
+{
+    public const string DetailsIncomplete = "Details are incomplete";
+    public const string CompletenessNotConfirmed = "Case completeness is not confirmed";
+    public const string ReplacementAwaitsMaterial = "Corrected replacement awaits required material";
+
+    /// <summary>The earlier wording of <see cref="DetailsIncomplete"/>, which stored rows still carry.</summary>
+    public const string AcceptedIntakeIncomplete = "Accepted intake is incomplete";
+
+    public static bool IsPegasusOwn(string reason) =>
+        reason is DetailsIncomplete or CompletenessNotConfirmed or ReplacementAwaitsMaterial
+            or AcceptedIntakeIncomplete;
+}
+
 public sealed record CaseDueWork(
     Guid CaseId,
     // The business reference, so a row of due work can name the case it is

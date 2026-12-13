@@ -33,6 +33,7 @@ namespace Pegasus.Web.Pages.Search;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed partial class IndexModel(
     ISearchCases searchCases,
+    ICaseReadinessQueries caseReadiness,
     IGetCaseCircumstances getCaseCircumstances,
     IImageIntakeQueries imageIntakeQueries,
     IStaffAccountQueries staffAccounts,
@@ -151,7 +152,7 @@ public sealed partial class IndexModel(
         string Editing,
         string Due,
         string NextAction,
-        IReadOnlyList<OperatorLabels.CaseRequirement> Outstanding,
+        IReadOnlyList<CaseRequirement> Outstanding,
         string? Circumstances,
         string? CircumstancesHref);
 
@@ -416,9 +417,8 @@ public sealed partial class IndexModel(
 
     /// <summary>
     /// The display rows: one batched staff-name resolve covers every
-    /// Engineer on the page, and the outstanding requirements read the
-    /// completeness facts the search already projected (the Cases-page rule:
-    /// only a Not ready case has any). A Case with its Audit lists as two
+    /// Engineer on the page, and one read what each Not ready Case on it is
+    /// missing (the Cases-page rule: only a Not ready case lists any). A Case with its Audit lists as two
     /// entries, <c>{Case/PO}</c> opening the primary view and its Audit
     /// reference the Audit view (decision 8); a Triage Case
     /// shows its own Triage state. Both entries of the Case whose
@@ -444,6 +444,12 @@ public sealed partial class IndexModel(
                 engineerIds,
                 cancellationToken);
 
+        // A Triage Case has no requirements.
+        var readiness = await caseReadiness.GetAsync(
+            [.. items.Where(item => item.CaseType != CaseType.Triage && item.State == CaseLifecycleState.NotReady)
+                .Select(item => item.CaseId)],
+            cancellationToken);
+
         return items
             .SelectMany(item => item.AuditReference is { } auditReference
                 ? new[]
@@ -456,12 +462,8 @@ public sealed partial class IndexModel(
 
         ResultRow Entry(CaseSearchItem item, string reference, string? view)
         {
-            // A Triage Case has no completeness requirements.
-            var outstanding =
-                item.CaseType != CaseType.Triage
-                && item is { State: CaseLifecycleState.NotReady, InstructionComplete: { } instructions, ImagesComplete: { } images }
-                    ? OperatorLabels.CaseRequirements(!instructions, !images)
-                    : [];
+            IReadOnlyList<CaseRequirement> outstanding =
+                readiness.TryGetValue(item.CaseId, out var evaluation) ? CaseRequirement.Of(evaluation) : [];
             var isRead = item.CaseId == circumstancesCaseId;
             return new ResultRow(
                 item,
@@ -483,7 +485,7 @@ public sealed partial class IndexModel(
                     ? ActorDisplayNames.Resolve(ActorKind.Staff, editing.ToString("D"), engineerNames)
                     : string.Empty,
                 item.DueAtUtc is { } due ? OperatorLabels.DueDate(due) : "Not recorded",
-                outstanding.Count > 0 ? outstanding[0].Resolve : "Not recorded",
+                outstanding.Count > 0 ? outstanding[0].Title : "Not recorded",
                 outstanding,
                 isRead ? circumstances : null,
                 isRead ? null : Url.Page("/Search/Index", "Circumstances", new { id = item.CaseId }));

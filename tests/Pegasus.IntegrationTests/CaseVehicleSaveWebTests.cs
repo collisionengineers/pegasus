@@ -541,11 +541,13 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// session's lease and issues its next token itself, so the reclaim
     /// that followed (the page's workflow read, the claim transaction's lock,
     /// its workflow read, two lease-operation replay probes and its write) is
-    /// gone: -6. 27 - 3 - 1 - 6 = 17. It is a ceiling; the failure's
+    /// gone: -6. 27 - 3 - 1 - 6 = 17. What the Case is missing is decided by its
+    /// Principal's workflow profile, read in one statement: 17 + 1 = 18. It is
+    /// a ceiling; the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names every
     /// command and corrects this figure.
     /// </summary>
-    private const int CaseSaveCommands = 17;
+    private const int CaseSaveCommands = 18;
 
     /// <summary>
     /// What a spec tab, New repair spec or Compare switch costs in SQL commands

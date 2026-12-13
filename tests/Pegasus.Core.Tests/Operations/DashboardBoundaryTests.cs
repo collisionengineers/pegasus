@@ -241,6 +241,7 @@ public sealed class DashboardBoundaryTests
                 OpenTasks = [NewOpenTask(Guid.NewGuid(), "C/2026/OWNED", "Call the claimant", NowUtc, assigneeId: null, creatorId)]
             },
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue(),
             new NamedStaffAccounts(creatorId, "Alex"),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -287,7 +288,7 @@ public sealed class DashboardBoundaryTests
     }
 
     [Fact]
-    public async Task NeedsAttentionPartitionsReviewCasesUsingTheCurrentCompletenessConfiguration()
+    public async Task NeedsAttentionPartitionsReviewCasesByWhatEachIsMissing()
     {
         var reviewId = Guid.NewGuid();
         var unassignedId = Guid.NewGuid();
@@ -299,25 +300,19 @@ public sealed class DashboardBoundaryTests
                 {
                     State = CaseLifecycleState.Review,
                     InstructionComplete = true,
-                    ImagesComplete = false,
                 },
                 NewHeldCase(unassignedId, "C/2026/ASSIGN") with
                 {
                     State = CaseLifecycleState.Review,
                     InstructionComplete = false,
-                    ImagesComplete = true,
                 }
             ]
         };
         var snapshot = await ExecuteAsync(
             new RecordingDashboardQueries(),
             NowUtc,
-            workflowConfiguration: new("case-workflow", 1)
-            {
-                RequireInstructions = false,
-                RequireImages = true,
-            },
-            searchCases: searchCases);
+            searchCases: searchCases,
+            readiness: new() { Evaluations = { [reviewId] = Lacking(CaseReadinessItemKey.Images) } });
 
         Assert.Contains(snapshot.NeedsAttention, item =>
             item.Kind == NeedsAttentionKind.ReviewCase
@@ -377,6 +372,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             searchCases,
+            new StubReadiness(),
             new StubUnidentifiedQueue(),
             new NamedStaffAccounts(engineerId, "Alex"),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -604,6 +600,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue(),
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -645,6 +642,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue { Rows = [NewUnidentified(rowId, "U3001")] },
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -721,6 +719,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases { Items = [mine, theirs] },
+            new StubReadiness(),
             new StubUnidentifiedQueue { Rows = [NewUnidentified(Guid.NewGuid(), "U1000")] },
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -749,6 +748,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases { Items = [review] },
+            new StubReadiness(),
             new StubUnidentifiedQueue(),
             new NamedStaffAccounts(engineerId, "Alex"),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -769,6 +769,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue { Rows = [NewUnidentified(Guid.NewGuid(), "U3001"), NewUnidentified(Guid.NewGuid(), "U3002")] },
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -797,6 +798,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue { Rows = [NewUnidentified(Guid.NewGuid(), "U3001"), NewUnidentified(Guid.NewGuid(), "U3002")] },
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(new("case-workflow", 1)),
@@ -988,6 +990,7 @@ public sealed class DashboardBoundaryTests
             new StubDueWorkQueries(),
             new RecordingDashboardQueries(),
             new StubSearchCases(),
+            new StubReadiness(),
             new StubUnidentifiedQueue(),
             new UnknownStaffAccounts(),
             configuration,
@@ -1064,10 +1067,11 @@ public sealed class DashboardBoundaryTests
         StubDueWorkQueries? dueWork = null,
         StubRequestOperationStore? requestStore = null,
         CaseWorkflowConfiguration? workflowConfiguration = null,
-        InMemoryWorkCentreDismissals? dismissals = null)
+        InMemoryWorkCentreDismissals? dismissals = null,
+        StubReadiness? readiness = null)
     {
         var snapshot = BuildSnapshot(
-            recorder, nowUtc, searchCases, unidentified, triage, dueWork, requestStore, workflowConfiguration, dismissals);
+            recorder, nowUtc, searchCases, unidentified, triage, dueWork, requestStore, workflowConfiguration, dismissals, readiness);
         return await snapshot.ExecuteAsync(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]));
     }
 
@@ -1080,7 +1084,8 @@ public sealed class DashboardBoundaryTests
         StubDueWorkQueries? dueWork,
         StubRequestOperationStore? requestStore,
         CaseWorkflowConfiguration? workflowConfiguration,
-        InMemoryWorkCentreDismissals? dismissals = null)
+        InMemoryWorkCentreDismissals? dismissals = null,
+        StubReadiness? readiness = null)
     {
         var timeProvider = new FixedTimeProvider(nowUtc);
         return new GetOperationsSnapshot(
@@ -1088,6 +1093,7 @@ public sealed class DashboardBoundaryTests
             dueWork ?? new StubDueWorkQueries(),
             recorder,
             searchCases ?? new StubSearchCases(),
+            readiness ?? new StubReadiness(),
             unidentified ?? new StubUnidentifiedQueue(),
             new UnknownStaffAccounts(),
             new FixedWorkflowConfiguration(workflowConfiguration ?? new("case-workflow", 1)),
@@ -1095,10 +1101,128 @@ public sealed class DashboardBoundaryTests
             timeProvider);
     }
 
-    private static CaseDueWork NewDueWork(Guid caseId, string reference, DateTimeOffset? nextChaseAtUtc) => new(
+    /// <summary>
+    /// A chase row is titled with the Case's Next action and names everything
+    /// the Case is missing, whatever Pegasus's own stored reason says. A task
+    /// that takes over the Next action is the title in its place; a reason
+    /// staff typed stays as typed. One read serves every row.
+    /// </summary>
+    [Fact]
+    public async Task AChaseRowNamesWhatItsCaseIsMissing()
+    {
+        var missing = Guid.NewGuid();
+        var takenOver = Guid.NewGuid();
+        var typed = Guid.NewGuid();
+        var complete = Guid.NewGuid();
+        var due = NowUtc.AddHours(-1);
+        var readiness = new StubReadiness
+        {
+            Evaluations =
+            {
+                [missing] = Lacking(CaseReadinessItemKey.VehicleMileage, CaseReadinessItemKey.Images),
+                [takenOver] = Lacking(CaseReadinessItemKey.Images),
+                [typed] = Lacking(CaseReadinessItemKey.Images)
+            }
+        };
+
+        var snapshot = await ExecuteAsync(
+            new RecordingDashboardQueries
+            {
+                OpenTasks =
+                [
+                    NewOpenTask(takenOver, "C/2026/TASK", "Call the claimant", NowUtc.AddDays(-2), assigneeId: null, createdByStaffId: null),
+                    NewOpenTask(takenOver, "C/2026/TASK", "Chase the images", NowUtc.AddDays(-1), assigneeId: null, createdByStaffId: null, takesOverNextAction: true)
+                ]
+            },
+            NowUtc,
+            dueWork: new StubDueWorkQueries
+            {
+                Due =
+                [
+                    NewDueWork(missing, "C/2026/MISSING", due, CaseChaseReasons.AcceptedIntakeIncomplete),
+                    NewDueWork(takenOver, "C/2026/TASK", due, CaseChaseReasons.DetailsIncomplete),
+                    NewDueWork(typed, "C/2026/TYPED", due, "Clearer photographs asked for"),
+                    NewDueWork(complete, "C/2026/COMPLETE", due, CaseChaseReasons.CompletenessNotConfirmed)
+                ]
+            },
+            readiness: readiness);
+
+        var rows = snapshot.NeedsAttention
+            .Where(item => item.Kind == NeedsAttentionKind.CaseChase)
+            .ToDictionary(item => item.Id, item => (item.Title, item.Missing));
+        Assert.Equal(("Vehicle mileage incomplete", "Vehicle mileage and images"), rows[missing]);
+        Assert.Equal(("Chase the images", "Images"), rows[takenOver]);
+        Assert.Equal(("Clearer photographs asked for", "Clearer photographs asked for"), rows[typed]);
+        Assert.Equal((NeedsAttentionPolicy.NotReadyTitle, CaseReadiness.NothingMissing), rows[complete]);
+        Assert.Equal(1, readiness.Reads);
+    }
+
+    /// <summary>With no chase due and no Review Case waiting for an Engineer, nothing asks what a Case is missing.</summary>
+    [Fact]
+    public async Task NothingToDecideReadsNoReadiness()
+    {
+        var readiness = new StubReadiness();
+
+        await ExecuteAsync(
+            new RecordingDashboardQueries(),
+            NowUtc,
+            searchCases: new StubSearchCases
+            {
+                Items = [ReviewCase(Guid.NewGuid(), "C/2026/OWNED", enteredAtUtc: NowUtc.AddDays(-1))]
+            },
+            readiness: readiness);
+
+        Assert.Equal(0, readiness.Reads);
+    }
+
+    private static CaseReadinessEvaluation Lacking(params CaseReadinessItemKey[] missing) =>
+        CaseReadiness.Evaluate(new()
+        {
+            CaseId = Guid.NewGuid(),
+            OnTheWayIn = true,
+            StorageFailed = false,
+            OriginalReportMissing = false,
+            InstructionComplete = true,
+            HasClaimNumberToGive = true,
+            ClaimantNameRecorded = true,
+            ClaimNumberRecorded = true,
+            VehicleRegistrationRecorded = true,
+            VehicleMakeRecorded = true,
+            VehicleModelRecorded = true,
+            VehicleMileageRecorded = !missing.Contains(CaseReadinessItemKey.VehicleMileage),
+            IncidentDateRecorded = true,
+            InspectionAddressRecorded = true,
+            ImagesComplete = !missing.Contains(CaseReadinessItemKey.Images),
+            ExternalEstimateAwaited = false,
+            ProfileId = Guid.NewGuid(),
+            ProfileVersion = 1,
+            Requires = new()
+        });
+
+    /// <summary>What each Case is missing: as given, and nothing for every other Case. Counts its reads.</summary>
+    private sealed class StubReadiness : ICaseReadinessQueries
+    {
+        private int reads;
+
+        public Dictionary<Guid, CaseReadinessEvaluation> Evaluations { get; } = [];
+
+        public int Reads => Volatile.Read(ref reads);
+
+        public Task<IReadOnlyDictionary<Guid, CaseReadinessEvaluation>> GetAsync(
+            IReadOnlyCollection<Guid> caseIds,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref reads);
+            return Task.FromResult<IReadOnlyDictionary<Guid, CaseReadinessEvaluation>>(caseIds.Distinct()
+                .ToDictionary(id => id, id => Evaluations.GetValueOrDefault(id) ?? Lacking()));
+        }
+    }
+
+    private static CaseDueWork NewDueWork(
+        Guid caseId, string reference, DateTimeOffset? nextChaseAtUtc, string reason = "Images missing") => new(
         caseId,
         reference,
-        "Images missing",
+        reason,
         DueBy: null,
         CaseDueWorkState.Scheduled,
         nextChaseAtUtc,
@@ -1165,7 +1289,8 @@ public sealed class DashboardBoundaryTests
         string description,
         DateTimeOffset createdAtUtc,
         Guid? assigneeId,
-        Guid? createdByStaffId) => new(
+        Guid? createdByStaffId,
+        bool takesOverNextAction = false) => new(
         caseId,
         reference,
         "QDOS",
@@ -1177,7 +1302,8 @@ public sealed class DashboardBoundaryTests
         description,
         assigneeId,
         createdAtUtc,
-        createdByStaffId);
+        createdByStaffId,
+        takesOverNextAction);
 
     private sealed class RecordingDashboardQueries : IDashboardQueries
     {

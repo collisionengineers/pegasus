@@ -988,7 +988,7 @@ public sealed class CasesIndexWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await SeedImagesIncompleteCaseAsync(
             factory, client, "QD21 NRY", "QUICK-DETAIL-01", CaseLifecycleState.NotReady);
-        var step = Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete("Images");
+        var step = "Images incomplete";
 
         Assert.Matches(
             CurrentWork(step),
@@ -997,6 +997,67 @@ public sealed class CasesIndexWebTests
             AsideStep(step),
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}"),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Cases list, its quick detail, Search and the Case page name the
+    /// same missing items in the same order, each opening the Case at the
+    /// place that clears it.
+    /// </summary>
+    [Fact]
+    public async Task EverySurfaceNamesTheSameItems()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await SeedImagesIncompleteCaseAsync(
+            factory, client, "QD21 SAM", "QUICK-DETAIL-11", CaseLifecycleState.NotReady);
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            (await context.Cases.SingleAsync(item => item.Id == caseId)).InstructionComplete = false;
+            context.CaseDataFields.RemoveRange(await context.CaseDataFields
+                .Where(item => item.WorkId == caseId
+                    && (item.FieldName == CaseDataFieldNames.IncidentDate
+                        || item.FieldName == CaseDataFieldNames.VehicleMileage
+                        || item.FieldName == CaseDataFieldNames.VehicleMileageUnit))
+                .ToListAsync());
+            await context.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            {
+                profile.RequireClaimantName = false;
+                profile.RequireClaimNumber = false;
+                profile.RequireVehicleMake = false;
+                profile.RequireVehicleModel = false;
+                profile.RequireInspectionAddress = false;
+            });
+        }
+        string[] titles = ["Vehicle mileage incomplete", "Date of incident incomplete", "Images incomplete"];
+        string[] linked =
+        [
+            $"/Cases/{caseId:D}?section=vehicle&amp;field={CaseDataFieldNames.VehicleMileage}",
+            $"/Cases/{caseId:D}?section=overview&amp;field={CaseDataFieldNames.IncidentDate}",
+            $"/Cases/{caseId:D}?section=files#case-files-images"
+        ];
+
+        var list = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={caseId:D}");
+        Assert.Contains(">Vehicle mileage, date of incident and images<", list, StringComparison.Ordinal);
+        Assert.Matches(CurrentWork(titles[0]), list);
+        Assert.Equal(titles.Zip(linked), Listed(list));
+        var search = await IntakeWebDriver.GetHtmlAsync(client, $"/Search?registration=QD21SAM&selected={caseId:D}");
+        Assert.Contains($"<dt>Next action</dt><dd>{titles[0]}</dd>", search, StringComparison.Ordinal);
+        // The pane and the row's own template.
+        Assert.Equal(titles.Zip(linked), Listed(search).Distinct());
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Contains(AsideStep(titles[0]), page, StringComparison.Ordinal);
+        Assert.Equal(titles, Regex.Matches(page, "<a class=\"blocker-name\"[^>]*data-section-jump[^>]*>([^<]*)</a>")
+            .Select(match => match.Groups[1].Value)
+            .Where(title => title.EndsWith(" incomplete", StringComparison.Ordinal)));
+        Assert.Contains($"data-section-field=\"{CaseDataFieldNames.VehicleMileage}\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-section-tab=\"images\"", page, StringComparison.Ordinal);
+
+        static IEnumerable<(string Title, string Href)> Listed(string html) => Regex
+            .Matches(html, "<li class=\"blocker\" data-case-requirement[^>]*>\\s*<a class=\"blocker-name\" href=\"([^\"]*)\"[^>]*>([^<]*)</a>")
+            .Select(match => (match.Groups[2].Value, match.Groups[1].Value));
     }
 
     /// <summary>
@@ -1355,14 +1416,14 @@ public sealed class CasesIndexWebTests
         var audit = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={auditId:D}");
         var auditDocumentReads = counter.CountContaining("[DocumentOccurrences]");
 
-        Assert.Matches(CurrentWork(Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete("Images")), inspection);
-        Assert.Matches(CurrentWork(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing), audit);
+        Assert.Matches(CurrentWork("Images incomplete"), inspection);
+        Assert.Matches(CurrentWork("Original report missing"), audit);
         // The Not ready queue reads what holds its Cases once for the page,
         // so neither selection adds a document read of its own.
         Assert.InRange(inspectionDocumentReads, 0, 1);
         Assert.InRange(auditDocumentReads, 0, inspectionDocumentReads);
         Assert.Contains(
-            AsideStep(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing),
+            AsideStep("Original report missing"),
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{auditId:D}"),
             StringComparison.Ordinal);
     }
@@ -1400,9 +1461,8 @@ public sealed class CasesIndexWebTests
                 .ToListAsync());
             await context.SaveChangesAsync();
         }
-        var mileageStep = Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(
-            CaseWorkflowConfiguration.VehicleMileageRequirement);
-        var storageStep = Pegasus.Web.Presentation.OperatorLabels.DocumentStorageFailed;
+        var mileageStep = "Vehicle mileage incomplete";
+        var storageStep = "Document storage failed";
 
         Assert.Matches(
             CurrentWork(mileageStep),
@@ -1443,13 +1503,11 @@ public sealed class CasesIndexWebTests
                 .ToListAsync());
             await context.SaveChangesAsync();
         }
-        var registrationStep = Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(
-            CaseWorkflowConfiguration.VehicleRegistrationRequirement);
+        var registrationStep = "Vehicle registration incomplete";
 
         var queue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={noRegistrationId:D}");
         Assert.Matches(CurrentWork(registrationStep), queue);
-        Assert.Contains(
-            $">{CaseWorkflowConfiguration.VehicleRegistrationRequirement}<", queue, StringComparison.Ordinal);
+        Assert.Contains(">Vehicle registration<", queue, StringComparison.Ordinal);
         Assert.Contains(
             AsideStep(registrationStep),
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{noRegistrationId:D}"),
@@ -1479,8 +1537,7 @@ public sealed class CasesIndexWebTests
             workflow.HasOpenQuery = true;
             await context.SaveChangesAsync();
         }
-        var step = Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(
-            CaseWorkflowConfiguration.ExternalEstimateRequirement);
+        var step = "External estimate incomplete";
 
         Assert.Matches(
             CurrentWork(step),
@@ -1799,7 +1856,6 @@ public sealed class CasesIndexWebTests
                         received)
                     {
                         InstructionComplete = false,
-                        ImagesComplete = false,
                         TriageState = Pegasus.Core.Triage.TriageState.Open
                     }
                 ];

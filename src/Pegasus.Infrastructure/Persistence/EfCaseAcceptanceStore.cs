@@ -392,7 +392,7 @@ public sealed class EfCaseAcceptanceStore(
             {
                 CaseId = caseId,
                 Workflow = workflowEntity,
-                MissingMaterialReason = "Details are incomplete",
+                MissingMaterialReason = CaseChaseReasons.DetailsIncomplete,
                 DueBy = request.AcceptedInspectionDeadline,
                 State = CaseDueWorkState.Scheduled.ToString(),
                 NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(acceptedAtUtc, workflowConfiguration.ChaseIntervalDays),

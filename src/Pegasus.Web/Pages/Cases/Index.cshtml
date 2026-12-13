@@ -311,15 +311,7 @@ else
                                             {
                                                 <section class="cases-outstanding">
                                                     <h4 class="section-label">Outstanding requirements</h4>
-                                                    <ul class="blocker-list">
-                                                        @foreach (var requirement in detail.Outstanding)
-                                                        {
-                                                            <li class="blocker">
-                                                                <strong>@requirement.Requirement</strong>
-                                                                <small>@requirement.Resolve</small>
-                                                            </li>
-                                                        }
-                                                    </ul>
+                                                    <partial name="Shared/_CaseRequirements" model="@((row.Id, detail.Outstanding))" />
                                                 </section>
                                             }
                                             @if (detail.Kind == IndexModel.RowKind.Image && detail.OriginReceiptId is { } receiptId)

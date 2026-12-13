@@ -112,13 +112,10 @@ public sealed record CaseSearchItem(
     string? VehicleModel = null)
 {
     /// <summary>
-    /// The case's recorded completeness facts (<see cref="CaseCompleteness"/>),
-    /// so a Not ready list can say what each case is still missing without a
-    /// second query per row. Null when the store did not project them.
+    /// Whether the Case's instruction has been answered in full once
+    /// (<see cref="CaseCompleteness"/>); null when the store did not project it.
     /// </summary>
     public bool? InstructionComplete { get; init; }
-
-    public bool? ImagesComplete { get; init; }
 
     /// <summary>
     /// When the Case was in fact received, set only where staff changed its
@@ -1312,37 +1309,6 @@ public sealed class ValidateCaseRenderLease(
 public interface ICaseDocumentQueries
 {
     Task<IReadOnlyList<CaseDocument>> ListAsync(Guid caseId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Whether a current, not removed document of the Case holds the Audit
-    /// report role (<see cref="OriginalReportPolicy.IsMissing"/>), in one
-    /// indexed query, for a caller that has not read the documents.
-    /// </summary>
-    Task<bool> HasCurrentAuditReportAsync(Guid caseId, CancellationToken cancellationToken);
-}
-
-/// <summary>
-/// What holds a Not ready Case besides its instruction and image facts, so
-/// the Not ready queue names it rather than leaving a row that lacks neither
-/// unexplained.
-/// </summary>
-/// <param name="CustodyFailed">The Case's document storage failed, which holds it Not ready until a retry confirms it.</param>
-/// <param name="VehicleGate">
-/// Whether the Case's accepted data holds a registration and a mileage;
-/// without either it stays Not ready.
-/// </param>
-/// <param name="OriginalReportMissing"><see cref="OriginalReportPolicy.IsMissing"/> for the Case.</param>
-public sealed record NotReadyCaseBlockers(
-    bool CustodyFailed,
-    CaseVehicleGate VehicleGate,
-    bool OriginalReportMissing);
-
-/// <summary>The Not ready queue's own read: every listed Case's <see cref="NotReadyCaseBlockers"/> in one query.</summary>
-public interface INotReadyCaseQueries
-{
-    Task<IReadOnlyDictionary<Guid, NotReadyCaseBlockers>> GetBlockersAsync(
-        IReadOnlyCollection<Guid> caseIds,
-        CancellationToken cancellationToken);
 }
 
 /// <summary>The retained report-Sent evidence no Case has linked yet.</summary>

@@ -190,6 +190,28 @@ public sealed class CaseReadinessTests
         });
     }
 
+    /// <summary>What every list says, and the heading an item has where it stands alone.</summary>
+    [Fact]
+    public void TheMissingItemsReadAsOneLineAndEachHasItsHeading()
+    {
+        Assert.Null(CaseReadiness.Evaluate(Answered).MissingText);
+        Assert.Equal("Images", CaseReadiness.Evaluate(Answered with { ImagesComplete = false }).MissingText);
+        var several = CaseReadiness.Evaluate(Blank with
+        {
+            StorageFailed = true,
+            Requires = Set(Only(CaseReadinessItemKey.VehicleMileage), CaseReadinessItemKey.Images, true)
+        });
+        Assert.Equal("Document storage failed, vehicle mileage and images", several.MissingText);
+        Assert.Equal(
+            ["Document storage failed", "Vehicle mileage incomplete", "Images incomplete"],
+            several.Missing.Select(item => item.Title));
+        Assert.True(several.Lacks(CaseReadinessItemKey.DocumentStorage));
+        Assert.False(several.Lacks(CaseReadinessItemKey.OriginalReport));
+        Assert.Equal(
+            "Original report missing",
+            Assert.Single(CaseReadiness.Evaluate(Answered with { OriginalReportMissing = true }).Missing).Title);
+    }
+
     private static IEnumerable<string> Names(CaseReadinessFacts facts) =>
         CaseReadiness.Evaluate(facts).Missing.Select(item => item.Name);
 

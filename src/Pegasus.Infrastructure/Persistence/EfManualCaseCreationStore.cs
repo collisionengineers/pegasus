@@ -213,7 +213,7 @@ public sealed class EfManualCaseCreationStore(
             {
                 CaseId = caseId,
                 Workflow = workflow,
-                MissingMaterialReason = "Details are incomplete",
+                MissingMaterialReason = CaseChaseReasons.DetailsIncomplete,
                 DueBy = request.Data.InspectionDeadline,
                 State = CaseDueWorkState.Scheduled.ToString(),
                 NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, configuration.ChaseIntervalDays),

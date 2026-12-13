@@ -1297,7 +1297,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(
             nameof(AuditWorkflowKind.GarageAuthorisationAndInvoice),
             created.GetProperty("auditWorkflow").GetString());
-        Assert.Equal([CaseWorkflowConfiguration.ExternalEstimateRequirement], MissingRequirements(created));
+        Assert.Equal(["External estimate"], MissingRequirements(created));
         Assert.False(created.GetProperty("holds").GetProperty("originalReportMissing").GetBoolean());
 
         // Authorise garage is the Engineer's act once the Case is With Engineer.

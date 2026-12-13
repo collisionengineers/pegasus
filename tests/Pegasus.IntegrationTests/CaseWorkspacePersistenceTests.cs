@@ -1115,7 +1115,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         Assert.True(result.Completeness.Values.InstructionComplete);
         Assert.True(result.Completeness.Values.ImagesComplete);
-        Assert.True(result.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.True(result.Completeness.RequiredEvaluation.NothingHolds);
         Assert.Equal(CaseLifecycleState.Review, result.Data.State);
     }
 
@@ -5211,9 +5211,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)));
         }
 
-        var blockers = await ((INotReadyCaseQueries)new EfCaseQueryStore(harness.Factory, harness.TimeProvider))
-            .GetBlockersAsync([harness.CaseId], CancellationToken.None);
-        Assert.Equal(new CaseVehicleGate(true, false), blockers[harness.CaseId].VehicleGate);
+        var readiness = await ((ICaseReadinessQueries)new EfCaseQueryStore(harness.Factory, harness.TimeProvider))
+            .GetAsync([harness.CaseId], CancellationToken.None);
+        Assert.True(readiness[harness.CaseId].Lacks(CaseReadinessItemKey.VehicleMileage));
+        Assert.False(readiness[harness.CaseId].Lacks(CaseReadinessItemKey.VehicleRegistration));
         var evidence = await new EfVehicleWorkflowStore(harness.Factory, harness.TimeProvider)
             .GetAsync(harness.CaseId, CancellationToken.None);
         Assert.NotNull(evidence);

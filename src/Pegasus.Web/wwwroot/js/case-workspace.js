@@ -3098,9 +3098,13 @@
     bindHeartbeat();
     bindEditWatch();
     bindEditControls();
-    var addressed = new URLSearchParams(window.location.search).get('section');
-    if (addressed && addressed.trim().toLowerCase() !== 'overview') {
-        jumpTo(addressed.trim().toLowerCase(), false);
+    // A link from another page names the section, and may name the field the
+    // Case is missing in it.
+    var asked = new URLSearchParams(window.location.search);
+    var addressed = (asked.get('section') || '').trim().toLowerCase();
+    var addressedField = /^\w+$/.test(asked.get('field') || '') ? asked.get('field') : null;
+    if (addressed && (addressed !== 'overview' || addressedField)) {
+        jumpTo(addressed, false, null, addressedField);
     }
 })();
 

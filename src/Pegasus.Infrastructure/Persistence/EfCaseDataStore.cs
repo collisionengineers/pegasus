@@ -72,8 +72,11 @@ public sealed class EfCaseDataStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The selected work is resolved inside the snapshot read.
         var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
-        // The snapshot, the workflow's version and state and the workflow
-        // configuration the completeness is evaluated under are one command.
+        // The snapshot, the workflow's version and state, the Case's readiness
+        // and the AI draft target are one command. The readiness is always the
+        // Case's own work's, whichever work was selected.
+        var readiness = CaseReadinessReads.Facts(
+            context, context.CaseWorkflows.Where(workflow => workflow.CaseId == caseId));
         var row = await SnapshotQuery(context, tracking: false)
             .Where(item => selectedWorkIds.Contains(item.WorkId))
             .Select(item => new
@@ -81,8 +84,9 @@ public sealed class EfCaseDataStore(
                 Snapshot = item,
                 Workflow = context.CaseWorkflows
                     .Where(workflow => workflow.CaseId == caseId)
-                    .Select(workflow => new { workflow.Version, workflow.State, workflow.GarageAuthorisedAtUtc })
+                    .Select(workflow => new { workflow.Version, workflow.State })
                     .FirstOrDefault(),
+                Readiness = readiness.FirstOrDefault(),
                 Configuration = context.Set<WorkflowConfigurationEntity>()
                     .FirstOrDefault(configuration =>
                         configuration.Id == AdministrationPolicyModelConfiguration.WorkflowPolicyKey)
@@ -99,34 +103,19 @@ public sealed class EfCaseDataStore(
         var configuration = row.Configuration
             ?? throw new InvalidOperationException(
                 "The current workflow configuration has not been initialized.");
-        // A Garage authorisation and invoice Audit's own facts;
-        // any other Case costs no read here.
-        var garage = await CaseGarage.ReadAsync(
-            context, row.Snapshot.Work.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        return ApplyConfiguration(
+        return Decided(
             Map(row.Snapshot, workflow.Version, workflow.State),
             EfWorkflowConfigurationStore.Map(configuration),
-            garage);
+            CaseReadiness.Evaluate(row.Readiness!));
     }
 
-    internal static CaseDataProjection ApplyConfiguration(
-        CaseDataProjection data, CaseWorkflowConfiguration configuration, CaseGarageFacts garage) =>
+    /// <summary>The projection with what the Case is missing and the AI draft target it is read under.</summary>
+    internal static CaseDataProjection Decided(
+        CaseDataProjection data, CaseWorkflowConfiguration configuration, CaseReadinessEvaluation readiness) =>
         data with
         {
             AiDraftTargetDays = configuration.AiDraftTargetDays,
-            Completeness = data.Completeness with
-            {
-                // The accepted registration and mileage, as the stores' gate
-                // reads them.
-                Evaluation = CaseCompletenessPolicy.Evaluate(
-                    data.Completeness.Values,
-                    configuration,
-                    CaseCompletenessPolicy.VehicleGate(
-                        data.State,
-                        (data.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value,
-                        (data.Vehicle.Mileage.Confirmed ?? data.Vehicle.Mileage.Fact)?.Value,
-                        garage))
-            }
+            Completeness = data.Completeness with { Evaluation = readiness }
         };
 
     internal static IQueryable<CaseDataSnapshotEntity> SnapshotQuery(
@@ -176,15 +165,7 @@ public sealed class EfCaseDataStore(
             new(
                 snapshot.Work.Case.InstructionComplete,
                 snapshot.Work.Case.ImagesComplete),
-            new(
-                snapshot.CompletenessPolicySatisfied,
-                snapshot.CompletenessPolicyKey,
-                snapshot.CompletenessPolicyVersion))
-        {
-            MissingInstructionItems = snapshot.Work.Case.InstructionComplete
-                ? []
-                : CaseInstructionCompleteness.Missing(snapshot)
-        },
+            Evaluation: null),
         new(TextField(snapshot, CaseDataFieldNames.PrincipalCode)),
         new(
             TextField(snapshot, CaseDataFieldNames.ClaimantName),
@@ -844,8 +825,6 @@ internal static class CaseDataFieldWriter
 /// </summary>
 internal static class CaseDueWorkScheduler
 {
-    private const string MissingMaterialReason = "Case completeness is not confirmed";
-
     public static async Task ScheduleAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
@@ -860,7 +839,7 @@ internal static class CaseDueWorkScheduler
             {
                 CaseId = workflow.CaseId,
                 Workflow = workflow,
-                MissingMaterialReason = MissingMaterialReason,
+                MissingMaterialReason = CaseChaseReasons.CompletenessNotConfirmed,
                 DueBy = dueBy,
                 State = nameof(CaseDueWorkState.Scheduled),
                 NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays),
@@ -882,7 +861,7 @@ internal static class CaseDueWorkScheduler
             due.Version++;
             return;
         }
-        due.MissingMaterialReason = MissingMaterialReason;
+        due.MissingMaterialReason = CaseChaseReasons.CompletenessNotConfirmed;
         due.State = nameof(CaseDueWorkState.Scheduled);
         due.NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
         due.HeldAtUtc = null;
@@ -906,7 +885,7 @@ internal static class CaseDueWorkScheduler
             {
                 CaseId = workflow.CaseId,
                 Workflow = workflow,
-                MissingMaterialReason = MissingMaterialReason,
+                MissingMaterialReason = CaseChaseReasons.CompletenessNotConfirmed,
                 DueBy = resolved,
                 DueBySetByStaff = manualDueBy is not null,
                 State = nameof(CaseDueWorkState.Stopped),
@@ -940,7 +919,7 @@ internal static class CaseDueWorkScheduler
             {
                 CaseId = workflow.CaseId,
                 Workflow = workflow,
-                MissingMaterialReason = MissingMaterialReason,
+                MissingMaterialReason = CaseChaseReasons.CompletenessNotConfirmed,
                 DueBy = acceptedDeadline,
                 State = nameof(CaseDueWorkState.Stopped),
                 NextChaseAtUtc = null,
