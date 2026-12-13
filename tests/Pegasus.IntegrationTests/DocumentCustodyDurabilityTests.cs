@@ -2187,6 +2187,8 @@ public sealed class DocumentCustodyDurabilityTests
             await context.SaveChangesAsync();
         }
 
+        // The declared verdict disagrees with this report, so its Outcome stays blank wherever it goes.
+        var asLeft = ConnexusReading with { Assessor = "Typed by staff", Outcome = null };
         await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
         await MarkReportAsync(database, caseId, second, Read(LairdReading));
         await using (var context = await database.CreateContextAsync())
@@ -2204,7 +2206,7 @@ public sealed class DocumentCustodyDurabilityTests
         AssertDetails(LairdReading, await DetailCellsAsync(database, caseId));
         Assert.Equal("2026-04-12", await InspectionDateAsync(database, caseId));
         Assert.Null((await OccurrenceAsync(database, first)).OriginalReportMarkedAtUtc);
-        AssertDetails(ConnexusReading with { Assessor = "Typed by staff" }, await ReportValuesAsync(database, first));
+        AssertDetails(asLeft, await ReportValuesAsync(database, first));
         Assert.DoesNotContain(
             AssessmentVocabulary.OriginalReportAssessor, (await ReportValuesAsync(database, second)).Keys);
 
@@ -2217,8 +2219,7 @@ public sealed class DocumentCustodyDurabilityTests
 
         await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
 
-        AssertDetails(
-            ConnexusReading with { Assessor = "Typed by staff" }, await DetailCellsAsync(database, caseId));
+        AssertDetails(asLeft, await DetailCellsAsync(database, caseId));
         Assert.Equal("2026-03-09", await InspectionDateAsync(database, caseId));
     });
 
