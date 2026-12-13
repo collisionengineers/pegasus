@@ -610,7 +610,7 @@ span.blocker-name{cursor:default;text-decoration:none}
 /* Full-screen presentation (v25 C4): the section covers the viewport and the
    shell's fixed rows hide behind it; Escape restores. */
 body.has-expanded{overflow:hidden}
-body.has-expanded .env-banner,body.has-expanded .sticky-block,body.has-expanded .utility-bar,body.has-expanded .app-rail{visibility:hidden}
+body.has-expanded .sticky-block,body.has-expanded .utility-bar,body.has-expanded .app-rail{visibility:hidden}
 #section-estimate.is-expanded{background:var(--surface)}
 #section-estimate.is-expanded>.panel-head{background:var(--surface-2)}
 #section-estimate.is-expanded .grid table{min-width:0}
@@ -733,7 +733,7 @@ body.has-expanded .env-banner,body.has-expanded .sticky-block,body.has-expanded 
 @media(max-width:760px){.thumbs,.thumbs.evidence{grid-template-columns:repeat(3,minmax(0,1fr))}.doc-row{grid-template-columns:28px minmax(0,1fr)}.doc-row-tags,.doc-row-actions{grid-column:2;justify-content:flex-start}}
 
 /* ---- The Case viewer (v26 § Image viewer): full screen, crop on the stage ---- */
-.case-viewer{position:fixed;inset:0;z-index:1200;background:rgba(14,17,19,.96);display:grid;grid-template-rows:auto minmax(0,1fr) 88px;grid-template-columns:56px minmax(0,1fr) 56px;color:#fff;outline:0}
+.case-viewer{position:fixed;inset:var(--env-banner-h) 0 0 0;z-index:1200;background:rgba(14,17,19,.96);display:grid;grid-template-rows:auto minmax(0,1fr) 88px;grid-template-columns:56px minmax(0,1fr) 56px;color:#fff;outline:0}
 .case-viewer[hidden]{display:none}
 /* The viewer takes focus when it opens; the shared [tabindex]:focus-visible
    rule must not pull it into the flow or ring it when that focus came from

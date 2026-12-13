@@ -24,7 +24,9 @@ Administration rail item is limited to Administrators.
 Every signed-in staff page renders one shell: a rail, a utility bar and the
 page. When the application runs under the `DevelopmentOffline` runtime profile,
 a thin amber band reading **TEST ENVIRONMENT** stays pinned across the top of
-the shell, the sign-in and navless pages, and the pop-out Case images window;
+the shell, the sign-in and navless pages, and the pop-out Case images window —
+remaining visible above the Case image viewer and the full-screen expanded
+estimate, hidden in print, and absent from the customer photo capture pages;
 production renders nothing in its place. A scheduled maintenance shutdown shows a dismissible warning with time
 left. The next scheduled warning appears again; after the shutdown time the
 warning is absent. There is no working set of open records and no strip of record tabs;

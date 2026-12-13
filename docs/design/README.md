@@ -79,8 +79,11 @@ Vehicle images record, a photo link) keep the page header.
 profile, `_EnvironmentBanner` renders a thin sticky `.env-banner` band
 (`--env-banner-h`, `28px` when present and `0px` otherwise) in `--amber` and
 `--surface` reading **TEST ENVIRONMENT** across the top of `_Layout`,
-`_LayoutAuth` and the pop-out Case images window; in production it renders
-nothing.
+`_LayoutAuth` and the pop-out Case images window. The Case image viewer
+(`.case-viewer`) and full-screen expanded panels (`.panel.is-expanded`) sit
+below `--env-banner-h` so the band stays visible above them; print hides the
+band (`display: none`, `--env-banner-h: 0px`), customer photo capture pages do
+not render it, and production renders nothing.
 
 ### Rail
 
