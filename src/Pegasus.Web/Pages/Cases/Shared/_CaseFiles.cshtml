@@ -34,8 +34,11 @@
     var canSendPhotoLink = !CaseLifecycleRules.IsTerminal(filesWorkflow.State) && filesWorkflow.Archive is null
         && ShellRail.PhotoCaptureEnabled(Configuration);
     // A failed storage is retried beside its own folder's chip. A closed Case
-    // may finish its first filing; its Audit's folder waits for a reopen.
-    var mayRetryStorage = filesWorkflow.Archive is null && !Model.ColleagueIsEditing;
+    // may finish its first filing; its Audit's folder waits for a reopen. The
+    // press runs under this browser's edit session, or claims a Case nobody
+    // edits; under anyone else's it would be refused, so it is not offered.
+    var mayRetryStorage = filesWorkflow.Archive is null
+        && (Model.CurrentEditLease is null || !string.IsNullOrWhiteSpace(Model.RenderLeaseToken));
     var mayRetryAuditStorage = mayRetryStorage && !CaseLifecycleRules.IsTerminal(filesWorkflow.State);
 
     async Task RetryStorage(CustodyTargetKind target)
@@ -44,7 +47,7 @@
             <input type="hidden" name="target" value="@target" />
             <input type="hidden" name="expectedVersion" value="@filesWorkflow.Version" />
             <input type="hidden" name="operationKey" value="@CaseMutationPageModel.NewOperationKey()" />
-            <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" />
+            <input type="hidden" name="editLeaseToken" value="@Model.RenderLeaseToken" />
             <input type="hidden" name="view" value="@Model.ViewRoute" />
             <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Retrying">@OperatorLabels.RetryStorage</button>
         </form>

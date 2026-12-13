@@ -828,6 +828,37 @@ public sealed class CaseRecordFieldsWebTests
         return next < 0 ? html[start..] : html[start..next];
     }
 
+    /// <summary>
+    /// Every item a field clears links to a cell its section draws, reading and
+    /// editing, with a control there to focus while editing; the mileage's
+    /// cell sits in the sub-panel a link to it unfolds.
+    /// </summary>
+    [Fact]
+    public async Task EveryMissingItemsLinkFindsItsField()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var ports = new RecordGapPorts(store);
+        var reading = await ReadCaseAsync(store, ports.Register, section: "vehicle");
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+        var editing = await workspace.GetWorkspaceAsync();
+
+        var fields = CaseRequirement
+            .Of(new([.. CaseReadiness.Items], "test", 1), CaseType.Inspection, hasAudit: false)
+            .Where(requirement => requirement.Field is not null)
+            .ToArray();
+        Assert.Equal(8, fields.Length);
+        Assert.All(fields, requirement =>
+        {
+            var cell = $"data-field=\"(?:[^\"]* )?{requirement.Field}(?: [^\"]*)?\"";
+            Assert.Matches(cell, SectionHtml(reading, requirement.SectionKey));
+            Assert.Matches(
+                cell + "(?:(?!data-field=)[\\s\\S])*?class=\"fi[ \"]", SectionHtml(editing, requirement.SectionKey));
+        });
+        Assert.Matches(
+            $"data-collapse=\"case\\.vehicle\\.mileage\"(?:(?!data-collapse=\"case\\.)[\\s\\S])*?data-field=\"{CaseDataFieldNames.VehicleMileage}\"",
+            reading);
+    }
+
     /// <summary>One report switch's checkbox in Report wording's settings, as one tag.</summary>
     private static string ReportSwitch(string html, string path) =>
         Regex.Match(html, $"<input type=\"checkbox\"[^>]*data-report-switch=\"{Regex.Escape(path)}\"[^>]*>").Value;

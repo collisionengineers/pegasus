@@ -167,7 +167,8 @@ report's own, a Held Case included; otherwise the first that applies:
   Case is missing, a link each with its section's name under it, then every
   report blocker under the section that clears it, each as a link with its
   source and why. Never a count or percentage. Past Not ready the Case's
-  missing items are listed the same way and hold nothing.
+  missing items are listed the same way. They never send it back, but some
+  still refuse an assignment ([cases](cases.md#what-review-needs)).
 - Headed "Report not ready" while a blocker remains, else "Outstanding
   requirements".
 - Rows run in page order, section by section, then by where the clearing
@@ -175,7 +176,9 @@ report's own, a Held Case included; otherwise the first that applies:
   only for an Administrator).
 - Document storage failed, Original report missing and External estimate
   incomplete link to Files, and Images incomplete to its Images tab; each
-  other item to its own field, in the section that records it. A missing
+  other item to its own field, in the section that records it: on a Case with
+  two reports, in the first report's
+  [view](#inspection-and-audit-views). A missing
   Overview or report image opens Files on Images; the fee lines open Report on Fee.
 
 ## Actions menu
@@ -649,8 +652,9 @@ Inspection, or a standalone Audit Case's first Audit.
   view; a write naming it is not found and changes neither report.
 - Every write names its view, writes that view's work and returns to it.
   One lease and one version serialise both.
-- The Audit view edits the Audit; Actions, Next action, readiness and Report
-  follow it.
+- The Audit view edits the Audit; Actions, Next action, the Audit's own
+  report readiness and Report follow it. What the Case is missing is read from
+  its first report: an answer entered on the Audit clears none of it.
 - The primary view edits the primary report's own values before and after it
   is sent, changing nothing of the Case's state, due date, completeness or
   matching. Its Report generates and sends that report, and Mark report sent

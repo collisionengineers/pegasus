@@ -236,7 +236,8 @@ A Case row's title is the Case's Next action, and its **Missing** names
 everything the Case is missing
 ([cases](cases.md#readiness-not-ready-to-review)). A chase reason staff typed,
 or the garage hold's, stands in place of both; the reasons Pegasus itself
-stores never show. An open task that takes over Next action is the title.
+stores never show. An open task that takes over Next action is the title
+whatever the reason, and a typed reason then stays under Missing.
 
 The targets are workflow settings ([administration](administration.md)).
 These day rules are fixed:

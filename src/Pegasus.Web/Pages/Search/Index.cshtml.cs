@@ -463,7 +463,9 @@ public sealed partial class IndexModel(
         ResultRow Entry(CaseSearchItem item, string reference, string? view)
         {
             IReadOnlyList<CaseRequirement> outstanding =
-                readiness.TryGetValue(item.CaseId, out var evaluation) ? CaseRequirement.Of(evaluation) : [];
+                readiness.TryGetValue(item.CaseId, out var evaluation)
+                    ? CaseRequirement.Of(evaluation, item.CaseType, item.AuditReference is not null)
+                    : [];
             var isRead = item.CaseId == circumstancesCaseId;
             return new ResultRow(
                 item,

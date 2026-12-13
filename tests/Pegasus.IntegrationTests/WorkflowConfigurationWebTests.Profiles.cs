@@ -136,7 +136,8 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// A row saved over another save of the same row is refused with the
-    /// reload sentence; a post that leaves a switch out is not the page's.
+    /// reload sentence; a post that leaves a switch or its version out, or
+    /// answers either with something unreadable, is not the page's.
     /// </summary>
     [Fact]
     public async Task AStaleRowAndAnUnansweredSwitchSaveNothing()
@@ -145,14 +146,25 @@ public sealed partial class WorkflowConfigurationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
         var row = ProfileRowHtml(html, DefaultKey);
-        var unanswered = ProfileFields(row, html);
-        Assert.True(unanswered.Remove("Requires.Images"));
-        using (var refused = await PostProfileAsync(client, "SaveProfile", unanswered))
+        foreach (var (name, posted) in new (string, string?)[]
         {
+            ("Requires.Images", null), ("Requires.Images", ""), ("Requires.Images", "perhaps"),
+            ("profileVersion", null), ("profileVersion", ""), ("profileVersion", "first")
+        })
+        {
+            var unreadable = ProfileFields(row, html);
+            Assert.True(unreadable.Remove(name));
+            if (posted is not null) unreadable[name] = posted;
+            using var refused = await PostProfileAsync(client, "SaveProfile", unreadable);
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         }
 
-        using (var saved = await PostProfileAsync(client, "SaveProfile", ProfileFields(row, html)))
+        Assert.Equal((1, "Default"), await StoredProfileAsync(factory, DefaultKey));
+
+        // A ticked box posts its own answer before the hidden one, as a browser sends them.
+        var asTicked = ProfileFields(row, html)
+            .SelectMany(field => field.Value == "true" ? [field, new(field.Key, "false")] : new[] { field });
+        using (var saved = await PostProfileAsync(client, "SaveProfile", asTicked))
         {
             Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         }
@@ -238,7 +250,7 @@ public sealed partial class WorkflowConfigurationWebTests
     }
 
     private static Task<HttpResponseMessage> PostProfileAsync(
-        HttpClient client, string handler, Dictionary<string, string> fields) =>
+        HttpClient client, string handler, IEnumerable<KeyValuePair<string, string>> fields) =>
         client.PostAsync($"{Route}?handler={handler}", new FormUrlEncodedContent(fields));
 
     private static async Task<(int Version, string Name)> StoredProfileAsync(IntakeWebApplicationFactory factory, string key)

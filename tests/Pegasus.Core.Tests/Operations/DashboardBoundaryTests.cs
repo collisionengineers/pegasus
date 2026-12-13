@@ -1104,8 +1104,9 @@ public sealed class DashboardBoundaryTests
     /// <summary>
     /// A chase row is titled with the Case's Next action and names everything
     /// the Case is missing, whatever Pegasus's own stored reason says. A task
-    /// that takes over the Next action is the title in its place; a reason
-    /// staff typed stays as typed. One read serves every row.
+    /// that takes over the Next action is the title whatever the reason; a
+    /// reason staff typed stays as typed, and stays under Missing beside such a
+    /// task. One read serves every row.
     /// </summary>
     [Fact]
     public async Task AChaseRowNamesWhatItsCaseIsMissing()
@@ -1113,6 +1114,7 @@ public sealed class DashboardBoundaryTests
         var missing = Guid.NewGuid();
         var takenOver = Guid.NewGuid();
         var typed = Guid.NewGuid();
+        var typedAndTakenOver = Guid.NewGuid();
         var complete = Guid.NewGuid();
         var due = NowUtc.AddHours(-1);
         var readiness = new StubReadiness
@@ -1121,7 +1123,8 @@ public sealed class DashboardBoundaryTests
             {
                 [missing] = Lacking(CaseReadinessItemKey.VehicleMileage, CaseReadinessItemKey.Images),
                 [takenOver] = Lacking(CaseReadinessItemKey.Images),
-                [typed] = Lacking(CaseReadinessItemKey.Images)
+                [typed] = Lacking(CaseReadinessItemKey.Images),
+                [typedAndTakenOver] = Lacking(CaseReadinessItemKey.Images)
             }
         };
 
@@ -1131,7 +1134,8 @@ public sealed class DashboardBoundaryTests
                 OpenTasks =
                 [
                     NewOpenTask(takenOver, "C/2026/TASK", "Call the claimant", NowUtc.AddDays(-2), assigneeId: null, createdByStaffId: null),
-                    NewOpenTask(takenOver, "C/2026/TASK", "Chase the images", NowUtc.AddDays(-1), assigneeId: null, createdByStaffId: null, takesOverNextAction: true)
+                    NewOpenTask(takenOver, "C/2026/TASK", "Chase the images", NowUtc.AddDays(-1), assigneeId: null, createdByStaffId: null, takesOverNextAction: true),
+                    NewOpenTask(typedAndTakenOver, "C/2026/BOTH", "Call the garage", NowUtc.AddDays(-1), assigneeId: null, createdByStaffId: null, takesOverNextAction: true)
                 ]
             },
             NowUtc,
@@ -1142,6 +1146,7 @@ public sealed class DashboardBoundaryTests
                     NewDueWork(missing, "C/2026/MISSING", due, CaseChaseReasons.AcceptedIntakeIncomplete),
                     NewDueWork(takenOver, "C/2026/TASK", due, CaseChaseReasons.DetailsIncomplete),
                     NewDueWork(typed, "C/2026/TYPED", due, "Clearer photographs asked for"),
+                    NewDueWork(typedAndTakenOver, "C/2026/BOTH", due, "Clearer photographs asked for"),
                     NewDueWork(complete, "C/2026/COMPLETE", due, CaseChaseReasons.CompletenessNotConfirmed)
                 ]
             },
@@ -1153,6 +1158,7 @@ public sealed class DashboardBoundaryTests
         Assert.Equal(("Vehicle mileage incomplete", "Vehicle mileage and images"), rows[missing]);
         Assert.Equal(("Chase the images", "Images"), rows[takenOver]);
         Assert.Equal(("Clearer photographs asked for", "Clearer photographs asked for"), rows[typed]);
+        Assert.Equal(("Call the garage", "Clearer photographs asked for"), rows[typedAndTakenOver]);
         Assert.Equal((NeedsAttentionPolicy.NotReadyTitle, CaseReadiness.NothingMissing), rows[complete]);
         Assert.Equal(1, readiness.Reads);
     }

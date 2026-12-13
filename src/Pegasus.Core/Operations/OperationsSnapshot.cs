@@ -160,16 +160,17 @@ public static class NeedsAttentionPolicy
 
     /// <summary>
     /// A chase row's title, the Case's Next action, and what its Case is
-    /// missing. A stored reason that is not Pegasus's own is both, as typed.
-    /// Otherwise an open task that takes over the Next action is the title, or
-    /// the first missing item.
+    /// missing. An open task that takes over the Next action is the title
+    /// whatever the reason. Otherwise a stored reason that is not Pegasus's own
+    /// is the title and what is missing, as typed; under Pegasus's own the
+    /// title is the first missing item.
     /// </summary>
     public static (string Title, string Missing) ChaseRow(
         string reason, CaseReadinessEvaluation? readiness, string? takeoverTask) =>
         CaseChaseReasons.IsPegasusOwn(reason)
             ? (takeoverTask ?? (readiness is { Missing: [var first, ..] } ? first.Title : NotReadyTitle),
                 readiness?.MissingText ?? CaseReadiness.NothingMissing)
-            : (reason, reason);
+            : (takeoverTask ?? reason, reason);
 
     private static bool HasPersonSlot(NeedsAttentionKind kind) => kind switch
     {

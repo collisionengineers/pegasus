@@ -307,7 +307,10 @@ public sealed partial class DetailsModel(
     /// clears it.
     /// </summary>
     public IReadOnlyList<CaseRequirement> OutstandingRequirements =>
-        Case?.Data is { } data ? CaseRequirement.Of(data.Completeness.RequiredEvaluation) : [];
+        Case?.Data is { } data
+            ? CaseRequirement.Of(
+                data.Completeness.RequiredEvaluation, CurrentSummary?.CaseType, Works?.HasAudit == true)
+            : [];
 
     /// <summary>Whether the Files list offers Mark as original report.</summary>
     public bool OriginalReportMissing =>

@@ -381,8 +381,10 @@ files from 2; the numbers are part of their Box names.
   bytes instead of being filed twice.
 - A failed initial custody, and a failed Audit folder, are retried by staff
   with **Retry storage**, in the Files head of the Case or Triage Case, or
-  through the connector's `retry_custody`, which takes a reason. History
-  reads "Document storage retried". There is no automatic business retry.
+  through the connector's `retry_custody`, which takes a reason. The
+  Case's history records who retried it and when, and its History tab reads
+  "Document storage retried"; a Triage Case's page does not list it. There is
+  no automatic business retry.
 - A closed Case that is not archived may finish its first filing, a retry
   included: it stays closed and nothing is chased. Its Audit folder is not
   retried while it is closed, and an archived Case's storage never is.

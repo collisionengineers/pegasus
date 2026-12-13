@@ -154,7 +154,7 @@
                     <input id="edit-registration" class="fi mono" name="vehicleRegistration" form="case-edit-form" maxlength="20" value="@registrationValue?.Value" />
                 }
             </div>
-            <div class="fc @Ro(editFields)">
+            <div class="fc @Ro(editFields)" data-field="@CaseDataFieldNames.VehicleMake">
                 @{ Lbl(editFields, "edit-make", VehicleLabels.Make, OperatorLabels.SourceTag(makeValue?.Source)); }
                 <div class="@ValueClass(makeValue?.Value)">@Value(makeValue?.Value)</div>
                 @if (editFields)
@@ -162,7 +162,7 @@
                     <input id="edit-make" class="fi" name="vehicleMake" form="case-edit-form" maxlength="100" value="@makeValue?.Value" />
                 }
             </div>
-            <div class="fc @Ro(editFields)">
+            <div class="fc @Ro(editFields)" data-field="@CaseDataFieldNames.VehicleModel">
                 @{ Lbl(editFields, "edit-model", VehicleLabels.Model, OperatorLabels.SourceTag(modelValue?.Source)); }
                 <div class="@ValueClass(modelValue?.Value)">@Value(modelValue?.Value)</div>
                 @if (editFields)
@@ -224,7 +224,7 @@
             <div class="fg g4">
                 @* One mileage box, with the provenance the report's source code
                    is read from. *@
-                <div class="fc @Ro(editFields)">
+                <div class="fc @Ro(editFields)" data-field="@CaseDataFieldNames.VehicleMileage">
                     @{ Lbl(editFields, "edit-mileage", VehicleLabels.Mileage, lookupSaysWhy ? OperatorLabels.SourceTagWord.Lookup : OperatorLabels.SourceTag(mileageValue?.Source)); }
                     <div class="@ValueClass(mileageText) @(lookupSaysWhy ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
                     @if (editFields)

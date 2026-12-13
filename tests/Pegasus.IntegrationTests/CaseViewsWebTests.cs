@@ -264,6 +264,48 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
+    /// What a Case is missing is read from its first report, so on the second
+    /// report's view an item a field clears opens the first report at that
+    /// field, and an item cleared in Files, which both share, jumps there. A
+    /// Case with one report names no view.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseType.InspectionAndAudit, "inspection")]
+    [InlineData(CaseType.Audit, "primary")]
+    public async Task AMissingFieldOpensTheFirstReportFromTheSecond(CaseType caseType, string view)
+    {
+        var store = caseType == CaseType.Audit ? PairedStandaloneAudit() : AuditedCase();
+        store.State = CaseLifecycleState.NotReady;
+        var missing = new CaseReadinessEvaluation(
+            [.. CaseReadiness.Items.Where(item => item.Key is CaseReadinessItemKey.VehicleMileage or CaseReadinessItemKey.Images)],
+            "test",
+            1);
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        store.DataOverride = data with { Completeness = data.Completeness with { Evaluation = missing } };
+        using var host = new ReadingHost(store);
+
+        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+
+        var place = $"/Cases/{store.CaseId:D}?section=vehicle&view={view}&field={CaseDataFieldNames.VehicleMileage}";
+        Assert.Contains($"<a class=\"btn next-step-go\" href=\"{place}\">", html, StringComparison.Ordinal);
+        Assert.Contains($"<a class=\"blocker-name\" href=\"{place}\">Vehicle mileage incomplete</a>", html, StringComparison.Ordinal);
+        Assert.Matches(
+            "<a class=\"blocker-name\"[^>]*data-section-jump=\"files\"[^>]*>Images incomplete</a>", html);
+
+        var first = await host.ReadAsync(place);
+        Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
+        Assert.Contains($"data-field=\"{CaseDataFieldNames.VehicleMileage}\"", first, StringComparison.Ordinal);
+
+        Assert.Equal(
+            new[]
+            {
+                $"/Cases/{store.CaseId:D}?section=vehicle&field={CaseDataFieldNames.VehicleMileage}",
+                $"/Cases/{store.CaseId:D}?section=files#case-files-images"
+            },
+            CaseRequirement.Of(missing, caseType, hasAudit: false).Select(item => item.Href(store.CaseId)));
+    }
+
+    /// <summary>
     /// The lease is Case-wide (Decisions answer 3), and its holder at
     /// <c>?view=inspection</c> edits the Inspection there (operator, 2 October
     /// 2026): the Case form names the view, and a save posted from it writes

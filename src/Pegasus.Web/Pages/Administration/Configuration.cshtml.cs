@@ -173,27 +173,31 @@ public sealed class ConfigurationModel(
     public Task<IActionResult> OnPostSaveProfileAsync(
         Guid profileId,
         string? profileName,
-        int profileVersion,
+        int? profileVersion,
         string? profileOperationKey,
         [FromForm(Name = "Requires")] WorkflowProfileRequirements requires,
         CancellationToken cancellationToken)
     {
-        // The page always posts these and its box stops at the longest name.
+        // The page always posts these, each one readable, and its box stops at
+        // the longest name. A switch that cannot be read is not its default.
         if (profileId == Guid.Empty
-            || profileVersion < 0
+            || profileVersion is not >= 0
             || !IsOperationKeyValid(profileOperationKey)
             || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
-            || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)))
+            || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)
+                || ModelState.GetFieldValidationState(item.Field) == ModelValidationState.Invalid))
         {
             return Task.FromResult<IActionResult>(BadRequest());
         }
 
+        var version = profileVersion.Value;
+
         return ChangeProfilesAsync(
             actor => saveWorkflowProfile.ExecuteAsync(
-                new(profileId, profileName ?? string.Empty, requires, profileVersion, actor, profileOperationKey!),
+                new(profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!),
                 cancellationToken),
             error => postedProfile = new(
-                new(profileId, profileName ?? string.Empty, requires, profileVersion),
+                new(profileId, profileName ?? string.Empty, requires, version),
                 Principals: 0,
                 error == WorkflowProfileError.OperationConflict ? NewOperationKey() : profileOperationKey!,
                 NameRefused: error is WorkflowProfileError.NameMissing or WorkflowProfileError.DuplicateName),

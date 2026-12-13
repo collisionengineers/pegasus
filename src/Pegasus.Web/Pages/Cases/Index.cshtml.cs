@@ -890,7 +890,9 @@ public sealed class IndexModel(
         {
             readiness = (await _caseReadiness.GetAsync([caseId], cancellationToken)).GetValueOrDefault(caseId);
         }
-        IReadOnlyList<CaseRequirement> outstanding = readiness is null ? [] : CaseRequirement.Of(readiness);
+        IReadOnlyList<CaseRequirement> outstanding = readiness is null
+            ? []
+            : CaseRequirement.Of(readiness, summary.CaseType, frame.Works?.HasAudit == true);
 
         // Once the report is the Case's concern: its readiness while the
         // assessment can open, the current report and whether a send of it

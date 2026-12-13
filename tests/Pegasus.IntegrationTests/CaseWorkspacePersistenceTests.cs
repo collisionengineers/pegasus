@@ -882,6 +882,59 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     /// <summary>
+    /// A Case with two reports lacks a mileage when its first report does. A
+    /// mileage saved on the second leaves it missing; one saved on the first
+    /// clears it and leaves the second report's own as it was.
+    /// </summary>
+    [Fact]
+    public async Task AMissingMileageIsClearedOnTheFirstReportAlone()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var auditWorkId = await Reports.CaseReportGenerationPersistenceTests.GiveAuditAsync(
+            harness.Factory, harness.CaseId, harness.TimeProvider.GetUtcNow());
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var primary = await context.CaseDataSnapshots.AsNoTracking()
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            context.CaseDataSnapshots.Add(new()
+            {
+                WorkId = auditWorkId,
+                OriginReceivedAtUtc = primary.OriginReceivedAtUtc,
+                CompletenessPolicyKey = primary.CompletenessPolicyKey,
+                CompletenessPolicyVersion = primary.CompletenessPolicyVersion,
+                CompletenessPolicySatisfied = primary.CompletenessPolicySatisfied,
+                AcceptedAtUtc = primary.AcceptedAtUtc
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal((true, (long?)null), await SaveAsync(CaseWorkSelector.Primary, null));
+        Assert.Equal((true, 50_000L), await SaveAsync(CaseWorkSelector.Current, 50_000));
+        Assert.Equal((false, 50_000L), await SaveAsync(CaseWorkSelector.Primary, 41_500));
+
+        // Whether the Case lacks a mileage after the save, and the second report's own.
+        async Task<(bool Lacks, long? SecondReport)> SaveAsync(CaseWorkSelector work, long? mileage)
+        {
+            var before = await harness.GetRequiredDataAsync();
+            var key = $"two-reports-{work}-{mileage}";
+            var lease = await harness.AcquireLeaseAsync(before.Version, harness.StaffActor, $"lease-{key}");
+            await harness.WorkspaceStore.SaveAsync(
+                Request(harness, before.Version, lease.Token, key) with
+                {
+                    Work = work,
+                    Vehicle = mileage is { } value
+                        ? new("AB12 CDE", "Ford", "Focus", new(value, CaseOdometerUnit.Miles, null), null)
+                        : WithoutMileage
+                },
+                CancellationToken.None);
+            var after = await harness.DataStore.GetAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+            return (
+                after!.Completeness.RequiredEvaluation.Lacks(CaseReadinessItemKey.VehicleMileage),
+                after.Vehicle.Mileage.Current?.Value);
+        }
+    }
+
+    /// <summary>
     /// The default signatory the editor showed comes back with the save. It is
     /// no pick, so the Case records none and the default stays a default.
     /// </summary>

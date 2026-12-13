@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Notifications;
+using Pegasus.Web.Pages.Cases;
 
 namespace Pegasus.Web.Presentation;
 
@@ -8,7 +9,12 @@ namespace Pegasus.Web.Presentation;
 /// section, and the field or the tab inside it. Every page that lists what a
 /// Case is missing draws these, so they name and open the same thing.
 /// </summary>
-public sealed record CaseRequirement(string Title, string SectionKey, string? Field, string? Tab)
+/// <param name="View">
+/// The view that records the field, where the Case has two reports: what a
+/// Case is missing is read from its first report, and the Case opens on its
+/// second. Null for a file, which both share, and on a Case with one report.
+/// </param>
+public sealed record CaseRequirement(string Title, string SectionKey, string? Field, string? Tab, string? View)
 {
     private const string FilesSection = "files";
     private const string ImagesTab = "images";
@@ -20,25 +26,28 @@ public sealed record CaseRequirement(string Title, string SectionKey, string? Fi
     public string Href(Guid caseId)
     {
         var section = StaffNotificationPolicy.CaseRoute(caseId, SectionKey);
-        return Field is not null ? $"{section}&field={Field}"
+        return Field is not null ? $"{section}{(View is null ? null : $"&view={View}")}&field={Field}"
             : Tab is not null ? $"{section}#case-files-{Tab}"
             : section;
     }
 
-    public static IReadOnlyList<CaseRequirement> Of(CaseReadinessEvaluation readiness)
+    public static IReadOnlyList<CaseRequirement> Of(
+        CaseReadinessEvaluation readiness, CaseType? caseType, bool hasAudit)
     {
         ArgumentNullException.ThrowIfNull(readiness);
-        return [.. readiness.Missing.Select(Of)];
+        var firstReport = hasAudit ? DetailsModel.PrimaryViewKeyOf(caseType) : null;
+        return [.. readiness.Missing.Select(item => Of(item, firstReport))];
     }
 
-    private static CaseRequirement Of(CaseReadinessItem item) =>
+    private static CaseRequirement Of(CaseReadinessItem item, string? firstReport) =>
         item.CaseDataFieldName is { } field
             ? new(
                 item.Title,
                 CaseWorkspaceLabels.Editors.SectionOf(field)
                     ?? throw new InvalidOperationException($"No Case section records '{field}'."),
                 field,
-                null)
+                null,
+                firstReport)
             // Everything else is a file, or the folder the files are kept in.
-            : new(item.Title, FilesSection, null, item.Key == CaseReadinessItemKey.Images ? ImagesTab : null);
+            : new(item.Title, FilesSection, null, item.Key == CaseReadinessItemKey.Images ? ImagesTab : null, null);
 }
