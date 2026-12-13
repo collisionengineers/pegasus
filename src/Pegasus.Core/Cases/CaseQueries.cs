@@ -870,6 +870,8 @@ public sealed class GetCaseSectionFrame(ICaseQueryStore store) : IGetCaseSection
 /// Files-owned rows; the page frame supplies the already-rendered documents.
 /// </summary>
 /// <remarks>
+/// <see cref="CustodyState"/> is the Case's folder as it stands now: Pending
+/// again while a failed storage is being retried.
 /// <see cref="AuditCustodyState"/> is the Audit's <c>a.</c> folder, present
 /// only once the Case has an Audit work.
 /// </remarks>

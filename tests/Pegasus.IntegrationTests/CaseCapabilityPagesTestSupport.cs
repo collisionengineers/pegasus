@@ -1144,7 +1144,7 @@ internal static partial class CaseWebTestSupport
                     query.Frame ?? FocusedFrame(),
                     query.Documents ?? CaseDocuments,
                     null,
-                    CaseCustodyState.Pending,
+                    CustodyState,
                     CorrespondenceEmails,
                     StandaloneAuditEvidenceId,
                     AuditCustodyState: AuditCustodyState,

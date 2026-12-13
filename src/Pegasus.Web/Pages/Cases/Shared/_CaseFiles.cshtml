@@ -1,6 +1,7 @@
 @model Pegasus.Web.Pages.Cases.DetailsModel
 @inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @using Pegasus.Core.Cases
+@using Pegasus.Core.Custody
 @using Pegasus.Core.Lifecycle
 @using Pegasus.Core.Documents
 @using Pegasus.Web.Pages.Cases
@@ -32,6 +33,22 @@
     var filesWorkflow = Model.CurrentWorkflow!;
     var canSendPhotoLink = !CaseLifecycleRules.IsTerminal(filesWorkflow.State) && filesWorkflow.Archive is null
         && ShellRail.PhotoCaptureEnabled(Configuration);
+    // A failed storage is retried beside its own folder's chip. A closed Case
+    // may finish its first filing; its Audit's folder waits for a reopen.
+    var mayRetryStorage = filesWorkflow.Archive is null && !Model.ColleagueIsEditing;
+    var mayRetryAuditStorage = mayRetryStorage && !CaseLifecycleRules.IsTerminal(filesWorkflow.State);
+
+    void RetryStorage(CustodyTargetKind target)
+    {
+        <form method="post" asp-page="/Cases/Custody" asp-page-handler="RetryStorage" asp-route-id="@filesWorkflow.CaseId" data-retry-storage="@target">
+            <input type="hidden" name="target" value="@target" />
+            <input type="hidden" name="expectedVersion" value="@filesWorkflow.Version" />
+            <input type="hidden" name="operationKey" value="@CaseMutationPageModel.NewOperationKey()" />
+            <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" />
+            <input type="hidden" name="view" value="@Model.ViewRoute" />
+            <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Retrying">@OperatorLabels.RetryStorage</button>
+        </form>
+    }
 }
 
 @* Files (v26 § Files): one panel, three tabs — Documents, Images and
@@ -50,6 +67,10 @@
         else
         {
             <span class="status @(custodyState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-custody-chip>@OperatorLabels.CustodyFolderState(custodyState)</span>
+            @if (custodyState == CaseCustodyState.Failed && mayRetryStorage)
+            {
+                RetryStorage(CustodyTargetKind.CaseSource);
+            }
         }
         @if (auditCustodyConfirmed)
         {
@@ -58,6 +79,10 @@
         else if (auditCustodyState is { } auditState)
         {
             <span class="status @(auditState == CaseCustodyState.Failed ? "status--red" : "status--amber") status--plain" data-audit-custody-chip>@OperatorLabels.AuditCustodyFolderState(auditState)</span>
+            @if (auditState == CaseCustodyState.Failed && mayRetryAuditStorage)
+            {
+                RetryStorage(CustodyTargetKind.AuditReference);
+            }
         }
         <div class="panel-actions">
             @* Add evidence opens Upload for this Case: the destination is

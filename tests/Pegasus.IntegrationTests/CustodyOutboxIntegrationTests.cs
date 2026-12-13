@@ -1441,8 +1441,14 @@ public sealed class CustodyOutboxIntegrationTests
                 set => set.SetProperty(item => item.EditLeaseExpiresAtUtc, FixedUtcNow.AddMinutes(-1)));
         }
 
+        // Files shows the folder being prepared while the retry waits; the Case
+        // itself records the failure until its storage is confirmed.
+        Assert.Equal(CaseCustodyState.Failed, await ReadFilesFolderAsync(services, accepted.CaseId));
         await RetryFailedCustodyAsync(services, accepted, "closed-case-retry");
+        Assert.Equal(CaseCustodyState.Pending, await ReadFilesFolderAsync(services, accepted.CaseId));
+        Assert.Equal("failed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
         await ProcessCustodyAsync(services, accepted);
+        Assert.Equal(CaseCustodyState.Confirmed, await ReadFilesFolderAsync(services, accepted.CaseId));
         Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
         var filed = await ReadStandingAsync(services, accepted.CaseId);
         Assert.Equal(closed with { Version = filed.Version }, filed);
@@ -1460,6 +1466,11 @@ public sealed class CustodyOutboxIntegrationTests
             CancellationToken.None);
         Assert.Equal(CaseLifecycleState.PrincipalCancelled, archived.State);
     }
+
+    private static async Task<CaseCustodyState> ReadFilesFolderAsync(IServiceProvider services, Guid caseId) =>
+        Assert.IsType<CaseFilesSection>(await services.GetRequiredService<IGetCaseFilesSection>()
+            .ExecuteAsync(
+                new(caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])), CancellationToken.None)).CustodyState;
 
     private const string TypedChaseReason = "Clearer photographs asked for";
 

@@ -35,6 +35,7 @@ public sealed record TriageCasePorts(
     IDescribeCaseEditAuthorityHolder DescribeEditAuthorityHolder,
     ICaseEngineerChoices EngineerChoices,
     AddTriageNote AddNote,
+    Pegasus.Core.Custody.IRetryCaseCustody RetryStorage,
     RenderEmailTemplate RenderTemplate,
     GetRetainedMail? RetainedMail = null,
     IStaffMailSend? StaffMailSend = null,

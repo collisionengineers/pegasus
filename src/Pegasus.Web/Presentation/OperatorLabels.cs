@@ -715,6 +715,9 @@ public static partial class OperatorLabels
         _ => Humanise(status.ToString())
     };
 
+    /// <summary>The button beside a folder whose storage failed.</summary>
+    public const string RetryStorage = "Retry storage";
+
     /// <summary>
     /// The case's Box folder state, in the operator's words, for the cases
     /// where there is no live folder to open. A confirmed folder with a remote
@@ -724,6 +727,7 @@ public static partial class OperatorLabels
     public static string CustodyFolderState(CaseCustodyState state) => state switch
     {
         CaseCustodyState.Pending => "Box case folder: preparing",
+        CaseCustodyState.Failed => DocumentStorageFailed,
         _ => "Box case folder: unavailable"
     };
 
@@ -899,6 +903,7 @@ public static partial class OperatorLabels
         "case_document_type_set" => "Document type changed",
         "custody_confirmed" => "Document stored",
         "custody_failed" => DocumentStorageFailed,
+        "custody_retry_requested" => Pegasus.Core.Custody.RetryCaseCustody.StaffReason,
         "principal_inspection_mode_applied" => "Inspection mode taken from the principal",
         "principal_guidance_applied" => "Principal guidance applied",
         "case_guidance_applied" => "Guidance applied",

@@ -910,7 +910,7 @@ public sealed class EfCaseQueryStore(
             ? await ReadDocumentsAsync(context, caseId, cancellationToken)
             : [];
         var correspondenceEmails = await ReadCorrespondenceEmailsAsync(context, caseId, cancellationToken);
-        // The Audit facts the Files section needs are not on the section
+        // The Audit facts and the folder's waiting work are not on the section
         // frame a caller may hand in, so read them in one narrow projection.
         var auditFacts = await context.Cases
             .AsNoTracking()
@@ -920,6 +920,10 @@ public sealed class EfCaseQueryStore(
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
                 HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
+                CaseFolderWaits = item.ExternalWork.Any(work =>
+                    work.Kind == ExternalWorkKinds.CreateCaseCustody
+                    && work.State != ExternalWorkStatePersistence.Failed
+                    && work.State != ExternalWorkStatePersistence.Completed),
                 AuditFolderFailed = item.ExternalWork.Any(work =>
                     work.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
                     && work.State == ExternalWorkStatePersistence.Failed)
@@ -935,7 +939,12 @@ public sealed class EfCaseQueryStore(
                     ? CaseCustodyState.Failed
                     : CaseCustodyState.Pending;
         return new(sectionFrame, documents, sectionFrame.CustodyFolderRemoteId,
-            sectionFrame.CustodyState, correspondenceEmails,
+            // The Case records its failed storage until a retry confirms it;
+            // the folder itself is being prepared again meanwhile.
+            sectionFrame.CustodyState == CaseCustodyState.Failed && auditFacts.CaseFolderWaits
+                ? CaseCustodyState.Pending
+                : sectionFrame.CustodyState,
+            correspondenceEmails,
             auditFacts.StandaloneAuditEvidenceId,
             auditCustodyState,
             auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null);
