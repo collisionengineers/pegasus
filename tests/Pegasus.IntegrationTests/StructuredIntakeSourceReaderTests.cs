@@ -909,7 +909,7 @@ public sealed class StructuredIntakeSourceReaderTests
             Assert.Contains(
                 result.Issues,
                 issue => issue.Code == "doc-odf-engine"
-                    && issue.Message.EndsWith(
+                    && issue.Reason.EndsWith(
                         "OpenDocument text and internal images were read; external links were not opened.",
                         StringComparison.Ordinal));
             Assert.Contains(
