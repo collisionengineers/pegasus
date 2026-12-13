@@ -1085,7 +1085,8 @@ public sealed class StructuredIntakeSourceReaderTests
             .ToArray();
         Assert.Equal(2, pictures.Length);
         Assert.Equal(ExpectedCaseDistinctFileNames, pictures.Select(picture => picture.FileName).ToArray());
-        Assert.NotEqual(pictures[0].Fingerprint, pictures[1].Fingerprint);
+        Assert.True(pictures[0].Content.Span.SequenceEqual(upper));
+        Assert.True(pictures[1].Content.Span.SequenceEqual(lower));
         var retained = InstructionEvidenceImages.RetentionCandidates(result, VehicleCaptureImages.Designate(result))
             .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
             .ToArray();
