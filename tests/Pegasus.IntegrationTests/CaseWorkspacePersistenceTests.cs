@@ -2940,72 +2940,93 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(13_000m, applied.AcceptedEngineerValue);
     }
 
-    [Fact]
-    public async Task ReviewGatedTransitionsReadThePersistedFacts()
+    /// <summary>
+    /// Return to Review and Assign Engineer read what the last save left. A
+    /// Case in Review that lacks its images, asked for since, is refused both;
+    /// one whose mileage staff cleared is refused neither, because its
+    /// instruction was complete once.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReviewGatedTransitionsReadThePersistedFacts(bool lacksImages)
     {
-        // The save that clears one, here the mileage, leaves the Case in
-        // Review, and the Review-gated transitions then refuse.
         await using var harness = await Harness.CreateAsync(database);
+        if (lacksImages)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            await context.Cases.Where(item => item.Id == harness.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, false));
+        }
+
         var initial = await harness.GetRequiredDataAsync();
         var lease = await harness.AcquireLeaseAsync(
             initial.Version,
             harness.StaffActor,
             "lease-gate");
-        var cleared = await harness.WorkspaceStore.SaveAsync(
+        var saved = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-gate") with
             {
                 Vehicle = WithoutMileage
             },
             CancellationToken.None);
-        Assert.Equal(CaseLifecycleState.Review, cleared.Data.State);
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
 
         var transitionLease = await harness.AcquireLeaseAsync(
-            cleared.Version,
+            saved.Version,
             harness.StaffActor,
             "lease-return");
         // Return to Review asks its state rule (With Engineer or Report sent)
         // before the readiness gate, so the Case is put in a state that passes it.
-        await using (var context = await harness.Factory.CreateDbContextAsync())
-        {
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)} WHERE CaseId = {harness.CaseId}");
-        }
-
-        await Assert.ThrowsAsync<CaseReviewReadinessException>(() =>
-            harness.WorkflowStore.ReturnToReviewAsync(
-                new(
-                    harness.CaseId,
-                    cleared.Version,
-                    harness.StaffActor,
-                    "return-to-review-refused",
-                    "Return to Review while the Case is incomplete",
-                    transitionLease.Token),
-                CancellationToken.None));
-        await using (var context = await harness.Factory.CreateDbContextAsync())
-        {
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.Review)} WHERE CaseId = {harness.CaseId}");
-        }
-
+        await SetStateAsync(CaseLifecycleState.ReportPreparation);
+        var returnToReview = new ChangeCaseStateRequest(
+            harness.CaseId,
+            saved.Version,
+            harness.StaffActor,
+            "return-to-review",
+            "Return to Review after the save",
+            transitionLease.Token);
         // The store refuses an unknown Engineer before the readiness gate, so the
         // hand-off names an enabled one.
         var engineerId = await SeedDefaultSignOffEngineerAsync(harness);
+        if (!lacksImages)
+        {
+            var returned = await harness.WorkflowStore.ReturnToReviewAsync(returnToReview, CancellationToken.None);
+            Assert.Equal(CaseLifecycleState.Review, returned.State);
+            var assignLease = await harness.AcquireLeaseAsync(returned.Version, harness.StaffActor, "lease-assign");
+            var assigned = await AssignAsync(returned.Version, assignLease.Token);
+            Assert.Equal(CaseLifecycleState.ReportPreparation, assigned.State);
+            return;
+        }
+
+        await Assert.ThrowsAsync<CaseReviewReadinessException>(() =>
+            harness.WorkflowStore.ReturnToReviewAsync(returnToReview, CancellationToken.None));
+        await SetStateAsync(CaseLifecycleState.Review);
         // The refused transition never cleared the lease, so the same holder's
         // token is still the live one for the second attempt.
         await Assert.ThrowsAsync<CaseReviewReadinessException>(() =>
+            AssignAsync(saved.Version, transitionLease.Token));
+        Assert.Equal(saved.Version, (await harness.GetRequiredDataAsync()).Version);
+
+        async Task SetStateAsync(CaseLifecycleState state)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {state.ToString()} WHERE CaseId = {harness.CaseId}");
+        }
+
+        Task<CaseWorkflowRecord> AssignAsync(long version, string token) =>
             harness.WorkflowStore.AssignEngineerAsync(
                 new(
                     harness.CaseId,
-                    cleared.Version,
+                    version,
                     harness.StaffActor,
-                    "assign-engineer-refused",
-                    "Assign Engineer while the Case is incomplete",
-                    transitionLease.Token,
+                    "assign-engineer",
+                    "Assign Engineer after the save",
+                    token,
                     engineerId),
                 CaseLifecycleState.ReportPreparation,
-                CancellationToken.None));
-
-        Assert.Equal(cleared.Version, (await harness.GetRequiredDataAsync()).Version);
+                CancellationToken.None);
     }
 
     /// <summary>

@@ -155,6 +155,8 @@ public sealed class EfLinkedCaseReplacementStore(
         await WorkMileageWriter.ReconsiderAsync(context, replacementCaseId, replacementCaseId, replacementCaseData.Fields,
             reconsiderMileage, now, cancellationToken);
         ConfirmReplacementPrincipal(replacementCaseData, request, now);
+        // A reading held back while the original's report was sent can be the last answer.
+        CaseInstructionCompleteness.CompleteIfPresent(replacementCaseData, replacementCase, replacementPrincipal);
         // It starts in the stage the original was created in, whatever the
         // corrected Principal's workflow profile asks for; only one that starts
         // past Not ready is recorded as having been there.

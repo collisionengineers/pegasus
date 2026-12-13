@@ -17,9 +17,12 @@ internal static class CaseInstructionCompleteness
 {
     /// <summary>The required instruction items the snapshot's accepted data does not answer.</summary>
     internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot) =>
+        Missing(snapshot, snapshot.Work.Case.Principal);
+
+    private static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity principal) =>
         InstructionDraftCompleteness.MissingCaseFieldNames(
             CaseDataFieldWriter.ReadEditable(snapshot),
-            snapshot.Work.Case.Principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+            principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
     /// <summary>
     /// The claim facts (claimant name, claim number) the snapshot's accepted
@@ -36,10 +39,14 @@ internal static class CaseInstructionCompleteness
     /// Marks the Case's instruction complete once its data answers every
     /// required item. Returns whether the stored fact changed.
     /// </summary>
-    internal static bool CompleteIfPresent(CaseDataSnapshotEntity snapshot)
+    internal static bool CompleteIfPresent(CaseDataSnapshotEntity snapshot) =>
+        CompleteIfPresent(snapshot, snapshot.Work.Case, snapshot.Work.Case.Principal);
+
+    /// <summary>The same for a Case being created, whose data is not yet attached to its work.</summary>
+    internal static bool CompleteIfPresent(
+        CaseDataSnapshotEntity snapshot, CaseEntity caseEntity, PrincipalEntity principal)
     {
-        var caseEntity = snapshot.Work.Case;
-        if (caseEntity.InstructionComplete || Missing(snapshot).Count > 0)
+        if (caseEntity.InstructionComplete || Missing(snapshot, principal).Count > 0)
         {
             return false;
         }

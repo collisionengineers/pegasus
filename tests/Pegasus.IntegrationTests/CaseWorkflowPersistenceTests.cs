@@ -3529,6 +3529,103 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             (await after.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
     }
 
+    /// <summary>
+    /// A mileage reading held back while the report was sent can be a Case's
+    /// last instruction answer. Unlinking the Sent evidence, or the Case that
+    /// replaces this one under a corrected Principal, takes the reading up and
+    /// records the instruction as complete in the same write, without moving
+    /// the Case.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReadingTakenUpAfterTheReportCompletesTheInstruction(bool correctedPrincipal)
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var now = harness.TimeProvider.GetUtcNow();
+        var evidenceId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.Case.InstructionComplete = false;
+            foreach (var (name, type, value) in new[]
+            {
+                (CaseDataFieldNames.ClaimNumber, CaseDataCodes.Text, "WF-LAST-ANSWER"),
+                (CaseDataFieldNames.VehicleRegistration, CaseDataCodes.Text, "AB12CDE"),
+                (CaseDataFieldNames.VehicleMake, CaseDataCodes.Text, "Ford"),
+                (CaseDataFieldNames.VehicleModel, CaseDataCodes.Text, "Focus"),
+                (CaseDataFieldNames.IncidentDate, CaseDataCodes.Date, "2026-07-01"),
+                (CaseDataFieldNames.InspectionAddress, CaseDataCodes.Text, "1 Workflow Road, Leeds")
+            })
+            {
+                context.CaseDataFields.Add(new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = name, ValueKind = CaseDataCodes.Fact, ValueType = type,
+                    Value = value, SourceKind = CaseDataCodes.IntakeEvidence, SourceIdentity = "last-answer",
+                    SourceLabel = "instruction", PolicyKey = "reader", PolicyVersion = 1
+                });
+            }
+
+            var heldId = Guid.NewGuid();
+            context.WorkMileageCandidates.Add(new WorkMileageCandidateEntity
+            {
+                Id = heldId, WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "later-report", DataSourceKind = CaseDataCodes.IntakeEvidence,
+                DataSourceLabel = "report", Occurrence = "reader", Value = 50000, Unit = "Miles",
+                ObservedAtUtc = now, Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new WorkMileageDecisionEntity
+            {
+                Id = Guid.NewGuid(), CandidateId = heldId, Sequence = 1,
+                CheckOutcome = "Passed", Decision = "RecordedAfterReportSent", DecidedAtUtc = now
+            });
+            if (!correctedPrincipal)
+            {
+                context.Add(new CaseReportSentEvidenceEntity
+                {
+                    Id = evidenceId, CaseId = harness.CaseId, MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+                    ImmutableItemIdentity = "last-answer", InternetMessageIdentity = "last-answer@test.invalid",
+                    ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "last-answer",
+                    SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = now,
+                    DiscoveredAtUtc = now, DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                    RetentionOperationKey = "last-answer", RetentionRequestHash = new string('C', 64)
+                });
+                workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+                workflow.ReportSentEvidenceId = evidenceId;
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        var lease = await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "last-answer-lease"), default);
+        var caseId = harness.CaseId;
+        if (correctedPrincipal)
+        {
+            var replacement = await new CreateLinkedReplacement(
+                harness.ReplacementStore, new DiscardingCommittedWorkPublisher()).ExecuteAsync(
+                new(harness.CaseId, 0, actor, "last-answer", "Correct the principal", lease.Token, "QDOS"), default);
+            caseId = replacement.Identity.CaseId;
+        }
+        else
+        {
+            await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
+                new UnlinkReportEvidenceRequest(
+                    harness.CaseId, 0, actor, "last-answer", "Wrong report evidence", lease.Token, evidenceId, null),
+                default);
+        }
+
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(
+            await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+        var written = await after.CaseWorkflows.Include(item => item.Case).SingleAsync(item => item.CaseId == caseId);
+        Assert.True(written.Case.InstructionComplete);
+        Assert.Equal(
+            correctedPrincipal ? nameof(CaseLifecycleState.Review) : nameof(CaseLifecycleState.ReportPreparation),
+            written.State);
+    }
+
     [Fact]
     public async Task ReportEvidenceUnlinkRequiresReportPreparationAndPreservesRetainedEvidence()
     {

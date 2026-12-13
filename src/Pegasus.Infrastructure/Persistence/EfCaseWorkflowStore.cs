@@ -1730,6 +1730,11 @@ public sealed partial class EfCaseWorkflowStore(
                 {
                     await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
                         CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                    // The instruction is the Case's own work's, never its Audit's.
+                    if (workId == workflow.CaseId)
+                    {
+                        CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                    }
                 }
             }
         },
