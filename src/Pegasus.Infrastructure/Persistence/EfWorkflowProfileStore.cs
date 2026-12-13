@@ -162,7 +162,7 @@ public sealed class EfWorkflowProfileStore(
     /// there, is the lock. A second save of one name, or a repeat of one
     /// operation, waits here and then reads what the first one did.
     /// </summary>
-    private static Task LockAsync(PegasusDbContext context, CancellationToken cancellationToken) =>
+    private static Task<int> LockAsync(PegasusDbContext context, CancellationToken cancellationToken) =>
         context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [WorkflowProfiles] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {WorkflowProfile.DefaultId}",
             cancellationToken);
