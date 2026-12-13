@@ -456,7 +456,9 @@ what they made.
   Case's images; a document with its other documents. The file keeps the name
   WhatsApp gave it, or one made from when the message was sent. The Case file
   is kept on the link, so a message is filed once and asking again adds
-  nothing. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
+  nothing. On a Case with no Box folder yet, the file is recorded on the Case
+  (Case Files shows it as Storing) and files itself once the folder exists;
+  the notice and the message's badge say filed all the same. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
   by the generated one. On `/WhatsApp`, casework staff can file either a
