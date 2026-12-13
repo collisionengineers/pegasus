@@ -1249,7 +1249,7 @@ public sealed class CaseWorkspaceScriptContractTests
             RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
 
         var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
-        Assert.Contains("if (box && holdsUnsent(box)) {", swap, StringComparison.Ordinal);
+        Assert.Contains("var root = cells.some(unsentTyping) ? current : next;", swap, StringComparison.Ordinal);
         Assert.Contains("drawRound(box, current, next);", swap, StringComparison.Ordinal);
         Assert.Contains("control.readOnly = true;", swap, StringComparison.Ordinal);
         Assert.Contains(
@@ -1274,7 +1274,45 @@ public sealed class CaseWorkspaceScriptContractTests
         var unsent = FunctionBody(script, "    function unsentControl(control) {", "    ");
         Assert.Contains("control.validity.badInput", unsent, StringComparison.Ordinal);
         var meanwhile = FunctionBody(script, "    function typedMeanwhile(leaving) {", "    ");
-        Assert.Contains("return !typedChoice(cell) && unsentControl(cell);", meanwhile, StringComparison.Ordinal);
+        Assert.Contains("cells.some(unsentTyping)", meanwhile, StringComparison.Ordinal);
+        Assert.Contains(
+            "function unsentTyping(control) { return !typedChoice(control) && unsentControl(control); }",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A mileage's unit chosen before its mileage keeps no figure back: the
+    /// box is drawn as the Case now stands, with the choice made again in it.
+    /// </summary>
+    [Fact]
+    public void AWaitingUnitIsCarriedIntoTheBoxDrawnAfresh()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("return awaitsTypedValue(control) && unsentControl(control);", swap, StringComparison.Ordinal);
+        Assert.Contains("control.value = was.value;", swap, StringComparison.Ordinal);
+        Assert.DoesNotContain("holdsUnsent(", swap, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The buttons of an aside drawn round the box are bound where they now
+    /// are, not in the answer they were taken from, or Assign Engineer under
+    /// Next action would do nothing.
+    /// </summary>
+    [Fact]
+    public void TheAsideIsBoundWhereItWasDrawn()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("return root;", swap, StringComparison.Ordinal);
+        Assert.Equal(
+            3, script.Split("bindMounted(swapAside(current, next));", StringSplitOptions.None).Length);
+        Assert.DoesNotContain("swapAside(current, next); bindMounted(next);", script, StringComparison.Ordinal);
     }
 
     /// <summary>

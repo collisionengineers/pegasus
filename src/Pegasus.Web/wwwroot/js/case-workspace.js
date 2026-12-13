@@ -167,7 +167,7 @@
         var cells = Array.from(document.querySelectorAll(
             '[data-original-report-box] input, [data-original-report-box] select'));
         if (leaving && document.activeElement && editorFor(document.activeElement)) { cells.push(document.activeElement); }
-        if (cells.some(function (cell) { return !typedChoice(cell) && unsentControl(cell); })) { commitPending = true; }
+        if (cells.some(unsentTyping)) { commitPending = true; }
         return commitTimer !== null || commitPending;
     }
     function showOriginalReport(key) {
@@ -1365,6 +1365,8 @@
         // holds what is there.
         return control.value !== control.defaultValue || !!(control.validity && control.validity.badInput);
     }
+    // A choice waiting for its value is not typing: nothing sends it yet.
+    function unsentTyping(control) { return !typedChoice(control) && unsentControl(control); }
     // A section with an action in flight outside the queue (a card's Get
     // valuation, busy on its own button) stays as it is too: drawn afresh,
     // the answer would fill a card no longer on the page. The catch up after
@@ -1587,22 +1589,38 @@
     // aside drawn round it: the answer to an earlier save may have no row for
     // what was typed since, and the browser keeps a part typed number only in
     // the control itself. The save that sends the value draws the box. Once
-    // editing ended, what was typed stays to copy from only.
+    // editing ended, what was typed stays to copy from only. A mileage's unit
+    // chosen before its mileage keeps no figures back: the box is drawn and
+    // the choice made again in it. Returns the aside now on the page.
     function swapAside(current, next, editingEnded) {
         var box = current.querySelector('[data-original-report-box]');
+        var cells = box ? Array.from(box.querySelectorAll('input, select')) : [];
+        var waiting = cells.filter(function (control) { return awaitsTypedValue(control) && unsentControl(control); });
         var values = unsentValues(current);
         var focused = current.contains(document.activeElement) ? focusedControl() : null;
-        if (box && holdsUnsent(box)) {
+        var root = cells.some(unsentTyping) ? current : next;
+        if (root === current) {
             drawRound(box, current, next);
             if (editingEnded) {
                 box.classList.add('is-editing');
-                box.querySelectorAll('input, select').forEach(function (control) {
+                cells.forEach(function (control) {
                     if (control.tagName === 'SELECT') { control.disabled = true; } else { control.readOnly = true; }
                 });
             }
-        } else { current.replaceWith(next); }
+        } else {
+            current.replaceWith(next);
+            var drawn = next.querySelector('[data-original-report-box]');
+            waiting.forEach(function (was) {
+                var control = document.getElementById(was.id);
+                if (control && awaitsTypedValue(control)
+                    && drawn.getAttribute('data-original-report-shown') === box.getAttribute('data-original-report-shown')) {
+                    control.value = was.value;
+                }
+            });
+        }
         putValuesBack(values);
         refocus(focused);
+        return root;
     }
     // The box never leaves the page, so the caret and the typing stay in it.
     function drawRound(box, current, next) {
@@ -2356,7 +2374,7 @@
             ['[data-case-notices]', '[data-case-aside]'].forEach(function (selector) {
                 var current = document.querySelector(selector);
                 var next = parsed.querySelector(selector);
-                if (current && next) { swapAside(current, next); bindMounted(next); }
+                if (current && next) { bindMounted(swapAside(current, next)); }
             });
             if (tileId) {
                 if (changesTile) { redrawImageTile(parsed, tileId, toReport); } else { redrawTagPickers(parsed, tileId); }
@@ -3128,7 +3146,7 @@
         ['[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '[data-case-aside]'].forEach(function (selector) {
             var current = document.querySelector(selector);
             var next = parsed.querySelector(selector);
-            if (current && next) { swapAside(current, next); bindMounted(next); }
+            if (current && next) { bindMounted(swapAside(current, next)); }
         });
         var currentFiles = sectionFor('files');
         var nextFiles = parsed.getElementById('section-files');
