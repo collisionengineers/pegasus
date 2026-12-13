@@ -2754,14 +2754,20 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 OperationKey = "mcp:reconcile-image"
             });
 
+            var heldAt = clock.GetUtcNow().AddMinutes(-10);
             var garageCase = await db.Cases.SingleAsync(value => value.Id == garageCaseId);
-            garageCase.Type = "audit";
+            garageCase.Type = CaseTypeCodes.Audit;
             garageCase.AuditWorkflow = PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode;
+            garageCase.ImagesComplete = true;
             var garageWorkflow = await db.CaseWorkflows.SingleAsync(value => value.CaseId == garageCaseId);
+            // Held by its initial report's send, as the hold leaves it.
             garageWorkflow.State = nameof(CaseLifecycleState.Held);
             garageWorkflow.PreHoldState = nameof(CaseLifecycleState.ReportPreparation);
+            garageWorkflow.HeldAtUtc = heldAt;
+            garageWorkflow.HoldReason = GarageAuthorisationPolicy.AwaitingRepairInvoice;
             garageWorkflow.HoldAwaitsRepairInvoice = true;
-            garageWorkflow.GarageAuthorisedAtUtc = clock.GetUtcNow().AddMinutes(-10);
+            garageWorkflow.StateEnteredAtUtc = heldAt;
+            garageWorkflow.GarageAuthorisedAtUtc = heldAt;
 
             var invoiceDocId = Guid.NewGuid();
             var invoiceVersionId = Guid.NewGuid();

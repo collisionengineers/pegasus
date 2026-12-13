@@ -7,10 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
-using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Intake;
@@ -406,52 +404,15 @@ public sealed class AutomationDocumentIngressTests
                 services.RemoveAll<IDocumentContentStore>();
                 services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
             }));
-
-        Guid caseId;
-        Guid custodyWorkId;
-        await using (var seedScope = mcpFactory.Services.CreateAsyncScope())
-        {
-            var services = seedScope.ServiceProvider;
-            var fixtureId = Guid.NewGuid().ToString("N");
-            var email = IntakeTestEvidence.CreateEmail(
-                $"early-add-{fixtureId}.eml",
-                "Instruction attached.",
-                attachments:
-                [
-                    ("instruction.pdf", "application/pdf",
-                        IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
-                            claimantName: $"Shift Test {fixtureId}",
-                            claimNumber: $"SHIFT-{fixtureId}"))
-                ]);
-            var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
-                new(
-                    email.FileName,
-                    email.MediaType,
-                    email.Content,
-                    DateTimeOffset.UtcNow,
-                    "test-shift",
-                    new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, $"shift:{fixtureId}")),
-                CancellationToken.None);
-            Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
-            _ = await SeededPrincipals.QdosAsync(services);
-            var accepted = await services.GetRequiredService<IAcceptIntake>().ExecuteAsync(
-                new(
-                    receipt.Id,
-                    0,
-                    ActionActor.SystemWorker("test-shift"),
-                    $"shift-accept:{fixtureId}",
-                    CaseType.Inspection,
-                    QdosPrincipal.Code,
-                    new(true, true)),
-                CancellationToken.None);
-            caseId = accepted.Identity.CaseId;
-            custodyWorkId = accepted.CustodyWorkId;
-        }
+        using var intakeClient = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, intakeClient, "AB12 CDE", "SHIFT-01");
 
         using var client = mcpFactory.CreateClient();
         var token = await AutomationMcpTestSupport.RequestTokenAsync(
             client,
             AutomationMcpTestSupport.AllScopes);
+        var caseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
         var noteBytes = "added before initial custody"u8.ToArray();
         const string operationKey = "mcp:early-add-before-custody";
         var addArguments = new
@@ -460,7 +421,7 @@ public sealed class AutomationDocumentIngressTests
             fileName = "early-note.txt",
             mediaType = "text/plain",
             semanticRole = "Other",
-            expectedCaseVersion = 0L,
+            expectedCaseVersion = caseVersion,
             operationKey,
             contentBase64 = Convert.ToBase64String(noteBytes)
         };
@@ -485,12 +446,7 @@ public sealed class AutomationDocumentIngressTests
 
         // Initial custody claims ordinals 1 (.eml) and 2 (instruction.pdf),
         // shifting the unfiled document from ordinal 2 to ordinal 3.
-        await using (var custodyScope = mcpFactory.Services.CreateAsyncScope())
-        {
-            await custodyScope.ServiceProvider
-                .GetRequiredService<IProcessQueuedCustody>()
-                .ExecuteAsync(custodyWorkId, CancellationToken.None);
-        }
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
 
         Assert.Equal(3, await database.ScalarAsync<int>(
             $"SELECT Ordinal FROM CaseDocuments WHERE Id = '{documentId:D}'"));
