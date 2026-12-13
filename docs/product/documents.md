@@ -123,6 +123,14 @@ recorded on the receipt.
   and its page numbers. The provider operation, pinned API and model,
   response hash, page coordinates and confidence are kept. A blank page is a
   page, not a failure.
+- OCR, and the instruction reading that follows it, read the copy intake
+  retained while the file's Box custody is still pending, checked against its
+  recorded hash and length, so a scan is read without waiting for Box.
+  What staff open is unchanged: see [viewing and
+  downloading](#viewing-and-downloading). A source that
+  is neither in custody nor retained is retried on the OCR schedule; the
+  operation keeps the codes of its last twelve failures so a delay's cause
+  can be read afterwards.
 - The operation and its output are kept before any reading runs. A failed
   reading or a receipt version conflict retries against the kept output
   without resubmitting pages. Completion is acknowledged only after the
@@ -602,8 +610,11 @@ exact version are checked whatever the physical source.
 - Every read re-verifies the content hash and serves only confirmed custody.
   A known file whose custody is unconfirmed answers with its availability,
   never staging bytes; an unknown identity is not found. The one exception
-  is the upload review, which shows an uploaded image from its verified
-  intake bytes before custody confirms it ([intake](intake.md)).
+  for staff is the upload review, which shows an uploaded image from its
+  verified intake bytes before custody confirms it ([intake](intake.md)).
+  OCR and the instruction reading after it, which show nothing, also read
+  the retained copy before custody ([scanned pages and
+  OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
   Documents tabs list every current, non-removed file whatever its custody,
