@@ -1324,6 +1324,17 @@ the `CorrelationId` of its `ArtifactCustodyReconciliationAttempt` row in
 before the next try (`PendingCustodyRetryPolicy` in Core). A Case found with
 no Box folder yet waits the same way; any other retained outcome never waits.
 
+One retained outcome is recorded once and not again: `Retained` with the
+reason `AutomaticPromotionTargetChanged`. The file came with a mail that no
+longer files on that Case (the mail was linked to another Case, or the Case
+is archived or no longer accepts the pipeline's own link). The sweep then
+leaves the file as it is, pending on its Case, and writes no further row. It
+looks at every such file again at each sweep, outside its batch of 50, and
+files the file if the mail comes back to the Case. Nothing is removed from
+the first Case. The sweep checks the Case's Box folder first, so a file on a
+Case with no folder yet keeps the no-folder waits above until the Case has
+one.
+
 The sweep skips a version recorded in the last two minutes: it still belongs
 to the request uploading it to Box, and a second upload would make Box refuse
 one of the two with `name_temporarily_reserved`.

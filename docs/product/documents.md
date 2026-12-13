@@ -408,6 +408,11 @@ files from 2; the numbers are part of their Box names.
   Case's images or ends a garage wait when the file qualifies. If someone
   is editing the Case, the garage wait ends on a later sweep once the edit
   lease is no longer held.
+- A file still pending on a Case when its mail is linked to another Case is
+  not filed on the first Case and is not removed from it. Once the first
+  Case has its Box folder, reconciliation records that once, then stops
+  trying; it files the file only if the mail comes back to that Case. The
+  other Case files the mail's files as its own.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 
