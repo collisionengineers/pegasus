@@ -87,8 +87,6 @@ public sealed class EfWorkflowConfigurationStore(
         }
 
         var before = Snapshot(entity);
-        entity.RequireInstructions = request.RequireInstructions;
-        entity.RequireImages = request.RequireImages;
         entity.ChaseIntervalDays = request.ChaseIntervalDays;
         entity.UnidentifiedTargetDays = request.UnidentifiedTargetDays;
         entity.TriageTargetDays = request.TriageTargetDays;
@@ -146,8 +144,6 @@ public sealed class EfWorkflowConfigurationStore(
         var snapshot = JsonSerializer.Deserialize<WorkflowConfigurationSnapshot>(history.AfterJson)
             ?? throw new WorkflowConfigurationOperationConflictException();
         if (snapshot.PolicyVersion != checked(request.ExpectedVersion + 1)
-            || snapshot.RequireInstructions != request.RequireInstructions
-            || snapshot.RequireImages != request.RequireImages
             || snapshot.ChaseIntervalDays != request.ChaseIntervalDays
             || snapshot.UnidentifiedTargetDays != request.UnidentifiedTargetDays
             || snapshot.TriageTargetDays != request.TriageTargetDays
@@ -173,8 +169,6 @@ public sealed class EfWorkflowConfigurationStore(
     private static WorkflowConfigurationSnapshot Snapshot(WorkflowConfigurationEntity entity) => new(
         entity.Id,
         entity.Version,
-        entity.RequireInstructions,
-        entity.RequireImages,
         entity.ChaseIntervalDays,
         entity.UnidentifiedTargetDays,
         entity.TriageTargetDays,
@@ -196,8 +190,6 @@ public sealed class EfWorkflowConfigurationStore(
         snapshot.PolicyKey,
         snapshot.PolicyVersion)
     {
-        RequireInstructions = snapshot.RequireInstructions,
-        RequireImages = snapshot.RequireImages,
         ChaseIntervalDays = snapshot.ChaseIntervalDays,
         UnidentifiedTargetDays = snapshot.UnidentifiedTargetDays,
         TriageTargetDays = snapshot.TriageTargetDays,
@@ -226,8 +218,6 @@ public sealed class EfWorkflowConfigurationStore(
     private sealed record WorkflowConfigurationSnapshot(
         string PolicyKey,
         int PolicyVersion,
-        bool RequireInstructions,
-        bool RequireImages,
         int ChaseIntervalDays,
         int UnidentifiedTargetDays = 0,
         int TriageTargetDays = 1,

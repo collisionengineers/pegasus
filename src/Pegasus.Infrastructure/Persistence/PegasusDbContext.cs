@@ -62,6 +62,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<SecurityEventEntity> SecurityEvents => Set<SecurityEventEntity>();
     internal DbSet<WorkflowConfigurationEntity> WorkflowConfigurations =>
         Set<WorkflowConfigurationEntity>();
+    internal DbSet<WorkflowProfileEntity> WorkflowProfiles => Set<WorkflowProfileEntity>();
     internal DbSet<ApprovedMailboxEntity> ApprovedMailboxes =>
         Set<ApprovedMailboxEntity>();
     internal DbSet<ApprovedMailboxSubscriptionEntity> ApprovedMailboxSubscriptions =>
@@ -602,6 +603,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                 .HasMaxLength(40)
                 .IsRequired()
                 .HasDefaultValue(Pegasus.Core.Cases.PrincipalInvoicePolicy.NoneCode);
+            entity.Property(item => item.WorkflowProfileId)
+                .HasDefaultValue(Pegasus.Core.Workflow.WorkflowProfile.DefaultId);
             entity.Property(item => item.InvoiceVatNumber).HasMaxLength(Pegasus.Core.Cases.PrincipalInvoicePolicy.MaximumVatNumberLength);
             entity.Property(item => item.InvoicePaymentTerms).HasMaxLength(Pegasus.Core.Cases.PrincipalInvoicePolicy.MaximumPaymentTermsLength);
             entity.Property(item => item.Version).IsConcurrencyToken();
@@ -623,6 +626,11 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasOne(item => item.Successor)
                 .WithMany()
                 .HasForeignKey(item => item.SuccessorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            // A profile a Principal uses cannot be removed.
+            entity.HasOne(item => item.WorkflowProfile)
+                .WithMany()
+                .HasForeignKey(item => item.WorkflowProfileId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -1330,6 +1338,9 @@ internal sealed class PrincipalEntity
     public string? FeeNoteVatNumber { get; set; }
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
+    // What its Cases need to reach Review.
+    public Guid WorkflowProfileId { get; set; } = Pegasus.Core.Workflow.WorkflowProfile.DefaultId;
+    public WorkflowProfileEntity WorkflowProfile { get; set; } = null!;
     // The invoice Generate report also makes in its own name, and the
     // VAT number and payment terms it prints. See PrincipalInvoicePolicy.
     public string PrincipalInvoice { get; set; } = Pegasus.Core.Cases.PrincipalInvoicePolicy.NoneCode;
