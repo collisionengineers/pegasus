@@ -639,7 +639,7 @@ public static class AssessmentPolicy
                 }
                 return money.ToString("0.00", CultureInfo.InvariantCulture);
 
-            case AssessmentFieldType.Decimal:
+            case AssessmentFieldType.Number:
                 if (!decimal.TryParse(
                         value,
                         NumberStyles.AllowDecimalPoint,

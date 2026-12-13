@@ -86,7 +86,7 @@ public static class OriginalReportFields
         new(AssessmentVocabulary.Definitions[AssessmentVocabulary.OriginalReportOutcome]),
         new(AssessmentVocabulary.Definitions[AssessmentVocabulary.OriginalReportRoadworthiness]),
         new(new(RepairCostIncVat, AssessmentFieldType.Money, 20)),
-        new(new(LabourHours, AssessmentFieldType.Decimal, 20)),
+        new(new(LabourHours, AssessmentFieldType.Number, 20)),
         new(new(LabourRate, AssessmentFieldType.Money, 20)),
         new(new(EngineersValue, AssessmentFieldType.Money, 20)),
         new(new(SalvageCategory, AssessmentFieldType.Enumerated, 5, Codes: ["A", "B", "S", "N"])),

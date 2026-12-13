@@ -24,7 +24,7 @@ public enum AssessmentFieldType
     Date,
     Json,
     /// <summary>A number that is neither money nor whole, such as a report's labour hours.</summary>
-    Decimal
+    Number
 }
 
 /// <summary>
