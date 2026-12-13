@@ -352,6 +352,14 @@ public sealed record OriginalReportRecorded(
 
 public interface IAddCaseDocument
 {
+    /// <summary>
+    /// Returns a matching addition before a caller claims a one-command lease.
+    /// A new addition still needs edit authority and checks for a replay again under the lock.
+    /// </summary>
+    Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken);
+
     Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default);

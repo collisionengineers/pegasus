@@ -1983,6 +1983,14 @@ public sealed partial class ReconcilePendingArtifactCustody
                     await EfCaseArtifactCustody.RecordConfirmedSourceChangeAsync(
                         update, candidate.Case.Id, candidate.Occurrence.OperationKey,
                         confirmedAt, cancellationToken);
+                    // A file can be replaced, removed or retyped during the Box write.
+                    // Decide the Case changes from the kept version under the lock.
+                    var filed = await CaseGarage.Kept(update)
+                        .Where(item => item.Id == candidate.Occurrence.Id
+                            && item.VersionId == candidate.Version.Id
+                            && item.CaseId == candidate.Case.Id)
+                        .Select(item => new { item.SemanticRole, item.Source, item.OperationKey })
+                        .SingleOrDefaultAsync(cancellationToken);
                     if (automaticPromotion is { } completedPromotion)
                     {
                         await EfCaseArtifactCustody.RecordFiledIntakeAssetAsync(
@@ -1997,20 +2005,18 @@ public sealed partial class ReconcilePendingArtifactCustody
                                 completedPromotion.ExpectedCaseVersion, confirmedAt, cancellationToken);
                         }
                     }
-                    else if (!candidate.Version.IsLogicallyRemoved
-                        && candidate.Occurrence.SemanticRole == DocumentSemanticRole.Image
-                        && candidate.Occurrence.Source is DocumentSource.Automation or DocumentSource.StaffUpload)
+                    else if (filed is { SemanticRole: DocumentSemanticRole.Image,
+                        Source: DocumentSource.Automation or DocumentSource.StaffUpload })
                     {
                         await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(
                             update,
                             candidate.Case.Id,
                             ActionActor.SystemWorker("artifact-custody-reconciliation"),
-                            candidate.Occurrence.OperationKey,
+                            filed.OperationKey,
                             confirmedAt,
                             cancellationToken);
                     }
-                    if (!candidate.Version.IsLogicallyRemoved
-                        && EfDocumentCustodyStore.EndsGarageWait(candidate.Occurrence.SemanticRole))
+                    if (filed is not null && EfDocumentCustodyStore.EndsGarageWait(filed.SemanticRole))
                     {
                         await EfCaseWorkflowStore.EndGarageWaitOnFilingAsync(
                             update, candidate.Case.Id, confirmedAt, cancellationToken);

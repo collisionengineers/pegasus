@@ -4,6 +4,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Mcp;
 
@@ -142,26 +143,19 @@ internal sealed class DocumentMcpTools(
                     intakeReceiptId,
                     intakeAssetId,
                     cancellationToken);
-                var result = await leases.RunCaseAsync(
-                    caseId,
-                    expectedCaseVersion,
-                    editLeaseToken,
-                    context.Actor,
-                    normalizedKey,
-                    token => addDocument.ExecuteAsync(
-                        new(
-                            caseId,
-                            safeFileName,
-                            safeMediaType,
-                            content,
-                            parsedRole,
-                            context.DocumentSource,
-                            identity,
-                            context.Actor,
-                            normalizedKey,
-                            expectedCaseVersion,
-                            token),
-                        cancellationToken),
+                var command = new AddCaseDocumentCommand(
+                    caseId, safeFileName, safeMediaType, content, parsedRole,
+                    context.DocumentSource, identity, context.Actor, normalizedKey,
+                    expectedCaseVersion, editLeaseToken ?? string.Empty);
+                // A document outlives the one-command lease. A retry with no saved
+                // document needs a fresh claim even when the last attempt failed.
+                var replay = string.IsNullOrWhiteSpace(editLeaseToken)
+                    ? await addDocument.FindReplayAsync(command, cancellationToken)
+                    : null;
+                var result = replay ?? await leases.RunCaseAsync(
+                    caseId, expectedCaseVersion, editLeaseToken, context.Actor,
+                    OneCommandEditAuthority.DeriveOperationKey(normalizedKey, $":{Guid.NewGuid():N}"),
+                    token => addDocument.ExecuteAsync(command with { EditLeaseToken = token }, cancellationToken),
                     cancellationToken);
                 return new DocumentAddToolResult(
                     result.Occurrence.Id,

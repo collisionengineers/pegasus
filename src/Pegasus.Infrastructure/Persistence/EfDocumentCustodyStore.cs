@@ -54,30 +54,52 @@ internal sealed class EfDocumentCustodyStore(
     internal const string ImageOutOfReportEventKind = "case_image_out_of_report";
     internal const string ImagesCompletedFromAddedImageEventKind = "case_images_completed_from_added_image";
 
+    public async Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken)
+    {
+        ValidateAddCommand(command);
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadAddReplayAsync(context, command, cancellationToken);
+    }
+
+    private static async Task<AddCaseDocumentResult?> ReadAddReplayAsync(
+        PegasusDbContext context,
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken)
+    {
+        var replay = await (
+            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == command.CaseId && occurrence.OperationKey == command.OperationKey
+            select new { Occurrence = occurrence, Version = version })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (replay is null)
+        {
+            return null;
+        }
+
+        // A type changed since the add is compared as the add filed it.
+        var filedRole = await FiledRoleAsync(context, replay.Occurrence, cancellationToken);
+        EnsureReplayMatches(command, replay.Occurrence, filedRole, replay.Version, ComputeSha256(command.Content.Span));
+        return new(ToOccurrence(replay.Occurrence), ToVersion(replay.Version), true);
+    }
+
     public async Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
-        var contentHash = ComputeSha256(command.Content.Span);
 
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
 
-        var replayOccurrence = await context.Set<DocumentOccurrenceEntity>()
-            .SingleOrDefaultAsync(
-                occurrence => occurrence.CaseId == command.CaseId
-                    && occurrence.OperationKey == command.OperationKey,
-                cancellationToken);
-        if (replayOccurrence is not null)
+        var replay = await ReadAddReplayAsync(context, command, cancellationToken);
+        if (replay is not null)
         {
-            var replayVersion = await context.Set<DocumentVersionEntity>()
-                .SingleAsync(version => version.Id == replayOccurrence.VersionId, cancellationToken);
-            // A type changed since the add is compared as the add filed it.
-            var filedRole = await FiledRoleAsync(context, replayOccurrence, cancellationToken);
-            EnsureReplayMatches(command, replayOccurrence, filedRole, replayVersion, contentHash);
-            return new(ToOccurrence(replayOccurrence), ToVersion(replayVersion), true);
+            return replay;
         }
         var workflow = await RequireWorkflowAsync(context, command.CaseId, cancellationToken);
         CaseMutationGuard.Require(
@@ -88,7 +110,8 @@ internal sealed class EfDocumentCustodyStore(
             timeProvider.GetUtcNow());
         var now = timeProvider.GetUtcNow();
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, command, contentHash, now, cancellationToken, quarantineArtifactStore);
+            context, contentStore, workflow, command, ComputeSha256(command.Content.Span), now,
+            cancellationToken, quarantineArtifactStore);
         var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {
@@ -2435,8 +2458,7 @@ internal sealed class EfDocumentCustodyStore(
     {
         if (quarantineArtifactStore is null)
         {
-            throw new InvalidOperationException(
-                "Pending document staging is not configured for this store.");
+            throw new IntakeDependencyUnavailableException("The intake artifact dependency is unavailable.");
         }
 
         await using var stream = new MemoryStream(content.ToArray(), writable: false);
@@ -2445,7 +2467,7 @@ internal sealed class EfDocumentCustodyStore(
         if (retained.ContentLength != content.Length
             || !string.Equals(retained.ContentHash, contentHash, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("The retained document does not match the verified content.");
+            throw new IntakeArtifactIntegrityException();
         }
 
         await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);

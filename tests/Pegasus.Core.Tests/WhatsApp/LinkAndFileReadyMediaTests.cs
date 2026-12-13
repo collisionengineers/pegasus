@@ -395,6 +395,10 @@ public sealed class LinkAndFileReadyMediaTests
 
         public List<AddCaseDocumentCommand> Commands { get; } = [];
 
+        Task<AddCaseDocumentResult?> IAddCaseDocument.FindReplayAsync(
+            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
+            Task.FromResult<AddCaseDocumentResult?>(null);
+
         public Task<AddCaseDocumentResult> ExecuteAsync(AddCaseDocumentCommand command, CancellationToken cancellationToken = default)
         {
             Calls++;

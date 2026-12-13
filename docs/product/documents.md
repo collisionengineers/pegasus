@@ -404,8 +404,10 @@ files from 2; the numbers are part of their Box names.
   folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
   estimate drop or an AI market research job completion — every direct filing
   other than Pegasus Desktop market research above) is likewise staged and
-  recorded pending for reconciliation, and any images-complete or garage-wait
-  transition runs when reconciliation confirms it in Box.
+  recorded pending for reconciliation. Confirmation in Box completes the
+  Case's images or ends a garage wait when the file qualifies. If someone
+  is editing the Case, the garage wait ends on a later sweep once the edit
+  lease is no longer held.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 

@@ -2687,8 +2687,11 @@ public sealed class CaseArtifactCustodyRecoveryTests
             && entry.Message.Contains("could not be recorded", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task ReconciliationCompletesImagesAndEndsGarageWaitForPendingDirectAdditions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationCompletesImagesAndEndsGarageWaitForPendingDirectAdditions(
+        bool retypeDuringWrite)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var clock = new FixedClock(new DateTimeOffset(2031, 6, 3, 12, 0, 0, TimeSpan.Zero));
@@ -2744,7 +2747,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 DocumentId = imageDocId,
                 VersionId = imageVersionId,
                 Ordinal = 2,
-                SemanticRole = DocumentSemanticRole.Image,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.Image,
                 Source = DocumentSource.Automation,
                 SourceOccurrenceIdentity = "automation:reconcile-image",
                 RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
@@ -2791,7 +2794,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 DocumentId = invoiceDocId,
                 VersionId = invoiceVersionId,
                 Ordinal = 2,
-                SemanticRole = DocumentSemanticRole.RepairInvoice,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.RepairInvoice,
                 Source = DocumentSource.Automation,
                 SourceOccurrenceIdentity = "automation:reconcile-invoice",
                 RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
@@ -2802,11 +2805,21 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         await using var scope = database.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var reconciler = new ReconcilePendingArtifactCustody(
-            factory,
-            new IdentifiedContentStore(),
-            artifacts,
-            clock);
+        // The candidate is already loaded. Commit the type change through a
+        // separate context before the Box write returns its identities.
+        async Task RetypeAsync(ManagedDocumentContentAddress address)
+        {
+            await using var edit = await database.CreateContextAsync();
+            var occurrence = await edit.Set<DocumentOccurrenceEntity>()
+                .SingleAsync(item => item.Id == address.OccurrenceId);
+            occurrence.SemanticRole = address.CaseId == imageCaseId
+                ? DocumentSemanticRole.Image
+                : DocumentSemanticRole.RepairInvoice;
+            await edit.SaveChangesAsync();
+        }
+
+        var store = new IdentifiedContentStore { DuringWrite = retypeDuringWrite ? RetypeAsync : null };
+        var reconciler = new ReconcilePendingArtifactCustody(factory, store, artifacts, clock);
 
         var result = await reconciler.ExecuteAsync(10, CancellationToken.None);
         Assert.Equal(2, result.Confirmed);
@@ -3675,10 +3688,19 @@ public sealed class CaseArtifactCustodyRecoveryTests
     {
         private int writes;
         public int WriteCount => writes;
+        public Func<ManagedDocumentContentAddress, Task>? DuringWrite { get; init; }
 
-        public Task<DocumentContentWriteResult> StoreVersionAsync(
+        public async Task<DocumentContentWriteResult> StoreVersionAsync(
             ManagedDocumentContentAddress address, ReadOnlyMemory<byte> content,
-            string expectedSha256, CancellationToken cancellationToken) => WriteAsync();
+            string expectedSha256, CancellationToken cancellationToken)
+        {
+            if (DuringWrite is not null)
+            {
+                await DuringWrite(address);
+            }
+
+            return await WriteAsync();
+        }
 
         public Task<DocumentContentWriteResult> StoreVersionAsync(
             ManagedDocumentContentAddress address, Stream content, long contentLength,

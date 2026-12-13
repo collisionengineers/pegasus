@@ -148,8 +148,8 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
             throw;
         }
 
-        // The findings file is committed and in Box. The cache copy comes last,
-        // outside the catch above, so it can never undo the completion.
+        // Publish a confirmed file only after commit. Reconciliation publishes
+        // a pending file when it reaches Box.
         await EfDocumentCustodyStore.PublishAddedAsync(
             cachePublisher, pending, documentCommand.Content, cancellationToken);
         return completed;
