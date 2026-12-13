@@ -377,6 +377,11 @@ classification, association, read state, Case state or custody.
 - **Head.** The subject, a context bar with Case, Type and Query, and the
   message's outcome said once beside its Case. Previous and Next move
   through the list and are disabled at its ends.
+- **No Case Found.** In the dialog and on the full page, the opened message
+  shows one stored reason beside Case and Type. The first that applies wins,
+  in order of failed Case creation, sender refusal, unsuccessful search for
+  an existing Case, then the remaining sorting decision. With no stored
+  reason, or once the message has its Case, it shows no such explanation.
 - **Conversation.** One column, oldest first: every retained message of the
   conversation in the same mailbox, from any folder, so what Pegasus sent
   from that mailbox sits with what it received. Each is marked Received or

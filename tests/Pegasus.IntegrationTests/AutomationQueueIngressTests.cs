@@ -281,6 +281,10 @@ public sealed class AutomationQueueIngressTests
             mcpFactory.Services, Route(MailRouteDisposition.NoMatch, null, "another@zsend-law.example"), []);
         var fromTheWebsite = await StoreUnprofiledReceiptAsync(
             mcpFactory.Services, Route(MailRouteDisposition.NoMatch, null, WebsiteEnquiryMail.SenderAddress), []);
+        var unprovedForward = await StoreUnprofiledReceiptAsync(
+            mcpFactory.Services,
+            Route(MailRouteDisposition.NeedsSorting, null, "rowan.staff@collisionengineers.co.uk") with { EffectiveSender = null },
+            []);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, "automation.intake");
 
@@ -290,6 +294,7 @@ public sealed class AutomationQueueIngressTests
             var detail = await ReadStructuredContentAsync(response);
             Assert.True(IsAbsent(detail, "establishedPrincipalCode"));
             Assert.Equal("ZSEND", detail.GetProperty("senderDirectoryPrincipalCode").GetString());
+            Assert.True(detail.GetProperty("hasEffectiveSender").GetBoolean());
             version = detail.GetProperty("version").GetInt64();
         }
 
@@ -325,6 +330,13 @@ public sealed class AutomationQueueIngressTests
             var detail = await ReadStructuredContentAsync(response);
             Assert.True(detail.GetProperty("websiteEnquiry").GetBoolean());
             Assert.True(IsAbsent(detail, "establishedPrincipalCode"));
+            Assert.True(IsAbsent(detail, "senderDirectoryPrincipalCode"));
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_get", new { receiptId = unprovedForward.Id })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.False(detail.GetProperty("hasEffectiveSender").GetBoolean());
             Assert.True(IsAbsent(detail, "senderDirectoryPrincipalCode"));
         }
     }

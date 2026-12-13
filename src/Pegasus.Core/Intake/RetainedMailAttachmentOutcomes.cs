@@ -16,7 +16,7 @@ public enum AttachmentOutcomeKind
     Triage,
     Unidentified,
 
-    /// <summary>Processed, with no destination of its own to name (the message's classification says the rest).</summary>
+    /// <summary>Processed, with no destination of its own. The receipt may say why.</summary>
     NoDestination
 }
 
@@ -31,7 +31,7 @@ public enum AttachmentOutcomeRecordKind
 public sealed record AttachmentOutcomeRecord(AttachmentOutcomeRecordKind Kind, Guid Id, string Reference);
 
 /// <summary>The one outcome of a retained message, said once for the message.</summary>
-/// <param name="Reason">Why it could not be read or failed, in the recorded words.</param>
+/// <param name="Reason">Why it could not be read, failed or has no Case, in the recorded words.</param>
 public sealed record RetainedMailOutcome(
     AttachmentOutcomeKind Kind,
     AttachmentOutcomeRecord? Record,
@@ -99,7 +99,30 @@ public static class RetainedMailAttachmentOutcomePolicy
 
         return unidentified is not null
             ? (AttachmentOutcomeKind.Unidentified, unidentified, null)
-            : (AttachmentOutcomeKind.NoDestination, null, null);
+            : (AttachmentOutcomeKind.NoDestination, null, NoCaseReason(receipt));
+    }
+
+    private static string? NoCaseReason(IntakeReceipt receipt)
+    {
+        if (receipt.MailClassificationDecision?.Is(MailCategory.PrePegasusCase) == true
+            || receipt.AllocationState?.Status == IntakeAllocationProjectionStatus.Succeeded)
+        {
+            return null;
+        }
+
+        // The latest allocation attempt can explain a refusal even when the
+        // earlier intake decision said the instruction was ready to allocate.
+        return FirstText(
+            receipt.AllocationState is
+                { Status: IntakeAllocationProjectionStatus.FailedRecoverable or IntakeAllocationProjectionStatus.FailedBlocked } failed
+                ? failed.SafeReason : null,
+            receipt.MailRouteDecision is
+                { Disposition: MailRouteDisposition.NeedsSorting or MailRouteDisposition.NoMatch } route
+                ? route.Reason : null,
+            receipt.CaseMatchDecision is
+                { Outcome: CaseMatchOutcome.NoKeys or CaseMatchOutcome.NoMatch or CaseMatchOutcome.Ambiguous } match
+                ? match.Reason : null,
+            receipt.Decision == IntakeDecision.NeedsSorting ? receipt.DecisionReason : null);
     }
 
     private static string? ReasonOf(IntakeReceipt receipt, UnidentifiedItem? unidentified) =>

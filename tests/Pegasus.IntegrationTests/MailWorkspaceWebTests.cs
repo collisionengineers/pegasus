@@ -2374,6 +2374,40 @@ public sealed class MailWorkspaceWebTests
     }
 
     [Fact]
+    public async Task ARefusedStaffForwardShowsItsReasonOnceInBothMessageHeadsUntilLinked()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var messageId = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        const string reason = "A staff-forwarded message requires exactly one consistent original sender.";
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0",
+            refusedRoute: new(MailRouteDisposition.NeedsSorting, null, [], reason, "fixture", 1,
+                [new("rowan.staff@collisionengineers.co.uk", "transport")], [], null));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var paths = new[] { $"/Inbox/{messageId:D}", $"/Inbox/{messageId:D}?handler=Dialog" };
+        foreach (var path in paths)
+        {
+            var html = await GetHtmlAsync(client, path);
+            var bar = Between(html, "data-mail-context-bar", "</div>");
+            Assert.Contains($"data-context-type>{OperatorLabels.Inbox.NoCaseFound}</strong>", bar, StringComparison.Ordinal);
+            Assert.Contains($"<span class=\"mail-outcome-reason\">{reason}</span>", bar, StringComparison.Ordinal);
+            Assert.Equal(1, CountOccurrences(html, reason));
+            Assert.DoesNotContain("data-mail-outcome", bar, StringComparison.Ordinal);
+        }
+
+        var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var caseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services, receiptId, "MAIL-RETURNED", nameof(CaseLifecycleState.Review));
+        await MailboxIntakeTestData.LinkReceiptAsync(factory.Services, receiptId, caseId);
+        foreach (var path in paths)
+        {
+            var html = await GetHtmlAsync(client, path);
+            var bar = Between(html, "data-mail-context-bar", "</div>");
+            Assert.Contains($"href=\"/Cases/{caseId:D}\"", bar, StringComparison.Ordinal);
+            Assert.DoesNotContain(reason, html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task MessageDetailExplainsTheVersionedDecisionAndOffersExactMessageCorrection()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -2383,8 +2417,8 @@ public sealed class MailWorkspaceWebTests
 
         var html = await GetHtmlAsync(client, $"/Inbox/{ids[0]:D}");
 
-        // The Decision card carries the decision in operator words; policy
-        // keys, versions, predicate rows and prose never reach the page.
+        // The receipt's reason can appear in the bar. Classification policy
+        // keys, versions, predicate rows and classifier prose stay off the page.
         Assert.Contains("class=\"mail-context-bar\"", html, StringComparison.Ordinal);
         Assert.Contains("data-mail-settings", html, StringComparison.Ordinal);
         var settings = Between(html, "data-mail-settings", "</details>");
@@ -2663,6 +2697,9 @@ public sealed class MailWorkspaceWebTests
             client,
             $"/Inbox/{openMessageId:D}?queue=no_case_found");
 
+        Assert.DoesNotContain("mail-outcome-reason", linked, StringComparison.Ordinal);
+        Assert.DoesNotContain("mail-outcome-reason", unreceipted, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"mail-outcome-reason\">Fixture evaluation.</span>", open, StringComparison.Ordinal);
         Assert.Contains(
             "This message is no longer in the view you opened it from.",
             linked,
@@ -2833,6 +2870,7 @@ public sealed class MailWorkspaceWebTests
             client,
             $"/Inbox/{prePegasusMessageId:D}?queue=no_case_found");
         var fromAll = await GetHtmlAsync(client, $"/Inbox/{prePegasusMessageId:D}");
+        Assert.DoesNotContain("mail-outcome-reason", fromAll, StringComparison.Ordinal);
         var open = await GetHtmlAsync(
             client,
             $"/Inbox/{openMessageId:D}?queue=no_case_found");
@@ -4259,7 +4297,8 @@ public sealed class MailWorkspaceWebTests
     private static async Task StoreClassificationAsync(
         IntakeWebApplicationFactory factory,
         string mailboxId,
-        string messageId)
+        string messageId,
+        MailRouteEvaluationResult? refusedRoute = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IIntakeReceiptStore>().StoreAsync(
@@ -4273,7 +4312,7 @@ public sealed class MailWorkspaceWebTests
                 ProcessedAtUtc: NowUtc,
                 Actor: "system-worker:approved-inbox-poller",
                 Decision: IntakeDecision.NeedsSorting,
-                DecisionReason: "Fixture evaluation.",
+                DecisionReason: refusedRoute?.Reason ?? "Fixture evaluation.",
                 Evidence: [],
                 Fields: [],
                 InstructionDraft: null,
@@ -4285,11 +4324,14 @@ public sealed class MailWorkspaceWebTests
                 ExtractionPolicyKey: "protocol_policy",
                 ExtractionPolicyVersion: 1,
                 Assets: [],
-                MailClassificationDecision: MailClassificationResult.Unclassified(
-                    [new("sender-domain", false, "The sender domain is not recognized.")],
-                    "No supported category matched.",
-                    "shared-mail-policy",
-                    3)),
+                MailRouteDecision: refusedRoute,
+                MailClassificationDecision: refusedRoute is null
+                    ? MailClassificationResult.Unclassified(
+                        [new("sender-domain", false, "The sender domain is not recognized.")],
+                        "No supported category matched.",
+                        "shared-mail-policy",
+                        3)
+                    : MailClassificationResult.NoPolicy(refusedRoute.Reason)),
             CancellationToken.None);
     }
 

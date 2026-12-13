@@ -1011,6 +1011,11 @@ plate read of its photographs.
    - Every type but Pre-Pegasus case belongs with a Case: when Pegasus
      refuses the Case or knows no Principal, the agent removes the type and
      the e-mail waits in No Case Found, its reason naming the refusal.
+     When the receipt could establish no sender, the refusal reads
+     “Pegasus knows no Principal for this e-mail. The e-mail waits for staff.”
+     For a proved sender that matches nothing it reads “Pegasus knows no
+     Principal for this e-mail: its sender matched no route and belongs to no
+     one active Principal Contact. The e-mail waits for staff.”
 7. **Website enquiry**: never a Triage request. One asking for work is a
    New instruction; with the customer's name and registration the agent
    creates the private customer's one-off Case and links the e-mail,

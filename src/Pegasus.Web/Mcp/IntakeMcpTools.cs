@@ -45,6 +45,7 @@ internal sealed record IntakeToolDetail(
     string? CaseReference,
     string? ClassifiedCaseType,
     string? EstablishedPrincipalCode,
+    bool HasEffectiveSender,
     string? SenderDirectoryPrincipalCode,
     [property: Description("When the item has established no Principal and its sender belongs to several by the Contacts directory (its own and those it is a Claim Source for): exactly those Principals' codes, one of which accept takes as principalCode when the instruction says whose work it is. Empty otherwise.")]
     IReadOnlyList<string> SenderDirectoryPrincipalChoices,
@@ -341,6 +342,7 @@ internal sealed class IntakeMcpTools(
                         : receipt.ManualLinkedCaseReference,
                     receipt.MailClassificationDecision?.CaseType?.ToString(),
                     established,
+                    sender is not null,
                     fromTheDirectory?.SingleFor(sender, senderIntermediaries!),
                     fromTheDirectory?.ChoicesFor(sender, senderIntermediaries!) ?? [],
                     websiteEnquiry,
