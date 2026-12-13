@@ -635,6 +635,32 @@ public sealed class PrincipalApiSubmissionTests
     }
 
     [Fact]
+    public async Task CorruptOdtAttachmentIsRefusedBeforeReservationAndValidOdtIsAccepted()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+
+        var brokenOdt = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [],
+            rawContentXml: "<office:document-content><broken");
+        using var corrupt = await SubmitAsync(client, secret, "corrupt-odt", [("corrupt.odt", brokenOdt)]);
+        Assert.Equal(HttpStatusCode.BadRequest, corrupt.StatusCode);
+
+        var bodylessOdt = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [],
+            rawContentXml: "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>");
+        using var missingBody = await SubmitAsync(client, secret, "bodyless-odt", [("bodyless.odt", bodylessOdt)]);
+        Assert.Equal(HttpStatusCode.BadRequest, missingBody.StatusCode);
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
+
+        var validOdt = StructuredIntakeSourceReaderTests.BuildOdfDocument([], bodyText: "Synthetic ODT instruction");
+        using var valid = await SubmitAsync(client, secret, "valid-odt", [("valid.odt", validOdt)]);
+        Assert.Equal(HttpStatusCode.Created, valid.StatusCode);
+    }
+
+    [Fact]
     public async Task ADeclaredAuditTakesItsReferencePrefixFromTheDeclaredVerdict()
     {
         using var factory = new IntakeWebApplicationFactory("Development", true, TimeProvider.System);

@@ -1189,6 +1189,54 @@ public sealed partial class MultiFormatIntakeWebTests
     }
 
     [Fact]
+    public async Task MalformedOdtProducesExplicitVisibleTerminalFailure()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+
+        var result = await UploadAsync(
+            factory,
+            client,
+            "malformed.odt",
+            IntakeUploadFilePolicy.OdtMediaType,
+            "PK not a valid OpenDocument package"u8.ToArray());
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.Unsupported, receipt.Decision);
+        Assert.Equal("source_read_failure", receipt.FailureCode);
+        Assert.Equal("uploaded malformed.odt is corrupt or otherwise unreadable.", receipt.FailureReason);
+        Assert.Equal("malformed.odt", receipt.SourceFileName);
+    }
+
+    [Fact]
+    public async Task CorruptOdtAttachmentLeavesContainingEmailReadable()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var corruptOdt = StructuredIntakeSourceReaderTests.BuildOdfDocument(
+            [],
+            rawContentXml: "<office:document-content><broken");
+        var message = CreateQdosMessage(
+            "Corrupt OpenDocument attachment",
+            "Please see the attached instruction.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-ODF-002", registration: "CD34 EFG")),
+            ("corrupt.odt", IntakeUploadFilePolicy.OdtMediaType, corruptOdt));
+
+        var result = await UploadAsync(factory, client, "corrupt-odt.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        Assert.Null(receipt.FailureCode);
+        Assert.Contains(
+            receipt.Evidence,
+            item => item.Signal == "unreadable-odf-file"
+                && item.Detail.EndsWith("is corrupt or otherwise unreadable.", StringComparison.Ordinal));
+        Assert.Contains(receipt.AssetRecords, asset => asset.FileName == "corrupt.odt");
+    }
+
+    [Fact]
     public async Task AnAttachmentTheReaderPassesOverIsNamedOnTheReceipt()
     {
         using var factory = new IntakeWebApplicationFactory();

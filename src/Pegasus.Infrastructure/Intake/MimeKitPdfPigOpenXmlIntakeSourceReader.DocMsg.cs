@@ -23,6 +23,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 {
     private static readonly XNamespace OdfManifestNs = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
     private static readonly XNamespace OdfOfficeNs = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+    private static readonly XNamespace OdfStyleNs = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+    private static readonly XNamespace OdfTableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
     private static readonly XNamespace OdfTextNs = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
     private static readonly XNamespace OdfDrawNs = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
     private static readonly XNamespace OdfXLinkNs = "http://www.w3.org/1999/xlink";
@@ -51,7 +53,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 
         if (bytes.Span.StartsWith("PK\x03\x04"u8) && IsOpenDocumentTextZip(bytes))
         {
-            return ReadOdfDoc(bytes, sourceLabel, result, fromLegacyDoc: true, cancellationToken);
+            return ReadOdfDoc(bytes, sourceLabel, result, isRoot: false, fromLegacyDoc: true, cancellationToken);
         }
 
         WordBinaryExtractionResult parsed;
@@ -187,6 +189,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         ReadOnlyMemory<byte> bytes,
         string sourceLabel,
         ReadAccumulator result,
+        bool isRoot,
         bool fromLegacyDoc,
         CancellationToken cancellationToken)
     {
@@ -201,7 +204,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 throw new InvalidDataException("The ZIP package is not an OpenDocument Text document.");
             }
 
-            var entriesByPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            var entriesByPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
             foreach (var entry in archive.Entries)
             {
                 if (NormalizeOdfEntryPath(entry.FullName, out var normalizedPath))
@@ -217,23 +220,31 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 
             var manifestTypes = ReadOdfManifestMediaTypes(entriesByPath);
             var contentDoc = LoadOdfXml(contentEntry);
+            var textRoot = contentDoc.Root?
+                .Element(OdfOfficeNs + "body")?
+                .Element(OdfOfficeNs + "text")
+                ?? throw new InvalidDataException("The OpenDocument content.xml does not contain an office:text body.");
 
-            var bodyText = ExtractOdfBodyText(contentDoc);
-            if (!string.IsNullOrWhiteSpace(bodyText))
-            {
-                result.Content.Add(new(IntakeEvidenceSource.DocumentContent, sourceLabel, SanitizeText(bodyText)));
-            }
-
+            var contentRoots = new List<XElement> { textRoot };
             var placements = new List<(string NormalizedPath, bool InHeaderOrFooter)>();
             CollectOdfImagePlacements(contentDoc, inHeaderOrFooter: false, placements);
             if (entriesByPath.TryGetValue("styles.xml", out var stylesEntry))
             {
                 var stylesDoc = LoadOdfXml(stylesEntry);
+                CollectOdfHeaderFooterRoots(stylesDoc, contentRoots);
                 CollectOdfImagePlacements(stylesDoc, inHeaderOrFooter: true, placements);
             }
 
+            var documentText = ExtractOdfText(contentRoots);
+            if (!string.IsNullOrWhiteSpace(documentText))
+            {
+                result.Content.Add(new(IntakeEvidenceSource.DocumentContent, sourceLabel, SanitizeText(documentText)));
+            }
+
+            AddOdfTableCells(contentRoots, sourceLabel, result);
+
             long totalImageBytes = 0;
-            var imageContentByEntry = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.OrdinalIgnoreCase);
+            var imageContentByEntry = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
             var seenPlacements = new HashSet<(string Path, bool InHeaderOrFooter)>();
             var placementNumber = 0;
             foreach (var (normalizedPath, inHeaderOrFooter) in placements)
@@ -244,13 +255,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                     continue;
                 }
 
-                var canonicalKey = normalizedPath.ToLowerInvariant();
-                if (!seenPlacements.Add((canonicalKey, inHeaderOrFooter)))
+                if (!seenPlacements.Add((normalizedPath, inHeaderOrFooter)))
                 {
                     continue;
                 }
 
-                if (!imageContentByEntry.TryGetValue(canonicalKey, out var content))
+                if (!imageContentByEntry.TryGetValue(normalizedPath, out var content))
                 {
                     var remaining = MaximumDocxImageBytes - totalImageBytes;
                     if (mediaEntry.Length > remaining)
@@ -265,7 +275,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                         throw new DocxLimitExceededException();
                     }
 
-                    imageContentByEntry.Add(canonicalKey, content);
+                    imageContentByEntry.Add(normalizedPath, content);
                 }
 
                 var fileName = Path.GetFileName(mediaEntry.FullName);
@@ -289,6 +299,13 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         }
         catch (Exception exception) when (exception is DocxLimitExceededException or DecodedLimitExceededException)
         {
+            if (isRoot && !fromLegacyDoc)
+            {
+                result.FailureCode = "intake_limit_exceeded";
+                result.FailureReason = "The file is larger or more deeply nested than the processing limit allows.";
+                return ReadOutcome.Unsupported;
+            }
+
             return AddUnreadableContainerFallback(
                 "intake_limit_exceeded",
                 fromLegacyDoc
@@ -303,6 +320,13 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 or NotSupportedException
                 or IOException)
         {
+            if (isRoot && !fromLegacyDoc)
+            {
+                result.FailureCode = "source_read_failure";
+                result.FailureReason = $"{sourceLabel} is corrupt or otherwise unreadable.";
+                return ReadOutcome.Unsupported;
+            }
+
             return AddUnreadableContainerFallback(
                 fromLegacyDoc ? "unreadable-doc-file" : "unreadable-odf-file",
                 fromLegacyDoc
@@ -315,7 +339,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     private static Dictionary<string, string> ReadOdfManifestMediaTypes(
         Dictionary<string, ZipArchiveEntry> entriesByPath)
     {
-        var mediaTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var mediaTypes = new Dictionary<string, string>(StringComparer.Ordinal);
         if (!entriesByPath.TryGetValue("META-INF/manifest.xml", out var manifestEntry))
         {
             return mediaTypes;
@@ -359,19 +383,57 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         return ContentOf(buffer, capacity);
     }
 
-    private static string ExtractOdfBodyText(XDocument contentDoc)
+    private static void CollectOdfHeaderFooterRoots(XDocument stylesDoc, List<XElement> contentRoots)
     {
-        var textRoot = contentDoc.Root?
-            .Element(OdfOfficeNs + "body")?
-            .Element(OdfOfficeNs + "text");
-        if (textRoot is null)
+        var masterStyles = stylesDoc.Root?.Element(OdfOfficeNs + "master-styles");
+        if (masterStyles is null)
         {
-            return string.Empty;
+            return;
         }
 
+        foreach (var masterPage in masterStyles.Elements(OdfStyleNs + "master-page"))
+        {
+            foreach (var child in masterPage.Elements())
+            {
+                if (IsOdfHeaderOrFooter(child.Name))
+                {
+                    contentRoots.Add(child);
+                }
+            }
+        }
+    }
+
+    private static bool IsOdfHeaderOrFooter(XName name) =>
+        name == OdfStyleNs + "header"
+        || name == OdfStyleNs + "header-left"
+        || name == OdfStyleNs + "header-first"
+        || name == OdfStyleNs + "footer"
+        || name == OdfStyleNs + "footer-left"
+        || name == OdfStyleNs + "footer-first";
+
+    private static string ExtractOdfText(IReadOnlyList<XElement> contentRoots)
+    {
         var paragraphs = new List<string>();
         var line = new StringBuilder();
-        foreach (var element in textRoot.Descendants())
+        foreach (var root in contentRoots)
+        {
+            AppendOdfParagraphs(root, paragraphs, line);
+        }
+
+        return string.Join(Environment.NewLine, paragraphs);
+    }
+
+    private static string ExtractOdfParagraphs(XElement root)
+    {
+        var paragraphs = new List<string>();
+        var line = new StringBuilder();
+        AppendOdfParagraphs(root, paragraphs, line);
+        return string.Join(Environment.NewLine, paragraphs);
+    }
+
+    private static void AppendOdfParagraphs(XElement root, List<string> paragraphs, StringBuilder line)
+    {
+        foreach (var element in root.Descendants())
         {
             if (element.Name != OdfTextNs + "p" && element.Name != OdfTextNs + "h")
             {
@@ -386,8 +448,106 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 paragraphs.Add(text);
             }
         }
+    }
 
-        return string.Join(Environment.NewLine, paragraphs);
+    private static void AddOdfTableCells(
+        IReadOnlyList<XElement> contentRoots,
+        string sourceLabel,
+        ReadAccumulator result)
+    {
+        var tableNumber = 0;
+        var cellCount = 0;
+        foreach (var contentRoot in contentRoots)
+        {
+            foreach (var table in contentRoot.Descendants(OdfTableNs + "table")
+                .Where(table => !table.Ancestors(OdfTableNs + "table").Any()))
+            {
+                tableNumber++;
+                var rowNumber = 0;
+                foreach (var row in EnumerateOdfTableRows(table))
+                {
+                    rowNumber++;
+                    var columnNumber = 0;
+                    foreach (var cell in row.Elements())
+                    {
+                        if (cell.Name == OdfTableNs + "covered-table-cell")
+                        {
+                            columnNumber += ReadOdfRepeatCount(cell, "number-columns-repeated");
+                            continue;
+                        }
+
+                        if (cell.Name != OdfTableNs + "table-cell")
+                        {
+                            continue;
+                        }
+
+                        var repeat = ReadOdfRepeatCount(cell, "number-columns-repeated");
+                        var cellText = SanitizeText(ExtractOdfParagraphs(cell));
+                        if (string.IsNullOrWhiteSpace(cellText))
+                        {
+                            if (!TryAddDocumentTableCell(
+                                    result,
+                                    sourceLabel,
+                                    tableNumber,
+                                    rowNumber,
+                                    columnNumber + 1,
+                                    string.Empty,
+                                    ref cellCount))
+                            {
+                                return;
+                            }
+
+                            columnNumber += repeat;
+                            continue;
+                        }
+
+                        for (var copy = 0; copy < repeat; copy++)
+                        {
+                            columnNumber++;
+                            if (!TryAddDocumentTableCell(
+                                    result,
+                                    sourceLabel,
+                                    tableNumber,
+                                    rowNumber,
+                                    columnNumber,
+                                    cellText,
+                                    ref cellCount))
+                            {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<XElement> EnumerateOdfTableRows(XElement container)
+    {
+        foreach (var child in container.Elements())
+        {
+            if (child.Name == OdfTableNs + "table-row")
+            {
+                yield return child;
+            }
+            else if (child.Name == OdfTableNs + "table-header-rows"
+                || child.Name == OdfTableNs + "table-rows"
+                || child.Name == OdfTableNs + "table-row-group")
+            {
+                foreach (var row in EnumerateOdfTableRows(child))
+                {
+                    yield return row;
+                }
+            }
+        }
+    }
+
+    private static int ReadOdfRepeatCount(XElement element, string localName)
+    {
+        var value = element.Attribute(OdfTableNs + localName)?.Value;
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? Math.Clamp(parsed, 1, 1024)
+            : 1;
     }
 
     private static void AppendOdfInlineText(XElement element, StringBuilder builder)

@@ -21,11 +21,12 @@ the Automation Actor all file and read documents through the same rules.
 
 ## Readable files and extraction
 
-Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
+Pegasus reads PDF, DOC, DOCX, ODT, EML and MSG files, keeps attached and inline
 images and the archives attached to a message (opening ZIP ones), and keeps
 MP4 and MOV video without reading it.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
+  an in-house XML package reader for ODT (and OpenDocument files named DOC),
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
   The extraction engine, package versions and policy version are recorded
   with each reading.
@@ -40,9 +41,9 @@ MP4 and MOV video without reading it.
 - A reading returns text, images and provenance, with explicit partial,
   unsupported or failed outcomes. Corrupt, encrypted, blank and unsupported
   material are told apart from scans.
-- Each attachment, file inside an attached archive, inline image, DOCX image
-  and PDF image object is its own asset occurrence with its hash and
-  provenance. A collage is never split.
+- Each attachment, file inside an attached archive, inline image, DOCX image,
+  OpenDocument image and PDF image object is its own asset occurrence with its
+  hash and provenance. A collage is never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.

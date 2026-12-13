@@ -101,7 +101,7 @@ photographs are still vehicle images ([image-intake](image-intake.md)). An
 e-mail carrying a PDF, a Word document (.doc, .docx) or an OpenDocument Text
 file (.odt), attached directly or
 inside a ZIP archive, is a document carrier,
-even when its read stopped at a bound: its loose photographs open nothing and
+even when that document's own read stopped at a bound: its loose photographs open nothing and
 file with it once a Case is matched, and with no Case it waits in No Case
 Found.
 
