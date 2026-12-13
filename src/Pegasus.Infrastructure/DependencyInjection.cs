@@ -666,6 +666,8 @@ public static class DependencyInjection
         services.AddScoped<IListCaseEstimates, ListCaseEstimates>();
         services.AddScoped<IListCaseEstimatesByCursor, ListCaseEstimatesByCursor>();
         services.AddScoped<EfCaseAssetPreparationStore>();
+        services.AddScoped<IMarkedOriginalReportQueries>(provider => new EfMarkedOriginalReportQueries(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()));
         services.AddScoped<ICaseAssetPreparationQueries>(provider =>
             provider.GetRequiredService<EfCaseAssetPreparationStore>());
         // The tag vocabulary is a read of the database alone, so the Case

@@ -181,6 +181,50 @@ public static class CaseWorkspaceLabels
         public const string ReportSent = "Report sent";
     }
 
+    /// <summary>
+    /// The Original report box: its rows' labels by the value each holds, and
+    /// the names the Case form posts them under. The connector lists the same
+    /// labels.
+    /// </summary>
+    public static class OriginalReportBox
+    {
+        public static IReadOnlyDictionary<string, string> Fields { get; } = new Dictionary<string, string>
+        {
+            [AssessmentVocabulary.OriginalReportAssessor] = "Assessor",
+            [AssessmentVocabulary.OriginalReportDate] = "Report date",
+            [AssessmentVocabulary.OriginalReportOutcome] = "Outcome",
+            [AssessmentVocabulary.OriginalReportRoadworthiness] = "Roadworthiness",
+            [OriginalReportFields.RepairCostIncVat] = Frame.RepairCostIncVat,
+            [OriginalReportFields.LabourHours] = CaseWorkspaceLabels.Settlement.LabourHours,
+            [OriginalReportFields.LabourRate] = OperatorLabels.CaseWorkspace.EngineerSections.LabourRate,
+            [OriginalReportFields.EngineersValue] = Frame.EngineersValue,
+            [OriginalReportFields.SalvageCategory] = "Salvage category",
+            [OriginalReportFields.SalvageValue] = CaseWorkspaceLabels.Settlement.SalvageValue,
+            [OriginalReportFields.Mileage] = "Mileage",
+            [OriginalReportFields.MileageUnit] = "Mileage unit",
+            [OriginalReportFields.RepairCostExVat] = "Repair cost ex VAT",
+            [OriginalReportFields.Parts] = OperatorLabels.CaseWorkspace.EngineerSections.Parts,
+            [OriginalReportFields.Labour] = "Labour",
+            [OriginalReportFields.PaintAndMaterials] = "Paint and materials",
+            [OriginalReportFields.Specialist] = EstimateTotals.Specialist,
+            [OriginalReportFields.Vat] = OperatorLabels.CaseWorkspace.EngineerSections.Vat,
+            [OriginalReportFields.Reserve] = "Reserve",
+            [OriginalReportFields.MinimumRepairDays] = "Repair duration",
+            [OriginalReportFields.Guide] = "Guide",
+            [OriginalReportFields.Retail] = CaseWorkspaceLabels.Valuation.Retail,
+            [OriginalReportFields.Trade] = CaseWorkspaceLabels.Valuation.Trade,
+            [OriginalReportFields.Mid] = "Mid",
+            [OriginalReportFields.InspectionDate] = "Inspection date",
+            [OriginalReportFields.Reference] = "Their reference"
+        };
+
+        public const string Days = "days";
+
+        public static string FormName(string path) => $"originalReportValues[{path}]";
+
+        public static string OpenedName(string path) => $"originalReportOpened[{path}]";
+    }
+
     // The Case editor's assessment-field membership and labels. Types, allowed
     // codes and finding authority remain owned by AssessmentVocabulary and the
     // workspace command. The Automation MCP write reuses this membership,
@@ -258,7 +302,8 @@ public static class CaseWorkspaceLabels
 
         public static string FormName(string path) => $"assessmentFields[{path}]";
 
-        // Built once from the six dictionaries above, first dictionary wins, so
+        // Built once from the six dictionaries above, first dictionary wins, and the
+        // Original report box's own, so
         // a lookup is one probe instead of a scan that formats every FormName.
         private static readonly Dictionary<string, string> LabelsByFormName = BuildLabelsByFormName();
 
@@ -268,6 +313,10 @@ public static class CaseWorkspaceLabels
             foreach (var entry in Settlement.Concat(Valuation).Concat(OriginalReport).Concat(Report).Concat(Damage).Concat(Vehicle))
             {
                 labels.TryAdd(FormName(entry.Key), entry.Value);
+            }
+            foreach (var entry in OriginalReportBox.Fields)
+            {
+                labels.TryAdd(OriginalReportBox.FormName(entry.Key), entry.Value);
             }
             return labels;
         }

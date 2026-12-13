@@ -2524,6 +2524,52 @@ public sealed class DocumentCustodyDurabilityTests
     });
 
     /// <summary>
+    /// The box reads every marked report in mark order, each with its own
+    /// values, the first one's four details among them, and never a file that
+    /// is not marked.
+    /// </summary>
+    [Fact]
+    public Task TheBoxReadsEachMarkedReportInMarkOrder() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "audit");
+        var first = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        var second = await SeedCurrentDocumentAsync(database, caseId, 1, "laird-report.pdf");
+        var scan = await SeedCurrentDocumentAsync(database, caseId, 2, "scan.pdf");
+        await SeedCurrentDocumentAsync(database, caseId, 3, "letter.pdf");
+        await MarkReportAsync(database, caseId, second, Read(LairdReading with
+        {
+            Figures = [.. LairdReading.Figures, new(OriginalReportFields.ValuationAdjustment, 0, "100.00", "High mileage")]
+        }));
+        await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
+        await MarkReportAsync(database, caseId, scan, new(OriginalReportReadState.Unreadable));
+        await using var scope = database.CreateAsyncScope();
+
+        var reports = await scope.ServiceProvider.GetRequiredService<IMarkedOriginalReportQueries>()
+            .ListAsync(caseId, CancellationToken.None);
+
+        Assert.Collection(
+            reports,
+            report =>
+            {
+                Assert.Equal((second, "laird-report.pdf"), (report.OccurrenceId, report.FileName));
+                Assert.Equal("Laird Assessors", report.Value(AssessmentVocabulary.OriginalReportAssessor));
+                Assert.Equal("2150.00", report.Value(OriginalReportFields.RepairCostIncVat));
+                Assert.Equal(new OriginalReportAdjustment("High mileage", "100.00"), Assert.Single(report.Adjustments));
+            },
+            report =>
+            {
+                Assert.Equal((first, "connexus-report.pdf"), (report.OccurrenceId, report.FileName));
+                Assert.Equal("Connexus Vehicle Assessors", report.Value(AssessmentVocabulary.OriginalReportAssessor));
+                Assert.Empty(report.Adjustments);
+            },
+            report =>
+            {
+                Assert.Equal(scan, report.OccurrenceId);
+                Assert.True(report.CouldNotBeRead);
+            });
+    });
+
+    /// <summary>
     /// A Case save writes the changed values of the report it names, each in
     /// its one home, and one history line. The same request replays; the same
     /// key with another amount is refused, and so is a report unmarked since

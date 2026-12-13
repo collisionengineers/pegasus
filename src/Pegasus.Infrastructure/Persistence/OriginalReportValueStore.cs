@@ -90,6 +90,70 @@ internal static class OriginalReportValueStore
             .ThenBy(item => item.Ordinal)
             .ThenBy(item => item.Id);
 
+    /// <summary>
+    /// A Case's marked reports with every value each has, from wherever it is
+    /// kept. A value somebody cleared is absent, as one never read is.
+    /// </summary>
+    public static async Task<IReadOnlyList<MarkedOriginalReport>> ListAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var reports = await InMarkOrder(EfDocumentCustodyStore.CurrentAuditReports(context, caseId))
+            .Select(item => new { item.Id, item.VersionId, item.OriginalReportReadState })
+            .ToArrayAsync(cancellationToken);
+        if (reports.Length == 0)
+        {
+            return [];
+        }
+
+        var versionIds = reports.Select(item => item.VersionId).ToArray();
+        var fileNames = await context.Set<DocumentVersionEntity>()
+            .Where(item => versionIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.FileName, cancellationToken);
+        var occurrenceIds = reports.Select(item => item.Id).ToArray();
+        var rows = await context.OriginalReportValues.AsNoTracking()
+            .Where(item => occurrenceIds.Contains(item.OccurrenceId) && item.Value != null)
+            .OrderBy(item => item.Position)
+            .ToArrayAsync(cancellationToken);
+        var caseEntity = await context.Cases.AsNoTracking()
+            .SingleAsync(item => item.Id == caseId, cancellationToken);
+        var first = await FirstAsync(context, caseEntity, cancellationToken);
+        var details = first?.OccurrenceId is null
+            ? []
+            : await context.CaseAssessmentFields.AsNoTracking()
+                .Where(item => item.WorkId == caseId && DetailPaths.Contains(item.FieldPath))
+                .ToArrayAsync(cancellationToken);
+        return
+        [
+            .. reports.Select(report =>
+            {
+                var kept = rows.Where(row => row.OccurrenceId == report.Id).ToArray();
+                var values = kept
+                    .Where(row => row.FieldPath != OriginalReportFields.ValuationAdjustment)
+                    .ToDictionary(row => row.FieldPath, row => row.Value!, StringComparer.Ordinal);
+                if (report.Id == first?.OccurrenceId)
+                {
+                    foreach (var detail in details)
+                    {
+                        values[detail.FieldPath] = detail.Value;
+                    }
+                }
+
+                return new MarkedOriginalReport(
+                    report.Id,
+                    fileNames[report.VersionId],
+                    report.OriginalReportReadState,
+                    values,
+                    [
+                        .. kept.Where(row => row.FieldPath == OriginalReportFields.ValuationAdjustment)
+                            .Select(row => new OriginalReportAdjustment(row.Label, row.Value!))
+                    ]);
+            })
+        ];
+    }
+
     /// <summary>The time a report marked now takes: after every other mark on the Case.</summary>
     public static async Task<DateTimeOffset> NextMarkTimeAsync(
         PegasusDbContext context,
@@ -462,5 +526,16 @@ internal static class OriginalReportValueStore
         existing.RecordedByKind = recordedByKind;
         existing.RecordedBy = recordedBy;
         existing.RecordedAtUtc = recordedAtUtc;
+    }
+}
+
+/// <summary>The marked reports as the Case page and the connector read them.</summary>
+internal sealed class EfMarkedOriginalReportQueries(
+    IDbContextFactory<PegasusDbContext> contextFactory) : IMarkedOriginalReportQueries
+{
+    public async Task<IReadOnlyList<MarkedOriginalReport>> ListAsync(Guid caseId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await OriginalReportValueStore.ListAsync(context, caseId, cancellationToken);
     }
 }

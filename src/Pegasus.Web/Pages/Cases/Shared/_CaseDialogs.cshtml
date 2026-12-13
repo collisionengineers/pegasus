@@ -505,7 +505,7 @@
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
                 </button>
             </div>
-            <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="CreateAudit">
+            <form method="post" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-page-handler="CreateAudit" data-create-audit-form>
                 <input type="hidden" name="id" value="@workflow.CaseId" />
                 <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />

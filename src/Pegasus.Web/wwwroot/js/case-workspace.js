@@ -121,6 +121,69 @@
         var input = document.querySelector('input[name="editLeaseToken"]');
         return input ? input.value : '';
     }
+    // ---- the Original report box: which report it shows -----------------
+    // The address names the report staff chose to see, and every redraw of
+    // the page keeps it: an act answered in place repeats it in a header,
+    // since its redirect carries none.
+    function chosenReport() {
+        return new URL(window.location.href).searchParams.get('original');
+    }
+    function chooseReport(url, key) {
+        if (key) { url.searchParams.set('original', key); } else { url.searchParams.delete('original'); }
+        return url.toString();
+    }
+    function inPlaceHeaders() {
+        var headers = { 'X-Requested-With': 'fetch', 'Accept': 'text/html' };
+        var chosen = chosenReport();
+        if (chosen) { headers['X-Pegasus-Original-Report'] = chosen; }
+        return headers;
+    }
+    // Another report is drawn from the box's own fragment, so the page stays
+    // where it is. A choice that cannot be redrawn loads the page on it. A
+    // value typed while the fragment was read belongs to the report still
+    // shown: it is saved first, and the choice is made again after it.
+    function pickReport(link) {
+        var key = new URL(link.href, window.location.href).searchParams.get('original');
+        afterCommit(function () {
+            submitting = true;
+            showOriginalReport(key).catch(function () {
+                window.location.assign(chooseReport(new URL(window.location.href), key));
+                return true;
+            }).then(function (drawn) {
+                submitting = false;
+                if (!drawn) { pickReport(link); }
+                settleQueue();
+            });
+        });
+    }
+    function showOriginalReport(key) {
+        var address = new URL(window.location.href);
+        address.searchParams.set('section', 'original-report');
+        var headers = { 'Accept': 'text/html' };
+        var lease = editLeaseToken();
+        if (lease) { headers['X-Pegasus-Edit-Lease'] = lease; }
+        return fetch(fragmentPath + new URL(chooseReport(address, key)).search, {
+            credentials: 'same-origin', cache: 'no-store', headers: headers
+        }).then(function (response) {
+            if (!response.ok || response.redirected) { throw new Error('original report: ' + response.status); }
+            return response.text();
+        }).then(function (html) {
+            var box = document.querySelector('[data-original-report-box]');
+            if (box && holdsUnsent(box)) { commitPending = true; }
+            if (commitTimer !== null || commitPending) { return false; }
+            var next = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-original-report-box]');
+            if (!box || !next) { throw new Error('original report: not returned'); }
+            box.replaceWith(next);
+            bindMounted(next.parentElement);
+            window.history.replaceState(window.history.state, '', chooseReport(new URL(window.location.href), key));
+            record.querySelectorAll('[data-section-link], [data-case-view-row] a').forEach(function (other) {
+                other.href = chooseReport(new URL(other.href), key);
+            });
+            var shown = next.querySelector('[data-original-report-row] [aria-current]');
+            if (shown) { shown.focus({ preventScroll: true }); }
+            return true;
+        });
+    }
     function mount(placeholder, then) {
         var key = placeholder.getAttribute('data-lazy');
         if (!key) {
@@ -250,7 +313,7 @@
                     throw new Error('notes page: invalid response');
                 }
                 if (window.history && window.history.replaceState) {
-                    window.history.replaceState(null, '', address.pathname + address.search + address.hash);
+                    window.history.replaceState(null, '', chooseReport(address, chosenReport()));
                 }
                 current.replaceWith(next);
                 bindMounted(next.parentElement || next);
@@ -1403,7 +1466,7 @@
     }
     function focusedControl() {
         var control = document.activeElement;
-        if (!control || !main || !main.contains(control)) { return null; }
+        if (!control || !main || !(main.contains(control) || control.closest('[data-original-report-box]'))) { return null; }
         var host = control.id ? null : control.closest('.record-section[id]');
         if (!control.id && !host) { return null; }
         var block = control.closest('[data-wording-block]');
@@ -1465,6 +1528,31 @@
         var scope = key.scope ? document.getElementById(key.scope) : document;
         return scope ? scope.querySelectorAll(key.like)[key.at] || null : null;
     }
+    function unsentValues(root) {
+        return Array.prototype.filter.call(
+            root.querySelectorAll('input[id], textarea[id], [data-original-report-box] select[id]'), unsentControl).map(function (control) {
+            return { id: control.id, control: control, kind: focusKind(control), value: control.value, checked: control.checked };
+        });
+    }
+    // A value the commit being answered carried is no longer unsent: the
+    // redraw shows it as it was saved.
+    function putValuesBack(values) {
+        values.forEach(function (was) {
+            var control = document.getElementById(was.id);
+            if (!control || control === was.control || !unsentControl(was.control)
+                || unsentControl(control) || focusKind(control) !== was.kind) { return; }
+            if (control.type === 'checkbox' || control.type === 'radio') { control.checked = was.checked; } else { control.value = was.value; }
+        });
+    }
+    // The aside drawn again while staff may be typing in its Original report
+    // box: what they typed, and where they are in it, stay.
+    function swapAside(current, next) {
+        var values = unsentValues(current);
+        var focused = current.contains(document.activeElement) ? focusedControl() : null;
+        current.replaceWith(next);
+        putValuesBack(values);
+        refocus(focused);
+    }
     function openWork() {
         var active = document.activeElement;
         return {
@@ -1476,9 +1564,7 @@
                     focus: inside ? Array.prototype.indexOf.call(details.querySelectorAll('summary, ' + FOCUSABLE), active) : -1
                 };
             }),
-            values: Array.prototype.filter.call(record.querySelectorAll('input[id], textarea[id]'), unsentControl).map(function (control) {
-                return { id: control.id, control: control, kind: focusKind(control), value: control.value, checked: control.checked };
-            }),
+            values: unsentValues(record),
             scrolls: SCROLLED.map(function (selector) {
                 var scroller = document.querySelector(selector);
                 return scroller ? scroller.scrollTop : 0;
@@ -1487,11 +1573,7 @@
     }
     function putOpenWorkBack(held) {
         if (!held) { return; }
-        held.values.forEach(function (was) {
-            var control = document.getElementById(was.id);
-            if (!control || control === was.control || unsentControl(control) || focusKind(control) !== was.kind) { return; }
-            if (control.type === 'checkbox' || control.type === 'radio') { control.checked = was.checked; } else { control.value = was.value; }
-        });
+        putValuesBack(held.values);
         held.menus.forEach(function (was) {
             var details = findDisclosure(was.key);
             if (!details || details.open) { return; }
@@ -1688,6 +1770,14 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            // The box opened on what it has just saved, also where the answer
+            // does not draw the aside.
+            (command.sent || []).forEach(function (state) {
+                var name = state.control.name || '';
+                if (name.indexOf('originalReportValues[') !== 0) { return; }
+                var opened = caseForm().elements.namedItem(name.replace('originalReportValues[', 'originalReportOpened['));
+                if (opened) { opened.value = state.value; }
+            });
             if (command.mileageRevision === mileageRevision) {
                 var mileageForm = caseForm();
                 var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
@@ -1780,7 +1870,7 @@
                     }
                 });
             }
-            current.replaceWith(next);
+            if (keepSections && selector === '[data-case-aside]') { swapAside(current, next); } else { current.replaceWith(next); }
         });
         if (commitLanded) {
             // The ribbon's status word says it; the notice would say it again.
@@ -1949,7 +2039,7 @@
             bindMounted(main);
             measure();
             spy();
-            window.history.replaceState(null, '', href);
+            window.history.replaceState(null, '', chooseReport(new URL(href, window.location.href), chosenReport()));
         }).catch(function () {
             window.location.assign(href);
         });
@@ -2025,7 +2115,11 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toUpperCase();
         var pin = pinAct(form, body);
-        var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' } };
+        // Create audit starts on our own report, whatever was shown before it.
+        if (form.hasAttribute('data-create-audit-form')) {
+            window.history.replaceState(window.history.state, '', chooseReport(new URL(window.location.href), null));
+        }
+        var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: inPlaceHeaders() };
         if (method === 'GET') {
             var url = new URL(action, window.location.href);
             // A dialog the page was opened with (?dialog=tasks) is not carried into
@@ -2156,7 +2250,7 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         return fetch(action, {
             method: 'POST', body: body, credentials: 'same-origin', redirect: 'follow',
-            headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' }
+            headers: inPlaceHeaders()
         }).then(function (response) {
             if (!samePage(response.url || action)) {
                 throw new Error('The action left the Case before its result was confirmed.');
@@ -2193,7 +2287,7 @@
             ['[data-case-notices]', '[data-case-aside]'].forEach(function (selector) {
                 var current = document.querySelector(selector);
                 var next = parsed.querySelector(selector);
-                if (current && next) { current.replaceWith(next); bindMounted(next); }
+                if (current && next) { swapAside(current, next); bindMounted(next); }
             });
             if (tileId) {
                 if (changesTile) { redrawImageTile(parsed, tileId, toReport); } else { redrawTagPickers(parsed, tileId); }
@@ -2791,6 +2885,13 @@
             });
             return;
         }
+        if (link.hasAttribute('data-original-report-pick')) {
+            // A change not yet sent lands first; the box is then drawn on the
+            // other report.
+            event.preventDefault();
+            pickReport(link);
+            return;
+        }
         if (!queueBusy()) {
             releaseOnLeaving(link);
             return;
@@ -2958,7 +3059,7 @@
         ['[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '[data-case-aside]'].forEach(function (selector) {
             var current = document.querySelector(selector);
             var next = parsed.querySelector(selector);
-            if (current && next) { current.replaceWith(next); bindMounted(next); }
+            if (current && next) { swapAside(current, next); bindMounted(next); }
         });
         var currentFiles = sectionFor('files');
         var nextFiles = parsed.getElementById('section-files');
@@ -6907,9 +7008,12 @@
                 var done = false;
                 var serverAnnounced = false;
                 var action = snapshotForm.getAttribute('action') || window.location.href;
+                var headers = { 'X-Requested-With': 'fetch', 'Accept': 'text/html' };
+                var shownReport = new URL(window.location.href).searchParams.get('original');
+                if (shownReport) { headers['X-Pegasus-Original-Report'] = shownReport; }
                 fetch(action, {
                     method: 'POST', body: body, credentials: 'same-origin', redirect: 'follow',
-                    headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' }
+                    headers: headers
                 }).then(function (response) {
                     if (!response.ok) { throw new Error(snapshotFailureMessage()); }
                     return response.text();

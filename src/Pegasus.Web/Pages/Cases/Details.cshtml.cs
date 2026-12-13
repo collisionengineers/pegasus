@@ -71,6 +71,7 @@ public sealed partial class DetailsModel(
     IRepairSpecificationSnapshotStore specificationSnapshots,
     IUnroadworthyReasonBankStore unroadworthyReasonBank,
     ICaseAssetPreparationQueries caseAssetPreparationQueries,
+    IMarkedOriginalReportQueries originalReportQueries,
     CaseEditLeases leases,
     CaseEditRequestWatch editRequestWatch,
     IHostApplicationLifetime hostLifetime,
@@ -395,11 +396,12 @@ public sealed partial class DetailsModel(
     public CaseQueriesSection? QueriesSection { get; private set; }
 
     /// <summary>
-    /// The Repair Spec fragment's frame and data: it draws only the workflow,
-    /// lease, works and the accepted data, so it reads those and not the page
-    /// frame's documents, notes, Triage, tasks and query route.
+    /// The frame of the Repair Spec fragment and of the Original report box's:
+    /// they draw only the workflow, lease and works, and the Repair Spec the
+    /// accepted data, so they read those and not the page frame's documents,
+    /// notes, Triage, tasks and query route.
     /// </summary>
-    private CaseSectionFrame? estimateFrame;
+    private CaseSectionFrame? narrowFrame;
 
     private CaseDataProjection? estimateData;
 
@@ -410,7 +412,7 @@ public sealed partial class DetailsModel(
         ?? AlertsSection?.Frame
         ?? FilesSection?.Frame
         ?? QueriesSection?.Frame
-        ?? estimateFrame;
+        ?? narrowFrame;
 
     public CaseWorkflowRecord? CurrentWorkflow => Case?.Workflow ?? SectionFrame?.Workflow;
     public CaseSearchItem? CurrentSummary => Case?.Summary ?? SectionFrame?.Summary;
@@ -964,7 +966,6 @@ public sealed partial class DetailsModel(
             : await otherHistory;
         ReportDeliveryMessage = await RenderReportDeliveryMessageAsync(actor, cancellationToken);
         ApplyReportDeliverySubject();
-        OriginalReport = ReadOriginalReport();
         // A refused send lands back here with the dialog open on its notice
         // (v48 item N), only where the page offers the send.
         OpenDialog = EstimateDialogOf(dialog)
@@ -1066,15 +1067,19 @@ public sealed partial class DetailsModel(
         }
 
         // The Tasks and Case alerts dialogs' bodies are fetched here as each
-        // opens, and the alert check at each press; none is a section, so the
+        // opens, the alert check at each press, and the aside's Original report
+        // box as staff change which report it shows; none is a section, so the
         // section vocabulary names none of them.
-        var key = section is "tasks" or "alerts" or "alert-check" ? section : NormalizeSection(section);
+        var key = section is "tasks" or "alerts" or "alert-check" or "original-report"
+            ? section
+            : NormalizeSection(section);
         var view = key switch
         {
             "tasks" => TasksView,
             "alerts" => AlertsView,
             "alert-check" => AlertCheckView,
             "estimate" => EstimateView,
+            "original-report" => OriginalReportView,
             _ => LazySectionViews.GetValueOrDefault(key)
         };
         if (view is null)
@@ -1142,6 +1147,12 @@ public sealed partial class DetailsModel(
                 case "estimate":
                     return await GetEstimateFragmentAsync(
                         id, actor, estimate, dialog, renderLeaseToken, cancellationToken);
+                case "original-report":
+                    if (!await LoadOriginalReportBoxAsync(id, actor, cancellationToken))
+                    {
+                        return FragmentNotFound();
+                    }
+                    break;
                 case "queries":
                     QueriesSection = await getCaseQueriesSection.ExecuteAsync(new(id, actor), cancellationToken);
                     if (QueriesSection is null)
@@ -1265,6 +1276,7 @@ public sealed partial class DetailsModel(
         // Report Preview is part of the initial Case response even when the
         // heavier Files gallery is deferred.
         var preparations = reads.Start(token => caseAssetPreparationQueries.ListForCaseAsync(id, token));
+        var marked = reads.Start(token => ReadMarkedOriginalReportsAsync(id, token));
         var valuationReads = rendered.Contains("valuation")
             ? reads.Start(token => ReadValuationSectionAsync(id, actor, work, token))
             : null;
@@ -1310,6 +1322,7 @@ public sealed partial class DetailsModel(
                 ?? throw new InvalidOperationException("The Case queries section is unavailable.");
         }
         AssetPreparations = await preparations;
+        markedOriginalReports = await marked;
         if (valuationReads is not null)
         {
             ApplyValuationSection(await valuationReads);
@@ -1576,6 +1589,9 @@ public sealed partial class DetailsModel(
         string? claimantAddress,
         string? storageLocation,
         [FromForm(Name = "assessmentFields")] Dictionary<string, string?>? assessmentFields,
+        Guid? originalReportId,
+        [FromForm(Name = "originalReportOpened")] Dictionary<string, string?>? originalReportOpened,
+        [FromForm(Name = "originalReportValues")] Dictionary<string, string?>? originalReportValues,
         decimal? storagePerDay,
         decimal? recoveryCharge,
         Guid? signOffEngineerId,
@@ -1878,6 +1894,7 @@ public sealed partial class DetailsModel(
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),
                     Estimate = estimate,
+                    OriginalReport = SubmittedOriginalReport(originalReportId, originalReportOpened, originalReportValues),
                     Overview = !overviewSubmitted ? null : new(
                         Submitted(nameof(claimantName), claimantName, Accepted(data.Claimant.Name)?.Value),
                         Submitted(nameof(claimantContactNumber), claimantContactNumber, Accepted(data.Claimant.ContactNumber)?.Value),
@@ -2459,6 +2476,12 @@ public sealed partial class DetailsModel(
         {
             var value = AssessmentEditorValue(field[17..^1]);
             return DisplayValue(field, value ?? string.Empty);
+        }
+        if (OriginalReport is { } box
+            && box.Figures.Concat(box.More).FirstOrDefault(row =>
+                field == CaseWorkspaceLabels.OriginalReportBox.FormName(row.Key)) is { } reportFigure)
+        {
+            return reportFigure.Text ?? DisplayValue(field, string.Empty);
         }
         if (field == "signOffEngineerId") return SignOffEngineerDisplayName;
         if (field == "storagePerDay") return AssessmentValue(AssessmentVocabulary.SettlementStoragePerDay);

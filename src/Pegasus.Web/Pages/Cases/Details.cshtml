@@ -81,6 +81,7 @@
     var workflow = details.Workflow;
     var summary = details.Summary;
     var editing = Model.IsEditing;
+    var originalReport = Model.OriginalReportRoute;
 }
 
 @* The record's notices sit above the card; each carries the shared dismiss. *@
@@ -101,7 +102,7 @@
                 @foreach (var entry in OperatorLabels.CaseWorkspace.Sections.Where(entry => Model.SectionIsShown(entry.Key)))
                 {
                     <a class="section-link" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
-                       asp-route-section="@entry.Key" asp-route-view="@Model.ViewRoute" asp-fragment="section-@entry.Key" data-section-link="@entry.Key"
+                       asp-route-section="@entry.Key" asp-route-view="@Model.ViewRoute" asp-route-original="@originalReport" asp-fragment="section-@entry.Key" data-section-link="@entry.Key"
                        aria-current="@(Model.SectionLinkKey == entry.Key ? "true" : "false")">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(entry.Icon)" /></svg>
                         <span>@entry.Label</span>

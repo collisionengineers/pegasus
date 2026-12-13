@@ -370,7 +370,10 @@ public sealed class CaseWorkspaceScriptContractTests
         var show = script[start..script.IndexOf("\n    }", start, StringComparison.Ordinal)];
         Assert.Contains("var section = sectionFor('estimate');", show, StringComparison.Ordinal);
         Assert.Contains("section.replaceWith.apply(section, incoming);", show, StringComparison.Ordinal);
-        Assert.Contains("window.history.replaceState(null, '', href);", show, StringComparison.Ordinal);
+        Assert.Contains(
+            "window.history.replaceState(null, '', chooseReport(new URL(href, window.location.href), chosenReport()));",
+            show,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("swap(", show, StringComparison.Ordinal);
         // The part is fetched from the fragment route with the lease header
         // (not by a full-page GET), and a choice that cannot be redrawn still
@@ -1176,5 +1179,33 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (!carrier.value && !emptied) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (assigned.indexOf(row) < 0) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (identity) { identity.value = ''; }", grid, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Original report box changes report in place: what staff typed is
+    /// saved first, the fragment carries the lease, the address keeps the
+    /// choice, and every act answered in place repeats it. Create audit starts
+    /// on our own report.
+    /// </summary>
+    [Fact]
+    public void ChoosingAnOriginalReportSavesFirstAndTheAddressKeepsTheChoice()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var pick = FunctionBody(script, "    function pickReport(link) {", "    ");
+        Assert.Contains("afterCommit(function () {", pick, StringComparison.Ordinal);
+        Assert.Contains("if (!drawn) { pickReport(link); }", pick, StringComparison.Ordinal);
+
+        var show = FunctionBody(script, "    function showOriginalReport(key) {", "    ");
+        Assert.Contains("headers['X-Pegasus-Edit-Lease'] = lease;", show, StringComparison.Ordinal);
+        Assert.True(
+            show.IndexOf("if (box && holdsUnsent(box)) { commitPending = true; }", StringComparison.Ordinal)
+                < show.IndexOf("box.replaceWith(next);", StringComparison.Ordinal),
+            "A value not yet saved must hold the box it was typed into.");
+        Assert.Contains("window.history.replaceState(", show, StringComparison.Ordinal);
+
+        Assert.Contains("headers['X-Pegasus-Original-Report'] = chosen;", script, StringComparison.Ordinal);
+        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) {", script, StringComparison.Ordinal);
     }
 }
