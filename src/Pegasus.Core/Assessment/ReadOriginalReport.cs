@@ -191,13 +191,12 @@ public sealed class ReadOriginalReport(
             // arrived yet, may still be the report: nothing is decided on them.
             { Status: StatusHashMismatch or StatusAwaitingOcr } =>
                 Recognition(OriginalReportRecognitionOutcome.Unavailable, null, extracted.Status),
-            { Candidate: null } =>
-                Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status)
-                    with { StatedOutcome = extracted.StatedOutcome },
-            _ => Recognition(
+            { Extraction: { } extraction } => Recognition(
                 OriginalReportRecognitionOutcome.Recognised,
-                OriginalReportPrefillPolicy.Read(extracted.Candidate, asset.ContentHash.ToLowerInvariant()),
-                extracted.Status)
+                OriginalReportPrefillPolicy.Read(extraction, asset.ContentHash.ToLowerInvariant()),
+                extracted.Status),
+            _ => Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status)
+                with { StatedOutcome = extracted.StatedOutcome }
         };
     }
 
@@ -211,9 +210,13 @@ public sealed class ReadOriginalReport(
     {
         var extracted = await ExtractAsync(content, fileName, mediaType, sha256, receiptId, cancellationToken);
         return Outcome(
-            extracted.Status is StatusRead or StatusNoSignature
-                ? OriginalReportPrefillPolicy.Read(extracted.Candidate, sha256)
-                : null,
+            extracted switch
+            {
+                { Extraction: { } extraction } => OriginalReportPrefillPolicy.Read(extraction, sha256),
+                // A document no report signature names printed nothing the cells hold.
+                { Status: StatusNoSignature } => OriginalReportPrefillPolicy.Read(candidate: null, sha256),
+                _ => null
+            },
             extracted.Status);
     }
 
@@ -225,7 +228,7 @@ public sealed class ReadOriginalReport(
 
     /// <summary>
     /// The report file alone, read and matched against the report catalogue:
-    /// its candidate when exactly one report signature matches, and how the
+    /// its extraction when exactly one report signature matches, and how the
     /// reading ended.
     /// </summary>
     private async Task<ReadOriginalReportExtraction> ExtractAsync(
@@ -274,7 +277,7 @@ public sealed class ReadOriginalReport(
             new(receiptId, sha256, Occurrence: 0, ReaderVersion: read.ReaderVersion, SourceLabel: fileName));
         return extraction.Candidate is null
             ? new(null, StatusNoSignature, PrincipalMailClassificationPolicy.FileStatedOutcome(read.Content))
-            : new(extraction.Candidate, StatusRead);
+            : new(extraction, StatusRead);
     }
 
     private static OriginalReportReading? Outcome(OriginalReportReading? reading, string outcome)
@@ -293,7 +296,7 @@ public sealed class ReadOriginalReport(
     }
 
     private sealed record ReadOriginalReportExtraction(
-        ThirdPartyReportCandidate? Candidate,
+        ThirdPartyReportExtractionResult? Extraction,
         string Status,
         AuditAssessment? StatedOutcome = null);
 

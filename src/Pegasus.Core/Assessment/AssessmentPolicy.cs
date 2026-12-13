@@ -554,8 +554,14 @@ public static class AssessmentPolicy
     public static string? NormalizeDerivedField(string path, string? rawValue) =>
         NormalizeValue(AssessmentVocabulary.Definitions[path], rawValue);
 
-    private static string? NormalizeValue(AssessmentFieldDefinition definition, string? rawValue)
+    /// <summary>
+    /// Canonicalizes one value against a definition the caller holds: the
+    /// vocabulary's, or one of a marked original report's
+    /// (<see cref="OriginalReportFields"/>). Blank is null.
+    /// </summary>
+    public static string? NormalizeValue(AssessmentFieldDefinition definition, string? rawValue)
     {
+        ArgumentNullException.ThrowIfNull(definition);
         if (string.IsNullOrWhiteSpace(rawValue))
         {
             return null;
@@ -632,6 +638,21 @@ public static class AssessmentPolicy
                         nameof(rawValue));
                 }
                 return money.ToString("0.00", CultureInfo.InvariantCulture);
+
+            case AssessmentFieldType.Decimal:
+                if (!decimal.TryParse(
+                        value,
+                        NumberStyles.AllowDecimalPoint,
+                        CultureInfo.InvariantCulture,
+                        out var number)
+                    || number < 0
+                    || decimal.Round(number, 2) != number)
+                {
+                    throw new ArgumentException(
+                        $"The value for '{definition.Path}' must be a non-negative number with at most two decimal places.",
+                        nameof(rawValue));
+                }
+                return number.ToString("0.##", CultureInfo.InvariantCulture);
 
             case AssessmentFieldType.Flag:
                 return value.ToLowerInvariant() switch

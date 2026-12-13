@@ -87,6 +87,7 @@ public sealed class ReadOriginalReportTests
 
         Assert.NotNull(reading);
         Assert.Equal("Connexus Vehicle Assessors", reading.Assessor);
+        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570/PK"), reading.Figures);
         Assert.Equal(Staff, Assert.Single(harness.Documents.Requests).Actor);
     }
 

@@ -32,7 +32,16 @@ public sealed record OriginalReportReading(
     string? MileageRawText = null,
     long? CandidateMileage = null,
     string? CandidateMileageUnit = null,
-    bool MileageNotReading = false);
+    bool MileageNotReading = false)
+{
+    /// <summary>
+    /// The report's other printed figures (<see cref="OriginalReportFields"/>),
+    /// read with the file itself. A reading recorded at intake has none: the
+    /// report is not filed yet, and its figures are kept with the filed
+    /// document.
+    /// </summary>
+    public IReadOnlyList<OriginalReportFigure> Figures { get; init; } = [];
+}
 
 /// <summary>
 /// A printed outcome or status as the report's reading left it: the usable
@@ -163,6 +172,14 @@ public static class OriginalReportPrefillPolicy
             candidate.Vehicle.Mileage?.Source.RawValue,
             InstructionFieldEngine.ParseMileage(candidate.Vehicle.Mileage?.Source.NormalizedValue),
             candidate.Vehicle.Mileage?.Source.Disposition == SourceCandidateDisposition.Ambiguous);
+    }
+
+    /// <summary>The same reading with the report's other printed figures.</summary>
+    public static OriginalReportReading Read(ThirdPartyReportExtractionResult extraction, string sha256)
+    {
+        ArgumentNullException.ThrowIfNull(extraction);
+        var reading = Read(extraction.Candidate, sha256);
+        return reading with { Figures = OriginalReportFields.Figures(extraction, reading) };
     }
 
     /// <summary>

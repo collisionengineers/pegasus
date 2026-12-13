@@ -527,6 +527,82 @@ public sealed partial class ThirdPartyReportExtractionTests
         }
     }
 
+    /// <summary>
+    /// The figures beside the four details, each in its field's own form, so
+    /// the box shows what the report printed and nothing it did not.
+    /// </summary>
+    [Fact]
+    public void MontgomerysPrintedFiguresAreRead()
+    {
+        var figures = Figures(MontgomeryCosts);
+
+        Assert.Equal("115977", figures[OriginalReportFields.Mileage]);
+        Assert.Equal("miles", figures[OriginalReportFields.MileageUnit]);
+        Assert.Equal("Glasses", figures[OriginalReportFields.Guide]);
+        Assert.Equal("14223.00", figures[OriginalReportFields.Trade]);
+        Assert.Equal("18880.00", figures[OriginalReportFields.Retail]);
+        Assert.Equal("DA/425", figures[OriginalReportFields.Reference]);
+        Assert.DoesNotContain(OriginalReportFields.Mid, figures.Keys);
+        Assert.DoesNotContain(OriginalReportFields.SalvageCategory, figures.Keys);
+    }
+
+    [Fact]
+    public void LairdsTotalLossReportGivesItsSalvageFigures()
+    {
+        var figures = Figures(LairdTotalLoss);
+
+        Assert.Equal("S", figures[OriginalReportFields.SalvageCategory]);
+        Assert.Equal("990.30", figures[OriginalReportFields.SalvageValue]);
+        Assert.Equal("26-1941005/2595303", figures[OriginalReportFields.Reference]);
+    }
+
+    /// <summary>sPrint prints one number of days, so no longest duration is given.</summary>
+    [Fact]
+    public void ARepairDurationPrintedAsOneNumberGivesNoLongest()
+    {
+        var figures = Figures(SPrintTotals);
+
+        Assert.Equal("10", figures[OriginalReportFields.MinimumRepairDays]);
+        Assert.DoesNotContain(OriginalReportFields.MaximumRepairDays, figures.Keys);
+    }
+
+    [Fact]
+    public void EachPrintedAdjustmentIsKeptInOrderWithItsLabel()
+    {
+        var adjustments = ReadingOf(MontgomeryTwoEqualAdjustments).Figures
+            .Where(figure => figure.Path == OriginalReportFields.ValuationAdjustment)
+            .ToArray();
+
+        Assert.Collection(
+            adjustments,
+            first => Assert.Equal((0, "5560.00", "Urban edition adjustment"), (first.Position, first.Value, first.Label)),
+            second => Assert.Equal((1, "5560.00", "Condition adjustment"), (second.Position, second.Value, second.Label)));
+    }
+
+    /// <summary>The four details are the reading's own, so no figure repeats one.</summary>
+    [Fact]
+    public void NoFigureRepeatsADetail()
+    {
+        foreach (var text in new[] { ConnexusHeader, MontgomeryCosts, LairdTotalLoss, SPrintTotals })
+        {
+            Assert.DoesNotContain(
+                ReadingOf(text).Figures,
+                figure => AssessmentVocabulary.Definitions.ContainsKey(figure.Path));
+        }
+    }
+
+    private static Dictionary<string, string> Figures(string text) =>
+        ReadingOf(text).Figures
+            .Where(figure => figure.Path != OriginalReportFields.ValuationAdjustment)
+            .ToDictionary(figure => figure.Path, figure => figure.Value);
+
+    private static OriginalReportReading ReadingOf(string text)
+    {
+        var result = Read(text);
+        Assert.NotNull(result.Candidate);
+        return OriginalReportPrefillPolicy.Read(result, new string('a', 64));
+    }
+
     private static OriginalReportReading Cells(string text)
     {
         var result = Read(text);
