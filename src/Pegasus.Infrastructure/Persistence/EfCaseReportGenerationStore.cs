@@ -380,11 +380,8 @@ public sealed class EfCaseReportGenerationStore(
                     && item.Kind == nameof(CaseReportArtifactKind.AssessmentReport),
                 cancellationToken)
             .ConfigureAwait(false);
-        // An initial report has no fee note: it comes with the report after
-        // the repairer's invoice.
         if (generation.State != nameof(CaseReportGenerationState.Confirmed)
-            || report?.State != nameof(CaseReportArtifactStatus.Confirmed)
-            || (generation.IsInitial && request.Kind == CaseReportArtifactKind.FeeNote))
+            || report?.State != nameof(CaseReportArtifactStatus.Confirmed))
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }

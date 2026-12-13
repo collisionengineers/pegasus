@@ -38,9 +38,7 @@ internal static class AssessmentReportLayout
     /// Exactly the requested artifact kind. An assessment report ends with
     /// the fee note's own pages: the same fee facts and the same accepted
     /// terms the separate document prints, after a page break, in one
-    /// document. An initial report
-    /// (<see cref="AssessmentReportSnapshot.InitialReport"/>) has no fee note,
-    /// so it ends with the report's own last page.
+    /// document.
     /// The Principal's own invoice is <see cref="UlaInvoiceLayout"/>'s.
     /// </summary>
     internal static Document Compose(
@@ -90,10 +88,7 @@ internal static class AssessmentReportLayout
                     break;
                 default:
                     Pages(feeNote: false, column => Report(column, snapshot, images));
-                    if (!snapshot.InitialReport)
-                    {
-                        Pages(feeNote: true, column => FeeNote(column, snapshot));
-                    }
+                    Pages(feeNote: true, column => FeeNote(column, snapshot));
                     break;
             }
         });
