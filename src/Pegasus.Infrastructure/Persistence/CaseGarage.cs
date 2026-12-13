@@ -113,9 +113,10 @@ internal static class CaseGarage
     /// <summary>
     /// The Garage authorisation and invoice Audits a stored fact may now move
     /// on: one Held on its automatic hold for the repair invoice that has a
-    /// confirmed Repair invoice, and one Not ready on its way into Review,
-    /// with no Engineer, whose instruction and images are complete and whose
-    /// External estimate is confirmed. A Case somebody is editing is left for
+    /// confirmed Repair invoice, and one Not ready whose instruction and
+    /// images are complete and which now lacks nothing
+    /// (<see cref="CaseReadinessReads.WaitingForNothing"/>), its External
+    /// estimate included. A Case somebody is editing is left for
     /// the next run, so the session's version does not move under it. The
     /// page after <paramref name="after"/> in Case id order, so a run passes
     /// over a candidate it could not move.
@@ -128,10 +129,9 @@ internal static class CaseGarage
         CancellationToken cancellationToken)
     {
         var afterId = after ?? Guid.Empty;
-        var notReady = nameof(CaseLifecycleState.NotReady);
         var held = nameof(CaseLifecycleState.Held);
         var audit = CaseTypeCodes.ToCode(CaseType.Audit);
-        var estimates = Confirmed(db, DocumentSemanticRole.ExternalEstimate);
+        var waitingForNothing = CaseReadinessReads.WaitingForNothing(db, db.CaseWorkflows, nowUtc);
         var invoices = Confirmed(db, DocumentSemanticRole.RepairInvoice);
         return await db.CaseWorkflows.AsNoTracking()
             .Where(workflow => workflow.ArchivedAtUtc == null
@@ -142,11 +142,9 @@ internal static class CaseGarage
                 && ((workflow.State == held
                         && workflow.HoldAwaitsRepairInvoice
                         && invoices.Any(invoice => invoice.CaseId == workflow.CaseId))
-                    || (workflow.State == notReady
-                        && workflow.AssignedEngineerId == null
-                        && workflow.Case.InstructionComplete
+                    || (workflow.Case.InstructionComplete
                         && workflow.Case.ImagesComplete
-                        && estimates.Any(estimate => estimate.CaseId == workflow.CaseId))))
+                        && waitingForNothing.Contains(workflow.CaseId))))
             .OrderBy(workflow => workflow.CaseId)
             .Select(workflow => workflow.CaseId)
             .Take(limit)

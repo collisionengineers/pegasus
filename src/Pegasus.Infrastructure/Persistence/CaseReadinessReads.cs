@@ -91,6 +91,26 @@ internal static class CaseReadinessReads
     }
 
     /// <summary>
+    /// Those of <paramref name="workflows"/> the Worker may take out of Not
+    /// ready: no Engineer, not archived, nobody editing, nothing holding the
+    /// Case, and never past Not ready before, so one staff returned stays.
+    /// The decision is asked again under the Case's lock.
+    /// </summary>
+    internal static IQueryable<Guid> WaitingForNothing(
+        PegasusDbContext db, IQueryable<CaseWorkflowEntity> workflows, DateTimeOffset nowUtc)
+    {
+        var notReady = nameof(CaseLifecycleState.NotReady);
+        return Facts(db, workflows.Where(workflow => workflow.State == notReady
+                && workflow.AssignedEngineerId == null
+                && workflow.ArchivedAtUtc == null
+                && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
+                && db.CaseDataSnapshots.Any(snapshot =>
+                    snapshot.WorkId == workflow.CaseId && !snapshot.CompletenessPolicySatisfied)))
+            .Where(CaseReadiness.NothingHolds)
+            .Select(facts => facts.CaseId);
+    }
+
+    /// <summary>
     /// The facts of the Case a store is writing, its unsaved changes to the
     /// Case and its data included. The profile and the filed documents are
     /// read from the database in the caller's transaction, so a store saves

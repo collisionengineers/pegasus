@@ -5,6 +5,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 using static Pegasus.IntegrationTests.CaseDataCompletenessPersistenceTests;
+using static Pegasus.IntegrationTests.CaseReadinessTestData;
 
 namespace Pegasus.IntegrationTests;
 
@@ -218,60 +219,11 @@ public sealed class CaseReadinessFactsPersistenceTests
         await context.SaveChangesAsync();
     }
 
-    private static void Set(CaseDataSnapshotEntity snapshot, string fieldName, string valueKind, string value)
-    {
-        if (snapshot.Fields.SingleOrDefault(
-            field => field.FieldName == fieldName && field.ValueKind == valueKind) is { } row)
-        {
-            row.Value = value;
-            return;
-        }
-
-        var confirmed = valueKind == CaseDataCodes.Confirmed;
-        snapshot.Fields.Add(new()
-        {
-            WorkId = snapshot.WorkId,
-            FieldName = fieldName,
-            ValueKind = valueKind,
-            ValueType = CaseDataCodes.Text,
-            Value = value,
-            SourceKind = confirmed ? CaseDataCodes.StaffCorrection : CaseDataCodes.IntakeEvidence,
-            SourceIdentity = "readiness-facts",
-            SourceLabel = "Readiness facts",
-            PolicyKey = "readiness-facts",
-            PolicyVersion = 1,
-            ConfirmedByActor = confirmed ? "readiness-facts" : null,
-            ConfirmedAtUtc = confirmed ? snapshot.AcceptedAtUtc : null
-        });
-    }
-
     private static async Task FileAsync(
         CaseDataHarness harness, DocumentSemanticRole role, DocumentCustodyStatus custody)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
-        var filedAtUtc = harness.TimeProvider.GetUtcNow();
-        var ordinal = 100 + await context.Set<DocumentOccurrenceEntity>()
-            .CountAsync(occurrence => occurrence.CaseId == harness.CaseId);
-        var documentId = Guid.NewGuid();
-        var versionId = Guid.NewGuid();
-        var identity = documentId.ToString("N");
-        context.AddRange(
-            new CaseDocumentEntity
-            {
-                Id = documentId, CaseId = harness.CaseId, Ordinal = ordinal, SourceOccurrenceIdentity = identity
-            },
-            new DocumentVersionEntity
-            {
-                Id = versionId, DocumentId = documentId, Version = 1, FileName = "filed.pdf",
-                MediaType = "application/pdf", ContentLength = 3, Sha256 = new string('b', 64),
-                CustodyStatus = custody, CreatedAtUtc = filedAtUtc, CreatedBy = "readiness-facts", IsCurrent = true
-            },
-            new DocumentOccurrenceEntity
-            {
-                Id = Guid.NewGuid(), CaseId = harness.CaseId, DocumentId = documentId, VersionId = versionId,
-                Ordinal = ordinal, SemanticRole = role, Source = DocumentSource.StaffUpload,
-                SourceOccurrenceIdentity = identity, RecordedAtUtc = filedAtUtc, OperationKey = identity
-            });
-        await context.SaveChangesAsync();
+        await CaseReadinessTestData.FileAsync(
+            context, harness.CaseId, role, custody, harness.TimeProvider.GetUtcNow());
     }
 }

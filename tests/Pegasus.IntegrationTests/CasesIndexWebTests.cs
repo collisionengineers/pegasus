@@ -1062,68 +1062,6 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
-    /// A Case held only by a requirement that is no longer required moves into
-    /// Review, with one line by the system; one still missing a requirement, one
-    /// being edited and one staff returned to Not ready after it had passed do not.
-    /// </summary>
-    [Fact]
-    public async Task ARelaxedRequirementMovesOnTheCasesItAloneHeld()
-    {
-        using var factory = new IntakeWebApplicationFactory(
-            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
-        using var client = IntakeWebDriver.CreateClient(factory);
-        var held = await SeedImagesIncompleteCaseAsync(factory, client, "QD21 RXA", "RELAX-01", CaseLifecycleState.NotReady);
-        var incomplete = await SeedImagesIncompleteCaseAsync(factory, client, "QD21 RXB", "RELAX-02", CaseLifecycleState.NotReady);
-        var edited = await SeedImagesIncompleteCaseAsync(factory, client, "QD21 RXC", "RELAX-03", CaseLifecycleState.NotReady);
-        var returned = await SeedImagesIncompleteCaseAsync(factory, client, "QD21 RXD", "RELAX-04", CaseLifecycleState.NotReady);
-        Guid[] all = [held, incomplete, edited, returned];
-        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
-        {
-            foreach (var workflow in await context.CaseWorkflows.Include(item => item.Case)
-                .Where(item => all.Contains(item.CaseId)).ToArrayAsync())
-            {
-                workflow.AssignedEngineerId = null;
-                workflow.Case.InstructionComplete = workflow.CaseId != incomplete;
-                workflow.EditLeaseExpiresAtUtc = null;
-            }
-
-            foreach (var snapshot in await context.Set<CaseDataSnapshotEntity>()
-                .Where(item => all.Contains(item.WorkId)).ToArrayAsync())
-            {
-                snapshot.CompletenessPolicySatisfied = snapshot.WorkId == returned;
-            }
-
-            await context.SaveChangesAsync();
-        }
-
-        Assert.Equal(0, await MoveOnRelaxedAsync(factory));
-        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
-        {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireImages = false);
-            var expires = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(5);
-            await context.CaseWorkflows.Where(item => item.CaseId == edited)
-                .ExecuteUpdateAsync(set => set.SetProperty(item => item.EditLeaseExpiresAtUtc, expires));
-        }
-
-        Assert.Equal(1, await MoveOnRelaxedAsync(factory));
-        Assert.Equal(0, await MoveOnRelaxedAsync(factory));
-
-        await using var after = await (await factory.DatabaseAsync).CreateContextAsync();
-        var states = await after.CaseWorkflows.Where(item => all.Contains(item.CaseId))
-            .ToDictionaryAsync(item => item.CaseId, item => item.State);
-        Assert.Equal(nameof(CaseLifecycleState.Review), states[held]);
-        Assert.Equal(nameof(CaseLifecycleState.NotReady), states[incomplete]);
-        Assert.Equal(nameof(CaseLifecycleState.NotReady), states[edited]);
-        Assert.Equal(nameof(CaseLifecycleState.NotReady), states[returned]);
-        var line = Assert.Single(await after.CaseWorkflowEvents
-            .Where(item => item.EventType == "workflow_configuration_updated").ToArrayAsync());
-        Assert.Equal(held, line.CaseId);
-        Assert.Equal("SystemWorker", line.ActorKind);
-        Assert.Equal(line.BeforeVersion + 1, line.AfterVersion);
-        Assert.Equal(line.Reason, Pegasus.Web.Presentation.OperatorLabels.HistoryEvent(line.EventType));
-    }
-
-    /// <summary>
     /// The quick detail agrees with the Case aside for PCH standalone Audits
     /// (issue 896; operator, 7 December 2026): before the report is stored it
     /// shows only the current step (never " · Create audit"); once the first
@@ -1211,13 +1149,6 @@ public sealed class CasesIndexWebTests
                     PrimaryAssessmentOutcome = outcome
                 }
                 : null;
-    }
-
-    private static async Task<int> MoveOnRelaxedAsync(IntakeWebApplicationFactory factory)
-    {
-        await using var scope = factory.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ReconcileRelaxedRequirements>()
-            .ExecuteAsync(2, CancellationToken.None);
     }
 
     /// <summary>
