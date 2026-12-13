@@ -129,6 +129,30 @@ public sealed class CaseOriginalReportBoxWebTests
     }
 
     /// <summary>
+    /// A contract repair's sum is the line under the repair cost, which then
+    /// has none. A report that prints no such sum has no such line; staff can
+    /// type one while editing.
+    /// </summary>
+    [Fact]
+    public void AContractRepairHasItsOwnLineUnderTheRepairCost()
+    {
+        var contract = Report(Second, "sprint.pdf", (OriginalReportFields.ContractRepair, "8250.00"));
+
+        var box = OriginalReportBoxView.Of([contract], null, null, editing: false)!;
+        var repairCost = box.Figures.ToList().FindIndex(row => row.Key == OriginalReportFields.RepairCostIncVat);
+        Assert.Null(box.Figures[repairCost].Text);
+        Assert.Equal(
+            ("Contract repair", "£8,250.00"), (box.Figures[repairCost + 1].Label, box.Figures[repairCost + 1].Text));
+
+        Assert.DoesNotContain(
+            OriginalReportBoxView.Of([Connexus], null, null, editing: false)!.Figures,
+            row => row.Key == OriginalReportFields.ContractRepair);
+        Assert.NotNull(Assert.Single(
+            OriginalReportBoxView.Of([Connexus], null, null, editing: true)!.Figures,
+            row => row.Key == OriginalReportFields.ContractRepair).Editor);
+    }
+
+    /// <summary>
     /// Every value staff may change has its control while editing; the repair
     /// duration, the guide and our own report have none.
     /// </summary>

@@ -373,6 +373,12 @@ the same on both [views](#inspection-and-audit-views).
   a supplement, an initial estimate or a contract repair sum. The Engineer's
   Value is its final value, else its pre-accident value. A figure the report
   prints twice with different values, or does not print, is blank.
+- A report that prints a contract repair sum (sPrint's layout) has a line of
+  its own, Contract repair, under the repair cost, with neither inc nor ex
+  VAT, since the report states neither. Where it prints its ordinary totals as
+  £0.00 beside that sum, Repair cost inc VAT is blank and its other £0.00
+  costs are left out; its outcome stays what it prints. In the edit session
+  the line is there on every marked report, as the others are.
 - Roadworthiness and Outcome take only a word their list holds. Outcome never
   reads Cash in lieu or Contract repair.
 - **Our own report's** figures are read from the newest primary generation's

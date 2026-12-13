@@ -195,6 +195,7 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.OriginalReportOutcome] = "Outcome",
             [AssessmentVocabulary.OriginalReportRoadworthiness] = "Roadworthiness",
             [OriginalReportFields.RepairCostIncVat] = Frame.RepairCostIncVat,
+            [OriginalReportFields.ContractRepair] = CaseWorkspaceLabels.Estimate.ContractRepair,
             [OriginalReportFields.LabourHours] = CaseWorkspaceLabels.Settlement.LabourHours,
             [OriginalReportFields.LabourRate] = OperatorLabels.CaseWorkspace.EngineerSections.LabourRate,
             [OriginalReportFields.EngineersValue] = Frame.EngineersValue,

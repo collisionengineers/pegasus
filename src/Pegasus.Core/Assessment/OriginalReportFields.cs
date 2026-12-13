@@ -70,6 +70,7 @@ public sealed record OriginalReportRead(OriginalReportReadState? State, Original
 public static class OriginalReportFields
 {
     public const string RepairCostIncVat = "original_report.repair_cost_inc_vat";
+    public const string ContractRepair = "original_report.contract_repair";
     public const string LabourHours = "original_report.labour_hours";
     public const string LabourRate = "original_report.labour_rate";
     public const string EngineersValue = "original_report.engineers_value";
@@ -104,6 +105,7 @@ public static class OriginalReportFields
         new(AssessmentVocabulary.Definitions[AssessmentVocabulary.OriginalReportOutcome]),
         new(AssessmentVocabulary.Definitions[AssessmentVocabulary.OriginalReportRoadworthiness]),
         new(new(RepairCostIncVat, AssessmentFieldType.Money, 20)),
+        new(new(ContractRepair, AssessmentFieldType.Money, 20)),
         new(new(LabourHours, AssessmentFieldType.Number, 20)),
         new(new(LabourRate, AssessmentFieldType.Money, 20)),
         new(new(EngineersValue, AssessmentFieldType.Money, 20)),
@@ -141,9 +143,10 @@ public static class OriginalReportFields
     /// did not print, printed twice differently, or printed as something its
     /// field cannot hold is absent: it is never guessed. The costs are the
     /// agreed ones, or the assessed ones when the report agrees none; never a
-    /// supplement, an initial estimate or a contract repair sum. The value is
-    /// the final one, or the pre-accident value when the report prints no final
-    /// one.
+    /// supplement, an initial estimate or a contract repair sum, which has a
+    /// figure of its own. Beside a contract repair, costs printed as £0.00
+    /// because the whole job is that sum are absent too. The value is the final
+    /// one, or the pre-accident value when the report prints no final one.
     /// </summary>
     public static IReadOnlyList<OriginalReportFigure> Figures(
         ThirdPartyReportExtractionResult extraction,
@@ -158,15 +161,25 @@ public static class OriginalReportFields
 
         var figures = new List<OriginalReportFigure>();
         var costs = Costs(ThirdPartyEstimateRole.Agreed) ?? Costs(ThirdPartyEstimateRole.Assessed);
-        AddNumber(RepairCostIncVat, costs?.Gross);
+        // A contract repair printed as £0.00 is none.
+        var contractRepair = Costs(ThirdPartyEstimateRole.ContractRepair)?.Net;
+        var isContractRepair = contractRepair?.Value is > 0m;
+        var zeroCostsAreBlank = isContractRepair
+            && costs is not null
+            && ThirdPartyReportValidation.PrintsZeroTotals(costs);
+        AddCost(RepairCostIncVat, costs?.Gross);
+        if (isContractRepair)
+        {
+            AddNumber(ContractRepair, contractRepair);
+        }
         AddNumber(LabourHours, costs?.LabourHours);
-        AddNumber(LabourRate, costs?.LabourRate);
-        AddNumber(RepairCostExVat, costs?.Net);
-        AddNumber(Parts, costs?.Parts);
-        AddNumber(Labour, costs?.LabourAmount);
-        AddNumber(PaintAndMaterials, costs?.PaintMaterials);
-        AddNumber(Specialist, costs?.SpecialistCharges);
-        AddNumber(Vat, costs?.VatAmount);
+        AddCost(LabourRate, costs?.LabourRate);
+        AddCost(RepairCostExVat, costs?.Net);
+        AddCost(Parts, costs?.Parts);
+        AddCost(Labour, costs?.LabourAmount);
+        AddCost(PaintAndMaterials, costs?.PaintMaterials);
+        AddCost(Specialist, costs?.SpecialistCharges);
+        AddCost(Vat, costs?.VatAmount);
 
         // A final value printed twice differently is still the report's final
         // value, so the pre-accident value does not stand in for it.
@@ -205,6 +218,14 @@ public static class OriginalReportFields
 
         ThirdPartyReportEstimate? Costs(ThirdPartyEstimateRole role) =>
             candidate.Estimates.SingleOrDefault(estimate => estimate.Role == role);
+
+        void AddCost(string path, ThirdPartyReportFact<decimal?>? fact)
+        {
+            if (!zeroCostsAreBlank || fact?.Value is not 0m)
+            {
+                AddNumber(path, fact);
+            }
+        }
 
         void AddNumber(string path, ThirdPartyReportFact<decimal?>? fact) =>
             Add(path, fact?.Value?.ToString(CultureInfo.InvariantCulture));

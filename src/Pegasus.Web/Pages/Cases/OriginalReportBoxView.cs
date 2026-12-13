@@ -129,6 +129,10 @@ public sealed record OriginalReportBoxView(
         Add(AssessmentVocabulary.OriginalReportOutcome);
         Add(AssessmentVocabulary.OriginalReportRoadworthiness);
         Add(OriginalReportFields.RepairCostIncVat);
+        if (editable || values.ContainsKey(OriginalReportFields.ContractRepair))
+        {
+            Add(OriginalReportFields.ContractRepair);
+        }
         Add(OriginalReportFields.LabourHours);
         Add(OriginalReportFields.LabourRate);
         var engineersValue = Text(values, OriginalReportFields.EngineersValue);

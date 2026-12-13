@@ -597,6 +597,49 @@ public sealed partial class ThirdPartyReportExtractionTests
         }
     }
 
+    /// <summary>
+    /// A contract repair's sum has a figure of its own. The costs sPrint prints
+    /// as £0.00 beside it are not the report's costs and are left out; its
+    /// labour rate, its vehicle value and its outcome stay as printed.
+    /// </summary>
+    [Fact]
+    public void AContractRepairsSumStandsInPlaceOfItsZeroCosts()
+    {
+        foreach (var text in new[] { SPrintTotals, SPrintContractRepairWithoutTotals })
+        {
+            var figures = Figures(text);
+
+            Assert.Equal("8250.00", figures[OriginalReportFields.ContractRepair]);
+            Assert.Equal("85.00", figures[OriginalReportFields.LabourRate]);
+            Assert.All(
+                new[]
+                {
+                    OriginalReportFields.RepairCostIncVat,
+                    OriginalReportFields.RepairCostExVat,
+                    OriginalReportFields.Labour,
+                    OriginalReportFields.Parts,
+                    OriginalReportFields.PaintAndMaterials,
+                    OriginalReportFields.Specialist,
+                    OriginalReportFields.Vat
+                },
+                path => Assert.DoesNotContain(path, figures.Keys));
+            Assert.Null(ReadingOf(text).Outcome);
+        }
+    }
+
+    /// <summary>Costs printed as £0.00 with no contract repair sum are shown as printed.</summary>
+    [Theory]
+    [InlineData("Contract Repair          £       8250.00", "")]
+    [InlineData("8250.00", "0.00")]
+    public void ZeroCostsWithNoContractRepairStayAsPrinted(string printed, string instead)
+    {
+        var figures = Figures(SPrintTotals.Replace(printed, instead, StringComparison.Ordinal));
+
+        Assert.DoesNotContain(OriginalReportFields.ContractRepair, figures.Keys);
+        Assert.Equal("0.00", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("0.00", figures[OriginalReportFields.Parts]);
+    }
+
     /// <summary>sPrint prints one number of days, so no longest duration is given.</summary>
     [Fact]
     public void ARepairDurationPrintedAsOneNumberGivesNoLongest()
