@@ -1543,19 +1543,20 @@ internal sealed class EfDocumentCustodyStore(
             context, workflow.CaseId, now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
 
-        var keptItsDetails = await OriginalReportValueStore.HasDetailsAsync(context, occurrence.Id, cancellationToken);
+        var keptDetails = await OriginalReportValueStore.KeptDetailsAsync(context, occurrence.Id, cancellationToken);
         var first = await OriginalReportValueStore.SettleFirstReportAsync(
             context, workflow.Case, firstBefore, now, cancellationToken);
         var isFirst = first?.OccurrenceId == occurrence.Id;
         var ownRead = read.ForBytes(version.Sha256);
         var filled = new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal);
-        if (isFirst && !keptItsDetails)
+        if (isFirst)
         {
             foreach (var (path, value) in await OriginalReportPrefillWriter.ApplyAsync(
                          context,
                          workflow.CaseId,
                          ownRead.Reading,
                          OriginalReportValueStore.DeclaredVerdict(workflow.Case),
+                         keptDetails,
                          now,
                          cancellationToken))
             {
@@ -1570,16 +1571,21 @@ internal sealed class EfDocumentCustodyStore(
         await context.SaveChangesAsync(cancellationToken);
 
         string? replacedInspectionDate = null;
-        if (isFirst)
+        if (first != firstBefore)
         {
-            // The report's date is the Audit's Inspection date. A generated report
-            // prints it, so one made before this date no longer stands.
+            // The first report's date is the Audit's Inspection date, whether
+            // this report is now first or, as a new version of the one that
+            // was, made the next one first. A generated report prints it, so
+            // one made before this date no longer stands.
             if (await OriginalReportValueStore.FillInspectionDateAsync(
                     context, workflow.Case, first, now, cancellationToken) is { } dated)
             {
                 filled[CaseDataFieldNames.InspectionDate] = dated;
                 replacedInspectionDate = dated.Before;
             }
+        }
+        if (isFirst)
+        {
             // Keep both the previous and resulting mileage beside the report cells.
             if (OriginalReportPolicy.GivesMileageAndInspectionDate(
                     CaseTypeCodes.Parse(workflow.Case.Type),

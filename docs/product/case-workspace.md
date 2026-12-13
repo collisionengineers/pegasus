@@ -393,18 +393,21 @@ roadworthiness are also the Audit's own:
 
 - The Case list's original firm and outcome and the Outcomes report
   ([administration](administration.md)) read them, as corrected.
-- Where that report prints no outcome the intake verdict (literal wording or
-  the Principal API's declared verdict) fills Outcome; when the two disagree
-  it is blank.
+- The intake verdict (literal wording or the Principal API's declared
+  verdict) settles Outcome with the report it came with and, when it was
+  declared without a report, with one marked while no other is. Where that
+  report prints no outcome the verdict fills it; when the two disagree, or
+  the report's outcome cannot be read, it is blank.
 - When the first report is unmarked, removed or replaced, its values go with
-  it and the next marked report is first. With none left, only a verdict
-  declared without a report fills Outcome again.
+  it and the next marked report is first, with its own outcome or none. With
+  no report left, only a verdict declared without a report fills Outcome
+  again.
 - On an Audit of an original engineer's report the first report's date, as
   corrected, is the [Inspection date](cases.md#inspection-date). Its mileage
   is placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)
   when it is marked. On a Garage authorisation & invoice Audit it changes
-  neither.
+  neither, at the Case's creation or later.
 
 ### Inspection details
 

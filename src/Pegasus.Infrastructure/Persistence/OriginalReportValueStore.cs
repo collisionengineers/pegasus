@@ -92,7 +92,10 @@ internal static class OriginalReportValueStore
 
     /// <summary>
     /// A Case's marked reports with every value each has, from wherever it is
-    /// kept. A value somebody cleared is absent, as one never read is.
+    /// kept. A value somebody cleared is absent, as one never read is. Which
+    /// report is first and the values are separate reads, and every act that
+    /// moves a value between reports moves the Case's version, so a list read
+    /// across one is read again.
     /// </summary>
     public static async Task<IReadOnlyList<MarkedOriginalReport>> ListAsync(
         PegasusDbContext context,
@@ -100,6 +103,30 @@ internal static class OriginalReportValueStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var version = await VersionAsync();
+        while (true)
+        {
+            var reports = await ListOnceAsync(context, caseId, cancellationToken);
+            var after = await VersionAsync();
+            if (after == version)
+            {
+                return reports;
+            }
+
+            version = after;
+        }
+
+        Task<long> VersionAsync() => context.CaseWorkflows
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<MarkedOriginalReport>> ListOnceAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
         var reports = await InMarkOrder(EfDocumentCustodyStore.CurrentAuditReports(context, caseId))
             .Select(item => new { item.Id, item.VersionId, item.OriginalReportReadState })
             .ToArrayAsync(cancellationToken);
@@ -248,7 +275,7 @@ internal static class OriginalReportValueStore
         if (after is null && DeclaredVerdict(caseEntity) is { } verdict)
         {
             await OriginalReportPrefillWriter.ApplyAsync(
-                context, caseEntity.Id, reading: null, verdict, now, cancellationToken);
+                context, caseEntity.Id, reading: null, verdict, kept: null, now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
         }
 
@@ -468,13 +495,16 @@ internal static class OriginalReportValueStore
         return (before, after);
     }
 
-    /// <summary>Whether the report was first before: its details were kept with it, blanks included.</summary>
-    public static Task<bool> HasDetailsAsync(
+    /// <summary>
+    /// The details the report keeps with it, blanks somebody left included: a
+    /// report that was first before has all four, and another marked one those
+    /// it printed or staff changed.
+    /// </summary>
+    public static async Task<IReadOnlySet<string>> KeptDetailsAsync(
         PegasusDbContext context,
         Guid occurrenceId,
         CancellationToken cancellationToken) =>
-        context.OriginalReportValues.AnyAsync(
-            item => item.OccurrenceId == occurrenceId && DetailPaths.Contains(item.FieldPath), cancellationToken);
+        (await DetailRowsAsync(context, occurrenceId, cancellationToken)).Keys.ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The verdict an Audit was declared with when it came with no report; otherwise null.</summary>
     public static AuditAssessment? DeclaredVerdict(CaseEntity caseEntity)

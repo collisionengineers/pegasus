@@ -177,6 +177,7 @@ public sealed class EfLinkedCaseReplacementStore(
                     ? originalReport
                     : null,
                 AuditAssessmentCode.Parse(verdict),
+                kept: null,
                 now,
                 cancellationToken);
         }

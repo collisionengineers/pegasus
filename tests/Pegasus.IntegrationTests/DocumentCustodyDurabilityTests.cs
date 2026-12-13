@@ -1,4 +1,5 @@
 using Pegasus.Core.Custody;
+using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -243,16 +244,19 @@ public sealed class DocumentCustodyDurabilityTests
 
     /// <summary>
     /// A fileless Principal API Audit keeps its declared verdict on the Case from
-    /// creation (#919). Marking its report later fills Repairable status from
-    /// that verdict when the report printed no outcome or the same one, and
-    /// leaves the cell blank when the report disagrees.
+    /// creation (#919), which fills Repairable status then and again when the
+    /// last marked report goes. Marking a report keeps it when the report
+    /// printed no outcome or the same one, and blanks the cell when the report
+    /// disagrees or its outcome cannot be read. What staff recorded stays.
     /// </summary>
     [Theory]
-    [InlineData(null, "total_loss")]
-    [InlineData("total_loss", "total_loss")]
-    [InlineData("repairable", null)]
+    [InlineData(null, false, false, "total_loss")]
+    [InlineData("total_loss", false, false, "total_loss")]
+    [InlineData("repairable", false, false, null)]
+    [InlineData(null, true, false, null)]
+    [InlineData("repairable", false, true, "total_loss")]
     public async Task MarkingAFilelessAuditsReportReconcilesItsDeclaredVerdict(
-        string? printedOutcome, string? expectedOutcome)
+        string? printedOutcome, bool outcomeUnreadable, bool staffRecordedIt, string? expectedOutcome)
     {
         var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
         try
@@ -264,14 +268,23 @@ public sealed class DocumentCustodyDurabilityTests
             var versionId = await VersionIdAsync(database, occurrenceId);
             await using (var context = await database.CreateContextAsync())
             {
-                // The declared verdict is on the Case; no Original report cell is filled yet.
+                // The declared verdict is on the Case and, as acceptance leaves it, in Outcome.
                 (await context.Cases.SingleAsync(item => item.Id == caseId)).StandaloneAuditAssessment = "total_loss";
+                context.CaseAssessmentFields.Add(new CaseAssessmentFieldEntity
+                {
+                    WorkId = caseId,
+                    FieldPath = AssessmentVocabulary.OriginalReportOutcome,
+                    Value = "total_loss",
+                    RecordedByKind = staffRecordedIt ? nameof(ActorKind.Staff) : nameof(ActorKind.Automation),
+                    RecordedBy = staffRecordedIt ? "staff-engineer" : OriginalReportPrefillPolicy.RecorderId,
+                    RecordedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero)
+                });
                 await context.SaveChangesAsync();
             }
 
             var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
             var reading = new OriginalReportReading(
-                new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", printedOutcome, false);
+                new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", printedOutcome, outcomeUnreadable);
             await using (var scope = database.CreateAsyncScope())
             {
                 var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
@@ -2210,6 +2223,57 @@ public sealed class DocumentCustodyDurabilityTests
     });
 
     /// <summary>
+    /// With the last marked report gone the declared verdict stands in Outcome
+    /// again, and the next report marked reconciles with it as the first did.
+    /// One promoted to first while another is marked brings only its own
+    /// outcome, blank when it printed none it can hold.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false, "total_loss", null)]
+    [InlineData("total_loss", false, "total_loss", "total_loss")]
+    [InlineData("repairable", false, null, "repairable")]
+    [InlineData(null, true, null, null)]
+    public Task ANewFirstReportSettlesOutcomeWithTheDeclaredVerdict(
+        string? printed, bool unreadable, string? afterLastUnmark, string? afterPromotion) =>
+        WithDatabaseAsync(async database =>
+        {
+            var reading = LairdReading with { Outcome = printed, OutcomeUnreadable = unreadable };
+
+            Assert.Equal(afterLastUnmark, await OutcomeAsync(markedWhileFirstStands: false));
+            Assert.Equal(afterPromotion, await OutcomeAsync(markedWhileFirstStands: true));
+
+            async Task<string?> OutcomeAsync(bool markedWhileFirstStands)
+            {
+                var caseId = await SeedCaseAsync(database, "audit", markedWhileFirstStands ? 2 : 1);
+                await using (var context = await database.CreateContextAsync())
+                {
+                    (await context.Cases.SingleAsync(item => item.Id == caseId)).StandaloneAuditAssessment = "total_loss";
+                    await context.SaveChangesAsync();
+                }
+                var first = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+                var next = await SeedCurrentDocumentAsync(database, caseId, 1, "laird-report.pdf");
+                await MarkReportAsync(database, caseId, first, Read(ConnexusReading with { Outcome = "total_loss" }));
+                if (markedWhileFirstStands)
+                {
+                    await MarkReportAsync(database, caseId, next, Read(reading));
+                    await ChangeTypeAsync(database, caseId, first, DocumentSemanticRole.Other);
+                }
+                else
+                {
+                    await ChangeTypeAsync(database, caseId, first, DocumentSemanticRole.Other);
+                    Assert.Equal(
+                        "total_loss",
+                        (await DetailCellsAsync(database, caseId))[AssessmentVocabulary.OriginalReportOutcome]);
+                    await MarkReportAsync(database, caseId, next, Read(reading));
+                }
+
+                var cells = await DetailCellsAsync(database, caseId);
+                Assert.Equal("Laird Assessors", cells[AssessmentVocabulary.OriginalReportAssessor]);
+                return cells.GetValueOrDefault(AssessmentVocabulary.OriginalReportOutcome);
+            }
+        });
+
+    /// <summary>
     /// The report intake identified is an Audit's first from its creation. One
     /// marked while custody has still to file it is second, and stays second
     /// when it is filed.
@@ -2341,33 +2405,53 @@ public sealed class DocumentCustodyDurabilityTests
     });
 
     /// <summary>
-    /// A new version of a marked report is another report: its details take
-    /// the cells when it is an original report too, and the next marked
-    /// report's do when it is filed as anything else.
+    /// A new version of a marked report is another report, marked after the
+    /// rest, whatever it is filed as: the next marked report's details and its
+    /// date are the Audit's then, never over a date staff set, and the new
+    /// version's mileage is not.
     /// </summary>
     [Theory]
-    [InlineData(DocumentSemanticRole.AuditReport)]
-    [InlineData(DocumentSemanticRole.Other)]
-    public Task ANewVersionOfTheFirstReportGivesUpItsPlace(DocumentSemanticRole filedAs) =>
+    [InlineData(DocumentSemanticRole.AuditReport, false)]
+    [InlineData(DocumentSemanticRole.AuditReport, true)]
+    [InlineData(DocumentSemanticRole.Other, false)]
+    [InlineData(DocumentSemanticRole.Other, true)]
+    public Task ANewVersionOfTheFirstReportGivesUpItsPlace(DocumentSemanticRole filedAs, bool staffSetTheDate) =>
         WithDatabaseAsync(async database =>
         {
             var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
             var sourceIdentity = $"replaced-report:{Guid.NewGuid():N}";
             var first = (await AddReportAsync(
                 database, caseId, ConnexusReading, sourceIdentity: sourceIdentity)).Occurrence.Id;
             var second = await SeedCurrentDocumentAsync(database, caseId, 5, "laird-report.pdf");
             await MarkReportAsync(database, caseId, second, Read(LairdReading));
+            Assert.Equal("2026-03-09", await InspectionDateAsync(database, caseId));
+            if (staffSetTheDate)
+            {
+                await SetStaffInspectionDateAsync(database, caseId, "2026-02-01");
+            }
+            var newVersion = ConnexusReading with
+            {
+                Assessor = "Montgomery Assessors", ReportDate = "2026-05-20", Mileage = 41000
+            };
 
             var replacing = (await AddReportAsync(
-                database, caseId, ConnexusReading with { Assessor = "Montgomery Assessors" },
+                database, caseId, newVersion,
                 sourceIdentity: sourceIdentity, role: filedAs, text: "%PDF its new version")).Occurrence.Id;
 
             AssertDetails(LairdReading, await DetailCellsAsync(database, caseId));
             AssertDetails(ConnexusReading, await ReportValuesAsync(database, first));
+            Assert.Equal(staffSetTheDate ? "2026-02-01" : "2026-04-12", await InspectionDateAsync(database, caseId));
+            await using (var context = await database.CreateContextAsync())
+            {
+                Assert.Equal("28136", await context.CaseDataFields
+                    .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                    .Select(item => item.Value).SingleAsync());
+            }
             var replacingRows = await ReportValuesAsync(database, replacing);
             if (filedAs == DocumentSemanticRole.AuditReport)
             {
-                AssertDetails(ConnexusReading with { Assessor = "Montgomery Assessors" }, replacingRows);
+                AssertDetails(newVersion, replacingRows);
             }
             else
             {
@@ -2594,6 +2678,31 @@ public sealed class DocumentCustodyDurabilityTests
     });
 
     /// <summary>
+    /// A report removed while the box reads its values leaves every report
+    /// with its own: the details that moved to the next report are never read
+    /// as the removed one's.
+    /// </summary>
+    [Fact]
+    public Task AReportRemovedWhileTheBoxReadsMixesNoValues() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "audit");
+        var first = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        var second = await SeedCurrentDocumentAsync(database, caseId, 1, "laird-report.pdf");
+        await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
+        await MarkReportAsync(database, caseId, second, Read(LairdReading));
+        var contexts = new InterruptedContextFactory(
+            database.ConnectionString, "[CaseAssessmentFields]", () => RemoveReportAsync(database, caseId, first));
+
+        var reports = await new EfMarkedOriginalReportQueries(contexts).ListAsync(caseId, CancellationToken.None);
+
+        Assert.True(contexts.WasInterrupted);
+        var report = Assert.Single(reports);
+        Assert.Equal((second, "laird-report.pdf"), (report.OccurrenceId, report.FileName));
+        AssertDetails(LairdReading, report.Values.ToDictionary(item => item.Key, item => (string?)item.Value));
+        Assert.Equal("2150.00", report.Value(OriginalReportFields.RepairCostIncVat));
+    });
+
+    /// <summary>
     /// A Case save writes the changed values of the report it names, each in
     /// its one home, and one history line. The same request replays; the same
     /// key with another amount is refused, and so is a report unmarked since
@@ -2690,12 +2799,7 @@ public sealed class DocumentCustodyDurabilityTests
             await MarkReportAsync(database, caseId, report, Read(ConnexusReading));
             if (staffSetADate)
             {
-                await using var context = await database.CreateContextAsync();
-                var date = await context.CaseDataFields.SingleAsync(item =>
-                    item.WorkId == caseId && item.FieldName == CaseDataFieldNames.InspectionDate);
-                date.Value = expected;
-                date.SourceKind = CaseDataCodes.StaffCorrection;
-                await context.SaveChangesAsync();
+                await SetStaffInspectionDateAsync(database, caseId, expected);
             }
             var generationId = await SeedCurrentGenerationAsync(database, caseId);
             var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
@@ -2840,6 +2944,17 @@ public sealed class DocumentCustodyDurabilityTests
         };
     }
 
+    /// <summary>The Inspection date as staff's own correction of the one a report gave.</summary>
+    private static async Task SetStaffInspectionDateAsync(LocalDbTestDatabase database, Guid caseId, string value)
+    {
+        await using var context = await database.CreateContextAsync();
+        var date = await context.CaseDataFields.SingleAsync(item =>
+            item.WorkId == caseId && item.FieldName == CaseDataFieldNames.InspectionDate);
+        date.Value = value;
+        date.SourceKind = CaseDataCodes.StaffCorrection;
+        await context.SaveChangesAsync();
+    }
+
     private static async Task SetAuditWorkflowAsync(LocalDbTestDatabase database, Guid caseId, string auditWorkflow)
     {
         await using var context = await database.CreateContextAsync();
@@ -2902,6 +3017,37 @@ public sealed class DocumentCustodyDurabilityTests
         seeded.StandaloneAuditAssessment = "repairable";
         seeded.StandaloneAuditEvidenceId = evidenceId;
         await context.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Contexts whose first command that names <paramref name="table"/> waits
+    /// for <paramref name="act"/>, made by somebody else, to commit.
+    /// </summary>
+    private sealed class InterruptedContextFactory(string connectionString, string table, Func<Task> act)
+        : DbCommandInterceptor, IDbContextFactory<PegasusDbContext>
+    {
+        public bool WasInterrupted { get; private set; }
+
+        public PegasusDbContext CreateDbContext() => new(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(connectionString)
+                .AddInterceptors(this)
+                .Options);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!WasInterrupted && command.CommandText.Contains(table, StringComparison.Ordinal))
+            {
+                WasInterrupted = true;
+                await act();
+            }
+
+            return result;
+        }
     }
 
     private static EfUnreadOriginalReports UnreadReports(LocalDbTestDatabase database)
