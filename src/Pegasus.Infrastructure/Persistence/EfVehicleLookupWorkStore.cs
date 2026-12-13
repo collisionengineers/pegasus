@@ -240,7 +240,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 ? await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                     .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
                 : null;
-        var blankBefore = readinessSnapshot is null ? 0 : CaseInstructionCompleteness.Missing(readinessSnapshot).Count;
+        IReadOnlyList<string> blankBefore =
+            readinessSnapshot is null ? [] : CaseInstructionCompleteness.Missing(readinessSnapshot);
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
@@ -281,9 +282,11 @@ internal sealed class EfVehicleLookupWorkStore(
         }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
+        // Which items were blank, not how many: an answer can fill one and
+        // clear the mileage its history refutes.
         if (readinessSnapshot is not null
             && (CaseInstructionCompleteness.CompleteIfPresent(readinessSnapshot)
-                || CaseInstructionCompleteness.Missing(readinessSnapshot).Count < blankBefore))
+                || blankBefore.Except(CaseInstructionCompleteness.Missing(readinessSnapshot)).Any()))
         {
             await CaseInstructionCompleteness.ApplyReadinessAsync(
                 context, workflow, readinessSnapshot, recordedAtUtc, cancellationToken);

@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
@@ -62,6 +63,8 @@ public sealed class CaseDataCompletenessPersistenceTests
                 profile.RequireImages = false;
                 profile.RequireVehicleMileage = false;
             });
+            await context.Cases.Where(item => item.Id == harness.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, false));
         }
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-configured-readiness");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -73,7 +76,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, false)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
@@ -113,13 +116,15 @@ public sealed class CaseDataCompletenessPersistenceTests
             new SaveCaseWorkspaceRequest(
                 harness.CaseId, initial.Version, harness.StaffActor, "save-tighter-profile", null, lease.Token)
             {
-                Completeness = new(true, true)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
 
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
         await using var after = await harness.Factory.CreateDbContextAsync();
-        Assert.False(await after.CaseDueWork.AnyAsync(item => item.CaseId == harness.CaseId));
+        var due = await after.CaseDueWork.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Equal(nameof(CaseDueWorkState.Stopped), due.State);
+        Assert.Null(due.NextChaseAtUtc);
         var snapshot = await after.CaseDataSnapshots.AsNoTracking()
             .SingleAsync(item => item.WorkId == harness.CaseId);
         // Still what it was when the Case was created past Not ready.
@@ -297,7 +302,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, true)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
 
@@ -333,7 +338,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, true)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
 
@@ -863,6 +868,17 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Equal("qdos_instruction", extractedAddress.PolicyKey);
         Assert.Equal(1, extractedAddress.PolicyVersion);
     }
+
+    /// <summary>The Vehicle section as the page posts it unchanged: the section saves whole.</summary>
+    private static CaseWorkspaceVehicle VehicleAsRecorded(CaseDataProjection data) => new(
+        data.Vehicle.Registration.Current?.Value,
+        data.Vehicle.Make.Current?.Value,
+        data.Vehicle.Model.Current?.Value,
+        data.Vehicle.Mileage.Current is { } mileage
+            ? new CaseWorkspaceOdometer(mileage.Value, CaseOdometerUnit.Miles, null)
+            : null,
+        null,
+        data.Vehicle.Year.Current?.Value);
 
     /// <summary>
     /// Internal, not private, so the Case workspace persistence tests build

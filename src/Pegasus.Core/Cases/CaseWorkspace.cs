@@ -364,15 +364,6 @@ public sealed record CaseWorkspaceReportWording(
     IReadOnlyList<CaseReportWording>? Blocks);
 
 /// <summary>
-/// The two factual completeness controls. There is no Confirm requirement and
-/// no review flag: readiness is evaluated from these persisted facts by the one
-/// Core policy inside the save's own transaction, never from a posted boolean.
-/// </summary>
-public sealed record CaseWorkspaceCompleteness(
-    bool? InstructionComplete,
-    bool? ImagesComplete);
-
-/// <summary>
 /// One Case edit. Every section is optional: a null section was not submitted
 /// and is left exactly as persisted, while a submitted section replaces its
 /// own members — a null member inside it clears that value. Case notes are a
@@ -444,14 +435,11 @@ public sealed record SaveCaseWorkspaceRequest(
 
     public CaseWorkspaceReportWording? ReportWording { get; init; }
 
-    public CaseWorkspaceCompleteness? Completeness { get; init; }
-
     public bool IsEmpty =>
         Overview is null && Inspection is null && Vehicle is null && Damage is null
         && ImagePreparation is null
         && Valuation is null && Estimate is null && Settlement is null && Report is null
-        && ReportWording is null
-        && Completeness is null;
+        && ReportWording is null;
 }
 
 /// <summary>

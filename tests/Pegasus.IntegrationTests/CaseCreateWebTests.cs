@@ -1009,6 +1009,9 @@ public sealed partial class CaseCreateWebTests
             Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
         }
 
+        // The photographs arrive, by any route.
+        await context.Cases.Where(item => item.Id == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, true));
         var workflowVersion = await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .Select(item => item.Version)
@@ -1019,7 +1022,16 @@ public sealed partial class CaseCreateWebTests
         var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
             new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "no-circumstances-images", null, lease.Token)
             {
-                Completeness = new(null, true)
+                Overview = new(
+                    fields["ClaimantName"],
+                    null,
+                    null,
+                    fields["ClaimNumber"],
+                    new DateOnly(2031, 3, 4),
+                    null,
+                    null,
+                    null,
+                    null)
             },
             CancellationToken.None);
 
@@ -1065,6 +1077,9 @@ public sealed partial class CaseCreateWebTests
             Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
         }
 
+        // The photographs arrive, by any route.
+        await context.Cases.Where(item => item.Id == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, true));
         var workflowVersion = await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .Select(item => item.Version)
@@ -1084,8 +1099,7 @@ public sealed partial class CaseCreateWebTests
                     null,
                     null,
                     null,
-                    null),
-                Completeness = new(null, true)
+                    null)
             },
             CancellationToken.None);
 

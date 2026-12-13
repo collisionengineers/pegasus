@@ -309,8 +309,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 Damage = new([new DamageDisc(0.18, 0.2, 0.12)], new Dictionary<string, string?>(StringComparer.Ordinal)
                 {
                     [AssessmentVocabulary.DamageUnrelated] = "Old rear bumper scrape",
-                }),
-                Completeness = new(true, true)
+                })
             },
             CancellationToken.None);
 
@@ -925,7 +924,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     [Fact]
     public async Task ASaveNeverSendsACaseBackToNotReady()
     {
-        // Staff may clear what the Case was let into Review with: it stays.
+        // Staff may clear what the Case was let into Review with, here its
+        // mileage: it stays, with nothing chased.
         await using var harness = await Harness.CreateAsync(database);
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
@@ -937,14 +937,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var cleared = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-readiness-1") with
             {
-                Completeness = new(false, false)
+                Vehicle = WithoutMileage
             },
             CancellationToken.None);
 
-        Assert.Equal(new CaseCompleteness(false, false), cleared.Completeness.Values);
+        Assert.True(cleared.Data.Vehicle.Mileage.Cleared);
         Assert.Equal(CaseLifecycleState.Review, cleared.Data.State);
         await using var context = await harness.Factory.CreateDbContextAsync();
-        Assert.False(await context.CaseDueWork.AnyAsync(item => item.CaseId == harness.CaseId));
+        var due = await context.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Equal(nameof(CaseDueWorkState.Stopped), due.State);
+        Assert.Null(due.NextChaseAtUtc);
         Assert.True(await context.CaseDataSnapshots
             .Where(item => item.WorkId == harness.CaseId)
             .Select(item => item.CompletenessPolicySatisfied)
@@ -993,8 +995,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await using var harness = await Harness.CreateAsync(database);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            var workflow = await context.CaseWorkflows.Include(item => item.Case)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
             workflow.State = nameof(CaseLifecycleState.NotReady);
+            workflow.Case.ImagesComplete = false;
             context.CaseDueWork.Add(new()
             {
                 CaseId = harness.CaseId,
@@ -1006,7 +1010,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
 
         // Still short of its images, it stays, chased for the reason staff gave.
-        var first = await SaveAsync("returned-1", request => request with { Completeness = new(null, false) });
+        var first = await SaveAsync("returned-1", request => request with { Overview = Overview("Jane First") });
         Assert.Equal(CaseLifecycleState.NotReady, first.Data.State);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
@@ -1032,6 +1036,61 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             return await harness.WorkspaceStore.SaveAsync(
                 change(Request(harness, version, lease.Token, key)), CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// A photo link that answers the last item the instruction lacks completes
+    /// it whatever stage the Case is in, and for good: an item staff clear
+    /// afterwards no longer keeps the Case from its Engineer.
+    /// </summary>
+    [Fact]
+    public async Task APhotoLinkCompletesTheInstructionOfACaseInReview()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleMake, CaseDataCodes.Fact, "Ford");
+            CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Fact, "Focus");
+            snapshot.Work.Case.InstructionComplete = false;
+            await context.SaveChangesAsync();
+            Assert.Equal("Date of incident", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+        }
+
+        await new EfPhotoCaptureCaseWriter(harness.Factory, harness.TimeProvider).FillEmptyFieldsAsync(
+            harness.CaseId,
+            new Dictionary<string, string>(StringComparer.Ordinal) { [CaseDataFieldNames.IncidentDate] = "2031-05-01" },
+            Guid.NewGuid(),
+            "photo link",
+            CancellationToken.None);
+
+        var filled = await harness.GetRequiredDataAsync();
+        Assert.Equal(CaseLifecycleState.Review, filled.State);
+        Assert.True(filled.Completeness.Values.InstructionComplete);
+        var lease = await harness.AcquireLeaseAsync(filled.Version, harness.StaffActor, "lease-clear-model");
+        var cleared = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, filled.Version, lease.Token, "clear-model") with
+            {
+                Vehicle = new("AB12 CDE", "Ford", null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            },
+            CancellationToken.None);
+        Assert.True(cleared.Data.Vehicle.Model.Cleared);
+
+        var engineerId = await SeedDefaultSignOffEngineerAsync(harness);
+        var assignLease = await harness.AcquireLeaseAsync(cleared.Version, harness.StaffActor, "lease-assign");
+        var assigned = await harness.WorkflowStore.AssignEngineerAsync(
+            new(
+                harness.CaseId,
+                cleared.Version,
+                harness.StaffActor,
+                "assign-engineer",
+                "Assign Engineer",
+                assignLease.Token,
+                engineerId),
+            CaseLifecycleState.ReportPreparation,
+            CancellationToken.None);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, assigned.Workflow.State);
     }
 
     [Fact]
@@ -2484,7 +2543,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     InspectionDate = new DateOnly(2031, 5, 21),
                     InspectionDeadline = new DateOnly(2031, 5, 25),
                 },
-                Completeness = new(false, false),
             },
             CancellationToken.None);
 
@@ -2885,8 +2943,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     [Fact]
     public async Task ReviewGatedTransitionsReadThePersistedFacts()
     {
-        // The save that clears them leaves the Case in Review, and the
-        // Review-gated transitions then refuse.
+        // The save that clears one, here the mileage, leaves the Case in
+        // Review, and the Review-gated transitions then refuse.
         await using var harness = await Harness.CreateAsync(database);
         var initial = await harness.GetRequiredDataAsync();
         var lease = await harness.AcquireLeaseAsync(
@@ -2896,7 +2954,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var cleared = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-gate") with
             {
-                Completeness = new(false, false)
+                Vehicle = WithoutMileage
             },
             CancellationToken.None);
         Assert.Equal(CaseLifecycleState.Review, cleared.Data.State);
@@ -5552,6 +5610,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         null,
         null,
         null);
+
+    // The vehicle staff emptied the mileage of. A mileage is asked for whether
+    // or not the instruction is complete.
+    private static CaseWorkspaceVehicle WithoutMileage => new("AB12 CDE", "Ford", "Focus", null, null);
 
     // The inspection section posts every box as the page shows it: the
     // harness's Inspection date (the day it was received) included, since an

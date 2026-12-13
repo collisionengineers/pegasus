@@ -193,8 +193,9 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Advance(workflow);
-        // The sender's name, date or mileage can be the last item the Case waits for.
-        if (workId == caseId && state == CaseLifecycleState.NotReady)
+        // The sender's name, date or mileage can be the last item the Case waits
+        // for, or the last its instruction lacks in any state.
+        if (workId == caseId)
         {
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                 .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);

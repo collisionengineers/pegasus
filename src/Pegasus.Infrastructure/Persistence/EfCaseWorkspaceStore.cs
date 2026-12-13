@@ -17,8 +17,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The one transaction behind one Case edit — the one Save (23 September
 /// 2026). Case facts, assessment fields, the damage impacts, the repair
-/// specification the editor shows, the guide cards, an applied valuation,
-/// the two factual completeness controls and the sign-off Engineer are
+/// specification the editor shows, the guide cards, an applied valuation and
+/// the sign-off Engineer are
 /// written together inside a single transaction that commits once, under the
 /// Case's workflow lock, so a Case save either records the whole authorized
 /// snapshot or none of it. It owns that transaction outright: it never calls the case-data,
@@ -492,14 +492,6 @@ public sealed class EfCaseWorkspaceStore(
                 workflow.SignOffEngineerId,
                 beforeSignOffEngineerId,
                 submittedReport.SignOffEngineerId);
-        }
-
-        if (movesCase && request.Completeness is { } completeness)
-        {
-            snapshot.Work.Case.InstructionComplete =
-                completeness.InstructionComplete ?? snapshot.Work.Case.InstructionComplete;
-            snapshot.Work.Case.ImagesComplete =
-                completeness.ImagesComplete ?? snapshot.Work.Case.ImagesComplete;
         }
 
         // A saved required instruction item clears its blocker at once: the
@@ -1052,7 +1044,9 @@ public sealed class EfCaseWorkspaceStore(
                 request.Settlement,
                 request.Report,
                 request.ReportWording,
-                request.Completeness
+                // Always null: a save states no completeness. It keeps the
+                // material, and so the replays recorded before, as they were.
+                Completeness = (object?)null
             },
             JsonOptions);
         // A posted Mileage source line, whether the mileage was typed and

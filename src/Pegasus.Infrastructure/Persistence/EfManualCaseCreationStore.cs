@@ -282,7 +282,7 @@ public sealed class EfManualCaseCreationStore(
             {
                 CommandFingerprint = fingerprint,
                 Identity = Identity(caseEntity),
-                Completeness = completeness
+                Completeness = new CaseCompleteness(caseEntity.InstructionComplete, caseEntity.ImagesComplete)
             }),
             $"{CaseDataPolicy.EditPolicyKey}/v{CaseDataPolicy.EditPolicyVersion}",
             now);

@@ -23,7 +23,7 @@ internal static class CaseReadinessTestData
             WorkId = snapshot.WorkId,
             FieldName = fieldName,
             ValueKind = valueKind,
-            ValueType = CaseDataCodes.Text,
+            ValueType = fieldName == CaseDataFieldNames.IncidentDate ? CaseDataCodes.Date : CaseDataCodes.Text,
             Value = value,
             SourceKind = confirmed ? CaseDataCodes.StaffCorrection : CaseDataCodes.IntakeEvidence,
             SourceIdentity = "readiness-facts",

@@ -1669,7 +1669,7 @@ internal sealed class EfDocumentCustodyStore(
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(
                 context, workflow.CaseId, workId, freshness.ReasonCode!, now, cancellationToken);
         }
-        if (applied && workId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+        if (applied && workId == workflow.CaseId)
         {
             await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
         }

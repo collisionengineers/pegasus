@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -339,6 +340,24 @@ public sealed class VideoSnapshotWebTests
         await using (var midContext = await CreateDbContextAsync(factory))
         {
             Assert.False((await midContext.Cases.AsNoTracking().SingleAsync(v => v.Id == caseId)).ImagesComplete);
+            // The instruction's items are all answered, and no write has
+            // recorded it yet: the decision the images bring does.
+            var snapshot = await EfCaseDataStore.SnapshotQuery(midContext, tracking: true)
+                .SingleAsync(item => item.WorkId == caseId);
+            foreach (var (field, value) in new[]
+            {
+                (CaseDataFieldNames.ClaimantName, "Jane Example"),
+                (CaseDataFieldNames.ClaimNumber, "QDOS-123"),
+                (CaseDataFieldNames.VehicleMake, "Ford"),
+                (CaseDataFieldNames.VehicleModel, "Focus"),
+                (CaseDataFieldNames.IncidentDate, "2026-08-01"),
+                (CaseDataFieldNames.InspectionAddress, "1 Example Street, Exampleton")
+            })
+            {
+                CaseReadinessTestData.Set(snapshot, field, CaseDataCodes.Fact, value);
+            }
+            snapshot.Work.Case.InstructionComplete = false;
+            await midContext.SaveChangesAsync();
         }
 
         var workflowBeforeRetype = await services.GetRequiredService<ICaseWorkflowQueries>()
@@ -364,16 +383,18 @@ public sealed class VideoSnapshotWebTests
         var afterCase = await afterContext.Cases.AsNoTracking().SingleAsync(v => v.Id == caseId);
         var afterWorkflow = await afterContext.CaseWorkflows.AsNoTracking().SingleAsync(v => v.CaseId == caseId);
         Assert.True(afterCase.ImagesComplete);
+        Assert.True(afterCase.InstructionComplete);
         Assert.Equal(nameof(CaseLifecycleState.Review), afterWorkflow.State);
 
         // The completion is recorded like every other one: its own line, the
-        // completeness before and after, and the readiness policy it used.
+        // completeness before and after as it was stored, and the readiness
+        // policy it used.
         var completion = await afterContext.ActionHistory.AsNoTracking()
             .SingleAsync(row => row.AggregateId == caseId.ToString("D")
                 && row.EventKind == EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind
                 && row.Reason == "still-frame.png changed to Image completed the Case's images.");
-        Assert.Contains("\"ImagesComplete\":false", completion.BeforeJson ?? string.Empty, StringComparison.Ordinal);
-        Assert.Contains("\"ImagesComplete\":true", completion.AfterJson ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(JsonSerializer.Serialize(new CaseCompleteness(false, false)), completion.BeforeJson);
+        Assert.Equal(JsonSerializer.Serialize(new CaseCompleteness(true, true)), completion.AfterJson);
         Assert.False(string.IsNullOrWhiteSpace(completion.PolicyVersion));
         Assert.Contains(
             await afterContext.CaseHistory.AsNoTracking()
