@@ -557,12 +557,26 @@ public sealed class CaseViewsWebTests
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         var reports = new ReportsPerWork(store.CaseId);
+        var auditReportArtifact = reports.Audit!.Artifacts[0];
+        reports.Audit = reports.Audit with
+        {
+            Artifacts =
+            [
+                auditReportArtifact,
+                auditReportArtifact with { Id = Guid.NewGuid(), Kind = CaseReportArtifactKind.FeeNote }
+            ]
+        };
         using var workspace = await EnterEngineerEditModeAsync(store, services =>
             Substitute<ICaseReportGenerationStore>(services, reports), keepDatabase: true);
 
         var inspectionHtml = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?view=inspection"));
         var inspectionReport = Section(inspectionHtml, "section-report-title");
         var inspectionSend = SendDialog(inspectionHtml);
+        // The other report's fee note waits for that report's tick (operator,
+        // 13 December 2026): on first draw it cannot be ticked.
+        Assert.Matches(
+            "<input type=\"checkbox\" id=\"report-attach-other-feenote\" name=\"secondAttach\" value=\"FeeNote\" disabled\\s+data-report-attach-other-choice=\"FeeNote\"",
+            inspectionSend);
         Assert.DoesNotContain(OperatorLabels.CaseStage(CaseLifecycleState.ReportSent), ReportStatus(inspectionReport), StringComparison.Ordinal);
         Assert.Contains("data-report-send-open", inspectionReport, StringComparison.Ordinal);
         Assert.Contains("data-send-report", inspectionSend, StringComparison.Ordinal);

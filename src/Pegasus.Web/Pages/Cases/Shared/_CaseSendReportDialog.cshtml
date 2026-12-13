@@ -273,7 +273,9 @@
                         }
                         else
                         {
-                            <input type="checkbox" id="@otherId" name="secondAttach" value="@kind"
+                            @* Waits for that report's tick, which the script
+                               follows (operator, 13 December 2026). *@
+                            <input type="checkbox" id="@otherId" name="secondAttach" value="@kind" disabled
                                    data-report-attach-other-choice="@kind" aria-label="@label" />
                         }
                     </label>

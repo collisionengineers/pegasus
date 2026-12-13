@@ -333,7 +333,10 @@ only reference and provenance differ ([cases](cases.md) owns references).
   ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
   report as its own tick, each keeping its own name and send count (a
-  custom name collision between the two numbers the later attachment).
+  custom name collision between the two numbers the later attachment). The
+  other report's other documents cannot be ticked until that report is, and
+  unticking the report unticks them; a send that names one of them without the
+  report is refused, never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
   reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
   standalone Audit), and an "Original report" card shows the primary
