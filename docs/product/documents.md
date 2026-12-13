@@ -402,7 +402,7 @@ files from 2; the numbers are part of their Box names.
   fails stays pending and is offered again by reconciliation
   ([Retries](#retries)). A document added directly to a Case with no Box
   folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
-  estimate drop or an AI market research job completion — every direct filing
+  estimate drop or an AI market research job completion: every direct filing
   other than Pegasus Desktop market research above) is likewise staged and
   recorded pending for reconciliation. Confirmation in Box completes the
   Case's images or ends a garage wait when the file qualifies. If someone
