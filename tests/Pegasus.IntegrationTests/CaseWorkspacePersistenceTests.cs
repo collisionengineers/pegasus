@@ -3004,7 +3004,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     [InlineData(false)]
     public async Task ReviewGatedTransitionsReadThePersistedFacts(bool lacksImages)
     {
-        await using var harness = await Harness.CreateAsync(database);
+        // Its own database: each case seeds the one default signatory a database may hold.
+        await using var harness = await Harness.CreateAsync();
         if (lacksImages)
         {
             await using var context = await harness.Factory.CreateDbContextAsync();

@@ -1270,7 +1270,11 @@ internal static partial class CaseWebTestSupport
                     new(
                         InstructionComplete: true,
                         ImagesComplete: true),
-                    new([], "case-completeness", 1)),
+                    new(
+                        [.. CaseReadiness.Items.Where(item =>
+                            item.Key == CaseReadinessItemKey.OriginalReport && OriginalReportIsMissing)],
+                        "case-completeness",
+                        1)),
                 new(Confirmed("QDOS")),
                 new(Confirmed("Case claimant"), Empty<string>(), Empty<string>()),
                 new(Confirmed("CLM-42")),
@@ -1290,6 +1294,14 @@ internal static partial class CaseWebTestSupport
                     : new(ClaimSource, null, null, null, null, null, null, Repairer),
                 StandaloneAuditEvidenceId: StandaloneAuditEvidenceId,
                 AiDraftTargetDays: 1);
+
+        /// <summary>What the stores read of the original report, from this store's own type, evidence and files.</summary>
+        private bool OriginalReportIsMissing => OriginalReportPolicy.IsMissing(
+            SummaryCaseType,
+            AuditWorkflow,
+            StandaloneAuditEvidenceId,
+            CaseFiles.Current(CaseDocuments)
+                .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
 
         /// <summary>
         /// The vehicle as the case holds it. A lookup now fills empty fields as
