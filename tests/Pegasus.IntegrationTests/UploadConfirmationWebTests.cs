@@ -1507,6 +1507,15 @@ public sealed class UploadConfirmationWebTests
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
         var (groupId, caseId, reference) = await PrepareGroupAttachmentAsync(factory, client, sameBytes);
+        // The host discards queue publications. Finish creating the Case folder
+        // before staff review the version, or the first photograph stays pending.
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var target = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+        Assert.Equal("confirmed", target.CustodyState);
+        Assert.False(string.IsNullOrWhiteSpace(target.CustodyRootRemoteId));
+        Assert.False(target.ImagesComplete);
+
         var worker = new FileFirstMemberImmediately(factory, groupId, caseId);
         var custodyCalls = new CustodyCallsRefused();
         using var attachmentFactory = factory.WithWebHostBuilder(builder =>
@@ -1533,11 +1542,13 @@ public sealed class UploadConfirmationWebTests
         Assert.Equal(2, worker.Enqueued.Count);
         Assert.Equal(2, worker.Enqueued.Distinct().Count());
 
-        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
         var ids = confirmation.ReceiptVersions.Keys.ToArray();
-        Assert.True(await db.IntakeMutationHistory.AnyAsync(item =>
+        var completion = await db.IntakeMutationHistory.AsNoTracking().SingleAsync(item =>
             item.IntakeReceiptId == ids[0] && item.CaseId == caseId
-            && item.EventType == "intake_case_evidence_promotion_completed"));
+            && item.EventType == "intake_case_evidence_promotion_completed");
+        Assert.Equal(worker.VersionBeforeFiling, completion.BeforeCaseVersion);
+        Assert.Equal(worker.VersionAfterFiling, completion.AfterCaseVersion);
+        Assert.True(await db.Cases.AnyAsync(item => item.Id == caseId && item.ImagesComplete));
         Assert.Equal(2, await db.IntakeMutationHistory.CountAsync(item =>
             ids.Contains(item.IntakeReceiptId) && item.CaseId == caseId && item.EventType == "intake_case_linked"));
         foreach (var id in ids)
