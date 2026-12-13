@@ -1,0 +1,32 @@
+@model Pegasus.Web.Pages.Search.IndexModel.QuickSearchOptions
+@using Pegasus.Web.Presentation
+@* The utility bar search box's type-ahead list (fetched by site.js's shared
+   [data-case-picker] as staff type). Matching Cases (including Triage, Closed
+   and Audit entries) and exact vehicle-images records link straight to their
+   record pages, followed by the existing "Search Cases for ..." link to full
+   Search results. Nothing matching renders an empty list, so the picker
+   closes with no empty-state copy. *@
+<ul class="command-results" role="listbox" data-case-picker-list>
+    @for (var index = 0; index < Model.Items.Count; index++)
+    {
+        var item = Model.Items[index];
+        <li role="none">
+            <a role="option" id="global-search-option-@index" class="command-result" aria-selected="false" href="@item.Href">
+                <span class="quick-search-option__text">
+                    <strong class="mono">@item.Reference</strong>@if (!string.IsNullOrEmpty(item.Detail)){<text> · @item.Detail</text>}
+                </span>
+                <partial name="Shared/_StatusChip" model="@item.Chip" />
+            </a>
+        </li>
+    }
+    @if (Model.Items.Count > 0)
+    {
+        <li role="none">
+            <a role="option" id="global-search-option-all" class="command-result command-result--all" aria-selected="false" href="@Model.SearchHref">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
+                <span><strong>Search Cases for @Model.Query</strong></span>
+                <span class="kbd" aria-hidden="true">Enter</span>
+            </a>
+        </li>
+    }
+</ul>

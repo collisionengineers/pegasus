@@ -99,6 +99,26 @@ public sealed class SearchCaretContractTests
         Assert.Equal(2, Count(photos, "@if (Model.Rows.Count == 0)"));
     }
 
+    [Fact]
+    public void TopSearchUsesSharedCasePickerAndLeavesCommandPaletteOnCtrlK()
+    {
+        var site = Source("src", "Pegasus.Web", "wwwroot", "js", "site.js");
+        var layout = Source("src", "Pegasus.Web", "Pages", "Shared", "_Layout.cshtml");
+        var standalonePicker = Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-picker.js");
+
+        Assert.False(File.Exists(standalonePicker), "case-picker.js is folded into site.js.");
+        Assert.DoesNotContain("data-command-input", site, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-command-input", layout, StringComparison.Ordinal);
+        Assert.Contains("window.pegasusOpenCommandPalette = open;", site, StringComparison.Ordinal);
+        Assert.Contains("if (control && key === 'k')", site, StringComparison.Ordinal);
+        Assert.Contains("querySelectorAll('[data-case-picker]')", site, StringComparison.Ordinal);
+        Assert.Contains("picker.hasAttribute('data-case-picker-submit')", site, StringComparison.Ordinal);
+        Assert.Contains("new AbortController()", site, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker data-case-picker-submit", layout, StringComparison.Ordinal);
+        Assert.Contains("Url.Page(\"/Search/Index\", \"QuickOptions\")", layout, StringComparison.Ordinal);
+    }
+
     private static int Count(string source, string value) =>
         (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
 

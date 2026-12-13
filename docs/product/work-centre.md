@@ -53,10 +53,16 @@ Search and the command palette are how staff get back to a record.
 
 ### Utility bar, account dialog and pages outside the rail
 
-- The utility bar holds the global search box (Enter opens the command
-  palette with the typed text), **New case** and the bell. New case
-  opens direct Case creation at `/Cases/Create`; the form is owned by
-  [cases](cases.md).
+- The utility bar holds the global search box, **New case** and the bell.
+  Typing at least two characters in the global search box suggests up to
+  eight matching Cases (including Triage, Closed and Audit entries, as on
+  Search) and vehicle-images records (by exact Image reference or
+  registration), with a final **Search Cases for {text}** link to full
+  results. Choosing a suggestion opens that record directly; pressing Enter
+  with no suggestion highlighted submits straight to `/Search?query={text}`
+  (landing on Search results even when a single Case matches). Escape, an
+  outside click or moving focus away closes the list. New case opens direct
+  Case creation at `/Cases/Create`; the form is owned by [cases](cases.md).
 - The account dialog shows the person's name, role and idle lock, and holds
   **Release notes**, **Report a problem** and **Change password**, with
   Close and Sign out. Sign-in, passwords and the idle lock are owned by
@@ -113,12 +119,11 @@ shows on that Case page ([case-workspace](case-workspace.md)).
 
 ### Command palette and keys
 
-The command palette (Ctrl K, Enter in the utility bar's search box) lists
-the pages the person may reach, Work Centre, Inbox and Upload where
-composed, Cases, Photo capture where composed, Search and, for
-Administrators, Administration, filtered as they type, and always offers
-"Search Cases for {text}", which opens Search with the typed text. Arrow
-keys move the selection and Enter follows it.
+The command palette (Ctrl K) lists the pages the person may reach, Work
+Centre, Inbox and Upload where composed, Cases, Photo capture where
+composed, Search and, for Administrators, Administration, filtered as they
+type, and always offers "Search Cases for {text}", which opens Search with
+the typed text. Arrow keys move the selection and Enter follows it.
 
 | Key | Action |
 | --- | --- |
@@ -505,12 +510,12 @@ Registration, Claimant, Claim reference, Principal (a select), Case stage,
 Engineer (a select), Received from and to, and Origin, with Search and
 Clear.
 
-- **Case or reference**, which also takes the command palette's text, matches
-  part of a Case/PO, Audit reference, registration (ignoring spaces and
-  hyphens), claimant or claim reference, a whole Principal code or an
-  Engineer's account id. It does not match a Case's state or where the Case
-  came from. The Case pickers elsewhere and the Automation tools' free-text
-  Case search match the same way.
+- **Case or reference**, which also takes the utility bar search box's and
+  command palette's text, matches part of a Case/PO, Audit reference,
+  registration (ignoring spaces and hyphens), claimant or claim reference,
+  a whole Principal code or an Engineer's account id. It does not match a
+  Case's state or where the Case came from. The Case pickers elsewhere and
+  the Automation tools' free-text Case search match the same way.
 - Case stage offers Not ready, Review, With Engineer, Report sent (no open
   query), Query (any open Case with an open query), Held and Closed.
 - Results are one table, 25 Cases a page: Case/PO with the claim reference

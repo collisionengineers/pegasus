@@ -3151,14 +3151,13 @@
 // The command dialog is pre-rendered with one [data-route] result per route
 // the operator may reach plus a "Search Cases for ..." fallback. Typing
 // filters by text; ArrowUp/Down move the selection; Enter follows it. Ctrl K
-// anywhere, or Enter in the utility bar's [data-command-input], opens it.
+// anywhere opens it.
 (function () {
     'use strict';
     var dialog = document.querySelector('[data-dialog="command-dialog"]');
     if (!dialog) {
         return;
     }
-    var globalInput = document.querySelector('[data-command-input]');
     // The palette's content arrives the first time it opens (data-dialog-fragment),
     // so its parts are found and wired then.
     var input = null;
@@ -3216,8 +3215,7 @@
         // Open through the shell's own dialog binding so focus, inert and
         // Escape behave exactly as for every other dialog. The invoker the
         // dialog records for focus-return is the element that actually asked
-        // for the palette (the search box on Enter, whatever had focus on
-        // Ctrl+K).
+        // for the palette (whatever had focus on Ctrl+K).
         var source = opener || document.activeElement;
         var loaded = dialog.pegasusLoad ? dialog.pegasusLoad() : Promise.resolve();
         loaded.then(function () {
@@ -3240,15 +3238,6 @@
     }
 
     window.pegasusOpenCommandPalette = open;
-
-    if (globalInput) {
-        globalInput.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter') {
-                event.preventDefault();
-                open(globalInput.value, globalInput);
-            }
-        });
-    }
 
     // Finds the loaded palette's parts and wires them once.
     function wire() {
@@ -3290,6 +3279,246 @@
         results.forEach(function (result) {
             result.addEventListener('click', function () { go(result); });
         });
+    }
+})();
+
+// --- Find a Case / top search picker ----------------------------------------
+// A [data-case-picker] wraps one search input and an empty
+// [data-case-picker-options] popover. Typing fetches the page's option list
+// (data-case-picker-url, a GET fragment) and shows it under the input;
+// ArrowUp/Down move the selection, Enter chooses it, Escape closes the list.
+// Each option is the page's own select submit button or navigation link, so
+// choosing one runs the form's ordinary submit path or follows the link.
+// An option that is a [data-case-picker-choice] button, or any option of a
+// picker marked data-case-picker-fill, instead fills the input with its
+// Case / PO and closes the list. A picker marked data-case-picker-submit lets
+// an unhighlighted Enter submit its enclosing GET form directly (the utility
+// bar search box -> /Search); every other picker suppresses form submit on Enter.
+(function () {
+    'use strict';
+
+    var DEBOUNCE_MS = 200;
+    var MIN_LENGTH = 2;
+
+    function bind(picker) {
+        if (picker.pegasusCasePicker) {
+            return;
+        }
+        var input = picker.querySelector('input');
+        var options = picker.querySelector('[data-case-picker-options]');
+        var url = picker.getAttribute('data-case-picker-url');
+        if (!input || !options || !url || typeof window.fetch !== 'function') {
+            return;
+        }
+        picker.pegasusCasePicker = true;
+
+        var timer = null;
+        var controller = null;
+        var sequence = 0;
+        var index = -1;
+
+        function items() {
+            return Array.prototype.slice.call(options.querySelectorAll("[role='option']"));
+        }
+
+        // Emptying the list removes a focused option, whose focusout calls
+        // close() again mid-removal; the guard lets the outer call finish, so
+        // the chosen option's focus return still runs (v44: inside a dialog).
+        var closing = false;
+
+        function close() {
+            if (closing) {
+                return;
+            }
+            closing = true;
+            try {
+                empty();
+            } finally {
+                closing = false;
+            }
+        }
+
+        function empty() {
+            window.clearTimeout(timer);
+            timer = null;
+            if (controller) {
+                controller.abort();
+                controller = null;
+            }
+            sequence++;
+            options.hidden = true;
+            options.replaceChildren();
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+            index = -1;
+        }
+
+        function select(at) {
+            var list = items();
+            if (list.length === 0) {
+                return;
+            }
+            index = (at + list.length) % list.length;
+            list.forEach(function (item, position) {
+                item.setAttribute('aria-selected', position === index ? 'true' : 'false');
+            });
+            input.setAttribute('aria-activedescendant', list[index].id);
+            list[index].scrollIntoView({ block: 'nearest' });
+        }
+
+        function show(markup) {
+            var fragment = new DOMParser().parseFromString(markup, 'text/html');
+            var list = fragment.querySelector('[data-case-picker-list]');
+            if (!list || !list.querySelector("[role='option']")) {
+                close();
+                return;
+            }
+            options.replaceChildren(document.importNode(list, true));
+            options.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+            input.removeAttribute('aria-activedescendant');
+            index = -1;
+        }
+
+        function search() {
+            var term = input.value.trim();
+            if (term.length < MIN_LENGTH) {
+                close();
+                return;
+            }
+            if (controller) {
+                controller.abort();
+                controller = null;
+            }
+            var current = ++sequence;
+            var requestController = typeof AbortController === 'function' ? new AbortController() : null;
+            controller = requestController;
+            var fetchOptions = {
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            };
+            if (requestController) {
+                fetchOptions.signal = requestController.signal;
+            }
+            window.fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'q=' + encodeURIComponent(term), fetchOptions)
+                .then(function (response) { return response.ok ? response.text() : ''; })
+                .then(function (markup) {
+                    if (current !== sequence) {
+                        return;
+                    }
+                    controller = null;
+                    if (markup) {
+                        show(markup);
+                    } else {
+                        close();
+                    }
+                })
+                .catch(function () {
+                    if (current === sequence) {
+                        controller = null;
+                        close();
+                    }
+                });
+        }
+
+        // Keep focus on the input across option clicks so focusout never
+        // closes the list before a link or submit option activates.
+        options.addEventListener('mousedown', function (event) {
+            if (event.target instanceof Element && event.target.closest("[role='option']")) {
+                event.preventDefault();
+            }
+        });
+
+        // A [data-case-picker-choice] option, or any option of a picker that
+        // fills (data-case-picker-fill), takes the chosen Case / PO into its
+        // input and submits nothing: the Triage Link case field, and the Inbox's
+        // Case / PO field, whose reason dialog confirms the link.
+        options.addEventListener('click', function (event) {
+            var option = event.target instanceof Element ? event.target.closest("[role='option']") : null;
+            if (!option) {
+                return;
+            }
+            var choice = option.getAttribute('data-case-picker-choice');
+            if (choice === null && !picker.hasAttribute('data-case-picker-fill')) {
+                return;
+            }
+            event.preventDefault();
+            input.value = choice !== null ? choice : option.getAttribute('value') || '';
+            close();
+            input.focus();
+        });
+
+        input.addEventListener('input', function () {
+            window.clearTimeout(timer);
+            if (input.value.trim().length < MIN_LENGTH) {
+                close();
+                return;
+            }
+            timer = window.setTimeout(search, DEBOUNCE_MS);
+        });
+
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                if (options.hidden) {
+                    search();
+                } else {
+                    select(index + 1);
+                }
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                if (!options.hidden) {
+                    select(index - 1);
+                }
+            } else if (event.key === 'Enter') {
+                // Single Enter rule for every picker: a highlighted option is
+                // chosen; otherwise only a [data-case-picker-submit] picker
+                // submits its enclosing form (the utility bar search -> /Search).
+                var list = items();
+                if (!options.hidden && list[index]) {
+                    event.preventDefault();
+                    list[index].click();
+                } else if (!picker.hasAttribute('data-case-picker-submit')) {
+                    event.preventDefault();
+                } else {
+                    close();
+                }
+            } else if (event.key === 'Escape' && !options.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+            }
+        });
+
+        picker.addEventListener('focusout', function (event) {
+            if (!picker.contains(event.relatedTarget)) {
+                close();
+            }
+        });
+
+        document.addEventListener('click', function outside(event) {
+            if (!document.contains(picker)) {
+                // The composer re-rendered this picker away; let it go.
+                document.removeEventListener('click', outside);
+                return;
+            }
+            if (!options.hidden && !picker.contains(event.target)) {
+                close();
+            }
+        });
+    }
+
+    function bindAll(root) {
+        (root || document).querySelectorAll('[data-case-picker]').forEach(bind);
+    }
+
+    window.pegasusBindCasePickers = bindAll;
+    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindAll);
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () { bindAll(document); });
+    } else {
+        bindAll(document);
     }
 })();
 

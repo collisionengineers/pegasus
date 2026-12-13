@@ -41,6 +41,9 @@ public sealed partial class IndexModel(
     ILogger<IndexModel> logger) : StaffPageModel
 {
     private const int ResultsPerPage = 25;
+    private const int QuickOptionsMinLength = 2;
+    private const int QuickOptionsMaxLength = 300;
+    private const int QuickOptionsLimit = 8;
 
     // The Case page view the created Audit's entry opens; the primary entry's
     // is the Case type's own (DetailsModel.PrimaryViewKeyOf).
@@ -154,6 +157,22 @@ public sealed partial class IndexModel(
         IReadOnlyList<OperatorLabels.CaseRequirement> Outstanding,
         string? Circumstances,
         string? CircumstancesHref);
+
+    /// <summary>One suggestion row in the utility bar's type-ahead list.</summary>
+    public sealed record QuickOption(
+        string Reference,
+        string Detail,
+        string Chip,
+        string Href);
+
+    /// <summary>The utility bar's type-ahead suggestion list.</summary>
+    public sealed record QuickSearchOptions(
+        string Query,
+        string SearchHref,
+        IReadOnlyList<QuickOption> Items)
+    {
+        public static QuickSearchOptions Empty { get; } = new(string.Empty, "/Search", []);
+    }
 
     public async Task<IActionResult> OnGetAsync(
         [FromQuery(Name = "page")] int? pageNumber,
@@ -295,6 +314,194 @@ public sealed partial class IndexModel(
             engineers.Add(new CaseEngineerChoice(filtering, filtering.ToString("D")));
         }
         EngineerOptions = engineers;
+    }
+
+    /// <summary>
+    /// The utility bar search box's type-ahead suggestions: matching Cases
+    /// (including Triage and Closed, expanding Audit entries as on Search) and
+    /// exact-reference or registration vehicle-images records, bounded by
+    /// length and row count. Named handler returning a partial, so
+    /// <see cref="ShellPageFilter"/> runs no shell reads.
+    /// </summary>
+    public async Task<IActionResult> OnGetQuickOptionsAsync(
+        string? q,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        var term = q?.Trim();
+        if (string.IsNullOrEmpty(term)
+            || term.Length < QuickOptionsMinLength
+            || term.Length > QuickOptionsMaxLength)
+        {
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+
+        try
+        {
+            var caseSearchTask = searchCases.ExecuteAsync(
+                new(
+                    actor,
+                    new CaseSearchFilters(Query: term, IncludeTriage: true),
+                    Page: 1,
+                    PageSize: QuickOptionsLimit),
+                cancellationToken);
+
+            var imageByRefTask = !term.Any(char.IsWhiteSpace)
+                ? imageIntakeQueries.GetByReferenceAsync(term.ToUpperInvariant(), cancellationToken)
+                : Task.FromResult<ImageIntakeDetail?>(null);
+
+            var compactVrm = CompactRegistration(term);
+            var imageByRegTask = compactVrm.Length is >= QuickOptionsMinLength and <= 20
+                ? imageIntakeQueries.SearchByRegistrationAsync(compactVrm, cancellationToken)
+                : Task.FromResult<IReadOnlyList<ImageIntakeSummary>>([]);
+
+            await Task.WhenAll(caseSearchTask, imageByRefTask, imageByRegTask);
+
+            var caseOptions = ComposeQuickCaseOptions((await caseSearchTask).Items, term);
+            var imageOptions = ComposeQuickImageOptions(await imageByRefTask, await imageByRegTask);
+            var combined = CombineQuickOptions(caseOptions, imageOptions);
+            var searchHref = QueryHelpers.AddQueryString("/Search", "query", term);
+
+            return Partial("_QuickOptions", new QuickSearchOptions(term, searchHref, combined));
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (ArgumentException)
+        {
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+        catch (Exception exception) when (ShellPageFilter.IsUnavailable(exception, cancellationToken))
+        {
+            LogCaseSearchFailed(logger, exception);
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+    }
+
+    private static string CompactRegistration(string raw) =>
+        new(raw.ToUpperInvariant()
+            .Where(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
+            .ToArray());
+
+    private static List<QuickOption> ComposeQuickCaseOptions(
+        IReadOnlyList<CaseSearchItem> items,
+        string term)
+    {
+        var options = new List<QuickOption>(items.Count);
+        foreach (var item in items)
+        {
+            var detail = Join(item.Registration, item.Claimant);
+            var chip = StateLabel(item);
+            if (item.AuditReference is { } auditReference)
+            {
+                var primaryView = Cases.DetailsModel.PrimaryViewKeyOf(item.CaseType);
+                var primary = new QuickOption(
+                    item.Reference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}?view={primaryView}");
+                var audit = new QuickOption(
+                    auditReference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}?view={AuditView}");
+                var auditMatched = auditReference.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    && !item.Reference.Contains(term, StringComparison.OrdinalIgnoreCase);
+                if (auditMatched)
+                {
+                    options.Add(audit);
+                    options.Add(primary);
+                }
+                else
+                {
+                    options.Add(primary);
+                    options.Add(audit);
+                }
+            }
+            else
+            {
+                options.Add(new QuickOption(
+                    item.Reference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}"));
+            }
+        }
+
+        return options;
+    }
+
+    private List<QuickOption> ComposeQuickImageOptions(
+        ImageIntakeDetail? byReference,
+        IReadOnlyList<ImageIntakeSummary> byRegistration)
+    {
+        var options = new List<QuickOption>();
+        var seen = new HashSet<Guid>();
+        if (byReference is not null && seen.Add(byReference.Record.Id))
+        {
+            options.Add(ImageQuickOption(
+                byReference.Record.Id,
+                byReference.Record.ImageIntakeReference,
+                byReference.Record.NormalizedVehicleRegistration,
+                byReference.State));
+        }
+
+        foreach (var item in byRegistration)
+        {
+            if (seen.Add(item.Id))
+            {
+                options.Add(ImageQuickOption(
+                    item.Id,
+                    item.ImageIntakeReference,
+                    item.NormalizedVehicleRegistration,
+                    item.State));
+            }
+        }
+
+        return options;
+    }
+
+    private QuickOption ImageQuickOption(
+        Guid id,
+        string reference,
+        string? registration,
+        ImageInitiatedCaseState state) =>
+        new(
+            reference,
+            registration ?? string.Empty,
+            OperatorLabels.ImageIntakeLifecycleState(state),
+            Url.Page("/ImageIntake/Details", new { id }) ?? $"/VehicleImages/{id:D}");
+
+    private static IReadOnlyList<QuickOption> CombineQuickOptions(
+        List<QuickOption> caseOptions,
+        List<QuickOption> imageOptions)
+    {
+        if (imageOptions.Count == 0)
+        {
+            return caseOptions.Count <= QuickOptionsLimit
+                ? caseOptions
+                : caseOptions.GetRange(0, QuickOptionsLimit);
+        }
+
+        if (caseOptions.Count == 0)
+        {
+            return imageOptions.Count <= QuickOptionsLimit
+                ? imageOptions
+                : imageOptions.GetRange(0, QuickOptionsLimit);
+        }
+
+        var reservedForImages = Math.Min(imageOptions.Count, 2);
+        var caseCount = Math.Min(caseOptions.Count, QuickOptionsLimit - reservedForImages);
+        var imageCount = Math.Min(imageOptions.Count, QuickOptionsLimit - caseCount);
+        var combined = new List<QuickOption>(caseCount + imageCount);
+        combined.AddRange(caseOptions.GetRange(0, caseCount));
+        combined.AddRange(imageOptions.GetRange(0, imageCount));
+        return combined;
     }
 
     /// <summary>

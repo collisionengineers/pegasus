@@ -817,6 +817,51 @@ public sealed class ShellAndStatusPageWebTests
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
+    /// <summary>
+    /// The utility bar search box uses the shared [data-case-picker] combobox
+    /// against /Search?handler=QuickOptions and submits on Enter instead of
+    /// trapping Enter for the command palette; Ctrl K still owns the palette.
+    /// </summary>
+    [Fact]
+    public async Task TheUtilitySearchBoxRendersAsAComboboxTargetingQuickOptionsWithoutTrappingEnterForThePalette()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await client.GetStringAsync("/Search");
+        var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
+
+        Assert.Contains("class=\"utility-search case-picker\"", html, StringComparison.Ordinal);
+        Assert.Contains("action=\"/Search\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker data-case-picker-submit", html, StringComparison.Ordinal);
+        Assert.Contains("data-case-picker-url=\"/Search?handler=QuickOptions\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"global-search\"", html, StringComparison.Ordinal);
+        Assert.Contains("role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\" aria-controls=\"global-search-options\"", html, StringComparison.Ordinal);
+        Assert.Contains("<div id=\"global-search-options\" class=\"case-picker-options\" data-case-picker-options hidden></div>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-command-input", html, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"shortcut-hint\" aria-hidden=\"true\">Ctrl K</span>", html, StringComparison.Ordinal);
+        Assert.Contains("data-command-palette-input", palette, StringComparison.Ordinal);
+        Assert.Contains("data-command-fallback", palette, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The top search suggestion handler returns a partial fragment, so
+    /// ShellPageFilter performs no bell or release-note reads on each keystroke.
+    /// </summary>
+    [Fact]
+    public async Task TopSearchQuickOptionsRunsZeroShellReads()
+    {
+        var notifications = new StubNotifications([]);
+        using var host = FactoryWith(notifications);
+        using var client = host.CreateClient();
+
+        using var response = await client.GetAsync("/Search?handler=QuickOptions&q=AB12CDE");
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal(0, notifications.CountCalls);
+        Assert.Equal(0, notifications.ListCalls);
+    }
+
     /// <summary>The Not found page's one action is the primary button (v41 S7).</summary>
     [Fact]
     public async Task TheNotFoundPagesOneActionIsThePrimaryButton()
