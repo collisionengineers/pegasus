@@ -149,7 +149,7 @@ public static class OriginalReportPolicy
         if (CaseLifecycleRules.IsTerminal(state))
         {
             throw new InvalidOperationException(
-                "An original report can be recorded only for an open Audit case.");
+                "An original report can be recorded only for an open case.");
         }
         if (currentRole == DocumentSemanticRole.Image)
         {

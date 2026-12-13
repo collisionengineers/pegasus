@@ -132,7 +132,7 @@ public sealed class CaseViewsWebTests
     }
 
     [Fact]
-    public async Task AStandaloneAuditHasOneViewAndKeepsItsOriginalReport()
+    public async Task AStandaloneAuditHasOneView()
     {
         var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Audit };
         using var host = new ReadingHost(store);
@@ -140,7 +140,6 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
 
         Assert.DoesNotContain("data-case-views", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", html, StringComparison.Ordinal);
         Assert.Contains("data-section-edit=", html, StringComparison.Ordinal);
     }
 
@@ -1308,7 +1307,6 @@ public sealed class CaseViewsWebTests
             ViewRow(card, "audit"),
             StringComparison.Ordinal);
         Assert.DoesNotContain($"{Frame.InspectionView} · ", card, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"section-original-report\"", current, StringComparison.Ordinal);
         Assert.Contains("data-original-report-shown=\"ours\"", current, StringComparison.Ordinal);
 
         var primary = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=primary");
@@ -1317,7 +1315,6 @@ public sealed class CaseViewsWebTests
             $"<span aria-current=\"page\">{Frame.AuditView} · a.PCH3100042</span>",
             ViewRow(ViewsCard(primary), "primary"),
             StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", primary, StringComparison.Ordinal);
         Assert.Contains(
             $"<span aria-current=\"true\" tabindex=\"-1\">{Frame.AuditView} · a.PCH3100042</span>",
             OriginalReportBox(primary),
@@ -1915,7 +1912,6 @@ public sealed class CaseViewsWebTests
         Assert.Null(OriginalReportFigure(box, AssessmentVocabulary.OriginalReportAssessor));
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.CardReads);
-        Assert.DoesNotContain("id=\"section-original-report\"", html, StringComparison.Ordinal);
 
         var inspectionBox = OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection"));
         Assert.Equal("£5,000.00 (Cazana)", OriginalReportFigure(inspectionBox, OriginalReportFields.EngineersValue));

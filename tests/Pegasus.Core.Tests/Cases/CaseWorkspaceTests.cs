@@ -640,22 +640,19 @@ public sealed class CaseWorkspaceTests
         var occurrenceId = Guid.NewGuid();
         var request = CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
         {
-            OriginalReport = new(occurrenceId,
-            [
-                new(OriginalReportFields.RepairCostIncVat, "100.00", "120"),
-                new(OriginalReportFields.LabourHours, "4", "4 "),
-                new(AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", "")
-            ])
+            OriginalReport = new(occurrenceId, new Dictionary<string, string?>
+            {
+                [OriginalReportFields.RepairCostIncVat] = "120",
+                [AssessmentVocabulary.OriginalReportAssessor] = " "
+            })
         }));
 
         Assert.NotNull(request.OriginalReport);
         Assert.Equal(occurrenceId, request.OriginalReport.OccurrenceId);
-        CaseWorkspaceOriginalReportValue[] changed =
-        [
-            new(AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", null),
-            new(OriginalReportFields.RepairCostIncVat, "100.00", "120.00")
-        ];
-        Assert.Equal(changed, request.OriginalReport.Values);
+        Assert.Collection(
+            request.OriginalReport.Values,
+            value => Assert.Equal((AssessmentVocabulary.OriginalReportAssessor, (string?)null), (value.Key, value.Value)),
+            value => Assert.Equal((OriginalReportFields.RepairCostIncVat, "120.00"), (value.Key, value.Value)));
     }
 
     [Theory]
@@ -668,7 +665,7 @@ public sealed class CaseWorkspaceTests
     {
         Assert.ThrowsAny<ArgumentException>(() => CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
         {
-            OriginalReport = new(Guid.NewGuid(), [new(path, null, value)])
+            OriginalReport = new(Guid.NewGuid(), new Dictionary<string, string?> { [path] = value })
         })));
     }
 

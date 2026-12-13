@@ -10,8 +10,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// Fills an Audit's Original report cells and its Inspection date, inside the caller's transaction — the Case's acceptance or the Mark as
 /// original report — as <see cref="OriginalReportPrefillPolicy"/> decides. A
 /// cell staff recorded is never touched and no cell is cleared; each value lands as
-/// <see cref="OriginalReportPrefillPolicy.RecorderId"/>, so the section tags it
-/// Extracted until staff change it.
+/// <see cref="OriginalReportPrefillPolicy.RecorderId"/>, until staff change it.
 /// </summary>
 internal static class OriginalReportPrefillWriter
 {

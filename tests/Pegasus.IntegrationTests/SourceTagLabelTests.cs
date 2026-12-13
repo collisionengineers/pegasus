@@ -45,10 +45,6 @@ public sealed class SourceTagLabelTests
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Lookup", "lookup"),
             OperatorLabels.SourceTag(Recorded(ActorKind.Automation, VehicleLookupFillPolicy.RecorderId)));
-        // An Original report cell filled from the filed report (v28 P51).
-        Assert.Equal(
-            new OperatorLabels.SourceTagWord("Extracted", ""),
-            OperatorLabels.SourceTag(Recorded(ActorKind.Automation, OriginalReportPrefillPolicy.RecorderId)));
         // The agreed fee a new Case took from its Principal (5 October 2026).
         Assert.Equal(
             new OperatorLabels.SourceTagWord("Principal", ""),

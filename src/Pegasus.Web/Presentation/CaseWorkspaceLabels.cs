@@ -210,6 +210,7 @@ public static class CaseWorkspaceLabels
             [OriginalReportFields.Vat] = OperatorLabels.CaseWorkspace.EngineerSections.Vat,
             [OriginalReportFields.Reserve] = "Reserve",
             [OriginalReportFields.MinimumRepairDays] = "Repair duration",
+            [OriginalReportFields.MaximumRepairDays] = "Repair duration",
             [OriginalReportFields.Guide] = "Guide",
             [OriginalReportFields.Retail] = CaseWorkspaceLabels.Valuation.Retail,
             [OriginalReportFields.Trade] = CaseWorkspaceLabels.Valuation.Trade,
@@ -254,15 +255,6 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.ValueEngineer] = CaseWorkspaceLabels.Valuation.EngineersValueHead
         };
 
-        /// <summary>An Audit's original report (v28 P51), Case data beside the claim.</summary>
-        public static IReadOnlyDictionary<string, string> OriginalReport { get; } = new Dictionary<string, string>
-        {
-            [AssessmentVocabulary.OriginalReportAssessor] = "Assessor",
-            [AssessmentVocabulary.OriginalReportDate] = "Report date",
-            [AssessmentVocabulary.OriginalReportRoadworthiness] = "Roadworthiness",
-            [AssessmentVocabulary.OriginalReportOutcome] = "Repairable status"
-        };
-
         public static IReadOnlyDictionary<string, string> Report { get; } = new Dictionary<string, string>
         {
             [AssessmentVocabulary.AgreedFee] = "Agreed fee",
@@ -302,7 +294,7 @@ public static class CaseWorkspaceLabels
 
         public static string FormName(string path) => $"assessmentFields[{path}]";
 
-        // Built once from the six dictionaries above, first dictionary wins, and the
+        // Built once from the five dictionaries above, first dictionary wins, and the
         // Original report box's own, so
         // a lookup is one probe instead of a scan that formats every FormName.
         private static readonly Dictionary<string, string> LabelsByFormName = BuildLabelsByFormName();
@@ -310,7 +302,7 @@ public static class CaseWorkspaceLabels
         private static Dictionary<string, string> BuildLabelsByFormName()
         {
             var labels = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var entry in Settlement.Concat(Valuation).Concat(OriginalReport).Concat(Report).Concat(Damage).Concat(Vehicle))
+            foreach (var entry in Settlement.Concat(Valuation).Concat(Report).Concat(Damage).Concat(Vehicle))
             {
                 labels.TryAdd(FormName(entry.Key), entry.Value);
             }
@@ -337,7 +329,7 @@ public static class CaseWorkspaceLabels
         }
 
         public static bool IsAssessmentField(string path) =>
-            Settlement.ContainsKey(path) || Valuation.ContainsKey(path) || OriginalReport.ContainsKey(path)
+            Settlement.ContainsKey(path) || Valuation.ContainsKey(path)
             || Report.ContainsKey(path) || Damage.ContainsKey(path)
             || Vehicle.ContainsKey(path) || path == AssessmentVocabulary.HistoryCheck
             || path == AssessmentVocabulary.VehicleCondition;
@@ -371,7 +363,6 @@ public static class CaseWorkspaceLabels
             if (shownElsewhere is not null) return shownElsewhere;
             if (Settlement.ContainsKey(field)) return "settlement";
             if (Valuation.ContainsKey(field)) return "valuation";
-            if (OriginalReport.ContainsKey(field)) return "original-report";
             if (Report.ContainsKey(field)) return "report";
             if (Damage.ContainsKey(field)) return "damage";
             if (Vehicle.ContainsKey(field)) return "vehicle";

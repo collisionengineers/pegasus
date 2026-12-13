@@ -2,6 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Workflow;
 
@@ -119,7 +120,7 @@ internal sealed record CaseGetToolResult(
     [Description("The current Case details accepted by pegasus_case_update_details.")]
     public required CaseGetDetailsToolItem Details { get; init; }
 
-    [Description("What a standalone Audit works from: OriginalEngineerReport, or GarageAuthorisationAndInvoice, which waits for the garage's estimate, the Engineer's authorisation of the garage and the repairer's invoice and has no original report. Every other Case type reads OriginalEngineerReport.")]
+    [Description("What a standalone Audit works from: OriginalEngineerReport, or GarageAuthorisationAndInvoice, which waits for the garage's estimate, the Engineer's authorisation of the garage and the repairer's invoice, and is never missing an original report. Every other Case type reads OriginalEngineerReport.")]
     public string AuditWorkflow { get; init; } = nameof(AuditWorkflowKind.OriginalEngineerReport);
 
     [Description("When the garage was marked authorised on a Garage authorisation and invoice Audit (pegasus_case_action authorise_garage); null until then and after undo_garage_authorisation.")]
@@ -127,7 +128,17 @@ internal sealed record CaseGetToolResult(
 
     [Description("The third party's insurer as intake recognised it from the instruction; null when it recognised none. No tool writes it.")]
     public string? ThirdPartyInsurer { get; init; }
+
+    [Description("The documents marked as original reports, in the order they were marked, each with its values by the field paths of pegasus_vocabulary_get originalReportFields.")]
+    public required IReadOnlyList<CaseOriginalReportToolItem> OriginalReports { get; init; }
 }
+
+internal sealed record CaseOriginalReportToolItem(
+    Guid OccurrenceId,
+    string FileName,
+    [property: Description("How Pegasus's reading of it ended: Read, NotRecognised, AwaitingOcr or Unreadable; null while it is still to be read.")] string? ReadState,
+    IReadOnlyDictionary<string, string> Values,
+    [property: Description("The valuation adjustments it printed, in print order, each with its printed label.")] IReadOnlyList<OriginalReportAdjustment> Adjustments);
 
 /// <summary>
 /// Who the connection acts as: every other tool acts as this actor and
@@ -155,6 +166,7 @@ internal sealed class CaseMcpTools(
     INotReadyCaseQueries notReadyCases,
     IListCaseDocumentsByCursor listDocuments,
     IListCaseHistoryByCursor listHistory,
+    IMarkedOriginalReportQueries originalReports,
     Pegasus.Core.Identity.IStaffAccountQueries staffAccounts,
     AutomationActorResolver resolver,
     AutomationMcpAuditor auditor)
@@ -265,7 +277,7 @@ internal sealed class CaseMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, what still holds it from being ready, and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call.")]
+    [Description("Returns one case as a bounded projection: its summary and version, its Claim source and Repairer, the third party's insurer, its documents marked as original reports with their values, what still holds it from being ready, and independently paged document inventory and history. Document content is retrieved with pegasus_document_download, or with pegasus_document_download_batch for 1 to 25 documents in one call.")]
     public async Task<CaseGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("Opaque document cursor returned by the previous response.")] string? documentCursor = null,
@@ -285,7 +297,8 @@ internal sealed class CaseMcpTools(
                 var basisRead = getCaseEditBasis.ExecuteAsync(
                     new(caseId, context.Actor), cancellationToken);
                 var blockersRead = notReadyCases.GetBlockersAsync([caseId], cancellationToken);
-                await Task.WhenAll(basisRead, blockersRead);
+                var originalReportsRead = originalReports.ListAsync(caseId, cancellationToken);
+                await Task.WhenAll(basisRead, blockersRead, originalReportsRead);
                 var header = await basisRead
                     ?? throw new McpException("The case was not found.");
                 var blockers = (await blockersRead).GetValueOrDefault(caseId);
@@ -358,6 +371,15 @@ internal sealed class CaseMcpTools(
                     AuditWorkflow = header.Workflow.AuditWorkflow.ToString(),
                     GarageAuthorisedAtUtc = header.Workflow.GarageAuthorisedAtUtc,
                     ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),
+                    OriginalReports =
+                    [
+                        .. (await originalReportsRead).Select(report => new CaseOriginalReportToolItem(
+                            report.OccurrenceId,
+                            report.FileName,
+                            report.ReadState?.ToString(),
+                            report.Values,
+                            report.Adjustments))
+                    ],
                     Details = new(
                         Accepted(data.Claimant.Name),
                         Accepted(data.Claimant.ContactNumber),

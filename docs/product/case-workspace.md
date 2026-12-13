@@ -35,7 +35,6 @@ A Triage Case at the same address renders the Triage Case page instead
 | --- | --- |
 | Case details: Case, Claim source and Principal cards, Accident circumstances | here |
 | Claim: the Claimant card | here |
-| Original report | here |
 | Inspection details | here |
 | Vehicle, with Damage and Valuation inside it | [vehicle-checks-and-valuations](vehicle-checks-and-valuations.md), [findings-and-settlement](findings-and-settlement.md) |
 | Repair Spec | [estimates](estimates.md) |
@@ -46,11 +45,7 @@ A Triage Case at the same address renders the Triage Case page instead
 | Queries | here; query lifecycle in [cases](cases.md) |
 
 - Damage and Valuation have no section-row link of their own; Vehicle's
-  covers them. Original report appears only on a standalone Audit of an
-  original engineer's report, never on a Garage authorisation & invoice
-  Audit; once that Case has its second Audit it is on the
-  [primary view](#inspection-and-audit-views) only. Tasks is a dialog, not a
-  section ([Tasks](#tasks)).
+  covers them. Tasks is a dialog, not a section ([Tasks](#tasks)).
 - `?section=` jumps to a section in one movement, made at once, with the
   section under the section row. A jump to a blocker's field outlines the
   field and centres it only when it lies more than half a screen down its
@@ -93,9 +88,8 @@ The aside holds **Pinned notes** first while a note is pinned
 ([Notes](#notes)); **Views** once an Inspection + Audit or standalone
 Audit Case has its Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
 state and current finding); **Figures** (Repair cost inc VAT, Engineer's
-Value, Repair cost of value); **Original report** on the created Audit's
-view;
-**Next action**; and **Report not ready** while anything is outstanding.
+Value, Repair cost of value); **Original report**
+([its box](#original-report)); **Next action**; and **Report not ready** while anything is outstanding.
 
 ### Next action
 
@@ -353,25 +347,64 @@ else uses it: no report prints it and no workflow depends on it.
 
 ### Original report
 
-- Author, date, roadworthiness and repairable status of the original report,
-  edited in the session. Authors are offered from Core's third-party report
-  profiles, others typed; a new firm is a code change.
-- A filed report fills them, read from the file, never the e-mail: at
-  acceptance from intake's reading of the retained report; when files reach
-  an open Audit listing Original report missing and exactly one is a
-  recognised report (none, several or an unreadable one records nothing);
-  for a scan once its OCR completes; and on Mark as original report.
-- A fill is tagged Extracted, lands only on a cell nobody recorded on
-  purpose and never clears one. A cell stays blank when the report prints
-  nothing, two values, or a word its list lacks. Repairable status never
-  reads Cash in lieu or Contract repair, and alone falls back to the intake
-  verdict (literal wording or the Principal API's declared verdict) when the
-  report prints no outcome; when the two disagree a later report fills
-  nothing.
-- The report's date is also the Audit's
-  [Inspection date](cases.md#inspection-date), tagged Extracted: the same
-  readings fill it, in place of a date the instruction or an earlier report
-  gave, never one staff typed, set or cleared.
+One box in the aside holds the figures of the Case's original reports. It is
+on every Case, of any type, with a document marked as an original report
+([documents](documents.md#original-report)) or with a created Audit, and is
+the same on both [views](#inspection-and-audit-views).
+
+- **Reports.** Each marked report is a row, in the order they were marked,
+  named by its firm and reference, or by its file name where either is
+  missing or two would read the same. Once the Case has a created Audit our
+  own primary report is a row after them, under the name the Views card gives
+  it. The box shows one report: ours once the Audit exists, else the first
+  marked. The other names are links that show theirs; the choice is in the
+  page address and stays through the session.
+- A marked report with no values is listed only in the edit session, or when
+  no report has any. One Pegasus could not read and nobody has filled carries
+  "Could not be read".
+- **Figures.** Assessor, date, outcome, roadworthiness, repair cost inc VAT,
+  labour hours and rate, Engineer's Value and mileage; on a Total loss also
+  the salvage category, salvage value and the settlement, which is the
+  Engineer's Value less the salvage. Show more holds what else the report
+  printed: the cost parts, VAT, reserve, repair duration, guide, guide
+  values, each printed valuation adjustment with its label, inspection date
+  and their reference.
+- The repair cost is the report's agreed costs, else its assessed ones, never
+  a supplement, an initial estimate or a contract repair sum. The Engineer's
+  Value is its final value, else its pre-accident value. A figure the report
+  prints twice with different values, or does not print, is blank.
+- Roadworthiness and Outcome take only a word their list holds. Outcome never
+  reads Cash in lieu or Contract repair.
+- **Our own report's** figures are read from the newest primary generation's
+  frozen snapshot, with the Engineer's Value's guide in brackets when it came
+  from a card; until that report exists every one is the absent glyph. They
+  are never edited in the box.
+- **Editing.** In the session staff correct a marked report's values in their
+  rows and Done saves them with the Case. Settlement, repair duration, the
+  guide's name and the printed adjustments are shown as printed. Assessors
+  are offered from Core's third-party report profiles, others typed; a new
+  firm is a code change.
+- Every value belongs to its own report: a second report never changes the
+  first one's. A value somebody typed or cleared is never replaced by a later
+  reading.
+
+On a standalone Audit the first marked report's assessor, date, outcome and
+roadworthiness are also the Audit's own:
+
+- The Case list's original firm and outcome and the Outcomes report
+  ([administration](administration.md)) read them, as corrected.
+- Where that report prints no outcome the intake verdict (literal wording or
+  the Principal API's declared verdict) fills Outcome; when the two disagree
+  it is blank.
+- When the first report is unmarked, removed or replaced, its values go with
+  it and the next marked report is first. With none left, only a verdict
+  declared without a report fills Outcome again.
+- On an Audit of an original engineer's report the first report's date, as
+  corrected, is the [Inspection date](cases.md#inspection-date). Its mileage
+  is placed by the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)
+  when it is marked. On a Garage authorisation & invoice Audit it changes
+  neither.
 
 ### Inspection details
 
@@ -474,8 +507,8 @@ else uses it: no report prints it and no workflow depends on it.
   [whatsapp](whatsapp.md)). Add evidence
   opens Upload for this Case ([intake](intake.md)).
 - Documents, while editing: remove; Change type (type and reason, posted at
-  once under the session's lease); Mark as original report on an Audit
-  listing Original report missing; Import as repair spec on a confirmed file
+  once under the session's lease); Mark as original report on every document
+  not marked already, while the Case is open; Import as repair spec on a confirmed file
   read as an estimate.
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
@@ -647,11 +680,8 @@ Inspection, or a standalone Audit Case's first Audit.
   report may be sent again. Its Next action is that report's step, gone once
   a send is accepted unless the report goes stale.
 - Files, Notes and Tasks are shared.
-- The Original report card, on the created Audit's view, reads the newest
-  primary generation's frozen snapshot: Repair cost inc VAT; Salvage value
-  and Settlement (pre-accident value less salvage) only for a Total loss;
-  Engineer's Value with, when it came from a card, its guide in brackets.
-  Until the primary report exists every figure is the absent glyph.
+- The [Original report](#original-report) box is the same on both views and
+  shows the primary report first.
 
 ## Edit leases
 

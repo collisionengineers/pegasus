@@ -285,6 +285,68 @@ public sealed class OriginalReportPrefillAcceptanceTests
     }
 
     /// <summary>
+    /// Correct principal reads the replacement's own original report: what
+    /// staff corrected on the original Case stays with that Case.
+    /// </summary>
+    [Fact]
+    public async Task AReplacementReadsItsOwnOriginalReport()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "CORRECT");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
+        var reading = new OriginalReportReading(
+            SeededReportHash, "Montgomery Assessors", "2026-08-14", "unroadworthy", null, false);
+        var caseId = await AcceptCompleteAuditAsync(factory, receipt, evidenceId, reading);
+        await using (var correction = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var assessor = await correction.CaseAssessmentFields.SingleAsync(
+                item => item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.OriginalReportAssessor);
+            assessor.Value = "Corrected Assessors";
+            assessor.RecordedByKind = nameof(ActorKind.Staff);
+            assessor.RecordedBy = Guid.NewGuid().ToString("D");
+            await correction.SaveChangesAsync();
+        }
+
+        Guid replacementId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+            var workflow = await services.GetRequiredService<ICaseWorkflowStore>().GetAsync(caseId, CancellationToken.None);
+            var lease = await services.GetRequiredService<ICaseEditLeaseStore>().ClaimAsync(
+                new(caseId, workflow!.Version, actor, "claim-replacement"), CancellationToken.None);
+            var replaced = await ActivatorUtilities
+                .CreateInstance<CreateLinkedReplacement>(services, new FixedReader(reading))
+                .ExecuteAsync(
+                    new(caseId, workflow.Version, actor, "replace-audit", "Wrong Principal.", lease.Token, "CORRECT"),
+                    CancellationToken.None);
+            replacementId = replaced.Identity.CaseId;
+        }
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        var cells = await context.CaseAssessmentFields
+            .Where(item => item.FieldPath.StartsWith("original_report."))
+            .ToListAsync();
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                [AssessmentVocabulary.OriginalReportAssessor] = "Montgomery Assessors",
+                [AssessmentVocabulary.OriginalReportDate] = "2026-08-14",
+                [AssessmentVocabulary.OriginalReportRoadworthiness] = "unroadworthy",
+                [AssessmentVocabulary.OriginalReportOutcome] = "repairable"
+            },
+            cells.Where(item => item.WorkId == replacementId).ToDictionary(item => item.FieldPath, item => item.Value));
+        Assert.All(
+            cells.Where(item => item.WorkId == replacementId),
+            cell => Assert.Equal(OriginalReportPrefillPolicy.RecorderId, cell.RecordedBy));
+        Assert.Equal(
+            "Corrected Assessors",
+            cells.Single(item => item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.OriginalReportAssessor).Value);
+    }
+
+    /// <summary>
     /// A standalone Audit accepted with its instruction and images complete,
     /// seeded from <paramref name="reading"/>, so only its mileage decides
     /// whether it is created in Review.

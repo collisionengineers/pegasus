@@ -582,13 +582,14 @@ public sealed class ImmediateExternalPublicationTests
     {
         public bool Created { get; private set; }
 
-        public Task<IntakeSourceChannel?> GetOriginChannelAsync(
+        public Task<LinkedReplacementOrigin?> GetOriginAsync(
             Guid caseId,
             CancellationToken cancellationToken) =>
-            Task.FromResult(originChannel);
+            Task.FromResult<LinkedReplacementOrigin?>(new(originChannel, Guid.NewGuid(), null));
 
         public Task<CaseAcceptanceOutcome> CreateAsync(
             CreateLinkedReplacementRequest request,
+            OriginalReportReading? originalReport,
             CancellationToken cancellationToken)
         {
             Created = true;

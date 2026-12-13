@@ -369,80 +369,13 @@ public sealed class CaseRecordFieldsWebTests
             Assert.Single(store.Saves).Report!.AssessmentFields![AssessmentVocabulary.ReportValuationCommentaryText]);
     }
 
+    /// <summary>
+    /// A page opened while the original report's details were the Case's own
+    /// fields still posts them: they reach the save, which replays one it has
+    /// recorded and refuses any other, and are never dropped in silence.
+    /// </summary>
     [Fact]
-    public async Task AuditOriginalReportFieldsPassTheCaseEditorAllowListAndPersist()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            SummaryCaseType = CaseType.Audit,
-            State = CaseLifecycleState.NotReady,
-            CaseState = CaseLifecycleState.NotReady
-        };
-        var ports = new RecordGapPorts(store);
-        using var workspace = await EnterEditModeAsync(store, ports.Register);
-
-        var originalReport = SectionHtml(await workspace.GetWorkspaceAsync(), "original-report");
-        var values = new[]
-        {
-            (AssessmentVocabulary.OriginalReportAssessor, "Northside Assessors"),
-            (AssessmentVocabulary.OriginalReportDate, "2031-05-06"),
-            (AssessmentVocabulary.OriginalReportRoadworthiness, "roadworthy"),
-            (AssessmentVocabulary.OriginalReportOutcome, "repairable")
-        };
-        foreach (var (path, _) in values)
-        {
-            Assert.Contains(
-                $"name=\"{CaseWorkspaceLabels.Editors.FormName(path)}\" form=\"case-edit-form\"",
-                originalReport,
-                StringComparison.Ordinal);
-        }
-
-        using var response = await SaveAsync(
-            workspace,
-            values.Select(item => (CaseWorkspaceLabels.Editors.FormName(item.Item1), item.Item2)).ToArray());
-
-        AssertPrg(response, store.CaseId);
-        var fields = Assert.Single(store.Saves).Settlement!.AssessmentFields!;
-        Assert.Equal(4, fields.Count);
-        foreach (var (path, value) in values)
-        {
-            Assert.Equal(value, fields[path]);
-        }
-    }
-
-    [Fact]
-    public async Task AnOriginalReportCellFilledFromTheFiledReportIsTaggedExtracted()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            SummaryCaseType = CaseType.Audit,
-            State = CaseLifecycleState.NotReady,
-            CaseState = CaseLifecycleState.NotReady
-        };
-        var ports = new RecordGapPorts(store);
-        ports.Fields.Add(new(
-            AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", ActorKind.Automation,
-            OriginalReportPrefillPolicy.RecorderId, DateTimeOffset.UnixEpoch));
-        ports.Staff(AssessmentVocabulary.OriginalReportRoadworthiness, "roadworthy");
-        using var workspace = await EnterEditModeAsync(store, ports.Register);
-
-        var originalReport = SectionHtml(await workspace.GetWorkspaceAsync(), "original-report");
-
-        string Cell(string path)
-        {
-            var start = originalReport.IndexOf($"data-field=\"{path}\"", StringComparison.Ordinal);
-            Assert.True(start >= 0, path);
-            var end = originalReport.IndexOf("data-field=\"", start + 1, StringComparison.Ordinal);
-            return end < 0 ? originalReport[start..] : originalReport[start..end];
-        }
-
-        Assert.Contains("data-provenance-word=\"Extracted\"", Cell(AssessmentVocabulary.OriginalReportAssessor), StringComparison.Ordinal);
-        Assert.Contains("Laird Assessors", Cell(AssessmentVocabulary.OriginalReportAssessor), StringComparison.Ordinal);
-        Assert.DoesNotContain("data-provenance-word", Cell(AssessmentVocabulary.OriginalReportRoadworthiness), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ForgedOriginalReportFieldIsRefusedOnANonAuditCase()
+    public async Task AnOriginalReportsDetailPostedAsACaseFieldReachesTheSave()
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -454,10 +387,12 @@ public sealed class CaseRecordFieldsWebTests
 
         using var response = await SaveAsync(
             workspace,
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.OriginalReportAssessor), "Forged"));
+            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.OriginalReportAssessor), "Laird Assessors"));
 
         AssertPrg(response, store.CaseId);
-        Assert.Empty(store.Saves);
+        Assert.Equal(
+            "Laird Assessors",
+            Assert.Single(store.Saves).Settlement!.AssessmentFields![AssessmentVocabulary.OriginalReportAssessor]);
     }
 
     /// <summary>

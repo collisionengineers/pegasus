@@ -2317,6 +2317,30 @@ public sealed class DocumentCustodyDurabilityTests
     });
 
     /// <summary>
+    /// A garage Audit's marked report is its Case list row's original firm and
+    /// outcome, as any standalone Audit's first marked report is.
+    /// </summary>
+    [Fact]
+    public Task AGarageAuditsMarkedReportIsItsOriginalFirmAndOutcomeOnTheCaseList() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SetAuditWorkflowAsync(database, caseId, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode);
+        var report = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        await MarkReportAsync(database, caseId, report, Read(ConnexusReading));
+
+        await using var scope = database.CreateAsyncScope();
+        var list = await scope.ServiceProvider.GetRequiredService<GetCaseList>().ExecuteAsync(
+            new(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                null, null, IncludeTriage: false, ["original.firm", "original.outcome"]),
+            CancellationToken.None);
+
+        var row = Assert.Single(list.Rows, item => item.Record.CaseId == caseId);
+        Assert.Equal("Connexus Vehicle Assessors", CaseListPolicy.OriginalFirm(row));
+        Assert.Equal("Repairable", CaseListPolicy.OriginalOutcome(row));
+    });
+
+    /// <summary>
     /// A new version of a marked report is another report: its details take
     /// the cells when it is an original report too, and the next marked
     /// report's do when it is filed as anything else.
@@ -2590,9 +2614,8 @@ public sealed class DocumentCustodyDurabilityTests
 
         var request = await SaveReportRequestAsync(
             database, scope.ServiceProvider, caseId, actor, second,
-            new(AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", "Corrected Assessors"),
-            new(OriginalReportFields.RepairCostIncVat, "2150.00", "2200"),
-            new(OriginalReportFields.LabourRate, null, null));
+            (AssessmentVocabulary.OriginalReportAssessor, "Corrected Assessors"),
+            (OriginalReportFields.RepairCostIncVat, "2200"));
         var saved = await store.SaveAsync(request, CancellationToken.None);
         var replay = await store.SaveAsync(request, CancellationToken.None);
 
@@ -2602,7 +2625,7 @@ public sealed class DocumentCustodyDurabilityTests
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => store.SaveAsync(
             request with
             {
-                OriginalReport = new(second, [new(OriginalReportFields.RepairCostIncVat, "2150.00", "2300")])
+                OriginalReport = new(second, new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = "2300" })
             },
             CancellationToken.None));
         var rows = await ReportValuesAsync(database, second);
@@ -2620,17 +2643,17 @@ public sealed class DocumentCustodyDurabilityTests
         await ChangeTypeAsync(database, caseId, second, DocumentSemanticRole.Other);
         var late = await SaveReportRequestAsync(
             database, scope.ServiceProvider, caseId, actor, second,
-            new CaseWorkspaceOriginalReportValue(OriginalReportFields.RepairCostIncVat, "2200.00", "1.00"));
+            (OriginalReportFields.RepairCostIncVat, "1.00"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.SaveAsync(late, CancellationToken.None));
         Assert.Equal("2200.00", (await ReportValuesAsync(database, second))[OriginalReportFields.RepairCostIncVat]);
     });
 
     /// <summary>
-    /// A figure the Worker read after the page opened stays when the save
-    /// posts its box as it opened, empty; a figure staff empty stays empty.
+    /// A save writes only the values it names: a figure it does not name stays,
+    /// and one staff empty stays empty.
     /// </summary>
     [Fact]
-    public Task ASaveKeepsAFigureReadSinceThePageOpened() => WithDatabaseAsync(async database =>
+    public Task ASaveWritesOnlyTheReportsValuesItNames() => WithDatabaseAsync(async database =>
     {
         var caseId = await SeedCaseAsync(database);
         await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
@@ -2642,8 +2665,7 @@ public sealed class DocumentCustodyDurabilityTests
         await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
             await SaveReportRequestAsync(
                 database, scope.ServiceProvider, caseId, actor, report,
-                new(OriginalReportFields.RepairCostIncVat, null, " "),
-                new(AssessmentVocabulary.OriginalReportOutcome, "repairable", null)),
+                (AssessmentVocabulary.OriginalReportOutcome, null)),
             CancellationToken.None);
 
         var rows = await ReportValuesAsync(database, report);
@@ -2682,8 +2704,7 @@ public sealed class DocumentCustodyDurabilityTests
             var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
                 await SaveReportRequestAsync(
                     database, scope.ServiceProvider, caseId, actor, report,
-                    new CaseWorkspaceOriginalReportValue(
-                        AssessmentVocabulary.OriginalReportDate, "2026-03-09", "2026-03-11")),
+                    (AssessmentVocabulary.OriginalReportDate, "2026-03-11")),
                 CancellationToken.None);
 
             Assert.Equal(expected, await InspectionDateAsync(database, caseId));
@@ -2809,12 +2830,13 @@ public sealed class DocumentCustodyDurabilityTests
         Guid caseId,
         ActionActor actor,
         Guid occurrenceId,
-        params CaseWorkspaceOriginalReportValue[] values)
+        params (string Path, string? Value)[] values)
     {
         var lease = await ClaimLeaseAsync(database, services, caseId, actor);
         return new(caseId, lease.Version, actor, $"save-report:{Guid.NewGuid():N}", null, lease.Token)
         {
-            OriginalReport = new(occurrenceId, values)
+            OriginalReport = new(
+                occurrenceId, values.ToDictionary(value => value.Path, value => value.Value, StringComparer.Ordinal))
         };
     }
 

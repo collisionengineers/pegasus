@@ -428,7 +428,7 @@ internal static class OriginalReportValueStore
         PegasusDbContext context,
         Guid caseId,
         SavedOriginalReport report,
-        IReadOnlyList<CaseWorkspaceOriginalReportValue> changes,
+        IReadOnlyDictionary<string, string?> changes,
         List<CaseAssessmentFieldEntity>? primaryFields,
         ActionActor actor,
         DateTimeOffset now,
@@ -438,8 +438,8 @@ internal static class OriginalReportValueStore
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(actor);
         var inCells = changes
-            .Where(item => report.HoldsDetails && DetailPaths.Contains(item.Path))
-            .ToDictionary(item => item.Path, item => item.Posted, StringComparer.Ordinal);
+            .Where(item => report.HoldsDetails && DetailPaths.Contains(item.Key))
+            .ToDictionary(StringComparer.Ordinal);
         var (before, after) = AssessmentWriteSet.Apply(
             context,
             caseId,
@@ -452,15 +452,15 @@ internal static class OriginalReportValueStore
         var rows = await context.OriginalReportValues
             .Where(item => item.OccurrenceId == report.OccurrenceId && item.Position == 0)
             .ToDictionaryAsync(item => item.FieldPath, StringComparer.Ordinal, cancellationToken);
-        foreach (var change in changes.Where(item => !inCells.ContainsKey(item.Path)))
+        foreach (var (path, value) in changes.Where(item => !inCells.ContainsKey(item.Key)))
         {
-            var row = rows.GetValueOrDefault(change.Path);
-            before[change.Path] = row?.Value;
-            after[change.Path] = change.Posted;
-            if (row is null || row.Value != change.Posted)
+            var row = rows.GetValueOrDefault(path);
+            before[path] = row?.Value;
+            after[path] = value;
+            if (row is null || row.Value != value)
             {
                 Write(
-                    context, report.OccurrenceId, row, change.Path, position: 0, change.Posted, label: null,
+                    context, report.OccurrenceId, row, path, position: 0, value, label: null,
                     actor.Kind.ToString(), actor.SubjectId, now);
             }
         }

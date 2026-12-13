@@ -163,11 +163,7 @@ public sealed class EfCaseWorkspaceStore(
         // state is the Audit's (operator, 2 October 2026).
         var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
         var workId = request.Work == CaseWorkSelector.Primary ? request.CaseId : currentWorkId;
-        AssessmentPolicy.RequireOriginalReportScope(
-            CaseWorkspacePolicy.AssessmentFields(request).Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
+        AssessmentPolicy.RefuseOriginalReportPaths(CaseWorkspacePolicy.AssessmentFields(request).Keys);
         // A marked report's values are the report's own, whichever work the
         // save writes.
         var originalReport = request.OriginalReport is { } submittedOriginal
@@ -305,7 +301,7 @@ public sealed class EfCaseWorkspaceStore(
         // staff correct it, never over a date staff set, this save's included.
         if (originalReport is { HoldsDetails: true }
             && request.OriginalReport?.Values
-                .FirstOrDefault(item => item.Path == AssessmentVocabulary.OriginalReportDate)?.Posted is { } correctedDate
+                .GetValueOrDefault(AssessmentVocabulary.OriginalReportDate) is { } correctedDate
             && await OriginalReportValueStore.FillInspectionDateFromAsync(
                 context, workflow.Case, originalReport.OccurrenceId, correctedDate, cancellationToken) is { } dated)
         {
@@ -1100,7 +1096,7 @@ public sealed class EfCaseWorkspaceStore(
         snapshot.Work.Case.InstructionComplete,
         snapshot.Work.Case.ImagesComplete);
 
-    private static string RequestHash(SaveCaseWorkspaceRequest request)
+    internal static string RequestHash(SaveCaseWorkspaceRequest request)
     {
         var material = JsonSerializer.Serialize(
             new

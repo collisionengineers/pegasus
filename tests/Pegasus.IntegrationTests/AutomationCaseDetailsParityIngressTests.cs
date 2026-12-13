@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -19,8 +20,8 @@ namespace Pegasus.IntegrationTests;
 /// Caller evidence that the Automation tools follow what the Case page gained
 /// between 10 and 12 November 2026: a Principal's linked contacts first,
 /// the Repairer link the Case holds kept as held, the
-/// Sign-off Engineer pick removed, and the one unroadworthy wordings
-/// bank. Real HTTP against /mcp and real persistence.
+/// Sign-off Engineer pick removed, the one unroadworthy wordings bank, and
+/// the values a marked original report keeps. Real HTTP against /mcp and real persistence.
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class AutomationCaseDetailsParityIngressTests
@@ -261,6 +262,166 @@ public sealed class AutomationCaseDetailsParityIngressTests
             "A bank wording is required.",
             await ReadErrorTextAsync(refused),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A marked original report's values are read with its Case, listed by the
+    /// vocabulary and saved by naming the report, on any type of Case. The
+    /// assessment tool refuses them with the reason the vocabulary gives.
+    /// </summary>
+    [Fact]
+    public async Task AMarkedOriginalReportsValuesAreReadListedAndSavedWithTheirReport()
+    {
+        const string reason = "belongs to a marked original report; save it with that report.";
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var occurrenceId = await SeedOriginalReportAsync(mcpFactory, caseId);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+
+        using (var vocabulary = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_vocabulary_get", new { })))
+        {
+            var content = await ReadStructuredContentAsync(vocabulary);
+            var fields = content.GetProperty("originalReportFields").EnumerateArray().ToArray();
+            Assert.Equal(
+                OriginalReportFields.Definitions.Keys,
+                fields.Select(item => item.GetProperty("path").GetString()));
+            Assert.Equal(
+                OriginalReportFields.Definitions.Values.Where(field => field.IsEditable).Select(field => field.Path),
+                fields.Where(item => item.GetProperty("writable").GetBoolean())
+                    .Select(item => item.GetProperty("path").GetString()));
+            var generic = content.GetProperty("assessmentFields").EnumerateArray()
+                .Single(item => item.GetProperty("path").GetString() == AssessmentVocabulary.OriginalReportAssessor);
+            Assert.False(generic.GetProperty("writable").GetBoolean());
+            Assert.Contains(reason, generic.ToString(), StringComparison.Ordinal);
+        }
+
+        var lease = await BeginEditAsync(
+            client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 2);
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(3,
+            "pegasus_assessment_update", new
+            {
+                caseId,
+                expectedVersion = lease.CaseVersion,
+                editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:original-report-generic",
+                reason = "Automation recorded the original assessor.",
+                fields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = "Other Assessors" }
+            })))
+        {
+            Assert.Contains(reason, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        using (var unnamed = await PostMcpAsync(client, token, ToolCallPayload(4,
+            "pegasus_case_update_details", new
+            {
+                caseId,
+                expectedVersion = lease.CaseVersion,
+                editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:original-report-unnamed",
+                reason = "Automation corrected the original report.",
+                originalReportValues = new Dictionary<string, string?> { [OriginalReportFields.RepairCostIncVat] = "2200" }
+            })))
+        {
+            Assert.Contains("originalReportOccurrenceId", await ReadErrorTextAsync(unnamed), StringComparison.Ordinal);
+        }
+
+        using (var saved = await PostMcpAsync(client, token, ToolCallPayload(5,
+            "pegasus_case_update_details", new
+            {
+                caseId,
+                expectedVersion = lease.CaseVersion,
+                editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:original-report-save",
+                reason = "Automation corrected the original report.",
+                originalReportOccurrenceId = occurrenceId,
+                originalReportValues = new Dictionary<string, string?>
+                {
+                    [AssessmentVocabulary.OriginalReportAssessor] = "Laird Assessors",
+                    [OriginalReportFields.RepairCostIncVat] = "2200"
+                }
+            })))
+        {
+            _ = await ReadStructuredContentAsync(saved);
+        }
+
+        using var get = await PostMcpAsync(client, token, ToolCallPayload(6,
+            "pegasus_case_get", new { caseId, limit = 1 }));
+        var report = Assert.Single(
+            (await ReadStructuredContentAsync(get)).GetProperty("originalReports").EnumerateArray());
+        Assert.Equal(occurrenceId, report.GetProperty("occurrenceId").GetGuid());
+        Assert.Equal("their-report.pdf", report.GetProperty("fileName").GetString());
+        Assert.Equal("Read", report.GetProperty("readState").GetString());
+        var values = report.GetProperty("values");
+        Assert.Equal("Laird Assessors", values.GetProperty(AssessmentVocabulary.OriginalReportAssessor).GetString());
+        Assert.Equal("2200.00", values.GetProperty(OriginalReportFields.RepairCostIncVat).GetString());
+        var adjustment = Assert.Single(report.GetProperty("adjustments").EnumerateArray());
+        Assert.Equal("Condition", adjustment.GetProperty("label").GetString());
+        Assert.Equal("-100.00", adjustment.GetProperty("amount").GetString());
+    }
+
+    /// <summary>A filed report marked as an original report, with one printed adjustment.</summary>
+    private static async Task<Guid> SeedOriginalReportAsync(WebApplicationFactory<Program> factory, Guid caseId)
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var occurrenceId = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        context.AddRange(
+            new CaseDocumentEntity
+            {
+                Id = documentId,
+                CaseId = caseId,
+                Ordinal = 1,
+                SourceOccurrenceIdentity = "automation:original-report-fixture"
+            },
+            new DocumentVersionEntity
+            {
+                Id = versionId,
+                DocumentId = documentId,
+                Version = 1,
+                FileName = "their-report.pdf",
+                MediaType = "application/pdf",
+                ContentLength = 1,
+                Sha256 = new string('d', 64),
+                CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = at,
+                CreatedBy = ClientId,
+                IsCurrent = true
+            },
+            new DocumentOccurrenceEntity
+            {
+                Id = occurrenceId,
+                CaseId = caseId,
+                DocumentId = documentId,
+                VersionId = versionId,
+                Ordinal = 1,
+                SourceOccurrenceIdentity = "automation:original-report-fixture",
+                OperationKey = "mcp-original-report-fixture",
+                SemanticRole = DocumentSemanticRole.AuditReport,
+                Source = DocumentSource.StaffUpload,
+                RecordedAtUtc = at,
+                OriginalReportMarkedAtUtc = at,
+                OriginalReportReadState = OriginalReportReadState.Read
+            },
+            new OriginalReportValueEntity
+            {
+                OccurrenceId = occurrenceId,
+                FieldPath = OriginalReportFields.ValuationAdjustment,
+                Position = 0,
+                Value = "-100.00",
+                Label = "Condition",
+                RecordedByKind = nameof(ActorKind.Automation),
+                RecordedBy = OriginalReportPrefillPolicy.RecorderId,
+                RecordedAtUtc = at
+            });
+        await context.SaveChangesAsync();
+        return occurrenceId;
     }
 
     /// <summary>

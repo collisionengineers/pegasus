@@ -54,7 +54,7 @@
         var groups = new List<(string Key, string? Heading, List<AssessmentReadinessItem> Items)>();
         foreach (var reason in reportBlockers)
         {
-            var section = Model.BlockerSectionKey(reason);
+            var section = CaseWorkspaceLabels.Report.BlockerSection(reason);
             var key = section ?? (Model.BlockerOpensAccounts(reason) ? "accounts" : "none");
             if (groups.Count == 0 || groups[^1].Key != key)
             {
@@ -297,7 +297,7 @@
                     }
                     else if (nextRow.Blocker is { } first)
                     {
-                        var firstSection = Model.BlockerSectionKey(first);
+                        var firstSection = CaseWorkspaceLabels.Report.BlockerSection(first);
                         var firstFocus = Model.BlockerEditFocus(first);
                         <div class="next-step next-step--item" data-next-step data-report-blocker="@firstSection">
                             <strong data-next-label>@first.Requirement</strong>
@@ -572,7 +572,7 @@
                                 <ul class="blocker-list">
                                     @foreach (var reason in group.Items)
                                     {
-                                        var blockerSection = Model.BlockerSectionKey(reason);
+                                        var blockerSection = CaseWorkspaceLabels.Report.BlockerSection(reason);
                                         var blockerFocus = Model.BlockerEditFocus(reason);
                                         <li class="blocker" data-report-blocker="@blockerSection">
                                             @if (blockerFocus is not null)

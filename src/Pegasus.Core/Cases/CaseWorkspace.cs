@@ -457,21 +457,15 @@ public sealed record SaveCaseWorkspaceRequest(
 }
 
 /// <summary>
-/// The values of one marked original report, named by the document staff
-/// edited it on. They are the report's, so they are saved whichever work the
-/// save writes.
+/// The changed values of one marked original report by field path
+/// (<see cref="OriginalReportFields"/>), named by the document staff edited it
+/// on; null clears one. They are the report's, so they are saved whichever
+/// work the save writes. Only what staff changed is named, so a figure read
+/// from the report after the page opened is never emptied by it.
 /// </summary>
 public sealed record CaseWorkspaceOriginalReport(
     Guid OccurrenceId,
-    IReadOnlyList<CaseWorkspaceOriginalReportValue> Values);
-
-/// <summary>
-/// One of those values (<see cref="OriginalReportFields"/>): the one the
-/// editor opened on and the one posted. Only a value that differs from the one
-/// it opened on is written, so a figure read from the report after the page
-/// opened is never emptied by it.
-/// </summary>
-public sealed record CaseWorkspaceOriginalReportValue(string Path, string? Opened, string? Posted);
+    IReadOnlyDictionary<string, string?> Values);
 
 /// <summary>
 /// The whole Case surface as it stands after the save. The version, the
@@ -959,31 +953,19 @@ public static class CaseWorkspacePolicy
             throw new ArgumentException("A document occurrence identifier is required.", nameof(report));
         }
 
-        var values = new SortedDictionary<string, CaseWorkspaceOriginalReportValue>(StringComparer.Ordinal);
-        foreach (var value in report.Values ?? [])
+        var values = new SortedDictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (path, value) in report.Values)
         {
-            if (!OriginalReportFields.Definitions.TryGetValue(value.Path, out var field) || !field.IsEditable)
+            if (!OriginalReportFields.Definitions.TryGetValue(path, out var field) || !field.IsEditable)
             {
                 throw new ArgumentException(
-                    $"The field path '{value.Path}' is not one an original report is saved with.", nameof(report));
+                    $"The field path '{path}' is not one an original report is saved with.", nameof(report));
             }
 
-            var normalized = new CaseWorkspaceOriginalReportValue(
-                value.Path,
-                AssessmentPolicy.NormalizeValue(field.Definition, value.Opened),
-                AssessmentPolicy.NormalizeValue(field.Definition, value.Posted));
-            if (!values.TryAdd(value.Path, normalized))
-            {
-                throw new InvalidOperationException(
-                    $"The field '{value.Path}' was submitted by more than one section of the Case save.");
-            }
+            values.Add(path, AssessmentPolicy.NormalizeValue(field.Definition, value));
         }
 
-        return report with
-        {
-            Values = [.. values.Values.Where(value =>
-                !string.Equals(value.Opened, value.Posted, StringComparison.Ordinal))]
-        };
+        return report with { Values = values };
     }
 
     /// <summary>

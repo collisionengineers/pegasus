@@ -80,16 +80,6 @@ public sealed partial class DetailsModel
         + (Assessment?.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.Value ?? string.Empty);
 
     /// <summary>
-    /// The section of this Case a report blocker links to: the one that clears
-    /// it when this Case shows it (Original report is a standalone Audit's
-    /// only); null otherwise.
-    /// </summary>
-    public string? BlockerSectionKey(AssessmentReadinessItem item) =>
-        CaseWorkspaceLabels.Report.BlockerSection(item) is { } key && (key != "original-report" || IsAuditCase)
-            ? key
-            : null;
-
-    /// <summary>
     /// The control a repairer VAT blocker opens edit mode on (issue 898):
     /// the Repair Spec section is claimed on the Current spec and the control
     /// that clears the blocker takes focus. Null when the blocker names no

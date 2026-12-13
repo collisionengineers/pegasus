@@ -124,8 +124,8 @@ standalone Audit, **Create audit** may add a second Audit work to the same
 Case reviewing Collision Engineers' first Audit, with its own report under
 `ap.` (`ap.PCH26012-p`), its own fee note and an `ap.` Box subfolder. A
 Principal's standalone Audits may instead follow the **Garage authorisation &
-invoice** workflow: the Audit of a garage's repair, which has no original
-report and takes no second Audit. The Audit of an Inspection + Audit Case is
+invoice** workflow: the Audit of a garage's repair, which waits for no
+original report and takes no second Audit. The Audit of an Inspection + Audit Case is
 part of that Case, not an Audit Case.
 _Avoid_: Triage, sorting
 

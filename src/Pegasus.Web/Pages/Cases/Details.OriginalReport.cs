@@ -117,13 +117,9 @@ public sealed partial class DetailsModel
             return null;
         }
 
-        CaseWorkspaceOriginalReportValue[] changed =
-        [
-            .. posted
-                .Select(value => new CaseWorkspaceOriginalReportValue(
-                    value.Key, opened?.GetValueOrDefault(value.Key), value.Value))
-                .Where(value => (value.Opened ?? string.Empty) != (value.Posted ?? string.Empty))
-        ];
-        return changed.Length == 0 ? null : new(report, changed);
+        var changed = posted
+            .Where(value => (opened?.GetValueOrDefault(value.Key) ?? string.Empty) != (value.Value ?? string.Empty))
+            .ToDictionary(StringComparer.Ordinal);
+        return changed.Count == 0 ? null : new(report, changed);
     }
 }

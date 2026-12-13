@@ -245,6 +245,11 @@ and other Case work.
   year, mileage, inspection dates, and the Case-local contact and note values.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
+- `pegasus_case_get` returns each marked original report with its values and
+  printed adjustments (`originalReports`), and `pegasus_case_update_details`
+  saves one report's values by its `occurrenceId`, as the
+  [Original report](case-workspace.md#original-report) box does.
+  `pegasus_vocabulary_get` lists those fields.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -1079,14 +1084,16 @@ Quoted exactly:
 - "dismiss_reading is not offered on this reading; pegasus_unidentified_get
   lists the readings that offer it.", "leave is not offered on this upload;
   pegasus_upload_group_get says whether it is."
-- "An original report can be recorded only for an Audit of an original
-  engineer report.", "Authorise garage is not offered on this Case.",
+- "An original report can be recorded only for an open case.", "The field
+  '{path}' belongs to a marked original report; save it with that report."
+  (an `original_report.*` value sent among the Case's own assessment fields),
+  "The field path '{path}' is not one an original report is saved with.",
+  "Name the original report the values belong to:
+  originalReportOccurrenceId.", "Authorise garage is not offered on this Case.",
   "Undo garage authorisation is not offered on this Case."; history reasons
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."
 - `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
   an Inspection + Audit or Audit case can have an audit created from it."
-  and "A garage audit cannot have an audit created from it." On a standalone
-  Audit Case, saving an original report field on the second Audit is refused
-  with "Original report fields can be saved only on the first audit."
+  and "A garage audit cannot have an audit created from it."

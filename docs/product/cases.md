@@ -48,8 +48,10 @@ own view (Inspection view on Inspection + Audit, primary view on a
 standalone Audit), which never moves the Case
 ([case-workspace](case-workspace.md)). Readiness, Due by, lists, queues and
 intake matching read the primary work's values; once the Audit work exists
-no save on either view moves them. Third-party original-report facts belong
-exclusively to a standalone Audit Case's primary work.
+no save on either view moves them. Third-party original-report facts are
+kept with each marked report; a standalone Audit's first marked report also
+gives its primary work its original firm, date, outcome and roadworthiness
+([case-workspace](case-workspace.md#original-report)).
 
 **Audit workflow.** A standalone Audit takes its Principal's Audit workflow
 when created and keeps it; a later change to the Principal's setting
@@ -62,10 +64,9 @@ type holds Original engineer report.
   report, the Original report document type
   ([documents](documents.md#original-report)). It is listed with the Case's
   requirements but does not hold the Case in Not ready.
-- **Garage authorisation & invoice**: the Audit of a garage's repair, with
-  no original report. Original report missing never applies, and recording
-  original report figures is refused with "An original report can be
-  recorded only for an Audit of an original engineer report." Its waits are
+- **Garage authorisation & invoice**: the Audit of a garage's repair. It
+  waits for no original report, so Original report missing never applies;
+  staff may still mark one, as on any open Case. Its waits are
   [below](#garage-authorisation--invoice-audits).
 
 ## References
@@ -172,12 +173,13 @@ The date the report says the damage was assessed, held per work.
 - A new Inspection or Inspection + Audit Case's Inspection date is the date it
   was received (its Received date, Europe/London), for every Principal and by
   every route, in place of any date its instruction gives.
-- A standalone Audit's is the date of its original report, never the Received
-  date. Where that report is read
+- A standalone Audit's is the date of its first marked original report, as
+  staff correct it, never the Received date. Where that report is read
   ([Original report](case-workspace.md#original-report)) its date replaces the
-  instruction's; until then it is the date the instruction states, or blank
-  where it states none. A Garage authorisation & invoice Audit has no original
-  report.
+  instruction's, tagged Extracted; until then it is the date the instruction states, or blank
+  where it states none. When another report becomes the first its date
+  follows; one with no date, or none left, leaves the date as it is. On a
+  Garage authorisation & invoice Audit a marked report never changes it.
 - A different date a person types while creating the Case stands instead.
 - Staff may change or clear it afterwards; nothing writes over what they set.
 - A Correct principal replacement copies the original's primary work, and
@@ -519,7 +521,7 @@ In one operation, under the lease and current version, it:
   applied Engineer's Value and report wording, but not third-party
   original-report fields, open AI proposals or estimate revision snapshots.
   Files are shared; a late original-report mark, recognition or retype
-  writes only the primary work and stales only its generation;
+  changes only the primary work's values;
 - leaves open what the Audit decides again, from Collision Engineers'
   primary outcome: after Total loss no valuation is Selected (guide cards
   keep their values; Retail, Trade and Engineer's Value start empty) and the
@@ -639,7 +641,9 @@ archived, naming an active, different Principal code.
   starts in the state the original was created in, with no Engineer, no
   second Audit work, no Audit reference and none of the original's findings,
   estimates or valuations; a standalone Audit takes the corrected
-  Principal's Audit workflow. The original stays Created in error with its
+  Principal's Audit workflow. An original report identified at intake is read
+  again for the replacement, so it starts with that report's own values and
+  none of staff's corrections to them. The original stays Created in error with its
   works and fields as they were.
 - Refused: `PRIVATE` ("A one-off case is created from New case."), a second
   correction, a Triage Case (its Principal is fixed with its `t.` Case/PO),

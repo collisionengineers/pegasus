@@ -214,18 +214,7 @@ public sealed partial class DetailsModel(
             ? Math.Max(1, page)
             : 1;
 
-    public string Section
-    {
-        get
-        {
-            var section = NormalizeSection(SectionFilter);
-            return section == "original-report"
-                && Case is not null
-                && !IsAuditCase
-                ? Labels.CaseWorkspace.DefaultSectionKey
-                : section;
-        }
-    }
+    public string Section => NormalizeSection(SectionFilter);
 
     private static string NormalizeSection(string? value)
     {
@@ -1671,7 +1660,8 @@ public sealed partial class DetailsModel(
                     throw new InvalidOperationException(UnreadableValueMessage());
                 }
 
-                if (assessmentFields.Keys.Any(path => !EditorLabels.IsAssessmentField(path)))
+                if (assessmentFields.Keys.Any(path =>
+                    !EditorLabels.IsAssessmentField(path) && !AssessmentVocabulary.IsOriginalReportPath(path)))
                 {
                     throw new InvalidOperationException("This field is not part of the Case editor.");
                 }
@@ -1760,15 +1750,14 @@ public sealed partial class DetailsModel(
                 originalUnit = CaseDetailsSaveRules.MileageUnit(mileageValue, originalUnit);
                 var reportFields = assessmentFields.Where(field => EditorLabels.Report.ContainsKey(field.Key))
                     .ToDictionary(field => field.Key, field => field.Value, StringComparer.Ordinal);
-                // Every control opens holding its value, so emptying it clears it.
+                // Every control opens holding its value, so emptying it clears
+                // it. A marked report's details go on to the save, which
+                // replays one it has recorded and refuses any other: they are
+                // saved with their report.
                 var settlementFields = assessmentFields
-                    .Where(field => EditorLabels.Settlement.ContainsKey(field.Key) || EditorLabels.OriginalReport.ContainsKey(field.Key))
+                    .Where(field => EditorLabels.Settlement.ContainsKey(field.Key)
+                        || AssessmentVocabulary.IsOriginalReportPath(field.Key))
                     .ToDictionary(field => field.Key, field => field.Value, StringComparer.Ordinal);
-                AssessmentPolicy.RequireOriginalReportScope(
-                    settlementFields.Keys,
-                    current.Summary.CaseType,
-                    current.Summary.AuditWorkflow,
-                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))

@@ -229,9 +229,8 @@ public sealed class CaseOriginalReportBoxWebTests
         var report = Assert.Single(store.Saves).OriginalReport;
         Assert.NotNull(report);
         Assert.Equal(Second, report.OccurrenceId);
-        Assert.Equal(
-            new CaseWorkspaceOriginalReportValue(OriginalReportFields.EngineersValue, "5000.00", "5200"),
-            Assert.Single(report.Values));
+        var value = Assert.Single(report.Values);
+        Assert.Equal((OriginalReportFields.EngineersValue, "5200"), (value.Key, value.Value));
     }
 
     /// <summary>
