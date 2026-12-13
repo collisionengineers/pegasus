@@ -6,6 +6,7 @@ using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -13,7 +14,8 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     IDocumentContentStore contentStore,
     TimeProvider timeProvider,
-    IDocumentContentCachePublisher? cachePublisher = null) : IMarketResearchAiJobCompletionStore
+    IDocumentContentCachePublisher? cachePublisher = null,
+    IIntakeQuarantineArtifactStore? quarantineArtifactStore = null) : IMarketResearchAiJobCompletionStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const string CompletedEventKind = "ai_job_completed";
@@ -85,7 +87,8 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
             documentCommand,
             contentHash,
             now,
-            cancellationToken);
+            cancellationToken,
+            quarantineArtifactStore);
         MarketResearchAiJobCompletion completed;
         try
         {
@@ -145,8 +148,8 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
             throw;
         }
 
-        // The findings file is committed and in Box. The cache copy comes last,
-        // outside the catch above, so it can never undo the completion.
+        // Publish a confirmed file only after commit. Reconciliation publishes
+        // a pending file when it reaches Box.
         await EfDocumentCustodyStore.PublishAddedAsync(
             cachePublisher, pending, documentCommand.Content, cancellationToken);
         return completed;

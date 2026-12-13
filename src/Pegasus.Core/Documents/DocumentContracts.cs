@@ -352,6 +352,14 @@ public sealed record OriginalReportRecorded(
 
 public interface IAddCaseDocument
 {
+    /// <summary>
+    /// Returns a matching addition before a caller claims a one-command lease.
+    /// A new addition still needs edit authority and checks for a replay again under the lock.
+    /// </summary>
+    Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken);
+
     Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default);
@@ -549,6 +557,14 @@ public interface IDocumentContentStore
             expectedLength,
             cancellationToken);
     }
+
+    /// <summary>
+    /// Whether this store files inside a Case's remote folder and therefore
+    /// needs <see cref="ManagedDocumentContentAddress.CaseRootRemoteId"/> before
+    /// bytes can be written. A store that keeps content by version identity
+    /// needs no remote folder and answers <see langword="false"/>.
+    /// </summary>
+    bool RequiresCaseRootFolder => false;
 
     /// <summary>
     /// The folder named <paramref name="name"/> inside a Case's folder, made

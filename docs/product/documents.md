@@ -401,7 +401,14 @@ files from 2; the numbers are part of their Box names.
   completes.
 - A version is recorded as pending before it is filed, so a filing that
   fails stays pending and is offered again by reconciliation
-  ([Retries](#retries)).
+  ([Retries](#retries)). A document added directly to a Case with no Box
+  folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
+  estimate drop or an AI market research job completion: every direct filing
+  other than Pegasus Desktop market research above) is likewise staged and
+  recorded pending for reconciliation. Confirmation in Box completes the
+  Case's images or ends a garage wait when the file qualifies. If someone
+  is editing the Case, the garage wait ends on a later sweep once the edit
+  lease is no longer held.
 - A file still pending on a Case when its mail is linked to another Case is
   not filed on the first Case and is not removed from it. Once the first
   Case has its Box folder, reconciliation records that once, then stops

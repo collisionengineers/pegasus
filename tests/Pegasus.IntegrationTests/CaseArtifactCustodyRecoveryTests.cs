@@ -2838,6 +2838,165 @@ public sealed class CaseArtifactCustodyRecoveryTests
             && entry.Message.Contains("could not be recorded", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationCompletesImagesAndEndsGarageWaitForPendingDirectAdditions(
+        bool retypeDuringWrite)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var clock = new FixedClock(new DateTimeOffset(2031, 6, 3, 12, 0, 0, TimeSpan.Zero));
+        var artifacts = new MemoryArtifactStore();
+
+        var imageCaseId = await SeedCaseAsync(database, sequence: 1);
+        var garageCaseId = await SeedCaseAsync(database, sequence: 2);
+        var imageBytes = "pending-image-bytes"u8.ToArray();
+        var imageHash = Convert.ToHexStringLower(SHA256.HashData(imageBytes));
+        var imageStorageKey = await artifacts.StoreAsync(imageHash, imageBytes, CancellationToken.None);
+        var invoiceBytes = "pending-invoice-bytes"u8.ToArray();
+        var invoiceHash = Convert.ToHexStringLower(SHA256.HashData(invoiceBytes));
+        var invoiceStorageKey = await artifacts.StoreAsync(invoiceHash, invoiceBytes, CancellationToken.None);
+
+        await using (var db = await database.CreateContextAsync())
+        {
+            db.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = imageCaseId,
+                CompletenessPolicyKey = "case_completeness",
+                CompletenessPolicyVersion = 1,
+                CompletenessPolicySatisfied = false,
+                AcceptedAtUtc = clock.GetUtcNow().AddMinutes(-10)
+            });
+            var imageDocId = Guid.NewGuid();
+            var imageVersionId = Guid.NewGuid();
+            db.Add(new CaseDocumentEntity
+            {
+                Id = imageDocId,
+                CaseId = imageCaseId,
+                Ordinal = 2,
+                SourceOccurrenceIdentity = "automation:reconcile-image"
+            });
+            db.Add(new DocumentVersionEntity
+            {
+                Id = imageVersionId,
+                DocumentId = imageDocId,
+                Version = 1,
+                FileName = "damage.jpg",
+                MediaType = "image/jpeg",
+                ContentLength = imageBytes.Length,
+                Sha256 = imageHash,
+                PendingContentStorageKey = imageStorageKey,
+                CustodyStatus = DocumentCustodyStatus.Pending,
+                CreatedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                CreatedBy = "Automation:pegasus-automation",
+                IsCurrent = true
+            });
+            db.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = imageCaseId,
+                DocumentId = imageDocId,
+                VersionId = imageVersionId,
+                Ordinal = 2,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.Image,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation:reconcile-image",
+                RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                OperationKey = "mcp:reconcile-image"
+            });
+
+            var heldAt = clock.GetUtcNow().AddMinutes(-10);
+            var garageCase = await db.Cases.SingleAsync(value => value.Id == garageCaseId);
+            garageCase.Type = CaseTypeCodes.Audit;
+            garageCase.AuditWorkflow = PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode;
+            garageCase.ImagesComplete = true;
+            var garageWorkflow = await db.CaseWorkflows.SingleAsync(value => value.CaseId == garageCaseId);
+            // Held by its initial report's send, as the hold leaves it.
+            garageWorkflow.State = nameof(CaseLifecycleState.Held);
+            garageWorkflow.PreHoldState = nameof(CaseLifecycleState.ReportPreparation);
+            garageWorkflow.HeldAtUtc = heldAt;
+            garageWorkflow.HoldReason = GarageAuthorisationPolicy.AwaitingRepairInvoice;
+            garageWorkflow.HoldAwaitsRepairInvoice = true;
+            garageWorkflow.StateEnteredAtUtc = heldAt;
+            garageWorkflow.GarageAuthorisedAtUtc = heldAt;
+
+            var invoiceDocId = Guid.NewGuid();
+            var invoiceVersionId = Guid.NewGuid();
+            db.Add(new CaseDocumentEntity
+            {
+                Id = invoiceDocId,
+                CaseId = garageCaseId,
+                Ordinal = 2,
+                SourceOccurrenceIdentity = "automation:reconcile-invoice"
+            });
+            db.Add(new DocumentVersionEntity
+            {
+                Id = invoiceVersionId,
+                DocumentId = invoiceDocId,
+                Version = 1,
+                FileName = "repair-invoice.pdf",
+                MediaType = "application/pdf",
+                ContentLength = invoiceBytes.Length,
+                Sha256 = invoiceHash,
+                PendingContentStorageKey = invoiceStorageKey,
+                CustodyStatus = DocumentCustodyStatus.Pending,
+                CreatedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                CreatedBy = "Automation:pegasus-automation",
+                IsCurrent = true
+            });
+            db.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = garageCaseId,
+                DocumentId = invoiceDocId,
+                VersionId = invoiceVersionId,
+                Ordinal = 2,
+                SemanticRole = retypeDuringWrite ? DocumentSemanticRole.Other : DocumentSemanticRole.RepairInvoice,
+                Source = DocumentSource.Automation,
+                SourceOccurrenceIdentity = "automation:reconcile-invoice",
+                RecordedAtUtc = clock.GetUtcNow().AddMinutes(-5),
+                OperationKey = "mcp:reconcile-invoice"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        // The candidate is already loaded. Commit the type change through a
+        // separate context before the Box write returns its identities.
+        async Task RetypeAsync(ManagedDocumentContentAddress address)
+        {
+            await using var edit = await database.CreateContextAsync();
+            var occurrence = await edit.Set<DocumentOccurrenceEntity>()
+                .SingleAsync(item => item.Id == address.OccurrenceId);
+            occurrence.SemanticRole = address.CaseId == imageCaseId
+                ? DocumentSemanticRole.Image
+                : DocumentSemanticRole.RepairInvoice;
+            await edit.SaveChangesAsync();
+        }
+
+        var store = new IdentifiedContentStore { DuringWrite = retypeDuringWrite ? RetypeAsync : null };
+        var reconciler = new ReconcilePendingArtifactCustody(factory, store, artifacts, clock);
+
+        var result = await reconciler.ExecuteAsync(10, CancellationToken.None);
+        Assert.Equal(2, result.Confirmed);
+        Assert.Equal(0, result.Failures);
+
+        await using var verify = await database.CreateContextAsync();
+        var confirmedImageCase = await verify.Cases.AsNoTracking().SingleAsync(value => value.Id == imageCaseId);
+        Assert.True(confirmedImageCase.ImagesComplete);
+        var confirmedImageWorkflow = await verify.CaseWorkflows.AsNoTracking().SingleAsync(value => value.CaseId == imageCaseId);
+        Assert.Equal(1, confirmedImageWorkflow.Version);
+        Assert.Equal(1, await verify.CaseWorkflowEvents.CountAsync(
+            value => value.CaseId == imageCaseId
+                && value.EventType == EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind));
+
+        var releasedGarageWorkflow = await verify.CaseWorkflows.AsNoTracking().SingleAsync(value => value.CaseId == garageCaseId);
+        Assert.Equal(nameof(CaseLifecycleState.ReportPreparation), releasedGarageWorkflow.State);
+        Assert.False(releasedGarageWorkflow.HoldAwaitsRepairInvoice);
+        Assert.Equal(1, releasedGarageWorkflow.Version);
+    }
+
     private static Guid AddPendingVersion(
         PegasusDbContext db, Guid caseId, int ordinal, string? operationKey = null)
     {
@@ -3694,10 +3853,19 @@ public sealed class CaseArtifactCustodyRecoveryTests
     {
         private int writes;
         public int WriteCount => writes;
+        public Func<ManagedDocumentContentAddress, Task>? DuringWrite { get; init; }
 
-        public Task<DocumentContentWriteResult> StoreVersionAsync(
+        public async Task<DocumentContentWriteResult> StoreVersionAsync(
             ManagedDocumentContentAddress address, ReadOnlyMemory<byte> content,
-            string expectedSha256, CancellationToken cancellationToken) => WriteAsync();
+            string expectedSha256, CancellationToken cancellationToken)
+        {
+            if (DuringWrite is not null)
+            {
+                await DuringWrite(address);
+            }
+
+            return await WriteAsync();
+        }
 
         public Task<DocumentContentWriteResult> StoreVersionAsync(
             ManagedDocumentContentAddress address, Stream content, long contentLength,

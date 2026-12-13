@@ -406,7 +406,13 @@ still apply. Adding identical bytes under a new operation key and the default
 source identity creates another document just as `contentBase64` does; there
 is no hash-only deduplication. Pegasus files
 attachments on a linked message's Case itself, so this source is for an intake
-asset that is not already on the Case.
+asset that is not already on the Case. The result carries the version's
+custody state (`Confirmed` or `Pending`). When the Case has no Box folder yet
+(initial custody still pending or failed), the verified bytes are staged and
+the version is recorded `Pending` for custody reconciliation to file once the
+folder exists; completing the Case's images for an `Image` waits until
+reconciliation confirms it in Box. Replaying the same operation key returns
+the recorded document with its current custody state.
 
 1. `pegasus_upload_begin` declares the size (1 byte to 10 MiB) and SHA-256
    under an operation key and returns an `uploadId`; the same declaration
