@@ -45,6 +45,8 @@ public sealed class WorkerReadinessSweepTests
 
         await ChangeDefaultAsync(factory, profile => profile.RequireImages = false);
 
+        // Only the one that may move takes a place in a page.
+        Assert.Equal([held], await RelaxedCandidatesAsync(factory));
         Assert.Equal(1, await MoveOnRelaxedAsync(factory));
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
         Assert.Equal([held], await InReviewAsync(factory, cases));
@@ -127,7 +129,9 @@ public sealed class WorkerReadinessSweepTests
     /// <summary>
     /// The garage sweep takes a Garage authorisation and invoice Audit whose
     /// External estimate is stored into Review by the same decision, in its
-    /// own words, and leaves the one staff returned where they put it.
+    /// own words, and leaves the one staff returned where they put it. One
+    /// that still lacks an item moves when its profile lets the item go, and
+    /// its history says that, not that an estimate was filed.
     /// </summary>
     [Fact]
     public async Task TheGarageSweepMovesOnlyTheAuditsThatWaitedForTheirEstimate()
@@ -161,15 +165,41 @@ public sealed class WorkerReadinessSweepTests
         await ChangeAsync(factory, unstored, (_, snapshot) => snapshot.Work.Case.CustodyState = "failed");
 
         // These are the garage sweep's alone.
+        Assert.Empty(await RelaxedCandidatesAsync(factory));
+        Assert.Equal([complete], await GarageCandidatesAsync(factory));
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
         Assert.Equal(1, await ReconcileGaragesAsync(factory));
         Assert.Equal(0, await ReconcileGaragesAsync(factory));
-
         Assert.Equal([complete], await InReviewAsync(factory, cases));
+
+        await ChangeDefaultAsync(factory, profile => profile.RequireVehicleMileage = false);
+        Assert.Empty(await GarageCandidatesAsync(factory));
+        Assert.Equal([shortOfMileage], await RelaxedCandidatesAsync(factory));
+        Assert.Equal(0, await ReconcileGaragesAsync(factory));
+        Assert.Equal(1, await MoveOnRelaxedAsync(factory));
+
         await using var read = await (await factory.DatabaseAsync).CreateContextAsync();
-        var line = Assert.Single(await read.CaseWorkflowEvents
-            .Where(item => item.EventType == GarageAuthorisationPolicy.RequirementsCompletedEventType).ToArrayAsync());
-        Assert.Equal(complete, line.CaseId);
+        var lines = await read.CaseWorkflowEvents
+            .Where(item => item.EventType == GarageAuthorisationPolicy.RequirementsCompletedEventType
+                || item.EventType == IRelaxedRequirementStore.MovedEventType)
+            .ToDictionaryAsync(item => item.CaseId, item => item.EventType);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(GarageAuthorisationPolicy.RequirementsCompletedEventType, lines[complete]);
+        Assert.Equal(IRelaxedRequirementStore.MovedEventType, lines[shortOfMileage]);
+    }
+
+    private static async Task<IReadOnlyList<Guid>> RelaxedCandidatesAsync(IntakeWebApplicationFactory factory)
+    {
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        return await EfCaseWorkflowStore.RelaxedRequirementCandidatesAsync(
+            context, IntakeWebApplicationFactory.FixedUtcNow, after: null, limit: 10, CancellationToken.None);
+    }
+
+    private static async Task<IReadOnlyList<Guid>> GarageCandidatesAsync(IntakeWebApplicationFactory factory)
+    {
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        return await CaseGarage.CandidatesAsync(
+            context, IntakeWebApplicationFactory.FixedUtcNow, after: null, limit: 10, CancellationToken.None);
     }
 
     private static IntakeWebApplicationFactory CreateFactory(DbCommandInterceptor? interceptor = null) =>

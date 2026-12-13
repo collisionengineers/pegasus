@@ -903,7 +903,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockCaseOfFirstFilingAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -1001,7 +1001,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfExternalWorkStore.LockCaseOfFirstFilingAsync(context, workId, cancellationToken);
+        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)

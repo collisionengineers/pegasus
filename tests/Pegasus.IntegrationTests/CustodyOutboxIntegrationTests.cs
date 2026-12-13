@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
@@ -1298,6 +1299,105 @@ public sealed class CustodyOutboxIntegrationTests
             // A delivery of the same message again finds the filing done.
             await ProcessCustodyAsync(services, accepted);
             Assert.Equal(after, await ReadStandingAsync(services, accepted.CaseId));
+        }
+    }
+
+    /// <summary>
+    /// The confirmation locks its work item before it reads the lease, on
+    /// either route: a newer delivery that claimed the item just before keeps
+    /// it, and one that comes just after has to wait.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConfirmationNeverOverwritesANewerLease(bool folderOnly)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var claimedBefore = await SeedAsync();
+        var claimedAfter = await SeedAsync();
+        var plain = Contexts();
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            ConfirmAsync(claimedBefore, new BeforeWorkItemLock(() => ClaimAnewAsync(claimedBefore))));
+        Assert.Equal(
+            ("processing", "newer-delivery"), await ReadWorkLeaseAsync(plain, claimedBefore.CustodyWorkId));
+        Assert.Equal("pending", await ReadCaseCustodyStateAsync(services, claimedBefore.CaseId));
+
+        SqlException? refusal = null;
+        await ConfirmAsync(claimedAfter, new BeforeConfirmationSave(async () =>
+            refusal = await Assert.ThrowsAsync<SqlException>(() => ClaimAnewAsync(claimedAfter))));
+        Assert.Equal(1222, refusal?.Number);
+        Assert.Equal("completed", await ReadExternalWorkStateAsync(services, claimedAfter.CustodyWorkId));
+        Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, claimedAfter.CaseId));
+
+        Task<AcceptedSource> SeedAsync() =>
+            folderOnly ? CreateManualCaseAsync(services) : AcceptDirectSourceAsync(services);
+
+        OptionsDbContextFactory Contexts(params IInterceptor[] interceptors) =>
+            new(new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(factory.Database.ConnectionString)
+                .AddInterceptors(interceptors)
+                .Options);
+
+        Task ConfirmAsync(AcceptedSource accepted, IInterceptor interceptor) =>
+            new EfQueuedCustodyProcessor(
+                Contexts(interceptor),
+                new EfExternalWorkStore(plain, new MutableTimeProvider(FixedUtcNow)),
+                services.GetRequiredService<ICaseCustody>(),
+                new MutableTimeProvider(FixedUtcNow)).ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
+
+        async Task ClaimAnewAsync(AcceptedSource accepted)
+        {
+            await using var context = plain.CreateDbContext();
+            await context.Database.ExecuteSqlAsync(
+                $"SET LOCK_TIMEOUT 0; UPDATE ExternalWorkItems SET LeaseToken = {"newer-delivery"}, LeaseExpiresAtUtc = {FixedUtcNow.AddMinutes(5)} WHERE Id = {accepted.CustodyWorkId}");
+        }
+    }
+
+    /// <summary>Acts once, as the first statement that locks a work item is sent.</summary>
+    private sealed class BeforeWorkItemLock(Func<Task> act) : DbCommandInterceptor
+    {
+        private Func<Task>? next = act;
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (next is { } once
+                && command.CommandText.Contains("[ExternalWorkItems] WITH (UPDLOCK", StringComparison.Ordinal))
+            {
+                next = null;
+                await once();
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Acts once, as the first save that completes a work item begins.</summary>
+    private sealed class BeforeConfirmationSave(Func<Task> act) : SaveChangesInterceptor
+    {
+        private Func<Task>? next = act;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (next is { } once
+                && eventData.Context!.ChangeTracker.Entries<ExternalWorkItemEntity>()
+                    .Any(entry => entry.State == EntityState.Modified
+                        && string.Equals(entry.Entity.State, "completed", StringComparison.Ordinal)))
+            {
+                next = null;
+                await once();
+            }
+
+            return result;
         }
     }
 

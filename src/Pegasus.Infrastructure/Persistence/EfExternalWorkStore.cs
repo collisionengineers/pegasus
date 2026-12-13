@@ -449,8 +449,7 @@ internal sealed class EfExternalWorkStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
-        await LockAsync(context, workItemId, cancellationToken);
+        await LockWithCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -614,8 +613,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
-        await LockAsync(context, workItemId, cancellationToken);
+        await LockWithCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -955,12 +953,12 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
             cancellationToken);
 
     /// <summary>
-    /// Takes the Case's own lock before the work item's, the order a retry
-    /// takes them in, for the filing that creates the Case's folder: how it
-    /// ends is a fact the Case's readiness is decided from. Any other kind of
-    /// work leaves the Case unlocked.
+    /// Takes the work item's lock (<see cref="LockAsync"/>), and before it the
+    /// Case's own, the order a retry takes them in, for the filing that creates
+    /// the Case's folder: how it ends is a fact the Case's readiness is decided
+    /// from. Any other kind of work leaves the Case unlocked.
     /// </summary>
-    internal static async Task LockCaseOfFirstFilingAsync(
+    internal static async Task LockWithCaseOfFirstFilingAsync(
         PegasusDbContext context,
         Guid workItemId,
         CancellationToken cancellationToken)
@@ -972,6 +970,8 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         {
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         }
+
+        await LockAsync(context, workItemId, cancellationToken);
     }
 
     /// <summary>

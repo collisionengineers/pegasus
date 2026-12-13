@@ -158,7 +158,14 @@ public static class CaseReadiness
     /// That nothing holds the Case: every holding item's condition, negated
     /// and joined, for a query to filter by.
     /// </summary>
-    public static Expression<Func<CaseReadinessFacts, bool>> NothingHolds { get; } = JoinHolding();
+    public static Expression<Func<CaseReadinessFacts, bool>> NothingHolds { get; } = JoinHolding(everyItem: false);
+
+    /// <summary>
+    /// That nothing would hold the Case were every switch on: no item it lacks
+    /// was let go by its profile. Every such Case passes <see cref="NothingHolds"/>.
+    /// </summary>
+    public static Expression<Func<CaseReadinessFacts, bool>> NothingHoldsUnderAnyProfile { get; } =
+        JoinHolding(everyItem: true);
 
     public static CaseReadinessEvaluation Evaluate(CaseReadinessFacts facts)
     {
@@ -181,7 +188,7 @@ public static class CaseReadiness
             caseDataFieldName,
             Holds: true);
 
-    private static Expression<Func<CaseReadinessFacts, bool>> JoinHolding()
+    private static Expression<Func<CaseReadinessFacts, bool>> JoinHolding(bool everyItem)
     {
         var facts = Expression.Parameter(typeof(CaseReadinessFacts), "facts");
         Expression? body = null;
@@ -192,7 +199,8 @@ public static class CaseReadiness
             body = body is null ? clear : Expression.AndAlso(body, clear);
         }
 
-        return Expression.Lambda<Func<CaseReadinessFacts, bool>>(body!, facts);
+        return Expression.Lambda<Func<CaseReadinessFacts, bool>>(
+            everyItem ? new EverySwitchOn().Visit(body!) : body!, facts);
     }
 
     private sealed record Rule(CaseReadinessItem Item, Expression<Func<CaseReadinessFacts, bool>> IsMissing);
@@ -201,5 +209,13 @@ public static class CaseReadiness
     {
         protected override Expression VisitParameter(ParameterExpression node) =>
             node == from ? to : base.VisitParameter(node);
+    }
+
+    private sealed class EverySwitchOn : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node) =>
+            node.Member.DeclaringType == typeof(WorkflowProfileRequirements)
+                ? Expression.Constant(true)
+                : base.VisitMember(node);
     }
 }

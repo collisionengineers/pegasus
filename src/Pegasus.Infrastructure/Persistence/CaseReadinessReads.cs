@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
@@ -97,7 +98,29 @@ internal static class CaseReadinessReads
     /// The decision is asked again under the Case's lock.
     /// </summary>
     internal static IQueryable<Guid> WaitingForNothing(
-        PegasusDbContext db, IQueryable<CaseWorkflowEntity> workflows, DateTimeOffset nowUtc)
+        PegasusDbContext db, IQueryable<CaseWorkflowEntity> workflows, DateTimeOffset nowUtc) =>
+        Waiting(db, workflows, nowUtc, CaseReadiness.NothingHolds);
+
+    /// <summary>
+    /// Those that waited for their External estimate: the Garage authorisation
+    /// and invoice Audits that have it and lack nothing any profile can ask
+    /// for. The garage reconciliation moves these. One that lacks an item its
+    /// profile does not ask for is moved by the profile's reconciliation, as
+    /// any other Case is.
+    /// </summary>
+    internal static IQueryable<Guid> WaitedForTheirEstimate(PegasusDbContext db, DateTimeOffset nowUtc) =>
+        Waiting(
+            db,
+            db.CaseWorkflows.Where(workflow => workflow.Case.Type == CaseTypeCodes.Audit
+                && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode),
+            nowUtc,
+            CaseReadiness.NothingHoldsUnderAnyProfile);
+
+    private static IQueryable<Guid> Waiting(
+        PegasusDbContext db,
+        IQueryable<CaseWorkflowEntity> workflows,
+        DateTimeOffset nowUtc,
+        Expression<Func<CaseReadinessFacts, bool>> decision)
     {
         var notReady = nameof(CaseLifecycleState.NotReady);
         return Facts(db, workflows.Where(workflow => workflow.State == notReady
@@ -106,7 +129,7 @@ internal static class CaseReadinessReads
                 && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
                 && db.CaseDataSnapshots.Any(snapshot =>
                     snapshot.WorkId == workflow.CaseId && !snapshot.CompletenessPolicySatisfied)))
-            .Where(CaseReadiness.NothingHolds)
+            .Where(decision)
             .Select(facts => facts.CaseId);
     }
 

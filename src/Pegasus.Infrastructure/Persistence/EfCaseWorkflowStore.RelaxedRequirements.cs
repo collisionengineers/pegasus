@@ -55,12 +55,11 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
 
     /// <summary>
     /// The Not ready Cases that lack nothing their Principal's workflow
-    /// profile now asks for (<see cref="CaseReadinessReads.WaitingForNothing"/>).
-    /// A Garage authorisation and invoice Audit whose instruction and images
-    /// are complete waited for its External estimate and is the garage
-    /// reconciliation's; any other is this one's.
+    /// profile now asks for (<see cref="CaseReadinessReads.WaitingForNothing"/>),
+    /// but for the garage reconciliation's own
+    /// (<see cref="CaseReadinessReads.WaitedForTheirEstimate"/>).
     /// </summary>
-    private static async Task<IReadOnlyList<Guid>> RelaxedRequirementCandidatesAsync(
+    internal static async Task<IReadOnlyList<Guid>> RelaxedRequirementCandidatesAsync(
         PegasusDbContext context,
         DateTimeOffset nowUtc,
         Guid? after,
@@ -68,12 +67,10 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
         CancellationToken cancellationToken)
     {
         var afterId = after ?? Guid.Empty;
+        var waitedForTheirEstimate = CaseReadinessReads.WaitedForTheirEstimate(context, nowUtc);
         var workflows = context.CaseWorkflows.Where(workflow =>
             (after == null || workflow.CaseId.CompareTo(afterId) > 0)
-            && !(workflow.Case.Type == CaseTypeCodes.Audit
-                && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode
-                && workflow.Case.InstructionComplete
-                && workflow.Case.ImagesComplete));
+            && !waitedForTheirEstimate.Contains(workflow.CaseId));
         return await CaseReadinessReads.WaitingForNothing(context, workflows, nowUtc)
             .OrderBy(caseId => caseId)
             .Take(limit)
@@ -96,8 +93,8 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
             || workflow.ArchivedAtUtc is not null
             || workflow.EditLeaseExpiresAtUtc > now
             || (CaseGarage.Applies(workflow.Case)
-                && workflow.Case.InstructionComplete
-                && workflow.Case.ImagesComplete))
+                && await CaseReadinessReads.WaitedForTheirEstimate(context, now)
+                    .ContainsAsync(caseId, cancellationToken)))
         {
             return false;
         }

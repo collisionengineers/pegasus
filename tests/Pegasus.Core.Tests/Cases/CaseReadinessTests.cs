@@ -165,6 +165,7 @@ public sealed class CaseReadinessTests
     public void TheFilterAQueryUsesAgreesWithTheEvaluation()
     {
         var filter = CaseReadiness.NothingHolds.Compile();
+        var anyProfile = CaseReadiness.NothingHoldsUnderAnyProfile.Compile();
         CaseReadinessFacts[] cases =
         [
             Blank,
@@ -175,11 +176,18 @@ public sealed class CaseReadinessTests
             Answered with { OriginalReportMissing = true },
             Answered with { ExternalEstimateAwaited = true },
             Answered with { ExternalEstimateAwaited = true, OnTheWayIn = false },
+            Answered with { VehicleMileageRecorded = false, Requires = NothingRequired },
+            Answered with { InstructionComplete = false, Requires = NothingRequired },
             .. Switched.Select(item => Blank with { Requires = Only(item) }),
             .. Switched.Select(item => Answered with { Requires = Only(item) })
         ];
 
-        Assert.All(cases, facts => Assert.Equal(CaseReadiness.Evaluate(facts).NothingHolds, filter(facts)));
+        Assert.All(cases, facts =>
+        {
+            Assert.Equal(CaseReadiness.Evaluate(facts).NothingHolds, filter(facts));
+            Assert.Equal(
+                CaseReadiness.Evaluate(facts with { Requires = new() }).NothingHolds, anyProfile(facts));
+        });
     }
 
     private static IEnumerable<string> Names(CaseReadinessFacts facts) =>

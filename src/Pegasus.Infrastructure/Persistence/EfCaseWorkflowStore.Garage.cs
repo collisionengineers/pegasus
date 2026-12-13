@@ -244,8 +244,13 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
         var workflow = await WorkflowQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         var now = timeProvider.GetUtcNow();
+        // A Not ready Case that lacks an item its profile let go is the
+        // profile's reconciliation's, which records it so.
         if (workflow is null
             || workflow.EditLeaseExpiresAtUtc > now
+            || (workflow.State == nameof(CaseLifecycleState.NotReady)
+                && !await CaseReadinessReads.WaitedForTheirEstimate(context, now)
+                    .ContainsAsync(caseId, cancellationToken))
             || !await EndGarageWaitAsync(context, workflow, GarageWaitActor, null, now, cancellationToken))
         {
             return false;
