@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Documents;
 using QuestPDF.Fluent;
 
 namespace Pegasus.Infrastructure.Reports;
@@ -22,7 +23,12 @@ internal sealed class QuestPdfEstimateDocumentRenderer(ReportRenderGate gate) : 
         ReportResources.RegisterFonts();
         var pageCount = new PageCountProbe();
         var pdf = await gate.RunAsync(
-            _ => Task.FromResult(EstimateDocumentLayout.Compose(snapshot, pageCount).GeneratePdf()),
+            _ =>
+            {
+                using var timing = DocumentReadTelemetry.StartReportPhase("report.estimate.render");
+                try { return Task.FromResult(EstimateDocumentLayout.Compose(snapshot, pageCount).GeneratePdf()); }
+                catch { timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+            },
             cancellationToken).ConfigureAwait(false);
         if (pdf.Length > MaximumPdfBytes)
         {

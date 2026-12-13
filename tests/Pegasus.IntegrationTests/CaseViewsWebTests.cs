@@ -55,6 +55,17 @@ public sealed class CaseViewsWebTests
         ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
     };
 
+    private static CaseWorkSet DeclaredSendWork(Guid caseId, DateTimeOffset markedAtUtc) => new(
+        new CaseWork(
+            caseId,
+            caseId,
+            CaseWorkKind.Primary,
+            markedAtUtc,
+            DeclaredReportSent: new DeclaredReportSend(
+                Guid.NewGuid(), caseId, ReportSendChannel.WhatsApp, null, null, markedAtUtc,
+                nameof(ActorKind.Staff), Guid.NewGuid().ToString("D"), false, Guid.NewGuid(), Guid.NewGuid())),
+        null);
+
     [Fact]
     public async Task ACaseWithoutAnAuditHasNoViewsCardAndIgnoresTheView()
     {
@@ -546,12 +557,26 @@ public sealed class CaseViewsWebTests
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         var reports = new ReportsPerWork(store.CaseId);
+        var auditReportArtifact = reports.Audit!.Artifacts[0];
+        reports.Audit = reports.Audit with
+        {
+            Artifacts =
+            [
+                auditReportArtifact,
+                auditReportArtifact with { Id = Guid.NewGuid(), Kind = CaseReportArtifactKind.FeeNote }
+            ]
+        };
         using var workspace = await EnterEngineerEditModeAsync(store, services =>
             Substitute<ICaseReportGenerationStore>(services, reports), keepDatabase: true);
 
         var inspectionHtml = WebUtility.HtmlDecode(await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?view=inspection"));
         var inspectionReport = Section(inspectionHtml, "section-report-title");
         var inspectionSend = SendDialog(inspectionHtml);
+        // The other report's fee note waits for that report's tick (operator,
+        // 13 December 2026): on first draw it cannot be ticked.
+        Assert.Matches(
+            "<input type=\"checkbox\" id=\"report-attach-other-feenote\" name=\"secondAttach\" value=\"FeeNote\" disabled\\s+data-report-attach-other-choice=\"FeeNote\"",
+            inspectionSend);
         Assert.DoesNotContain(OperatorLabels.CaseStage(CaseLifecycleState.ReportSent), ReportStatus(inspectionReport), StringComparison.Ordinal);
         Assert.Contains("data-report-send-open", inspectionReport, StringComparison.Ordinal);
         Assert.Contains("data-send-report", inspectionSend, StringComparison.Ordinal);
@@ -627,6 +652,71 @@ public sealed class CaseViewsWebTests
         sends.Inspection = 0;
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: true);
         AssertNoNextActionCard(await host.ReadAsync(inspectionPath));
+    }
+
+    /// <summary>
+    /// A commit on the Inspection view answers with the aside the page would
+    /// draw: an Inspection report marked sent has no Send report step there,
+    /// though the answer reads no send history.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACommitOnTheInspectionViewKeepsAMarkedReportsNextAction(bool marked)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid(),
+            AcceptWorkspaceSaves = true
+        };
+        store.Works = new(
+            new CaseWork(
+                store.CaseId,
+                store.CaseId,
+                CaseWorkKind.Primary,
+                InspectionSentAtUtc.AddDays(-3),
+                DeclaredReportSent: marked
+                    ? new DeclaredReportSend(
+                        Guid.NewGuid(), store.CaseId, ReportSendChannel.WhatsApp, null, null, InspectionSentAtUtc,
+                        nameof(ActorKind.Staff), Guid.NewGuid().ToString("D"), false, Guid.NewGuid(), Guid.NewGuid())
+                    : null),
+            new CaseWork(Guid.NewGuid(), store.CaseId, CaseWorkKind.Audit, InspectionSentAtUtc.AddDays(1)));
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, new ReportsPerWork(store.CaseId));
+            Substitute<ICaseReportSnapshotSource>(
+                services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(
+                Guid.NewGuid().ToString("N"),
+                "Inspection corrected",
+                ("claimantName", "Inspection claimant"),
+                ("section", "claim"),
+                ("view", "inspection"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var answer = await response.Content.ReadAsStringAsync();
+        Assert.Contains("data-case-aside", answer, StringComparison.Ordinal);
+        var sendStep = $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>";
+        if (marked)
+        {
+            Assert.DoesNotContain(sendStep, answer, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(sendStep, NextAction(answer), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -893,16 +983,22 @@ public sealed class CaseViewsWebTests
     /// action, oldest first, each a jump to Tasks (operator, 6 October 2026);
     /// no line is drawn above them.
     /// </summary>
-    [Fact]
-    public async Task OpenTasksAreListedInTheNextActionOnceTheReportIsSent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenTasksAreListedInTheNextActionOnceTheReportIsSent(bool declaredSend)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportSent,
             SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
-            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+            ReportSentEvidence = declaredSend ? null : SentEvidence(InspectionSentAtUtc)
         };
+        if (declaredSend)
+        {
+            store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        }
         Pegasus.Core.Tasks.CaseOpenTask[] openTasks =
         [
             new(Guid.NewGuid(), "Send the invoice to the Principal"),
@@ -920,6 +1016,9 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
         var next = NextAction(html);
+        var reportSentCell = ReportSentOverviewCell(html);
+        Assert.Contains(declaredSend ? "WhatsApp" : "reports@collision.example", reportSentCell, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.OfficeTime(InspectionSentAtUtc), reportSentCell, StringComparison.Ordinal);
         var listStart = next.IndexOf("data-open-tasks>", StringComparison.Ordinal);
         Assert.True(listStart >= 0, "The Next action must list the open tasks.");
         var list = next[listStart..];
@@ -946,14 +1045,20 @@ public sealed class CaseViewsWebTests
     /// A closed Case that still has an open task lists Archive greyed with the
     /// same sentence (operator, 6 October 2026).
     /// </summary>
-    [Fact]
-    public async Task OpenTasksGreyArchive()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenTasksGreyArchive(bool declaredSend)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.PrincipalCancelled,
-            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+            ReportSentEvidence = declaredSend ? null : SentEvidence(InspectionSentAtUtc)
         };
+        if (declaredSend)
+        {
+            store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        }
         var condition = Pegasus.Core.Tasks.CaseTaskRules.OpenTasksBlockTerminal;
         using var host = new ReadingHost(store, services =>
             Substitute<IGetCasePageFrame>(
@@ -1149,11 +1254,11 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Mark report sent from the Inspection view marks the Inspection's own
-    /// work and lands back on that view's Report section.
+    /// Linking report evidence from the Inspection view lands back on that
+    /// view's Report section.
     /// </summary>
     [Fact]
-    public async Task MarkReportSentFromTheInspectionViewReturnsToItsReport()
+    public async Task LinkReportEvidenceFromTheInspectionViewReturnsToItsReport()
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -1599,6 +1704,16 @@ public sealed class CaseViewsWebTests
         Assert.True(start >= 0, "The report card's status is not rendered.");
         var end = report.IndexOf("</div>", start, StringComparison.Ordinal);
         return report[start..end];
+    }
+
+    private static string ReportSentOverviewCell(string html)
+    {
+        var match = Regex.Match(
+            html,
+            $"<div class=\\\"fc ro\\\"><span class=\\\"lbl\\\">{Regex.Escape(Frame.ReportSent)}</span><div class=\\\"fv\\\">.*?</div></div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(match.Success, "The overview's Report sent cell is not rendered.");
+        return match.Value;
     }
 
     /// <summary>The store's page frame with the open tasks the frame reads once Report sent is recorded.</summary>

@@ -70,8 +70,6 @@ public sealed class ProductionCompositionTests
         "web.workcentre.systemactions",
         "web.workcentre.aijobs",
         "web.workcentre.activity",
-        "report.photos.prepare",
-        "report.pdf.generate",
         "db.connection.open"
     ];
 
@@ -666,6 +664,104 @@ public sealed class ProductionCompositionTests
     }
 
     [Fact]
+    public async Task ReportTimingsReachDependenciesWithOnlyAllowedCountsAndKind()
+    {
+        var channel = new RecordingTelemetryChannel();
+        using var configuration = TelemetryConfiguration.CreateDefault();
+        configuration.TelemetryChannel = channel;
+        var client = new TelemetryClient(configuration);
+        using var bridge = new DocumentReadTelemetryBridge(client);
+        using var request = new Activity("test.request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        request.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+        using (var workspace = DocumentReadTelemetry.Start("web.case.resource"))
+        {
+            Assert.Same(workspace, Activity.Current);
+            using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+            {
+            using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+            Assert.NotNull(photos);
+            photos.SetTag("photo.count", 3);
+            photos.SetTag("photo.cache_hits", 2);
+            photos.SetTag("photo.cache_misses", 1);
+            photos.SetTag("unapproved", "not exported");
+            photos.SetStatus(ActivityStatusCode.Error);
+            using (DocumentReadTelemetry.Start("document.original.cache.read"))
+            using (var sdkChild = new Activity("sdk.child").Start())
+            {
+                var sdkDependency = new DependencyTelemetry
+                {
+                    Name = "sdk.child", Id = sdkChild.SpanId.ToHexString(),
+                };
+                sdkDependency.Context.Operation.Id = sdkChild.TraceId.ToHexString();
+                sdkDependency.Context.Operation.ParentId = sdkChild.ParentSpanId.ToHexString();
+                client.TrackDependency(sdkDependency);
+            }
+            await Task.Yield();
+            Assert.Same(photos, Activity.Current);
+            }
+            Assert.Same(workspace, Activity.Current);
+        }
+        Assert.Same(request, Activity.Current);
+
+        var dependencies = channel.Sent.OfType<DependencyTelemetry>()
+            .Where(item => item.Context.Operation.Id == request.TraceId.ToHexString()).ToArray();
+        var artifact = Assert.Single(dependencies, item => item.Name == "report.artifact");
+        var photo = Assert.Single(dependencies, item => item.Name == "report.photos.prepare");
+        var sdk = Assert.Single(dependencies, item => item.Name == "sdk.child");
+        Assert.Equal(request.SpanId.ToHexString(), artifact.Context.Operation.ParentId);
+        Assert.True(artifact.Success);
+        Assert.Equal(artifact.Id, photo.Context.Operation.ParentId);
+        Assert.Equal(photo.Id, sdk.Context.Operation.ParentId);
+        Assert.False(photo.Success);
+        Assert.Equal("Pegasus.Report", photo.Type);
+        Assert.Equal("AssessmentReport", photo.Properties["artifact.kind"]);
+        Assert.Equal("3", photo.Properties["photo.count"]);
+        Assert.Equal("2", photo.Properties["photo.cache_hits"]);
+        Assert.Equal("1", photo.Properties["photo.cache_misses"]);
+        Assert.False(photo.Properties.ContainsKey("unapproved"));
+        Assert.IsAssignableFrom<ISupportSampling>(photo);
+    }
+
+    [Fact]
+    public async Task PreviewTimingsRemainEventsAndSdkChildrenJoinTheRequest()
+    {
+        var channel = new RecordingTelemetryChannel();
+        using var configuration = TelemetryConfiguration.CreateDefault();
+        configuration.TelemetryChannel = channel;
+        var client = new TelemetryClient(configuration);
+        using var bridge = new DocumentReadTelemetryBridge(client);
+        using var request = new Activity("preview.request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using (var workspace = DocumentReadTelemetry.Start("web.case.resource"))
+        {
+            using (var preview = DocumentReadTelemetry.StartPreviewPhase("report.photos.prepare"))
+            {
+                Assert.NotNull(preview);
+                using (DocumentReadTelemetry.Start("document.original.cache.read"))
+                using (var sdk = new Activity("preview.sdk").Start())
+                {
+                    var dependency = new DependencyTelemetry { Name = "preview.sdk", Id = sdk.SpanId.ToHexString() };
+                    dependency.Context.Operation.Id = sdk.TraceId.ToHexString();
+                    dependency.Context.Operation.ParentId = sdk.ParentSpanId.ToHexString();
+                    client.TrackDependency(dependency);
+                }
+                await Task.Yield();
+                Assert.Same(request, Activity.Current);
+            }
+            Assert.Same(workspace, Activity.Current);
+            using (DocumentReadTelemetry.StartPreviewPhase("report.pdf.generate")) { }
+        }
+        Assert.Same(request, Activity.Current);
+        var events = channel.Sent.OfType<EventTelemetry>()
+            .Where(item => item.Context.Operation.Id == request.TraceId.ToHexString()).ToArray();
+        Assert.Contains(events, item => item.Properties.TryGetValue("phase", out var phase) && phase == "report.photos.prepare");
+        Assert.Contains(events, item => item.Properties.TryGetValue("phase", out var phase) && phase == "report.pdf.generate");
+        var dependencies = channel.Sent.OfType<DependencyTelemetry>()
+            .Where(item => item.Context.Operation.Id == request.TraceId.ToHexString()).ToArray();
+        Assert.DoesNotContain(dependencies, item => item.Name is "report.photos.prepare" or "report.pdf.generate");
+        Assert.Equal(request.SpanId.ToHexString(), Assert.Single(dependencies).Context.Operation.ParentId);
+    }
+
+    [Fact]
     public void DocumentReadTelemetryDoesNotEmitWhenTheConfiguredClientIsDisabled()
     {
         var channel = new RecordingTelemetryChannel();
@@ -838,7 +934,7 @@ public sealed class ProductionCompositionTests
         "client-secret",
         "test-holding-folder");
 
-    private sealed class RecordingTelemetryChannel : ITelemetryChannel
+    internal sealed class RecordingTelemetryChannel : ITelemetryChannel
     {
         private readonly ConcurrentQueue<ITelemetry> sent = [];
 

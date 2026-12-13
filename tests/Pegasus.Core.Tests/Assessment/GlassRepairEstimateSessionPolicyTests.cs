@@ -148,6 +148,130 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         GlassRepairEstimateSessionState state, string? failureCode, bool expected) =>
         Assert.Equal(expected, GlassRepairEstimateSessionPolicy.CanRefetchExport(state, failureCode));
 
+    [Theory]
+    [InlineData("glass.export.unreadable")]
+    [InlineData("glass.export.request")]
+    [InlineData("glass.export.ambiguous")]
+    [InlineData("glass.export.off_origin")]
+    [InlineData("glass.download.request")]
+    [InlineData("glass.download.oversize")]
+    [InlineData("glass.identity.registration")]
+    [InlineData("glass.identity.mileage")]
+    [InlineData("glass.identity.natcode")]
+    [InlineData("glass.export.empty")]
+    public void LatestConfirmedFailedUnimportedStaffOrConnectorReturnCanBeReopened(string failureCode)
+    {
+        var session = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = failureCode,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+            OwnerKind = ActorKind.Automation,
+        };
+
+        var selected = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+            [new(session, RelayConfirmed: true, ImportedEstimateId: null)]);
+
+        Assert.NotNull(selected);
+        Assert.Equal(session.Id, selected.Session.Id);
+    }
+
+    [Fact]
+    public void AFailedFetchAgainRetrievalOutcomeStillQualifiesWithoutHistoricalRefusalState()
+    {
+        var session = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = "glass.export.ambiguous",
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+        };
+
+        Assert.NotNull(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+            [new(session, RelayConfirmed: true, ImportedEstimateId: null)]));
+    }
+
+    [Theory]
+    [InlineData("glass.export.none")]
+    [InlineData("glass.transport.unknown")]
+    public void AConfirmedReturnWhoseRetrievalWaitGaveUpStillQualifies(string failureCode)
+    {
+        var session = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = failureCode,
+            GaveUpWaitingForGlass = true,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+        };
+
+        Assert.NotNull(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+            [new(session, RelayConfirmed: true, ImportedEstimateId: null)]));
+    }
+
+    [Fact]
+    public void LaterImportedReturnSupersedesAnEarlierRefusalEvenForAnotherEstimate()
+    {
+        var refusal = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+        };
+        var imported = Session(GlassRepairEstimateSessionState.Completed) with
+        {
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
+        };
+
+        Assert.Null(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+        [
+            new(refusal, RelayConfirmed: true, ImportedEstimateId: null),
+            new(imported, RelayConfirmed: true, ImportedEstimateId: Guid.NewGuid()),
+        ]));
+    }
+
+    [Fact]
+    public void AnUnconfirmedLaterSessionDoesNotSupersedeTheConfirmedRefusal()
+    {
+        var refusal = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = GlassRepairEstimateSessionPolicy.ExportEmptyFailureCode,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+        };
+        var closedReopen = Session(GlassRepairEstimateSessionState.Cancelled) with
+        {
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
+        };
+
+        var selected = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+        [
+            new(refusal, RelayConfirmed: true, ImportedEstimateId: null),
+            new(closedReopen, RelayConfirmed: false, ImportedEstimateId: null),
+        ]);
+
+        Assert.NotNull(selected);
+        Assert.Equal(refusal.Id, selected.Session.Id);
+    }
+
+    [Theory]
+    [InlineData(GlassRepairEstimateSessionState.AwaitingImport, "glass.export.unreadable", null)]
+    [InlineData(GlassRepairEstimateSessionState.Failed, "glass.custody.failed", null)]
+    [InlineData(GlassRepairEstimateSessionState.Failed, "glass.export.unreadable", "imported")]
+    public void LatestConfirmedOutcomeThatIsNotAnEligibleFailedRefusalSuppressesOlderRefusal(
+        GlassRepairEstimateSessionState state, string failureCode, string? imported)
+    {
+        var earlier = Session(GlassRepairEstimateSessionState.Failed) with
+        {
+            FailureCode = GlassRepairEstimateSessionPolicy.ExportUnreadableFailureCode,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero),
+        };
+        var later = Session(state) with
+        {
+            FailureCode = failureCode,
+            CallbackConsumedAtUtc = new DateTimeOffset(2031, 5, 6, 10, 31, 0, TimeSpan.Zero),
+        };
+
+        Assert.Null(GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
+        [
+            new(earlier, RelayConfirmed: true, ImportedEstimateId: null),
+            new(later, RelayConfirmed: true, ImportedEstimateId: imported is null ? null : Guid.NewGuid()),
+        ]));
+    }
+
     /// <summary>
     /// Only a changed registration on a real stock vehicle refuses a reopen or
     /// a resume, in the operator's words (9 October 2026, issue 1070). A

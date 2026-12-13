@@ -109,6 +109,75 @@ public sealed class KnownGraphicsTests
         });
     }
 
+    /// <summary>
+    /// The seven production copies of the Engineering IQ damage diagram, one
+    /// per receipt, as the reader fingerprints them: the numbered marker moves,
+    /// so the copies differ by up to four bits.
+    /// </summary>
+    private static readonly ulong[] EngineeringIqDiagramCopies =
+    [
+        0xcd966262627296ccUL,
+        0xcd966262627296ccUL,
+        0xed966262627296ccUL,
+        0xfd9e6262627296ccUL,
+        0xcd966262627296ecUL,
+        0xcd9662626272968cUL,
+        0xcd966262627296ccUL
+    ];
+
+    /// <summary>
+    /// PCH's Engineering IQ PDFs embed the provider's logo and a damage
+    /// diagram as photograph-sized PNGs, so only their entries keep them out
+    /// of a Case's images; the same picture at another size is not either
+    /// graphic.
+    /// </summary>
+    [Fact]
+    public void TheEngineeringIqLogoAndDamageDiagramAreNotPhotographs()
+    {
+        var logo = Assert.Single(KnownGraphics.Entries, entry => entry.Name == "Engineering IQ logo");
+        var diagram = Assert.Single(KnownGraphics.Entries, entry => entry.Name == "Engineering IQ damage diagram");
+        var copies = EngineeringIqDiagramCopies
+            .Select(fingerprint => (Entry: diagram, Copy: EmbeddedPng(fingerprint, 611, 303)))
+            .Append((Entry: logo, Copy: EmbeddedPng(0x7068cccc6870966dUL, 453, 363)));
+
+        Assert.All(copies, pair =>
+        {
+            var name = $"{pair.Entry.Name} 0x{pair.Copy.Fingerprint:x16}";
+            Assert.Equal(pair.Entry.Name, Assert.Single(KnownGraphics.Entries, entry => entry.Matches(pair.Copy)).Name);
+            Assert.False(InstructionEvidenceImages.IsRetentionCandidate(pair.Copy), name);
+            Assert.True(
+                InstructionEvidenceImages.IsRetentionCandidate(pair.Copy with { WidthPixels = pair.Copy.WidthPixels + 1 }),
+                name);
+        });
+    }
+
+    /// <summary>
+    /// Neither Engineering IQ entry reaches another entry's reference at its
+    /// own size, and no other entry reaches theirs.
+    /// </summary>
+    [Fact]
+    public void TheEngineeringIqEntriesMatchNoOtherEntrysReference()
+    {
+        var engineeringIq = KnownGraphics.Entries
+            .Where(entry => entry.Name.StartsWith("Engineering IQ", StringComparison.Ordinal))
+            .ToArray();
+
+        Assert.Equal(2, engineeringIq.Length);
+        Assert.All(engineeringIq, ours =>
+        {
+            var width = ours.WidthPixels!.Value;
+            var height = ours.HeightPixels!.Value;
+            var reference = EmbeddedPng(ours.Fingerprint, width, height);
+            Assert.All(KnownGraphics.Entries.Where(other => other.Name != ours.Name), other =>
+            {
+                Assert.False(
+                    ours.Matches(EmbeddedPng(other.Fingerprint, width, height)),
+                    $"{ours.Name} matches {other.Name}");
+                Assert.False(other.Matches(reference), $"{other.Name} matches {ours.Name}");
+            });
+        });
+    }
+
     [Fact]
     public void AnImageWithoutAFingerprintMatchesNothing()
     {
@@ -151,6 +220,9 @@ public sealed class KnownGraphicsTests
 
     private static ulong FlipBits(ulong fingerprint, int count) =>
         fingerprint ^ (count >= 64 ? ulong.MaxValue : (1UL << count) - 1);
+
+    private static IntakeAssetCandidate EmbeddedPng(ulong fingerprint, int width, int height) =>
+        Image(fingerprint, width, height) with { FileName = "page-2-image-1.png", MediaType = "image/png" };
 
     private static IntakeAssetCandidate Image(ulong? fingerprint, int? width, int? height) => new(
         "message, page 1, image 1",

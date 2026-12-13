@@ -236,6 +236,30 @@ public sealed class CaseReportDeliveryTests
         Assert.Equal([ReportAttachment, FeeAttachment], CaseReportDeliveryPolicy.Attachments(generationId, artifacts));
     }
 
+    /// <summary>
+    /// With the report confirmed and its fee note not, a send that chooses no
+    /// documents and one that names the fee note are refused; an empty choice
+    /// sends the report alone.
+    /// </summary>
+    [Fact]
+    public void AnUnconfirmedFeeNoteRefusesEverySendButOneThatLeavesItOut()
+    {
+        var plan = ReportDispatchPolicy.Plan(Facts(Every([])), GeneratedAtUtc);
+        CaseReportArtifactKind[] confirmed = [CaseReportArtifactKind.AssessmentReport];
+        IReadOnlyList<CaseReportArtifactRecord> artifacts =
+        [
+            Artifact(CaseReportArtifactStatus.Confirmed, CaseReportArtifactKind.AssessmentReport),
+            Artifact(CaseReportArtifactStatus.Pending, CaseReportArtifactKind.FeeNote)
+        ];
+        IReadOnlyList<StaffMailAttachment> Sent(CaseReportArtifactKind[]? requested) =>
+            CaseReportDeliveryPolicy.Attachments(
+                GenerationId, artifacts, CaseReportDeliveryPolicy.AttachChoice(plan, requested, confirmed));
+
+        Assert.Throws<InvalidOperationException>(() => Sent(null));
+        Assert.Throws<InvalidOperationException>(() => Sent([CaseReportArtifactKind.FeeNote]));
+        Assert.Equal([ReportAttachment], Sent([]));
+    }
+
     [Fact]
     public void CompanionsAreNamedAsStaffReadThem()
     {

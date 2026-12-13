@@ -230,8 +230,8 @@ public sealed class GarageAuthorisationTests
 
     /// <summary>
     /// The report an authorised garage Audit makes before its repair invoice
-    /// is its initial report, once: a filed Repair invoice, an initial report
-    /// already sent or a waiving Outcome makes the next one the real report,
+    /// is its initial report: a filed Repair invoice or a waiving Outcome
+    /// makes the next one the real report,
     /// and an unauthorised garage or any other Case makes none.
     /// </summary>
     [Fact]
@@ -244,7 +244,7 @@ public sealed class GarageAuthorisationTests
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(Garage(authorised: true, repairInvoiceFiled: true)));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(Garage(authorised: true, waived: true)));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(
-            Garage(authorised: true) with { InitialReportSent = true }));
+            Garage(authorised: true) with { InitialAndRealReportSent = true }));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(CaseGarageFacts.None));
         Assert.False(GarageAuthorisationPolicy.MakesInitialReport(
             new CaseGarageFacts(false, true, false, true, false)));

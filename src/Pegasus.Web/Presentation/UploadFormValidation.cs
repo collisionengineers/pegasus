@@ -19,11 +19,11 @@ public static class UploadFormValidation
         ModelStateDictionary modelState,
         string key)
     {
-        if (upload.Count > IntakeEnvelopeLimits.MaximumBatchFileCount)
+        if (upload.Count > IntakeEnvelopeLimits.MaximumManualUploadFileCount)
         {
             modelState.AddModelError(
                 key,
-                $"You selected {upload.Count} files. Submit {IntakeEnvelopeLimits.MaximumBatchFileCount} "
+                $"You selected {upload.Count} files. Submit {IntakeEnvelopeLimits.MaximumManualUploadFileCount} "
                 + "or fewer at a time.");
         }
         if (upload.Sum(file => file.Length) > IntakeEnvelopeLimits.MaximumBatchFileContentLength)

@@ -3413,6 +3413,10 @@ public sealed partial class AssessmentEstimateImportWebTests
             return Task.FromResult(madeCurrent);
         }
 
+        Task<AddCaseDocumentResult?> IAddCaseDocument.FindReplayAsync(
+            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
+            Task.FromResult<AddCaseDocumentResult?>(null);
+
         public Task<AddCaseDocumentResult> ExecuteAsync(
             AddCaseDocumentCommand command, CancellationToken cancellationToken)
         {

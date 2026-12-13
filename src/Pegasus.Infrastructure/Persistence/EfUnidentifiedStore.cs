@@ -263,6 +263,36 @@ public sealed class EfUnidentifiedStore(
         }
 
         var entity = locked ?? throw new KeyNotFoundException("The Unidentified item does not exist.");
+        var history = ApplyResolution(context, entity, request);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(Map(entity), Map(history), false);
+    }
+
+    internal static async Task ResolveLinkedGroupAsync(
+        PegasusDbContext context,
+        Guid groupId,
+        bool allMembersLinked,
+        CaseMutationGuard authority,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var origin = nameof(UnidentifiedOriginKind.SubmissionGroup);
+        var item = await context.UnidentifiedItems
+            .FromSqlInterpolated($"SELECT * FROM [UnidentifiedItems] WITH (UPDLOCK, HOLDLOCK) WHERE [OriginKind] = {origin} AND [OriginId] = {groupId}")
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is not null && ReconcileUnidentifiedDestinations.GroupCaseResolution(
+                Map(item), allMembersLinked, authority.Case.Id, authority.Case.Reference,
+                authority.Triage is not null, occurredAtUtc) is { } request)
+        {
+            UnidentifiedValidation.ValidateResolve(request);
+            ApplyResolution(context, item, request);
+        }
+    }
+
+    private static UnidentifiedHistoryEntity ApplyResolution(
+        PegasusDbContext context, UnidentifiedItemEntity entity, ResolveUnidentifiedRequest request)
+    {
         if (entity.Version != request.ExpectedVersion || entity.State != UnidentifiedState.Open.ToString())
         {
             throw new UnidentifiedVersionConflictException();
@@ -289,15 +319,13 @@ public sealed class EfUnidentifiedStore(
             ActorRolesJson = entity.ResolvedByActorRolesJson,
             OccurredAtUtc = request.ResolvedAtUtc,
             Reason = request.Reason.Trim(),
-            OperationKey = operationKey,
+            OperationKey = request.OperationKey.Trim(),
             TargetKind = request.TargetKind.ToString(),
             TargetId = request.TargetId.Trim(),
             TargetReference = request.TargetReference?.Trim()
         };
         context.Set<UnidentifiedHistoryEntity>().Add(history);
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return new(Map(entity), Map(history), false);
+        return history;
     }
 
     public async Task<UnidentifiedReopenResult> ReopenAsync(

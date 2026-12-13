@@ -29,14 +29,17 @@ public sealed class RecordThirdPartyReportReading(
     public static string OperationKey(IntakeAssetRecord asset)
     {
         ArgumentNullException.ThrowIfNull(asset);
-        return $"{ThirdPartyReportAnalysis.PolicyKey}:{asset.Id}";
+        return OperationKeyFor(asset.Id);
     }
+
+    /// <summary>The intake-time key for the retained asset <paramref name="assetId"/>.</summary>
+    public static string OperationKeyFor(Guid assetId) => $"{ThirdPartyReportAnalysis.PolicyKey}:{assetId}";
 
     /// <summary>The key for the same document read from a completed OCR operation.</summary>
     public static string OcrOperationKey(IntakeAssetRecord asset, Guid ocrOperationId)
     {
         ArgumentNullException.ThrowIfNull(asset);
-        return $"{ThirdPartyReportAnalysis.PolicyKey}:{asset.Id}:ocr:{ocrOperationId:N}";
+        return $"{OperationKeyFor(asset.Id)}:ocr:{ocrOperationId:N}";
     }
 
     /// <summary>

@@ -80,7 +80,7 @@ internal sealed class CaseLifecycleMcpTools(
         [Description("assign_engineer: the staff identifier of the Engineer to assign, from pegasus_vocabulary_get staff; the account must exist and be enabled. Omitted, the Case is Unassigned.")] Guid? engineerId = null,
         [Description("hold: the optional date, yyyy-MM-dd (Europe/London, today or later), to look at the Case again; it is the held Case's due date in the Work Centre. Nothing is sent on it.")] string? reviewOn = null,
         [Description("close: the terminal outcome, one of PrincipalCancelled, CollisionEngineersRejected, CreatedInError or SourceEmailUnlinked. Which outcomes the Case's state allows is Core's decision.")] string? outcome = null,
-        [Description("reopen: where the closed Case goes, one of NotReady, Review, ReportPreparation (Unassigned when the Case has no Engineer) or ReportSent (needs linked report-Sent evidence). A Case created in error is never reopened.")] string? destination = null,
+        [Description("reopen: where the closed Case goes, one of NotReady, Review, ReportPreparation (Unassigned when the Case has no Engineer) or ReportSent (needs linked report-Sent evidence or an active report-sent mark). A Case created in error is never reopened.")] string? destination = null,
         [Description("create_linked_replacement: the Principal code of the corrected replacement Case.")] string? replacementPrincipalCode = null,
         [Description("vehicle_lookup and vehicle_history_check: the Case's accepted registration.")] string? registration = null,
         [Description("manual_chase: how the chase was made, for example phone or email (at most 100 characters).")] string? chaseChannel = null,

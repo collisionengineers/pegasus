@@ -48,7 +48,7 @@ $wipeTables = @(
     'WorkMileageCandidates', 'WorkMileageDecisions', 'WorkMileageEmptyStates',
     'DocumentContentCacheEntries', 'DocumentOccurrenceTags', 'DocumentOccurrences', 'DocumentVersions',
     'EditScopes', 'EmailResponseEvidence', 'ExternalWorkItems', 'GeneratedCaseArtifacts',
-    'GlassRepairEstimateSessions', 'GuideValuationFetches',
+    'GlassRepairEstimateSessions', 'GlassVehicleChoices', 'GuideValuationFetches',
     'ImageIntakeLifecycleEvents', 'ImageIntakes', 'ImageVrmSuggestions', 'InstructionDrafts',
     'IntakeAllocationAttempts', 'IntakeAssetPreparations', 'IntakeAssetTags', 'IntakeAssets',
     'IntakeCaseMatchDecisions', 'IntakeEvaluations',

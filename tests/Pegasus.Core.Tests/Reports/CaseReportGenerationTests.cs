@@ -47,28 +47,24 @@ public sealed class CaseReportGenerationTests
 
     /// <summary>
     /// A Garage authorisation and invoice Audit's report waits for the
-    /// garage's authorisation. Its first report is then the initial one and
-    /// needs no repair invoice; once an initial report has been sent, the
-    /// next waits for a confirmed Repair invoice, in the blocker's own words.
+    /// garage's authorisation. Reports before the repair invoice are initial
+    /// and need no repair invoice, including after an initial send.
     /// A total loss or cash in lieu waits for neither.
     /// </summary>
     [Theory]
-    [InlineData("unauthorised", false, false, false, false, CaseReportReadiness.GarageAuthorisationRequirement)]
-    [InlineData("initial", true, false, false, false, null)]
-    [InlineData("invoiceBeforeInitial", true, false, true, false, null)]
-    [InlineData("initialSent", true, false, false, true, CaseReportReadiness.RepairInvoiceRequirement)]
-    [InlineData("realAfterInvoice", true, false, true, true, null)]
-    [InlineData("waived", false, true, false, true, null)]
-    public void AGarageAuditsReportWaitsForTheInvoiceOnlyAfterItsInitialReport(
-        string row, bool authorised, bool waived, bool repairInvoiceFiled, bool initialReportSent, string? blocker)
+    [InlineData("unauthorised", false, false, false, CaseReportReadiness.GarageAuthorisationRequirement)]
+    [InlineData("initial", true, false, false, null)]
+    [InlineData("invoiceBeforeInitial", true, false, true, null)]
+    [InlineData("waived", false, true, false, null)]
+    public void AGarageAuditsReportRequiresAuthorisationUnlessWaived(
+        string row, bool authorised, bool waived, bool repairInvoiceFiled, string? blocker)
     {
         var garage = new CaseGarageFacts(
             Applies: true,
             Authorised: authorised,
             Waived: waived,
             ExternalEstimateFiled: true,
-            RepairInvoiceFiled: repairInvoiceFiled,
-            InitialReportSent: initialReportSent);
+            RepairInvoiceFiled: repairInvoiceFiled);
 
         var result = CaseReportReadiness.Evaluate(ReadyInput() with { Garage = garage });
 
@@ -81,12 +77,21 @@ public sealed class CaseReportGenerationTests
         {
             Assert.Equal(blocker, Assert.Single(result.Reasons).Requirement);
         }
-        if (blocker == CaseReportReadiness.RepairInvoiceRequirement)
+    }
+
+    [Fact]
+    public void ARemovedInvoiceStillBlocksAfterAnInitialAndRealReportWereSent()
+    {
+        var garage = new CaseGarageFacts(
+            Applies: true, Authorised: true, Waived: false, ExternalEstimateFiled: true,
+            RepairInvoiceFiled: false, InitialAndRealReportSent: true);
+        var result = CaseReportReadiness.Evaluate(ReadyInput() with { Garage = garage });
+
+        Assert.Equal(CaseReportReadiness.RepairInvoiceMissing, Assert.Single(result.Reasons));
+        Assert.True(CaseReportReadiness.Evaluate(ReadyInput() with
         {
-            Assert.Equal(CaseReportReadiness.RepairInvoiceMissing, Assert.Single(result.Reasons));
-            Assert.Equal("Case files", result.Reasons[0].Source);
-            Assert.Equal("No Repair invoice is filed on the Case.", result.Reasons[0].WhyOutstanding);
-        }
+            Garage = garage with { RepairInvoiceFiled = true }
+        }).IsReady);
     }
 
     [Fact]
@@ -1062,12 +1067,30 @@ public sealed class CaseReportGenerationTests
         var store = new FakeStore { FreezeOutcome = CaseReportFreezeOutcome.AlreadyConfirmed };
         var renderer = new RecordingRenderer();
         var custody = new RecordingCustody();
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AnAlreadyConfirmedArtifactIsReplayedWithoutRendering))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
+            Sample = static (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == scope.TraceId) spans.Add(activity);
+            },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
 
         var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
 
         Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
         Assert.Empty(renderer.Kinds);
         Assert.Equal(0, custody.Calls);
+        var artifact = Assert.Single(spans);
+        Assert.Equal("report.artifact", artifact.DisplayName);
+        Assert.Equal("AssessmentReport", artifact.GetTagItem("artifact.kind"));
+        Assert.Same(artifact, store.FreezeActivity);
     }
 
     [Fact]
@@ -1189,16 +1212,18 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
-    /// An initial report has no fee note and no ULA Invoice: neither is
-    /// made after it, though its generation is Confirmed with its report.
+    /// An initial report has its separate fee note, as any report has, and
+    /// no ULA Invoice: none is made after it, even from a snapshot that holds
+    /// the invoice's facts.
     /// </summary>
     [Fact]
-    public void AnInitialReportHasNoFeeNoteAndNoInvoice()
+    public void AnInitialReportHasItsFeeNoteAndNoInvoice()
     {
         var store = new FakeStore();
         var initial = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
         {
             InitialReport = true,
+            PrincipalInvoice = InvoiceFacts,
         };
         var generation = store.Generation(
             CaseReportGenerationState.Confirmed,
@@ -1208,13 +1233,15 @@ public sealed class CaseReportGenerationTests
             IsInitial = true,
         };
 
-        Assert.Null(GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+        Assert.Equal(
+            store.GenerationId,
+            GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
         Assert.Null(GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
         // The same report, not initial, has both.
         var real = store.Generation(
             CaseReportGenerationState.Confirmed,
             [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Confirmed)],
-            initial with { InitialReport = false, PrincipalInvoice = InvoiceFacts });
+            initial with { InitialReport = false });
         Assert.Equal(store.GenerationId, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, real));
         Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, real));
     }
@@ -1826,11 +1853,13 @@ public sealed class CaseReportGenerationTests
         public List<RecordCaseReportArtifactOutcomeRequest> Outcomes { get; } = [];
 
         public List<FreezeCaseReportGenerationRequest> Freezes { get; } = [];
+        public System.Diagnostics.Activity? FreezeActivity { get; private set; }
 
         public Task<CaseReportFreezeResult> FreezeAsync(
             FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken)
         {
             Sequence.Add("freeze");
+            FreezeActivity = System.Diagnostics.Activity.Current;
             Freezes.Add(request);
             if (Freeze is not null)
             {

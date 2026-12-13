@@ -534,6 +534,26 @@ public static class ThirdPartyReportProfiles
                     ThirdPartySourcePage.NormalizeLines(documentText)))
             .Select(candidate => candidate.Signature)];
 
+    /// <summary>
+    /// Whether one document's pages are a third-party engineer's report
+    /// Pegasus recognises: exactly one signature of the whole table matches,
+    /// Audaglass included, and it names a report family. That is the match
+    /// <see cref="Select"/> selects, the reading intake records as Analyzed and
+    /// the original report's recognition reads.
+    /// </summary>
+    internal static bool IsRecognisedReport(IReadOnlyList<ThirdPartySourcePage> pages)
+    {
+        if (pages.Count == 0)
+        {
+            return false;
+        }
+
+        var document = Document(pages);
+        var lines = LinesDocument(pages);
+        return Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray()
+            is [{ Signature.Family: not null }];
+    }
+
     private static string Document(IReadOnlyList<ThirdPartySourcePage> pages) =>
         string.Join(' ', pages.Select(page => page.Flat));
 

@@ -463,6 +463,48 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.DoesNotContain("Glasses", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SavingMonthlessGuideCardsReplacesOnlyTheSameSourcesMonthlessCard()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var april = new DateOnly(2030, 4, 1);
+        var glasses = GuideCard(ValuationSource.Glasses, april, 12_500m) with { GuideMonth = null };
+        var brego = GuideCard(ValuationSource.Brego, april, 11_000m) with { GuideMonth = null };
+        var dated = GuideCard(ValuationSource.Glasses, april, 13_000m);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "lease-monthless-1");
+        var first = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "monthless-save-1") with
+            {
+                Valuation = new([glasses, brego, dated])
+            }, CancellationToken.None);
+        var store = new EfValuationStore(harness.Factory);
+        var before = await store.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+        var original = before.Single(card => card.Details.Source == ValuationSource.Glasses && card.Details.GuideMonth is null);
+        var unchanged = before.Single(card => card.Details.Source == ValuationSource.Brego);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var again = await harness.AcquireLeaseAsync(first.Version, harness.StaffActor, "lease-monthless-2");
+
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, first.Version, again.Token, "monthless-save-2") with
+            {
+                Valuation = new([glasses with { RetailValue = 14_000m }, brego, dated])
+            }, CancellationToken.None);
+
+        var after = await store.ListForCaseAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Equal(3, after.Count);
+        var revised = after.Single(card => card.Details.Source == ValuationSource.Glasses && card.Details.GuideMonth is null);
+        Assert.Equal(original.ValuationId, revised.ValuationId);
+        Assert.Equal(14_000m, revised.Details.RetailValue);
+        Assert.Equal(DetailsModelStamp(unchanged), DetailsModelStamp(after.Single(card => card.ValuationId == unchanged.ValuationId)));
+        Assert.Equal(13_000m, after.Single(card => card.Details.GuideMonth == april).Details.RetailValue);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var history = Assert.Single(context.ActionHistory.Where(entry =>
+            entry.AggregateId == original.ValuationId.ToString("D") && entry.EventKind == "valuation_replaced"));
+        Assert.Contains("12500", history.BeforeJson ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("14000", history.AfterJson ?? string.Empty, StringComparison.Ordinal);
+    }
+
     private static DateTimeOffset DetailsModelStamp(CaseValuation valuation) =>
         valuation.LastEditedAtUtc ?? valuation.RecordedAtUtc;
 

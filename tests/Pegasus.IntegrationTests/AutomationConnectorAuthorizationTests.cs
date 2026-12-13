@@ -4,14 +4,19 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
 using Pegasus.Web.Pages.Connect;
@@ -31,6 +36,63 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationConnectorAuthorizationTests
 {
+    [Fact]
+    public async Task ReportMarkThroughStaffConnectorPersistsTheStaffAndConnectorIdentity()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {DevelopmentOfflineIdentity.AdministratorId} WHERE CaseId = {caseId}");
+        }
+        var generationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId);
+        using var browser = CreateBrowser(mcpFactory);
+        using var connector = CreateConnector(mcpFactory);
+        var (verifier, challenge) = Pkce();
+        using var consent = await browser.GetAsync(ConnectorAuthorizeUrl(challenge, "automation.documents"));
+        var html = await consent.Content.ReadAsStringAsync();
+        using var approval = await browser.PostAsync(AuthorizeHandlerUrl("Accept"), ConsentForm(html));
+        var code = ParseQuery(approval.Headers.Location!)["code"]!;
+        using var tokenResponse = await connector.PostAsync(
+            AutomationMcp.TokenEndpointPath,
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["code"] = code,
+                ["code_verifier"] = verifier,
+                ["redirect_uri"] = ConnectorRedirectUri,
+                ["client_id"] = ClientId,
+                ["client_secret"] = ClientSecret
+            }));
+        using var tokenJson = JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
+        var accessToken = tokenJson.RootElement.GetProperty("access_token").GetString()!;
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        using var marked = await PostMcpAsync(connector, accessToken, ToolCallPayload(73, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:connector-mark-report-sent",
+            action = "mark_report_sent",
+            work = "current",
+            generationId,
+            channel = "WhatsApp"
+        }));
+        var result = await ReadStructuredContentAsync(marked);
+        Assert.Equal("mark_report_sent", result.GetProperty("action").GetString());
+        await using var verifyScope = mcpFactory.Services.CreateAsyncScope();
+        await using var verify = await verifyScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var declaration = await verify.CaseDeclaredReportSends.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(nameof(ActorKind.Staff), declaration.MarkedByKind);
+        Assert.Equal(DevelopmentOfflineIdentity.AdministratorId.ToString("D"), declaration.MarkedBySubjectId);
+        Assert.True(declaration.MarkedViaConnector);
+    }
+
     /// <summary>
     /// Every scope the server lists has its consent sentence, so the
     /// consent page never shows a raw key; the Glass's scope's is the
@@ -135,6 +197,71 @@ public sealed class AutomationConnectorAuthorizationTests
             """));
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             "SELECT COUNT(*) FROM ActionHistory WHERE ActorKind = N'Automation'"));
+    }
+
+    private static async Task<Guid> SeedConfirmedAssessmentReportAsync(
+        WebApplicationFactory<Program> factory,
+        Guid caseId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var generationId = Guid.NewGuid();
+        var sha256 = new string('a', 64);
+        var snapshotIdentity = $"connector-mark-report:{generationId:N}";
+        db.AddRange(
+            new CaseDocumentEntity
+            {
+                Id = documentId,
+                CaseId = caseId,
+                Ordinal = 1,
+                SourceOccurrenceIdentity = $"connector-mark-report:{generationId:N}"
+            },
+            new DocumentVersionEntity
+            {
+                Id = versionId,
+                DocumentId = documentId,
+                Version = 1,
+                FileName = "assessment-report.pdf",
+                MediaType = "application/pdf",
+                ContentLength = 10,
+                Sha256 = sha256,
+                BoxFileId = $"file-{versionId:N}",
+                BoxVersionId = $"version-{versionId:N}",
+                CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = now,
+                CreatedBy = ClientId,
+                IsCurrent = true
+            },
+            new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotIdentity))),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, snapshotIdentity),
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = now,
+                Version = 1
+            },
+            new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generationId,
+                VersionId = versionId,
+                Kind = nameof(CaseReportArtifactKind.AssessmentReport),
+                Sha256 = sha256,
+                State = nameof(CaseReportArtifactStatus.Confirmed),
+                OperationKey = $"connector-mark-report-artifact:{generationId:N}"
+            });
+        await db.SaveChangesAsync();
+        return generationId;
     }
 
     /// <summary>

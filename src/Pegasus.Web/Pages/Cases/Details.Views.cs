@@ -96,4 +96,8 @@ public sealed partial class DetailsModel
     public ApprovedMailboxReportSentEvidence? ShownReportSentEvidence => IsPrimaryView
         ? Works?.Primary.ReportSentEvidence
         : CurrentWorkflow?.ReportSentEvidence;
+
+    public DeclaredReportSend? ShownDeclaredReportSent => IsPrimaryView
+        ? Works?.Primary.DeclaredReportSent
+        : Works?.Current.DeclaredReportSent;
 }

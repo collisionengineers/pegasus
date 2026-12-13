@@ -1010,6 +1010,10 @@ public sealed class AutomationMcpIngressTests
 
     private sealed class RefusingDocumentStore(Guid caseId) : IAddCaseDocument
     {
+        Task<AddCaseDocumentResult?> IAddCaseDocument.FindReplayAsync(
+            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
+            Task.FromResult<AddCaseDocumentResult?>(null);
+
         public Task<AddCaseDocumentResult> ExecuteAsync(
             AddCaseDocumentCommand command,
             CancellationToken cancellationToken = default)

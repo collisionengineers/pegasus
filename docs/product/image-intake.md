@@ -35,7 +35,9 @@ kept as its own asset. Its purpose is to keep vehicle photographs and filter
 out everything else a source carries: signatures, logos, letterhead,
 charts and other recurring graphics. It applies to every image a source carries: attached,
 inside an attached ZIP archive,
-inline in an e-mail body, or embedded in a PDF or Word document.
+inline in an e-mail body, or embedded in a PDF, `.docx` or OpenDocument Text
+file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
+97-2003 `.doc` binary are not read.
 
 - A directly uploaded image is always kept.
 - Any other image is a photograph only when it is a JPEG or PNG whose
@@ -45,8 +47,9 @@ inline in an e-mail body, or embedded in a PDF or Word document.
   400 pixels and a ratio below 2.5, because signature art is sent inline.
 - File size plays no part. An image whose size cannot be read is kept.
 - Letterhead art is never a photograph: an image placed on every page of a
-  PDF of two or more pages, and a picture placed in a Word document's header
-  or footer. A picture in the body of a Word document is judged by its size.
+  PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
+  document's header or footer. A picture in the body of a `.docx` or
+  OpenDocument document is judged by its size.
 - Graphics that recur across many senders' documents but pass the size rule
   (logos, a seal, report charts, signatures, a rates guide pasted into an
   e-mail's body) are named in a fixed list of known graphics and matched by
@@ -74,13 +77,14 @@ no instruction draft or extracted instruction fields, and no recognised
 non-image document. It may be an image, a PDF of photographs or an e-mail
 carrying photographs.
 
-- A source carrying a PDF, a Word document (.doc or .docx) or a report the
+- A source carrying a PDF, a Word or OpenDocument file (.doc, .docx or .odt)
+  or a report the
   third-party report profiles recognise is a **document carrier**. It is
   filed as a document and never registers an Image intake or an Unidentified
   item, whatever its issuer. A PDF counts when it is carried by an e-mail or
   has a text layer; a PDF uploaded on its own with no text layer (a PDF of
-  photographs) and a vehicle-capture document are not carriers, and a Word
-  document uploaded on its own is the source, not a carried file. A document
+  photographs) and a vehicle-capture document are not carriers, and a Word or
+  OpenDocument file uploaded on its own is the source, not a carried file. A document
   inside an attached ZIP archive is carried like an attached one.
 - A carrier's photographs are still selected. They are filed as Case images
   with it once its Case is matched, the known graphics left out.
@@ -266,10 +270,10 @@ filed by the Worker's minute step as one submission per burst, channel
   (or one WhatsApp album), at most 20. A group's image with no author is its
   own burst. It settles once its last image is 90 seconds old and every
   image's file has arrived; an unstaged file waits up to an hour from the
-  message's time when the office PC has it cached, and never less than five
+  message's time when a reader's PC has it cached, and never less than five
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
-  received (not sent from the office PC) of JPEG or PNG type count.
+  received (not sent by Collision Engineers) of JPEG or PNG type count.
 - A burst whose messages all stand linked to a Case, with exactly one Case
   common to every message's links, files its images on that Case, as a
   member of staff's choice would, and reads no plate. A message linked to no
@@ -520,7 +524,10 @@ There is no separate "blocked" outcome.
   destination (a formal Case, a registered Image intake or an opened Triage),
   Pegasus resolves the item to it: in the receipt's own processing pass, in
   the staff link that gave it the destination, or by a sweep for receipts
-  promoted elsewhere. An item this reconciliation resolved is reopened, and
+  promoted elsewhere. When staff or Automation attach an upload group,
+  the open group item resolves in the same transaction if every original
+  reaches the same Case or Triage Case. A failed original keeps the item
+  open. An item this reconciliation resolved is reopened, and
   re-resolved where a destination remains, when a later manual association
   changes the receipt's destination. A resolution by staff or any other
   actor is never revisited. A receipt that is still unidentified is never

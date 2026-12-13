@@ -238,16 +238,29 @@ public sealed class EfReportRecipientSuggestionQueries(
                             && confirmed.ValueKind == CaseDataCodes.Confirmed)))
                 && field.Value.Replace(" ", "").Replace("-", "") == vehicle
             select work.CaseId;
-        return (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
-                join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking() on send.ContextId equals generation.Id
-                join other in context.Cases.AsNoTracking() on generation.CaseId equals other.Id
-                where send.Purpose == StaffMailPurpose.CaseReport
-                    && !generation.IsInitial
-                    && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
-                    && other.PrincipalId == principalId
-                    && sameVehicle.Contains(other.Id)
-                select send.Id)
-            .AnyAsync(cancellationToken);
+        var observed =
+            from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on send.ContextId equals generation.Id
+            join other in context.Cases.AsNoTracking() on generation.CaseId equals other.Id
+            where send.Purpose == StaffMailPurpose.CaseReport
+                && !generation.IsInitial
+                && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
+                && other.PrincipalId == principalId
+                && sameVehicle.Contains(other.Id)
+            select (Guid?)send.Id;
+        var declared =
+            from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            join other in context.Cases.AsNoTracking() on generation.CaseId equals other.Id
+            where declaration.UndoneAtUtc == null
+                && !generation.IsInitial
+                && other.PrincipalId == principalId
+                && sameVehicle.Contains(other.Id)
+            select (Guid?)declaration.Id;
+        return observed.Concat(declared).AnyAsync(cancellationToken);
     }
 
     private static Guid? ContactId(string? value) =>

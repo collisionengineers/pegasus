@@ -10,10 +10,17 @@ namespace Pegasus.Core.Documents;
 /// byte-range request seeks to, from a cache copy verified when it was
 /// published (a video preview). A reader that cannot serve ranges
 /// returns verified content as for any other read.
+/// <paramref name="BeforeCustody"/> asks, for an intake asset whose Box
+/// custody is not yet confirmed, for the copy intake retained (the bytes
+/// custody files from), verified against the expected hash and length. Only
+/// system reading of a received file sets it (OCR and the instruction reading
+/// that follows); a staff read leaves it false and still waits for custody.
+/// Without a retained copy the read is refused as unavailable custody.
 /// </summary>
 public sealed record ReadLogicalDocumentVersionRequest(
     ActionActor Actor, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, Guid? CaseId,
-    Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false);
+    Guid? IntakeReceiptId, string ExpectedSha256, long ExpectedContentLength, bool Seekable = false,
+    bool BeforeCustody = false);
 
 public sealed record LogicalDocumentContent(
     Stream Content, Guid? DocumentId, Guid? VersionId, Guid? IntakeAssetId, string Sha256,
@@ -94,6 +101,8 @@ public enum DocumentSemanticRole
     Image,
     Correspondence,
     EngineerReport,
+
+    /// <summary>The original report an Audit audits, shown to staff as Original report.</summary>
     AuditReport,
 
     /// <summary>
@@ -343,6 +352,14 @@ public sealed record OriginalReportRecorded(
 
 public interface IAddCaseDocument
 {
+    /// <summary>
+    /// Returns a matching addition before a caller claims a one-command lease.
+    /// A new addition still needs edit authority and checks for a replay again under the lock.
+    /// </summary>
+    Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken);
+
     Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default);
@@ -409,9 +426,22 @@ public sealed record RecordRecognisedOriginalReport(
     string OperationKey);
 
 /// <summary>
+/// The two or more recognised reports a receipt filed on a Case that awaits
+/// its original report: staff choose the original among them, and each is
+/// Other, not an Instruction (operator, 11 December 2026).
+/// </summary>
+public sealed record FileRecognisedReportsAsOther(
+    Guid CaseId,
+    Guid IntakeReceiptId,
+    IReadOnlyList<FiledOriginalReportCandidate> Reports,
+    ActionActor Actor,
+    string Reason);
+
+/// <summary>
 /// The Case side of recognising a filed original report: which of a
-/// receipt's files are on a Case that awaits its report, and the recording
-/// of the one recognised, as the system, under the same rules as a staff Mark.
+/// receipt's files are on a Case that awaits its report, the recording of
+/// the one recognised, as the system, under the same rules as a staff Mark,
+/// and the filing of two or more as Other for staff to choose.
 /// </summary>
 public interface IRecogniseOriginalReportStore
 {
@@ -436,6 +466,18 @@ public interface IRecogniseOriginalReportStore
     Task<OriginalReportRecorded?> RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
         OriginalReportReading reading,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Changes each report of <paramref name="command"/> still filed as an
+    /// Instruction to Other, as a Change type by the system: one Document type
+    /// changed line each, with the command's reason. A document whose type
+    /// staff or the Automation Actor changed keeps it. Nothing changes when
+    /// the Case no longer awaits its report; a live staff edit defers it with
+    /// <see cref="Pegasus.Core.Intake.IntakeDependencyUnavailableException"/>.
+    /// </summary>
+    Task FileRecognisedReportsAsOtherAsync(
+        FileRecognisedReportsAsOther command,
         CancellationToken cancellationToken = default);
 }
 
@@ -515,6 +557,14 @@ public interface IDocumentContentStore
             expectedLength,
             cancellationToken);
     }
+
+    /// <summary>
+    /// Whether this store files inside a Case's remote folder and therefore
+    /// needs <see cref="ManagedDocumentContentAddress.CaseRootRemoteId"/> before
+    /// bytes can be written. A store that keeps content by version identity
+    /// needs no remote folder and answers <see langword="false"/>.
+    /// </summary>
+    bool RequiresCaseRootFolder => false;
 
     /// <summary>
     /// The folder named <paramref name="name"/> inside a Case's folder, made

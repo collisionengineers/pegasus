@@ -12,6 +12,7 @@ public static class DocumentReadTelemetry
     public const string ActivitySourceName = "Pegasus.Documents";
 
     private static readonly ActivitySource Source = new(ActivitySourceName);
+    private static readonly AsyncLocal<int> PreviewDepth = new();
 
     private static readonly HashSet<string> AllowedPhases = new(StringComparer.Ordinal)
     {
@@ -40,6 +41,11 @@ public static class DocumentReadTelemetry
         "web.auth.validation",
         "web.shell.notifications",
         "report.renderer.initialize",
+        "report.artifact",
+        "report.gate.wait",
+        "report.estimate.render",
+        "report.custody.stage",
+        "report.custody.box",
         "report.photos.prepare",
         "report.pdf.generate",
         "db.connection.open",
@@ -77,7 +83,130 @@ public static class DocumentReadTelemetry
             throw new ArgumentOutOfRangeException(nameof(phase), phase, "The telemetry phase is not allowlisted.");
         }
 
-        return Source.StartActivity(phase, ActivityKind.Internal);
+        var previous = Activity.Current;
+        var activity = Source.StartActivity(phase, ActivityKind.Internal);
+        // Event-only spans have no dependency id to join. Inside a report they
+        // must not become the parent of an SDK dependency.
+        if (!phase.StartsWith("report.", StringComparison.Ordinal)
+            && (PreviewDepth.Value > 0 || FindReport(previous) is not null))
+        {
+            Activity.Current = previous;
+        }
+        return activity;
+    }
+
+    /// <summary>Starts one report artifact under the nearest exported parent.</summary>
+    public static IDisposable? StartReportArtifact(string kind)
+    {
+        if (!Source.HasListeners()) return null;
+        var previous = Activity.Current;
+        var parent = previous;
+        while (parent is not null && parent.Source.Name == ActivitySourceName
+            && !parent.DisplayName.StartsWith("report.", StringComparison.Ordinal))
+        {
+            parent = parent.Parent;
+        }
+        Activity.Current = parent;
+        var activity = Start("report.artifact");
+        if (activity is null)
+        {
+            Activity.Current = previous;
+            return null;
+        }
+        activity.SetTag("artifact.kind", kind);
+        return new ReportActivityScope(activity, previous);
+    }
+
+    /// <summary>Times a preview as an event without making it an SDK dependency's parent.</summary>
+    public static PreviewActivityScope? StartPreviewPhase(string phase)
+    {
+        if (!Source.HasListeners()) return null;
+        var previous = Activity.Current;
+        var parent = previous;
+        while (parent is not null && parent.Source.Name == ActivitySourceName)
+        {
+            parent = parent.Parent;
+        }
+        Activity.Current = parent;
+        var activity = Start(phase);
+        Activity.Current = parent;
+        if (activity is null)
+        {
+            Activity.Current = previous;
+            return null;
+        }
+        PreviewDepth.Value++;
+        return new PreviewActivityScope(activity, previous);
+    }
+
+    public sealed class PreviewActivityScope(Activity activity, Activity? previous) : IDisposable
+    {
+        public Activity Activity { get; } = activity;
+        public void Dispose()
+        {
+            Activity.Dispose();
+            PreviewDepth.Value--;
+            Activity.Current = previous;
+        }
+    }
+
+    private sealed class ReportActivityScope(Activity activity, Activity? previous) : IDisposable
+    {
+        public void Dispose()
+        {
+            activity.Dispose();
+            Activity.Current = previous;
+        }
+    }
+
+    private static Activity? FindReport(Activity? activity)
+    {
+        for (var parent = activity; parent is not null; parent = parent.Parent)
+        {
+            if (parent.Source.Name == ActivitySourceName && parent.DisplayName == "report.artifact") return parent;
+        }
+        return null;
+    }
+
+    /// <summary>Starts a phase only within a report artifact, carrying its kind.</summary>
+    public static Activity? StartReportPhase(string phase)
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.DisplayName == "report.artifact" && parent.GetTagItem("artifact.kind") is string kind)
+            {
+                var activity = Start(phase);
+                activity?.SetTag("artifact.kind", kind);
+                return activity;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Counts cache outcomes for the current report photo preparation.</summary>
+    public sealed class PhotoCounts
+    {
+        private int hits;
+        private int misses;
+        public void Record(bool hit)
+        {
+            if (hit) Interlocked.Increment(ref hits);
+            else Interlocked.Increment(ref misses);
+        }
+        public int Hits => Volatile.Read(ref hits);
+        public int Misses => Volatile.Read(ref misses);
+    }
+
+    public static void RecordPhotoCache(bool hit)
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.GetCustomProperty("report.photo.counts") is PhotoCounts counts)
+            {
+                counts.Record(hit);
+                return;
+            }
+        }
     }
 
     /// <summary>

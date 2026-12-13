@@ -421,11 +421,16 @@ public sealed partial class DetailsModel
         && !IsPrimaryView;
 
     /// <summary>
-    /// The repair spec on the screen, which the Glass's slot names: one that
-    /// belongs to a Glass's estimate reopens it. The controls fragment has no
-    /// spec list of its own and carries the id it was rendered with.
+    /// The repair spec on the screen, when selected: one that belongs to a
+    /// Glass's estimate reopens it; otherwise a line-less spec or no spec may
+    /// reopen the Case's latest refused return. The controls fragment carries
+    /// the selection it was rendered with, including the separate new intent.
     /// </summary>
     public Guid? GlassSpecificationId => glassSpecificationId ?? SelectedEstimate?.SpecificationId;
+
+    public string? GlassEstimateSelection => EditingNewEstimate
+        ? "new"
+        : GlassSpecificationId?.ToString("D");
 
     private Guid? glassSpecificationId;
 
@@ -1284,11 +1289,12 @@ public sealed partial class DetailsModel
 
     /// <summary>Read the owning staff member's Glass's controls without changing Case or lease state.</summary>
     public async Task<IActionResult> OnGetGlassSessionAsync(
-        Guid id, Guid? estimate, [FromHeader(Name = "X-Pegasus-Edit-Lease")] string? renderLeaseToken,
+        Guid id, string? estimate, [FromHeader(Name = "X-Pegasus-Edit-Lease")] string? renderLeaseToken,
         CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
-        glassSpecificationId = estimate;
+        EditingNewEstimate = string.Equals(estimate, "new", StringComparison.OrdinalIgnoreCase);
+        glassSpecificationId = Guid.TryParse(estimate, out var selectedId) ? selectedId : null;
         if (!TryGetActor(out var actor)) { return Forbid(); }
         Case = await getCasePageFrame.ExecuteAsync(new(id, actor, Work: WorkSelector), cancellationToken);
         if (Case is null) { return FragmentNotFound(); }
@@ -1328,9 +1334,9 @@ public sealed partial class DetailsModel
     /// Glass's is the one button (operator, 6 October 2026). While this staff
     /// member's own session on the Case still holds the account it is
     /// continued, exactly as <see cref="OnPostResumeGlassAsync"/> continues
-    /// one; otherwise the gateway reopens the estimate the repair spec on the
-    /// screen belongs to, or starts a new one. On a spec made outside Pegasus
-    /// the page asks first, and Import and open posts here with
+    /// one; otherwise the gateway follows the selected spec and latest refused
+    /// return, or starts fresh. On a spec made outside Pegasus the page asks
+    /// first, and Import and open posts here with
     /// <paramref name="build"/>, which rebuilds that spec in Glass's.
     /// </remarks>
     public async Task<IActionResult> OnPostLaunchGlassAsync(
@@ -1338,7 +1344,7 @@ public sealed partial class DetailsModel
         long expectedCaseVersion,
         string operationKey,
         string? editLeaseToken,
-        Guid? estimate,
+        string? estimate,
         bool build,
         [FromServices] IGlassRepairEstimateGateway glassEstimates,
         [FromServices] Pegasus.Web.Background.ProviderWorkQueue glassWork,
@@ -1358,6 +1364,14 @@ public sealed partial class DetailsModel
         if (!TryGetActor(out var actor) || !Guid.TryParse(actor.SubjectId, out var staffId))
         {
             return Forbid();
+        }
+        var newRepairSpec = string.Equals(estimate, "new", StringComparison.OrdinalIgnoreCase);
+        Guid? specificationId = Guid.TryParse(estimate, out var parsedSpecificationId)
+            ? parsedSpecificationId
+            : null;
+        if (estimate is not null && !newRepairSpec && specificationId is null)
+        {
+            return BadRequest();
         }
 
         // The launch that made the session, posted again, is a double-click:
@@ -1390,8 +1404,9 @@ public sealed partial class DetailsModel
                     operationKey,
                     newSessionId)
                 {
-                    SpecificationId = estimate,
+                    SpecificationId = specificationId,
                     Build = build,
+                    NewRepairSpec = newRepairSpec,
                 },
                 cancellationToken);
             return await ContinueGlassAsync(actor, step, reservation, cancellationToken);

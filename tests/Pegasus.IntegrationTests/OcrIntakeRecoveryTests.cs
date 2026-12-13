@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Custody;
@@ -337,6 +339,67 @@ public sealed class OcrIntakeRecoveryTests
         Assert.Equal(IntakeOcrState.Completed, (await harness.ReadAsync()).State);
     }
 
+    /// <summary>
+    /// Each attempt's cause is kept, oldest first: a source neither in custody
+    /// nor held by intake apart from one that did not match, then a refusal by
+    /// the provider. A person's Retry OCR and the completion that follows keep
+    /// them, and the source was asked for without waiting for custody each time.
+    /// </summary>
+    [Fact]
+    public async Task EachAttemptsCauseIsKeptInOrderThroughARetryAndTheCompletion()
+    {
+        await using var harness = await Harness.CreateAsync();
+        harness.Documents.Faults.Enqueue(new IntakeCustodyUnavailableException("pending custody, no retained copy"));
+        harness.Documents.Faults.Enqueue(new InvalidDataException("retained copy does not match"));
+
+        await harness.ExecuteAsync();
+        await harness.ExecuteAsync();
+        Assert.Equal(0, harness.Provider.Analyses);
+        harness.Provider.OnAnalyze = () => new IntakeOcrResult(
+            IntakeOcrState.Failed,
+            IntakeOcrProviderIdentity.Provider,
+            IntakeOcrProviderIdentity.ModelId,
+            IntakeOcrProviderIdentity.ApiVersion,
+            Failure: new("ocr_provider_refused", "refused", Retryable: false));
+        await harness.ExecuteAsync();
+        Assert.Equal(IntakeOcrState.Failed, (await harness.ReadAsync()).State);
+
+        await harness.RequeueForStaffRetryAsync();
+        harness.Provider.OnAnalyze = () => Harness.Completed([1]);
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.Completed, (await harness.ReadAsync()).State);
+        Assert.Equal(2, harness.Provider.Analyses);
+        var kept = await harness.ReadFailureCodesAsync();
+        Assert.NotNull(kept);
+        Assert.Equal(
+            [ProcessIntakeOcr.SourceAwaitingCustodyCode, ProcessIntakeOcr.SourceUnreadableCode, "ocr_provider_refused"],
+            kept);
+        Assert.All(harness.Documents.Requests, request => Assert.True(request.BeforeCustody));
+    }
+
+    /// <summary>
+    /// An operation recorded before failure codes were kept reads as before and
+    /// starts its list at its next failure.
+    /// </summary>
+    [Fact]
+    public async Task AnEnvelopeWrittenBeforeFailureCodesWereKeptStartsItsListAtTheNextFailure()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.WriteEnvelopeWithoutFailureCodesAsync();
+        Assert.Null(await harness.ReadFailureCodesAsync());
+        harness.Documents.Faults.Enqueue(new IntakeCustodyUnavailableException("pending custody, no retained copy"));
+
+        await harness.ExecuteAsync();
+
+        var operation = await harness.ReadAsync();
+        Assert.Equal(IntakeOcrState.RetryScheduled, operation.State);
+        Assert.Equal(1, operation.AttemptCount);
+        var kept = await harness.ReadFailureCodesAsync();
+        Assert.NotNull(kept);
+        Assert.Equal([ProcessIntakeOcr.SourceAwaitingCustodyCode], kept);
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private readonly IntakeWebApplicationFactory factory;
@@ -355,10 +418,11 @@ public sealed class OcrIntakeRecoveryTests
             Store = new EfIntakeOcrOperationStore(ContextFactory);
             WorkItemId = workItemId;
             Request = request;
+            Documents = new SourceFaults(services.GetRequiredService<IReadLogicalDocumentVersion>());
             Command = new ProcessIntakeOcr(
                 Store,
                 Provider,
-                services.GetRequiredService<IReadLogicalDocumentVersion>(),
+                Documents,
                 Analysis,
                 services.GetRequiredService<RecordThirdPartyReportReading>(),
                 services.GetRequiredService<IIntakeReceiptQueries>(),
@@ -376,6 +440,8 @@ public sealed class OcrIntakeRecoveryTests
         public FakeProvider Provider { get; } = new();
 
         public RecordingAnalysis Analysis { get; } = new();
+
+        public SourceFaults Documents { get; }
 
         public ProcessIntakeOcr Command { get; }
 
@@ -433,6 +499,43 @@ public sealed class OcrIntakeRecoveryTests
                 .FindByOperationKeyAsync(
                     $"{ThirdPartyReportAnalysis.PolicyKey}:{Request.IntakeAssetId}:ocr:{WorkItemId:N}",
                     CancellationToken.None);
+
+        /// <summary>The failure codes the operation's request envelope keeps, oldest first; null when it keeps none.</summary>
+        public async Task<string[]?> ReadFailureCodesAsync()
+        {
+            await using var context = await ContextFactory.CreateDbContextAsync(CancellationToken.None);
+            var json = await context.Set<IntakeOcrOperationEntity>().AsNoTracking()
+                .Where(item => item.Id == WorkItemId)
+                .Select(item => item.QualifiedPagesJson)
+                .SingleAsync(CancellationToken.None);
+            using var envelope = JsonDocument.Parse(json);
+            return envelope.RootElement.TryGetProperty("failureCodes", out var codes)
+                && codes.ValueKind == JsonValueKind.Array
+                    ? [.. codes.EnumerateArray().Select(code => code.GetString()!)]
+                    : null;
+        }
+
+        /// <summary>Rewrites the envelope as one written before failure codes were kept.</summary>
+        public async Task WriteEnvelopeWithoutFailureCodesAsync()
+        {
+            await using var context = await ContextFactory.CreateDbContextAsync(CancellationToken.None);
+            var entity = await context.Set<IntakeOcrOperationEntity>()
+                .SingleAsync(item => item.Id == WorkItemId, CancellationToken.None);
+            var envelope = JsonNode.Parse(entity.QualifiedPagesJson)!.AsObject();
+            envelope.Remove("failureCodes");
+            entity.QualifiedPagesJson = envelope.ToJsonString();
+            await context.SaveChangesAsync(CancellationToken.None);
+        }
+
+        /// <summary>Web's half of a person's Retry OCR: the work item is due again with a fresh count.</summary>
+        public async Task RequeueForStaffRetryAsync()
+        {
+            await using var context = await ContextFactory.CreateDbContextAsync(CancellationToken.None);
+            var workItem = await context.Set<ExternalWorkItemEntity>()
+                .SingleAsync(item => item.Id == WorkItemId, CancellationToken.None);
+            EfIntakeOcrOperationStore.RequeueForStaffRetry(workItem, DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync(CancellationToken.None);
+        }
 
         public async Task<int> CountOperationsAsync()
         {
@@ -532,6 +635,27 @@ public sealed class OcrIntakeRecoveryTests
             Reconciliations++;
             return Task.FromResult(OnReconcile?.Invoke()
                 ?? throw new InvalidOperationException("No reconciliation was expected."));
+        }
+    }
+
+    /// <summary>
+    /// The composed logical reader, with the next opens refused as queued; it
+    /// keeps every request so a test can see what the command asked for.
+    /// </summary>
+    private sealed class SourceFaults(IReadLogicalDocumentVersion inner) : IReadLogicalDocumentVersion
+    {
+        public Queue<Exception> Faults { get; } = new();
+
+        public List<ReadLogicalDocumentVersionRequest> Requests { get; } = [];
+
+        public Task<LogicalDocumentContent> OpenAsync(
+            ReadLogicalDocumentVersionRequest request,
+            CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Faults.TryDequeue(out var fault)
+                ? Task.FromException<LogicalDocumentContent>(fault)
+                : inner.OpenAsync(request, cancellationToken);
         }
     }
 

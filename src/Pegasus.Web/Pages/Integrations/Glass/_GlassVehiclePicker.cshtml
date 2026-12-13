@@ -1,0 +1,176 @@
+@model Pegasus.Core.Assessment.GlassVehiclePicker
+@using System.Globalization
+@using Pegasus.Core.Assessment
+@using Pegasus.Web.Pages.Integrations.Glass
+@using GlassLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession
+@using VehicleLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle
+@{
+    var sessionId = Model.SessionId;
+    var here = Url.Page("/Integrations/Glass/Vehicle", new { sessionId });
+    var listed = Model.Answer == GlassTreeAnswer.List && Model.Rows.Count > 0;
+    var query = VehicleModel.RouteOf(Model.Query);
+    string MonthName(string key) =>
+        int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var month) && month is >= 1 and <= 12
+            ? GlassLabels.MonthNames[month - 1]
+            : key;
+    string OnSale(GlassTreeRow row)
+    {
+        static string Month(string? yyyymm) => yyyymm is { Length: 6 } ? $"{yyyymm[4..]}.{yyyymm[..4]}" : string.Empty;
+        var start = Month(row.SaleStart);
+        var end = Month(row.SaleEnd);
+        return end.Length == 0 ? start : $"{start} – {end}";
+    }
+}
+@* data-glass-picker marks the picker for the Case page's editor watch, which
+   waits while the Engineer chooses (case-workspace.js watchGlassEditor). *@
+<div class="glass-picker" data-glass-picker>
+    <p class="glass-picker-lead">@GlassLabels.PickerLead(Model.Registration)</p>
+    <form method="get" action="@here" class="filter-bar glass-picker-filters" data-auto-submit>
+        @Filter("type", VehicleLabels.VehicleType, null, Model.VehicleType, any: null, key => key == GlassVehiclePick.CarVehicleType ? GlassLabels.Car : key)
+        @Filter("year", GlassLabels.PlateYear, VehicleModel.Field.Year, Model.PlateYear, any: Model.PlateYear.Value is null ? "—" : null, key => key)
+        @Filter("month", GlassLabels.PlateMonth, VehicleModel.Field.Month, Model.PlateMonth, any: Model.PlateMonth.Value is null ? "—" : null, MonthName)
+        @Filter("make", VehicleLabels.Make, VehicleModel.Field.Make, Model.Make, GlassLabels.Any, null)
+        @Filter("model", VehicleLabels.Model, VehicleModel.Field.Model, Model.Model, GlassLabels.Any, null)
+        @Filter("body", VehicleLabels.BodyType, VehicleModel.Field.Body, Model.BodyType, GlassLabels.Any, null)
+        @Filter("doors", GlassLabels.Doors, VehicleModel.Field.Doors, Model.Doors, GlassLabels.Any, null)
+        @Filter("fuel", VehicleLabels.Fuel, VehicleModel.Field.Fuel, Model.Fuel, GlassLabels.Any, null)
+        @Filter("transmission", VehicleLabels.Transmission, VehicleModel.Field.Transmission, Model.Transmission, GlassLabels.Any, null)
+        @Filter("engine", VehicleLabels.EngineCc, VehicleModel.Field.Engine, Model.EngineSize, GlassLabels.Any, null)
+        <noscript><button type="submit" class="btn">@GlassLabels.Apply</button></noscript>
+    </form>
+    @switch (Model.Answer)
+    {
+        case GlassTreeAnswer.YearNeeded:
+            <p class="glass-picker-count" role="status" data-picker-count="year">@GlassLabels.YearNeeded</p>
+            break;
+        case GlassTreeAnswer.MonthNeeded:
+            <p class="glass-picker-count" role="status" data-picker-count="month">@GlassLabels.MonthNeeded</p>
+            break;
+        case GlassTreeAnswer.TooMany:
+            <div class="notice notice--info" role="status" data-picker-count="too-many">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-info")" /></svg>
+                <span>@GlassLabels.TooManyVehicles</span>
+            </div>
+            break;
+        case GlassTreeAnswer.None:
+            <div class="notice notice--info" role="status" data-picker-count="0">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-info")" /></svg>
+                <span>@GlassLabels.NoVehicle</span>
+            </div>
+            break;
+        default:
+            <p class="glass-picker-count" role="status" data-picker-count="@Model.Rows.Count.ToString(CultureInfo.InvariantCulture)">@GlassLabels.VehicleCount(Model.Rows.Count)</p>
+            <form method="post" id="glass-picker-use" asp-page="/Integrations/Glass/Vehicle" asp-page-handler="Use" asp-route-sessionId="@sessionId">
+                <input type="hidden" name="version" value="@Model.SessionVersion.ToString(CultureInfo.InvariantCulture)" />
+                @foreach (var (name, value) in query)
+                {
+                    <input type="hidden" name="@name" value="@value" />
+                }
+                <div class="table-wrap">
+                    <table class="table table--compact" data-picker-rows>
+                        <thead>
+                            <tr>
+                                <th scope="col" class="glass-picker-pick"><span class="sr-only">@GlassLabels.Selected</span></th>
+                                <th scope="col">@GlassLabels.Derivative</th>
+                                <th scope="col">@GlassLabels.OnSale</th>
+                                <th scope="col">@VehicleLabels.BodyType</th>
+                                <th scope="col" class="num">@GlassLabels.Doors</th>
+                                <th scope="col" class="num">@VehicleLabels.EngineCc</th>
+                                <th scope="col">@GlassLabels.Power</th>
+                                <th scope="col">@VehicleLabels.Transmission</th>
+                                <th scope="col">@VehicleLabels.Fuel</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in Model.Rows)
+                            {
+                                var chosen = string.Equals(row.NatCode, Model.ChosenNatCode, StringComparison.Ordinal);
+                                <tr data-picker-row="@row.NatCode">
+                                    <td class="glass-picker-pick"><input type="radio" name="vehicle" value="@row.NatCode" required aria-label="@row.Derivative" checked="@(chosen ? "checked" : null)" /></td>
+                                    <td class="glass-picker-derivative">@row.Derivative</td>
+                                    <td>@OnSale(row)</td>
+                                    <td>@row.BodyType</td>
+                                    <td class="num">@row.Doors</td>
+                                    <td class="num">@row.EngineSize</td>
+                                    <td>@row.Power</td>
+                                    <td>@row.Transmission</td>
+                                    <td>@row.Fuel</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </form>
+            break;
+    }
+</div>
+<form method="post" id="glass-picker-blank" asp-page="/Integrations/Glass/Vehicle" asp-page-handler="Blank" asp-route-sessionId="@sessionId">
+    <input type="hidden" name="version" value="@Model.SessionVersion.ToString(CultureInfo.InvariantCulture)" />
+</form>
+<div class="glass-picker-foot">
+    <button type="submit" class="btn" form="glass-picker-blank" data-busy-label="@OperatorLabels.Busy.Opening">@GlassLabels.OpenBlank</button>
+    @if (listed)
+    {
+        <button type="submit" class="btn btn--primary" form="glass-picker-use" data-busy-label="@OperatorLabels.Busy.Opening">@GlassLabels.UseVehicle</button>
+    }
+</div>
+@functions {
+    private Microsoft.AspNetCore.Html.IHtmlContent Filter(
+        string id, string label, string? name, GlassTreeFilterView filter, string? any, Func<string, string>? text)
+    {
+        var builder = new Microsoft.AspNetCore.Html.HtmlContentBuilder();
+        var field = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("div");
+        field.AddCssClass("field");
+        field.Attributes["data-picker-filter"] = id;
+
+        var labelTag = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("label");
+        labelTag.Attributes["for"] = "pick-" + id;
+        labelTag.InnerHtml.Append(label);
+        if (filter.Source == GlassPresetSource.Case)
+        {
+            labelTag.InnerHtml.AppendHtml(" ");
+            var tag = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("span");
+            tag.AddCssClass("src-tag");
+            tag.InnerHtml.Append(Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession.FromCase);
+            labelTag.InnerHtml.AppendHtml(tag);
+        }
+        else if (filter.Source == GlassPresetSource.Lookup)
+        {
+            labelTag.InnerHtml.AppendHtml(" ");
+            labelTag.InnerHtml.AppendHtml(Pegasus.Web.Presentation.OperatorLabels.SourceTagWord.Lookup.Render());
+        }
+        field.InnerHtml.AppendHtml(labelTag);
+
+        var select = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("select");
+        select.Attributes["id"] = "pick-" + id;
+        if (name is not null)
+        {
+            select.Attributes["name"] = name;
+        }
+        if (any is not null)
+        {
+            var blank = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("option");
+            blank.Attributes["value"] = string.Empty;
+            if (filter.Value is null)
+            {
+                blank.Attributes["selected"] = "selected";
+            }
+            blank.InnerHtml.Append(any);
+            select.InnerHtml.AppendHtml(blank);
+        }
+        foreach (var option in filter.Options)
+        {
+            var tag = new Microsoft.AspNetCore.Mvc.Rendering.TagBuilder("option");
+            tag.Attributes["value"] = option.Key;
+            if (string.Equals(option.Key, filter.Value, StringComparison.Ordinal))
+            {
+                tag.Attributes["selected"] = "selected";
+            }
+            tag.InnerHtml.Append(text is null ? option.Label : text(option.Key));
+            select.InnerHtml.AppendHtml(tag);
+        }
+        field.InnerHtml.AppendHtml(select);
+        builder.AppendHtml(field);
+        return builder;
+    }
+}

@@ -581,6 +581,8 @@ public sealed class MarketResearchSubmissionIngressTests
 
         public ConcurrentBag<Guid> Deleted { get; } = [];
 
+        public bool RequiresCaseRootFolder => inner.RequiresCaseRootFolder;
+
         public async Task<DocumentContentWriteResult> StoreVersionAsync(
             ManagedDocumentContentAddress address,
             ReadOnlyMemory<byte> content,

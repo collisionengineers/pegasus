@@ -110,12 +110,23 @@
                     <select id="inspection-address-choice" class="fi" data-inspection-address-choice form="case-edit-form">
                         @* A choice the Case cannot take is absent, never disabled (v36 item H, 9 October 2026).
                            Manual entry is a typed choice: picking it saves nothing until an
-                           address is typed, so the script's commit passes it by. *@
+                           address is typed, so the script's commit passes it by. Only that
+                           option carries data-typed-choice: Razor writes a data- attribute
+                           even for a null value, and an attribute on every option kept any
+                           pick from saving (#2479). An option takes no C# in its attribute
+                           area (it is a tag helper), so Manual entry is written apart. *@
                         @foreach (var choice in choices.Where(choice => choice.IsAvailable || choice == selectedChoice))
                         {
-                            <option value="@choice.Kind" data-address="@choice.Address"
-                                    data-typed-choice="@(choice.Kind == InspectionAddressChoiceKind.ManualEntry ? string.Empty : null)"
-                                    selected="@(choice == selectedChoice ? "selected" : null)">@ChoiceLabel(choice)</option>
+                            if (choice.Kind == InspectionAddressChoiceKind.ManualEntry)
+                            {
+                                <option value="@choice.Kind" data-address="@choice.Address" data-typed-choice
+                                        selected="@(choice == selectedChoice ? "selected" : null)">@ChoiceLabel(choice)</option>
+                            }
+                            else
+                            {
+                                <option value="@choice.Kind" data-address="@choice.Address"
+                                        selected="@(choice == selectedChoice ? "selected" : null)">@ChoiceLabel(choice)</option>
+                            }
                         }
                     </select>
                 }

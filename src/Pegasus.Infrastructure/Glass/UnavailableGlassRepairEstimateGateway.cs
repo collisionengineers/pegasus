@@ -45,6 +45,22 @@ public sealed class UnavailableGlassRepairEstimateGateway : IGlassRepairEstimate
         return Task.FromException<GlassRepairEstimateStep>(Unavailable());
     }
 
+    public Task<GlassVehiclePicker?> ReadVehiclePickerAsync(
+        ActionActor actor, Guid sessionId, GlassTreeQuery? query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromException<GlassVehiclePicker?>(Unavailable());
+    }
+
+    public Task<GlassRepairEstimateStep> PrepareVehiclePickAsync(
+        GlassVehiclePickRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromException<GlassRepairEstimateStep>(Unavailable());
+    }
+
     public Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
         CancellationToken cancellationToken) =>

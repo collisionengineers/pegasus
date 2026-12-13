@@ -4,6 +4,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Mcp;
 
@@ -16,6 +17,7 @@ internal sealed record DocumentAddToolResult(
     string Sha256,
     long ContentLength,
     string SourceOccurrenceIdentity,
+    string CustodyState,
     bool IsReplay,
     string OperationKey);
 
@@ -92,7 +94,7 @@ internal sealed class DocumentMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The leaf file name; path components are rejected.")] string fileName,
         [Description("The document media type.")] string mediaType,
-        [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other.")] string semanticRole,
+        [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other. AuditReport is the original report an Audit audits, shown to staff as Original report.")] string semanticRole,
         [Description("The case version observed by the caller; a stale value fails closed.")] long expectedCaseVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The complete document content encoded as base64; omit it when using uploadId or the intake asset identifiers.")] string? contentBase64 = null,
@@ -141,26 +143,19 @@ internal sealed class DocumentMcpTools(
                     intakeReceiptId,
                     intakeAssetId,
                     cancellationToken);
-                var result = await leases.RunCaseAsync(
-                    caseId,
-                    expectedCaseVersion,
-                    editLeaseToken,
-                    context.Actor,
-                    normalizedKey,
-                    token => addDocument.ExecuteAsync(
-                        new(
-                            caseId,
-                            safeFileName,
-                            safeMediaType,
-                            content,
-                            parsedRole,
-                            context.DocumentSource,
-                            identity,
-                            context.Actor,
-                            normalizedKey,
-                            expectedCaseVersion,
-                            token),
-                        cancellationToken),
+                var command = new AddCaseDocumentCommand(
+                    caseId, safeFileName, safeMediaType, content, parsedRole,
+                    context.DocumentSource, identity, context.Actor, normalizedKey,
+                    expectedCaseVersion, editLeaseToken ?? string.Empty);
+                // A document outlives the one-command lease. A retry with no saved
+                // document needs a fresh claim even when the last attempt failed.
+                var replay = string.IsNullOrWhiteSpace(editLeaseToken)
+                    ? await addDocument.FindReplayAsync(command, cancellationToken)
+                    : null;
+                var result = replay ?? await leases.RunCaseAsync(
+                    caseId, expectedCaseVersion, editLeaseToken, context.Actor,
+                    OneCommandEditAuthority.DeriveOperationKey(normalizedKey, $":{Guid.NewGuid():N}"),
+                    token => addDocument.ExecuteAsync(command with { EditLeaseToken = token }, cancellationToken),
                     cancellationToken);
                 return new DocumentAddToolResult(
                     result.Occurrence.Id,
@@ -171,6 +166,7 @@ internal sealed class DocumentMcpTools(
                     result.Version.Sha256,
                     result.Version.ContentLength,
                     result.Occurrence.SourceOccurrenceIdentity,
+                    result.Version.CustodyStatus.ToString(),
                     result.IsReplay,
                     normalizedKey);
             },

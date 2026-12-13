@@ -12,6 +12,7 @@ public static class IntakeUploadFilePolicy
     public const string MovMediaType = "video/quicktime";
     public const string DocxMediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     public const string DocMediaType = "application/msword";
+    public const string OdtMediaType = "application/vnd.oasis.opendocument.text";
 
     /// <summary>
     /// The media types the archives a message carries are kept as: a ZIP
@@ -35,6 +36,7 @@ public static class IntakeUploadFilePolicy
         (".pdf", "application/pdf"),
         (".docx", DocxMediaType),
         (".doc", DocMediaType),
+        (".odt", OdtMediaType),
         (".msg", EmailSourceFormat.OutlookMediaType),
         (".eml", EmailSourceFormat.MediaType),
         (".jpg", "image/jpeg"),

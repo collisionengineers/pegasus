@@ -759,6 +759,457 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
+    /// A receipt partly filed on Case A by a build before #2656, under the
+    /// receipt's one plan key, and then linked by staff to Case B, files every
+    /// file on B whichever way the filing reaches it: the replay sweep, a
+    /// completed work item's redelivery, or its own queued retry, each
+    /// writing to the same recording Box. B's six files are uploaded into its
+    /// folder once; B has its own plan and completion; A's files, their stored
+    /// identities and A's history are left as they were; a repeated delivery
+    /// uploads nothing and keeps B's stored identities.
+    /// </summary>
+    [Theory]
+    [InlineData("sweep")]
+    [InlineData("completed-redelivery")]
+    [InlineData("claimed-retry")]
+    public async Task RelinkAfterRecordedPlanFilesEveryAssetOnNewCase(string delivery)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var box = new CaseFolderBox();
+        var relinked = await PartlyFiledThenRelinkedAsync(factory, box, completedWork: delivery != "claimed-retry");
+        var caseAFiling = await CaseFilingStateAsync(factory, relinked.CaseA);
+
+        await DeliverAsync(firstDelivery: true);
+        await AssertFiledAsync(factory, relinked.CaseB, DocumentCustodyStatus.Confirmed);
+        await AssertEachFileInBoxAsync(factory, box, relinked.CaseB);
+        var caseBFiles = await CaseFilingStateAsync(factory, relinked.CaseB, withHistory: false);
+        var uploads = box.Requests.Count(item => item == CaseFolderBox.Upload);
+        await DeliverAsync(firstDelivery: false);
+
+        await AssertFiledAsync(factory, relinked.CaseB, DocumentCustodyStatus.Confirmed);
+        Assert.Equal(uploads, box.Requests.Count(item => item == CaseFolderBox.Upload));
+        Assert.Equal(PartlyFiledBoxFiles + 6, box.FileCount);
+        Assert.Equal(caseBFiles, await CaseFilingStateAsync(factory, relinked.CaseB, withHistory: false));
+        Assert.Equal(caseAFiling, await CaseFilingStateAsync(factory, relinked.CaseA));
+        Assert.Equal(
+            new[]
+            {
+                AutomaticCaseEvidencePromotionOperationKey.Plan(relinked.ReceiptId, relinked.CaseB),
+                AutomaticCaseEvidencePromotionOperationKey.Completion(relinked.ReceiptId, relinked.CaseB)
+            }.Order(StringComparer.Ordinal),
+            (await PromotionKeysAsync(factory, relinked.ReceiptId, relinked.CaseB)).Order(StringComparer.Ordinal));
+
+        async Task DeliverAsync(bool firstDelivery)
+        {
+            await using var scope = services.CreateAsyncScope();
+            var scoped = scope.ServiceProvider;
+            switch (delivery)
+            {
+                case "sweep":
+                    Assert.Equal(firstDelivery ? 1 : 0, (await ReplayWithBox(scoped, box).ExecuteAsync(50)).Filed);
+                    break;
+                case "claimed-retry" when firstDelivery:
+                    // The link made the waiting retry due; the dispatcher claims it.
+                    await DispatchAsync(services, relinked.StagedReceiptId);
+                    Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+                        await BoxProcessor(scoped, box).ExecuteAsync(relinked.StagedReceiptId, default));
+                    break;
+                default:
+                    // The completed work item delivered again.
+                    await BoxProcessor(scoped, box).ExecuteAsync(relinked.StagedReceiptId, default);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The same re-linked receipt after Case B's replay was exhausted: the
+    /// sweep no longer offers it, and redelivering its completed work uploads
+    /// every file into B's Box folder once. The work item stays Completed, the
+    /// exhaustion and the rest of the history stay, and a second redelivery
+    /// uploads nothing and keeps B's stored identities.
+    /// </summary>
+    [Fact]
+    public async Task ExhaustedRelinkFilesOnCompletedWorkRedelivery()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var box = new CaseFolderBox();
+        var relinked = await PartlyFiledThenRelinkedAsync(factory, box, completedWork: true);
+        var caseAFiling = await CaseFilingStateAsync(factory, relinked.CaseA);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            // A fault that will not clear exhausts B's replay at once, a
+            // minute after the link, as the refused attempts did before #2656.
+            var exhausting = new ReplayCaseFilings(
+                scoped.GetRequiredService<ICaseFilingReplayStore>(),
+                scoped.GetRequiredService<IIntakeReceiptQueries>(),
+                new PromoteAssociatedIntakeCaseEvidence(
+                    scoped.GetRequiredService<IIntakeArtifactStore>(),
+                    scoped.GetRequiredService<ICaseArtifactCustody>(),
+                    new FaultingPromotionStore(new InvalidOperationException("The promotion plan cannot be read."))),
+                new FixedTestClock(scoped.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1)),
+                scoped.GetRequiredService<IIntakeStoreClock>());
+            Assert.Equal(1, (await exhausting.ExecuteAsync(50)).Exhausted);
+            Assert.Equal(0, (await ReplayWithBox(scoped, box).ExecuteAsync(50)).Candidates);
+        }
+        Guid[] historyBefore;
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            historyBefore = await db.IntakeMutationHistory.AsNoTracking()
+                .Where(item => item.IntakeReceiptId == relinked.ReceiptId)
+                .Select(item => item.Id)
+                .ToArrayAsync();
+        }
+
+        await using (var scope = services.CreateAsyncScope())
+        {
+            await BoxProcessor(scope.ServiceProvider, box).ExecuteAsync(relinked.StagedReceiptId, default);
+        }
+        await AssertFiledAsync(factory, relinked.CaseB, DocumentCustodyStatus.Confirmed);
+        await AssertEachFileInBoxAsync(factory, box, relinked.CaseB);
+        var caseBFiles = await CaseFilingStateAsync(factory, relinked.CaseB, withHistory: false);
+        var uploads = box.Requests.Count(item => item == CaseFolderBox.Upload);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            await BoxProcessor(scope.ServiceProvider, box).ExecuteAsync(relinked.StagedReceiptId, default);
+        }
+
+        await AssertFiledAsync(factory, relinked.CaseB, DocumentCustodyStatus.Confirmed);
+        Assert.Equal(uploads, box.Requests.Count(item => item == CaseFolderBox.Upload));
+        Assert.Equal(PartlyFiledBoxFiles + 6, box.FileCount);
+        Assert.Equal(caseBFiles, await CaseFilingStateAsync(factory, relinked.CaseB, withHistory: false));
+        Assert.Equal(caseAFiling, await CaseFilingStateAsync(factory, relinked.CaseA));
+        Assert.Equal(2, (await PromotionKeysAsync(factory, relinked.ReceiptId, relinked.CaseB)).Length);
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Equal("completed", await verify.IntakeWorkItems
+            .Where(value => value.StagedReceiptId == relinked.StagedReceiptId)
+            .Select(value => value.State)
+            .SingleAsync());
+        Assert.True(await verify.IntakeMutationHistory.AnyAsync(value => value.IntakeReceiptId == relinked.ReceiptId
+            && value.CaseId == relinked.CaseB
+            && value.EventType == "replay_exhausted"));
+        var historyAfter = await verify.IntakeMutationHistory.AsNoTracking()
+            .Where(value => value.IntakeReceiptId == relinked.ReceiptId)
+            .Select(value => value.Id)
+            .ToArrayAsync();
+        Assert.All(historyBefore, id => Assert.Contains(id, historyAfter));
+    }
+
+    /// <summary>
+    /// Terminally failed mail that a build before #2656 had planned and
+    /// completed on the Case as ordinary filing, under the receipt's one keys,
+    /// and that staff then link to the same Case. With no plan yet for the
+    /// current link, reconciliation keeps its pending file and does not fall
+    /// back to the ordinary plan; once the link's plan exists and its content
+    /// is proved, it completes under its own versioned key; a later link
+    /// whose content cannot be proved records no completion, the ordinary one
+    /// notwithstanding. The ordinary plan and completion stay throughout.
+    /// </summary>
+    [Fact]
+    public async Task AnOrdinaryCompletionCannotCompleteATerminalLink()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var (receiptId, _) = await SeedTerminalMailAsync(factory);
+        var caseId = await SeedCaseAsync(factory);
+        await RecordPreChangeOrdinaryCompletionAsync(factory, receiptId, caseId);
+        var box = new CaseFolderBox(firstUploadAccepted: false);
+        var boxStore = BoxStore(box);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+
+        // A first link leaves one file pending; the link after it has no plan yet.
+        await LinkAsync(services, receiptId, caseId);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            Assert.Equal(1, (await ReplayWithBox(scope.ServiceProvider, boxStore, new FixedTestClock(now))
+                .ExecuteAsync(50)).Failures);
+        }
+        Assert.Equal(1, (await CustodyCountsAsync(factory, caseId)).Pending);
+        await UnlinkAsync(services, receiptId, caseId);
+        await LinkAsync(services, receiptId, caseId);
+        var proved = await AssociationVersionAsync(factory, receiptId);
+        var uploads = box.Requests.Count(item => item == CaseFolderBox.Upload);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            Assert.Equal(0, (await Reconcile(scope.ServiceProvider, now.AddMinutes(3)).ExecuteAsync(50, default)).Confirmed);
+        }
+        Assert.Equal(uploads, box.Requests.Count(item => item == CaseFolderBox.Upload));
+        Assert.Equal(1, (await CustodyCountsAsync(factory, caseId)).Pending);
+        Assert.False(await HistoryKeyExistsAsync(
+            factory, AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, proved)));
+
+        // The link's own plan, its pending file filed, and its content proved.
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            Assert.Equal(1, (await ReplayWithBox(scoped, boxStore, new FixedTestClock(now.AddMinutes(4)))
+                .ExecuteAsync(50)).Filed);
+            Assert.Equal(1, (await Reconcile(scoped, now.AddMinutes(5)).ExecuteAsync(50, default)).Confirmed);
+            Assert.Equal(1, (await ReplayWithBox(scoped, boxStore, new FixedTestClock(now.AddMinutes(6)))
+                .ExecuteAsync(50)).Filed);
+        }
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        await AssertSingleOccurrenceSetAsync(factory, caseId);
+        Assert.True(await HistoryKeyExistsAsync(
+            factory, AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, proved)));
+
+        // A later link whose content cannot be proved: its plan, no completion.
+        box.OutsideRoot = true;
+        await UnlinkAsync(services, receiptId, caseId);
+        await LinkAsync(services, receiptId, caseId);
+        var unproved = await AssociationVersionAsync(factory, receiptId);
+        uploads = box.Requests.Count(item => item == CaseFolderBox.Upload);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            Assert.Equal(1, (await ReplayWithBox(scope.ServiceProvider, boxStore, new FixedTestClock(now.AddMinutes(7)))
+                .ExecuteAsync(50)).Failures);
+        }
+        Assert.Equal(uploads, box.Requests.Count(item => item == CaseFolderBox.Upload));
+        Assert.True(await HistoryKeyExistsAsync(
+            factory, AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, unproved)));
+
+        await using var verify = await factory.Database.CreateContextAsync();
+        var completions = await verify.IntakeMutationHistory.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId
+                && item.EventType == "intake_case_evidence_promotion_completed")
+            .Select(item => new { item.OperationKey, item.CaseId })
+            .ToArrayAsync();
+        Assert.Equal(
+            new[]
+            {
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null),
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, proved)
+            }.Order(StringComparer.Ordinal),
+            completions.Select(item => item.OperationKey).Order(StringComparer.Ordinal));
+        Assert.All(completions, item => Assert.Equal(caseId, item.CaseId));
+        Assert.True(await HistoryKeyExistsAsync(factory, AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId)));
+
+        ReconcilePendingArtifactCustody Reconcile(IServiceProvider scoped, DateTimeOffset at) => new(
+            scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), boxStore,
+            scoped.GetRequiredService<IIntakeArtifactStore>(), new FixedTestClock(at));
+    }
+
+    /// <summary>
+    /// The receipt's ordinary plan and completion as a build before #2656 and
+    /// #2593 recorded them on the Case: under the receipt's one keys, for
+    /// every retained file.
+    /// </summary>
+    private static async Task RecordPreChangeOrdinaryCompletionAsync(
+        IntakeWebApplicationFactory factory, Guid receiptId, Guid caseId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        var assetIds = await db.IntakeAssets.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId)
+            .Select(item => item.Id)
+            .OrderBy(item => item)
+            .ToArrayAsync();
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        db.IntakeMutationHistory.Add(PreChangeRow(
+            "intake_case_evidence_promotion_started", AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId),
+            JsonSerializer.Serialize(new AutomaticCaseEvidencePromotionPlan(assetIds, true))));
+        db.IntakeMutationHistory.Add(PreChangeRow(
+            "intake_case_evidence_promotion_completed",
+            AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null), null));
+        await db.SaveChangesAsync();
+
+        IntakeMutationHistoryEntity PreChangeRow(string eventType, string operationKey, string? afterJson) => new()
+        {
+            Id = Guid.NewGuid(),
+            IntakeReceiptId = receiptId,
+            CaseId = caseId,
+            EventType = eventType,
+            ActorKind = nameof(ActorKind.SystemWorker),
+            ActorSubjectId = "intake-processing",
+            ActorRolesJson = "[]",
+            Reason = "Automatic filing of retained receipt evidence on its uniquely associated Case.",
+            OperationKey = operationKey,
+            RequestFingerprint = new string('e', 64),
+            OccurredAtUtc = now,
+            AfterJson = afterJson
+        };
+    }
+
+    private static async Task<long> AssociationVersionAsync(IntakeWebApplicationFactory factory, Guid receiptId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        return await db.IntakeManualAssociations.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId)
+            .Select(item => item.Version)
+            .SingleAsync();
+    }
+
+    private static async Task<bool> HistoryKeyExistsAsync(IntakeWebApplicationFactory factory, string operationKey)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        return await db.IntakeMutationHistory.AsNoTracking().AnyAsync(item => item.OperationKey == operationKey);
+    }
+
+    /// <summary>
+    /// A follow-up filed on Case A (sequence 9) as a build before #2656
+    /// filed it: Box took two files and refused the third, which stays
+    /// Pending, and the plan is under the receipt's one key. Staff then
+    /// unlink it and link it to Case B (sequence 10, its own Box folder).
+    /// With <paramref name="completedWork"/> its work item had completed and
+    /// the replay sweep made the filing; otherwise its own queued processing
+    /// did and its retry waits.
+    /// </summary>
+    private static async Task<RelinkedReceipt> PartlyFiledThenRelinkedAsync(
+        IntakeWebApplicationFactory factory, CaseFolderBox box, bool completedWork)
+    {
+        var services = factory.Services;
+        var caseA = await SeedCaseAsync(factory, sequence: 9);
+        Guid receiptId;
+        Guid stagedReceiptId;
+        box.RefuseUploadsAfter = PartlyFiledBoxFiles;
+        if (completedWork)
+        {
+            await using var scope = services.CreateAsyncScope();
+            var linked = await LinkWithoutFilingAsync(scope.ServiceProvider, caseA);
+            receiptId = linked.Receipt.Id;
+            stagedReceiptId = linked.StagedReceiptId;
+            Assert.Equal(1, (await ReplayWithBox(scope.ServiceProvider, box).ExecuteAsync(50)).Failures);
+        }
+        else
+        {
+            var email = FollowUp();
+            var received = await ReceiveIntakeAsync(services,
+                new(email.FileName, email.MediaType, email.Content,
+                    services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                    "system-worker:approved-inbox-poller",
+                    new(IntakeSourceChannel.Mailbox, Guid.NewGuid().ToString("N"))),
+                $"relink-claimed:{Guid.NewGuid():N}");
+            await DispatchAsync(services, received.StagedReceiptId);
+            await using (var scope = services.CreateAsyncScope())
+            {
+                Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
+                    await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                            scope.ServiceProvider, BoxPromotion(scope.ServiceProvider, box))
+                        .ExecuteAsync(received.StagedReceiptId, default));
+            }
+            stagedReceiptId = received.StagedReceiptId;
+            receiptId = (await WorkReceiptAsync(factory, stagedReceiptId))!.Value;
+        }
+        box.RefuseUploadsAfter = null;
+        Assert.Equal((PartlyFiledBoxFiles, 1), await CustodyCountsAsync(factory, caseA));
+        await RecordAsPreChangePlanAsync(factory, receiptId, caseA);
+
+        var caseB = await SeedCaseAsync(factory, sequence: 10);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.Cases.Where(item => item.Id == caseB)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.CustodyRootRemoteId, "case-root-b"));
+        }
+        await UnlinkAsync(services, receiptId, caseA);
+        await LinkAsync(services, receiptId, caseB);
+        return new(receiptId, stagedReceiptId, caseA, caseB);
+    }
+
+    private sealed record RelinkedReceipt(Guid ReceiptId, Guid StagedReceiptId, Guid CaseA, Guid CaseB);
+
+    /// <summary>The files Box took for Case A before it refused the third.</summary>
+    private const int PartlyFiledBoxFiles = 2;
+
+    /// <summary>Queued processing whose Case filing writes into the given Box.</summary>
+    private static ProcessQueuedIntake BoxProcessor(IServiceProvider services, CaseFolderBox box) =>
+        ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, BoxPromotion(services, box));
+
+    /// <summary>
+    /// Each of the Case's six files has its own Box file, and Box holds the
+    /// Case's files beside the ones Case A kept.
+    /// </summary>
+    private static async Task AssertEachFileInBoxAsync(IntakeWebApplicationFactory factory, CaseFolderBox box, Guid caseId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        var boxFileIds = await (from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                                join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                                    on occurrence.VersionId equals version.Id
+                                where occurrence.CaseId == caseId
+                                select version.BoxFileId).ToArrayAsync();
+        Assert.Equal(6, boxFileIds.Length);
+        Assert.All(boxFileIds, id => Assert.False(string.IsNullOrWhiteSpace(id)));
+        Assert.Equal(6, boxFileIds.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(PartlyFiledBoxFiles + 6, box.FileCount);
+    }
+
+    /// <summary>
+    /// The receipt's filing plan written as a build before #2656 wrote it:
+    /// under the receipt's one key, whatever its Case. The row is otherwise
+    /// exactly as this build writes it, and an unfinished filing has no
+    /// completion to move.
+    /// </summary>
+    private static async Task RecordAsPreChangePlanAsync(
+        IntakeWebApplicationFactory factory, Guid receiptId, Guid caseId)
+    {
+        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, caseId);
+        var oldPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        await using var db = await factory.Database.CreateContextAsync();
+        Assert.Equal(1, await db.IntakeMutationHistory.Where(item => item.OperationKey == planKey)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.OperationKey, oldPlanKey)));
+        Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_evidence_promotion_completed"));
+    }
+
+    private static async Task<(int Confirmed, int Pending)> CustodyCountsAsync(
+        IntakeWebApplicationFactory factory, Guid caseId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        var custody = await (from occurrence in db.Set<DocumentOccurrenceEntity>()
+                             join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                             where occurrence.CaseId == caseId
+                             select version.CustodyStatus).ToArrayAsync();
+        return (custody.Count(item => item == DocumentCustodyStatus.Confirmed),
+            custody.Count(item => item == DocumentCustodyStatus.Pending));
+    }
+
+    /// <summary>
+    /// A Case's files (occurrence, version, custody and stored identities)
+    /// and, unless left out, its intake history rows, as comparable lines.
+    /// </summary>
+    private static async Task<string[]> CaseFilingStateAsync(
+        IntakeWebApplicationFactory factory, Guid caseId, bool withHistory = true)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        var files = await (from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                           join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                               on occurrence.VersionId equals version.Id
+                           where occurrence.CaseId == caseId
+                           select new
+                           {
+                               occurrence.Id,
+                               VersionId = version.Id,
+                               version.CustodyStatus,
+                               version.BoxFileId,
+                               version.BoxVersionId,
+                               version.PendingContentStorageKey
+                           }).ToArrayAsync();
+        var history = await db.IntakeMutationHistory.AsNoTracking()
+            .Where(item => withHistory && item.CaseId == caseId)
+            .Select(item => new { item.Id, item.OperationKey, item.EventType })
+            .ToArrayAsync();
+        return files
+            .Select(file => $"file {file.Id:N} {file.VersionId:N} {file.CustodyStatus} {file.BoxFileId} {file.BoxVersionId} {file.PendingContentStorageKey}")
+            .Concat(history.Select(row => $"history {row.Id:N} {row.OperationKey} {row.EventType}"))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>The receipt's filing plan and completion keys on the Case.</summary>
+    private static async Task<string[]> PromotionKeysAsync(IntakeWebApplicationFactory factory, Guid receiptId, Guid caseId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        return await db.IntakeMutationHistory.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId
+                && item.CaseId == caseId
+                && (item.EventType == "intake_case_evidence_promotion_started"
+                    || item.EventType == "intake_case_evidence_promotion_completed"))
+            .Select(item => item.OperationKey)
+            .ToArrayAsync();
+    }
+
+    /// <summary>
     /// A confirmed missing holding folder parks the receipt and keeps its
     /// staged bytes intact. The retained-mail MCP link un-parks it even when
     /// its queue wake fails; the durable dispatcher then files the material once.
@@ -3272,6 +3723,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         public int Conflicts { get; private set; }
         public int FileCount { get { lock (gate) { return files.Count; } } }
         public bool OutsideRoot { get; set; }
+
+        /// <summary>When set, uploads past this many stored files are refused with 503.</summary>
+        public int? RefuseUploadsAfter { get; set; }
         public bool RemoveFirstOnSecondUpload { get; set; }
         public bool FirstFileTrashed { get; set; }
         public bool FirstFileStreamFault { get; set; }
@@ -3300,6 +3754,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 var content = await Part(multipart, "file").ReadAsByteArrayAsync(cancellationToken);
                 lock (gate)
                 {
+                    if (RefuseUploadsAfter is { } accepted && files.Count >= accepted)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    }
                     if (RemoveFirstOnSecondUpload && files.Count == 1)
                     {
                         firstFileUnavailable = true;

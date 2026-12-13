@@ -60,9 +60,15 @@ public enum OriginalReportRecognitionOutcome
 }
 
 /// <param name="Reading">The report's reading when it is recognised; otherwise null.</param>
+/// <param name="StatedOutcome">
+/// For a file read but not recognised, the one outcome it states as an Audit
+/// message's attachment would at intake (<c>repairable</c> or <c>total loss</c>);
+/// otherwise null.
+/// </param>
 public sealed record OriginalReportRecognition(
     OriginalReportRecognitionOutcome Outcome,
-    OriginalReportReading? Reading = null);
+    OriginalReportReading? Reading = null,
+    AuditAssessment? StatedOutcome = null);
 
 public sealed class ReadOriginalReport(
     IIntakeSourceReader sourceReader,
@@ -186,7 +192,8 @@ public sealed class ReadOriginalReport(
             { Status: StatusHashMismatch or StatusAwaitingOcr } =>
                 Recognition(OriginalReportRecognitionOutcome.Unavailable, null, extracted.Status),
             { Candidate: null } =>
-                Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status),
+                Recognition(OriginalReportRecognitionOutcome.NotRecognised, null, extracted.Status)
+                    with { StatedOutcome = extracted.StatedOutcome },
             _ => Recognition(
                 OriginalReportRecognitionOutcome.Recognised,
                 OriginalReportPrefillPolicy.Read(extracted.Candidate, asset.ContentHash.ToLowerInvariant()),
@@ -265,7 +272,9 @@ public sealed class ReadOriginalReport(
         var extraction = ThirdPartyReportExtraction.Extract(
             read,
             new(receiptId, sha256, Occurrence: 0, ReaderVersion: read.ReaderVersion, SourceLabel: fileName));
-        return new(extraction.Candidate, extraction.Candidate is null ? StatusNoSignature : StatusRead);
+        return extraction.Candidate is null
+            ? new(null, StatusNoSignature, PrincipalMailClassificationPolicy.FileStatedOutcome(read.Content))
+            : new(extraction.Candidate, StatusRead);
     }
 
     private static OriginalReportReading? Outcome(OriginalReportReading? reading, string outcome)
@@ -283,7 +292,10 @@ public sealed class ReadOriginalReport(
         return new(outcome, reading);
     }
 
-    private sealed record ReadOriginalReportExtraction(ThirdPartyReportCandidate? Candidate, string Status);
+    private sealed record ReadOriginalReportExtraction(
+        ThirdPartyReportCandidate? Candidate,
+        string Status,
+        AuditAssessment? StatedOutcome = null);
 
     private static OriginalReportReading? Failed(Exception exception)
     {

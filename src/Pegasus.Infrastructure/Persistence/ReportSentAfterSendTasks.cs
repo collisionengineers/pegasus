@@ -58,23 +58,26 @@ internal static class ReportSentAfterSendTasks
         Guid evidenceId,
         CancellationToken cancellationToken)
     {
-        var immutableItemIdentity = await context.CaseReportSentEvidence
+        var retainedIdentity = await context.CaseReportSentEvidence
             .AsNoTracking()
             .Where(item => item.Id == evidenceId)
-            .Select(item => item.ImmutableItemIdentity)
+            .Select(item => new { item.MailboxIdentity, item.ImmutableItemIdentity })
             .SingleOrDefaultAsync(cancellationToken);
-        if (immutableItemIdentity is null)
+        if (retainedIdentity is null)
         {
             return null;
         }
 
         return await (
                 from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                    on operation.MailboxId equals mailbox.Id
                 join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                     on operation.ContextId equals generation.Id
                 where operation.Purpose == StaffMailPurpose.CaseReport
                     && operation.State == StaffMailState.Sent
-                    && operation.ObservedSentImmutableMessageId == immutableItemIdentity
+                    && mailbox.Address == retainedIdentity.MailboxIdentity
+                    && operation.ObservedSentImmutableMessageId == retainedIdentity.ImmutableItemIdentity
                     && generation.CaseId == caseId
                 select new ReportSendOfEvidence(
                     operation.Id, operation.ActorSubjectId, operation.ViaConnector, operation.ReportDispatchJson))
@@ -143,6 +146,61 @@ internal static class ReportSentAfterSendTasks
         }
 
         return created;
+    }
+
+    public static async Task<IReadOnlyList<CaseTaskRecord>> AddDeclaredAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid declarationId,
+        IReadOnlyList<string> descriptions,
+        string operationKey,
+        ActionActor marker,
+        DateTimeOffset markedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(descriptions);
+        ArgumentNullException.ThrowIfNull(marker);
+        var created = new List<CaseTaskRecord>();
+        for (var index = 0; index < descriptions.Count; index++)
+        {
+            var description = descriptions[index]?.Trim();
+            if (string.IsNullOrEmpty(description))
+            {
+                continue;
+            }
+
+            var taskId = DeclaredTaskId(declarationId, index);
+            var taskOperationKey = TaskOperationKey(operationKey, index);
+            if (await context.CaseTasks.AnyAsync(item => item.Id == taskId, cancellationToken)
+                || await context.CaseWorkflowEvents.AnyAsync(
+                    item => item.CaseId == workflow.CaseId && item.OperationKey == taskOperationKey,
+                    cancellationToken))
+            {
+                continue;
+            }
+
+            created.Add(EfCaseTaskStore.AddConsequenceTask(
+                context,
+                workflow,
+                marker,
+                marker.ViaConnector,
+                taskId,
+                description,
+                taskOperationKey,
+                CaseTaskReasons.ReportSent,
+                markedAtUtc));
+        }
+
+        return created;
+    }
+
+    internal static Guid DeclaredTaskId(Guid declarationId, int index)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes($"declared-report-sent-task:{declarationId:N}:{index}"),
+            hash);
+        return new Guid(hash[..16]);
     }
 
     /// <summary>

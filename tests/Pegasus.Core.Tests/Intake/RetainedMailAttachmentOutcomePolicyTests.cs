@@ -5,9 +5,7 @@ using Pegasus.Core.Intake.Unidentified;
 namespace Pegasus.Core.Tests.Intake;
 
 /// <summary>
-/// One attachment's own outcome (message planning, 13 September): decided from
-/// the receipt that processed it, its image record and its Unidentified item,
-/// so the attachments of one message can read differently.
+/// The message's one outcome, decided from its receipt, image record and Unidentified item.
 /// </summary>
 public sealed class RetainedMailAttachmentOutcomePolicyTests
 {
@@ -68,6 +66,62 @@ public sealed class RetainedMailAttachmentOutcomePolicyTests
         Assert.Equal(item.Id, record!.Id);
         Assert.Equal("Processing could not complete.", reason);
     }
+
+    [Theory]
+    [InlineData(IntakeAllocationProjectionStatus.FailedRecoverable, "Allocation failed.")]
+    [InlineData(IntakeAllocationProjectionStatus.FailedBlocked, "Allocation failed.")]
+    [InlineData(IntakeAllocationProjectionStatus.Pending, "Sender refused.")]
+    [InlineData(IntakeAllocationProjectionStatus.Succeeded, null)]
+    public void OnlyAFailedAllocationSuppliesARefusalAheadOfTheSender(
+        IntakeAllocationProjectionStatus status, string? expected)
+    {
+        var receipt = Receipt(IntakeDecision.NeedsSorting) with
+        {
+            AllocationState = new(Guid.NewGuid(), status, null, ReceivedAtUtc, SafeReason: "Allocation failed."),
+            MailRouteDecision = new(MailRouteDisposition.NeedsSorting, null, [], "Sender refused.", "route", 1, [], [], null)
+        };
+
+        Assert.Equal(expected, Reason(receipt));
+    }
+
+    [Theory]
+    [InlineData(MailRouteDisposition.NeedsSorting, CaseMatchOutcome.NoMatch, "Sender refused.")]
+    [InlineData(MailRouteDisposition.NoMatch, CaseMatchOutcome.NoMatch, "Sender refused.")]
+    [InlineData(MailRouteDisposition.Accepted, CaseMatchOutcome.NoMatch, "Search failed.")]
+    [InlineData(MailRouteDisposition.Accepted, CaseMatchOutcome.Ambiguous, "Search failed.")]
+    [InlineData(MailRouteDisposition.Accepted, CaseMatchOutcome.NoKeys, "Search failed.")]
+    [InlineData(MailRouteDisposition.Accepted, CaseMatchOutcome.UniqueMatch, "Sorting required.")]
+    public void BlankReasonsAndSuccessfulDecisionsYieldToTheNextApplicableReason(
+        MailRouteDisposition route, CaseMatchOutcome match, string expected)
+    {
+        var receipt = Receipt(IntakeDecision.NeedsSorting, decisionReason: "Sorting required.") with
+        {
+            AllocationState = new(Guid.NewGuid(), IntakeAllocationProjectionStatus.FailedBlocked, null, ReceivedAtUtc, SafeReason: " "),
+            MailRouteDecision = new(route, null, [], "Sender refused.", "route", 1, [], [], null),
+            CaseMatchDecision = new(match, null, null, new(null, null, null, null, null), [], "Search failed.", "match", 1)
+        };
+
+        Assert.Equal(expected, Reason(receipt));
+    }
+
+    [Fact]
+    public void OnlyAnUnplacedMessageWithAStoredReasonShowsTheSortingDecision()
+    {
+        var receipt = Receipt(IntakeDecision.NeedsSorting, decisionReason: "Sorting required.");
+        Assert.Equal("Sorting required.", Reason(receipt));
+        Assert.Null(Reason(receipt with { DecisionReason = " " }));
+        Assert.Null(Reason(receipt with { Decision = IntakeDecision.CaseCreated }));
+        Assert.Null(Reason(receipt with { AcceptedCaseId = Guid.NewGuid() }));
+        Assert.Null(Reason(receipt with { ManualLinkedCaseId = Guid.NewGuid(), ManualAssociationVersion = 1 }));
+        Assert.Null(Reason(receipt with
+        {
+            MailClassificationDecision = MailClassificationResult.Classified(
+                MailCategory.PrePegasusCase, [], "Earlier job.", "fixture", 1)
+        }));
+    }
+
+    private static string? Reason(IntakeReceipt receipt) =>
+        RetainedMailAttachmentOutcomePolicy.Decide(new(receipt, null, null, false)).Reason;
 
     [Fact]
     public void AnImageRecordReadsVehicleImagesAndOtherwiseTheUnidentifiedItem()

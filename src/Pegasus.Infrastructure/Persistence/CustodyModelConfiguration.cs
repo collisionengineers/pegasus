@@ -54,6 +54,17 @@ internal static class CustodyModelConfiguration
             entity.Property(value => value.RecognisedEstimateProvider)
                 .HasMaxLength(Pegasus.Core.Assessment.EstimatePolicy.MaximumNameLength);
             entity.HasIndex(value => new { value.DocumentId, value.Version }).IsUnique();
+            // The thumbnail sweep scans only recent, live image versions.
+            // Seek its rolling age bound without walking older document history.
+            entity.HasIndex(value => new { value.CreatedAtUtc, value.Id })
+                .HasFilter("[CustodyStatus] = N'Confirmed' AND [IsCurrent] = 1 AND [IsLogicallyRemoved] = 0")
+                .IncludeProperties(value => new
+                {
+                    value.DocumentId,
+                    value.ContentLength,
+                    value.MediaType,
+                    value.Sha256
+                });
             // The pending-custody sweep runs every minute and reads only the
             // versions still waiting to be filed; the filter keeps the index
             // as small as that handful.
@@ -86,6 +97,11 @@ internal static class CustodyModelConfiguration
             // The Case's paged document list reads newest first by this key.
             entity.HasIndex(value => new { value.CaseId, value.RecordedAtUtc, value.Id })
                 .IsDescending(false, true, true);
+            // A Case's documents of one type, as the Not ready queue's
+            // blockers probe them for each listed Case (#2674): the version
+            // and the source come with the key, so no probe scans the table.
+            entity.HasIndex(value => new { value.CaseId, value.SemanticRole })
+                .IncludeProperties(value => new { value.VersionId, value.Source });
             entity.HasOne<CaseEntity>().WithMany().HasForeignKey(value => value.CaseId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CaseDocumentEntity>().WithMany().HasForeignKey(value => value.DocumentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<DocumentVersionEntity>().WithMany().HasForeignKey(value => value.VersionId).OnDelete(DeleteBehavior.Restrict);

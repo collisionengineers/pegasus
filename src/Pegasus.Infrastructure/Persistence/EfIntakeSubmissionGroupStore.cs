@@ -538,6 +538,64 @@ public sealed class EfIntakeSubmissionGroupStore(
         return await HasRecordedReceiptDestinationCoreAsync(context, groupId, distinct, cancellationToken);
     }
 
+    // Recheck the stored roster inside the same transaction as its links.
+    // Only completed originals are in the confirmation. A failed original
+    // without a recorded destination stays put and keeps the group open.
+    internal static async Task<bool> RequireAttachmentRosterAsync(
+        PegasusDbContext context,
+        Guid groupId,
+        Guid[] receiptIds,
+        CancellationToken cancellationToken)
+    {
+        var group = await context.IntakeSubmissionGroups.AsNoTracking()
+            .Include(item => item.Members)
+            .SingleOrDefaultAsync(item => item.Id == groupId, cancellationToken);
+        if (group is null || group.DiscardedAtUtc is not null
+            || group.SourceChannel != EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload)
+            || group.Members.Count != group.ExpectedMemberCount)
+        {
+            throw new IntakeVersionConflictException();
+        }
+
+        var members = group.Members.OrderBy(item => item.Ordinal).ToArray();
+        var stagedIds = members.Select(item => item.StagedReceiptId).ToArray();
+        var work = await context.IntakeWorkItems.AsNoTracking()
+            .Where(item => stagedIds.Contains(item.StagedReceiptId))
+            .ToDictionaryAsync(item => item.StagedReceiptId, cancellationToken);
+        var completed = new List<Guid>();
+        var failed = new List<Guid>();
+        for (var index = 0; index < members.Length; index++)
+        {
+            if (members[index].Ordinal != index || !work.TryGetValue(stagedIds[index], out var item))
+            {
+                throw new IntakeVersionConflictException();
+            }
+            if (item.State == "completed" && item.ProcessedReceiptId is { } id)
+            {
+                completed.Add(id);
+            }
+            else if (item.State == "failed")
+            {
+                if (item.ProcessedReceiptId is { } failedId)
+                {
+                    failed.Add(failedId);
+                }
+            }
+            else
+            {
+                throw new IntakeVersionConflictException();
+            }
+        }
+        if (receiptIds.Length == 0 || receiptIds.Distinct().Count() != receiptIds.Length
+            || !completed.SequenceEqual(receiptIds)
+            || await HasRecordedReceiptDestinationCoreAsync(context, groupId, failed.ToArray(), cancellationToken))
+        {
+            throw new IntakeVersionConflictException();
+        }
+
+        return members.Length == completed.Count;
+    }
+
     private static async Task<bool> HasRecordedReceiptDestinationCoreAsync(
         PegasusDbContext context,
         Guid groupId,

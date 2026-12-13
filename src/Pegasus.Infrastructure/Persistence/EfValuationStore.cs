@@ -747,18 +747,7 @@ public sealed class EfValuationStore(
         CancellationToken cancellationToken)
     {
         var source = details.Source.ToString();
-        if (details.GuideMonth is not { } guideMonth)
-        {
-            // Typed market research has no month and is one card: a retyped
-            // figure replaces it, and its history keeps the earlier figure.
-            return details.Source != ValuationSource.ManualMarketResearch
-                ? null
-                : await context.CaseValuations
-                    .Where(item => item.WorkId == workId && item.Source == source && item.GuideMonth == null)
-                    .OrderByDescending(item => item.RecordedAtUtc)
-                    .FirstOrDefaultAsync(cancellationToken);
-        }
-
+        var guideMonth = details.GuideMonth;
         return await context.CaseValuations
             .Where(item => item.WorkId == workId && item.Source == source && item.GuideMonth == guideMonth)
             .OrderByDescending(item => item.RecordedAtUtc)

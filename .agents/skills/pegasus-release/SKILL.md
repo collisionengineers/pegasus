@@ -188,27 +188,19 @@ and tags it `v<version>` in one leased push and reads both back: `main` records 
 still serving, with nothing in git to reset. `-PromoteOnly` keeps the atomic
 push of the SHA to `main` and `dev`, with no tag: nothing was deployed.
 
-The normal route provisions when `-Provision` is given, deploys `web.zip`
-with a restart, waits for the site to read back `Running`, ready and at the
-exact SHA and version, deploys `worker.zip`, deploys `classifier.zip` when the
-classifier exists, and runs the full smoke. An additive migration runs before
-the packages.
-
-One provisioned release takes another order. The script
-compares the live SHA (`main`) with the candidate: a key the Web host requires
-at start-up (the Production loop in `src/Pegasus.Web/Program.cs`) whose
-setting the `webApp` resource in `infra/modules/platform.bicep` no longer
-sets, or a `WEBSITE_WARMUP_PATH` or `WEBSITE_WARMUP_STATUSES` the candidate
-adds or changes. Provisioning first would restart the live package onto
-settings it stops on, and deploying first would start the
-new package without its own. So the read-only run and the approval request
-name those settings, and the approved run stops the Web App and reads it back
+The normal route without `-Provision` deploys `web.zip` with a restart and
+waits for the site to read back `Running`, ready and at the exact SHA and
+version. With `-Provision`, the script stops the Web App and reads it back
 `Stopped` and unserved, deploys `web.zip` to the stopped site with `--restart
 false --track-status false`, provisions, starts the Web App and waits for the
-exact read-back. The Web App is down from the stop to that read-back, which
-the approval grants by naming the route with those settings listed. A run that
-failed after the stop is resumed with the same line: the site is not stopped
-again. Every other normal release keeps the first order.
+exact read-back. This keeps provision's restart from overlapping deployment.
+The approval request names the stop. The read-only run also names any setting
+the live package requires that the candidate drops or changes. A run resumed
+with Web stopped verifies it is unserved and does not stop it again; a site
+already serving the exact approved SHA and version is not deployed again.
+Provision still runs when the approval names it. The route then deploys
+`worker.zip`, deploys `classifier.zip` when the classifier exists, and runs the
+full smoke. An additive migration runs before the packages.
 
 The destructive route reads the Web App at the approved old SHA, sets every
 Disabled setting `true`, proves the disabled census, stages the approved

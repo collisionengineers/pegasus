@@ -53,11 +53,18 @@ public static class IntakeEnvelopeLimits
     /// carries (see <see cref="MaximumMailboxContentLength"/>), so a staff
     /// member reproducing that job manually is not capped below it.
     ///
-    /// C07 item 5 retained 20 unchanged while the per-file
-    /// cap rose, so the file count and the byte budget are now independent
-    /// facts rather than two halves of one multiplication.
+    /// The manual Upload and Case creation surfaces accept up to 75 files.
+    /// The independent Principal API and WhatsApp burst counts remain 20.
+    /// The file count and byte budget are independent facts rather than two
+    /// halves of one multiplication.
     /// </summary>
-    public const int MaximumBatchFileCount = 20;
+    public const int MaximumManualUploadFileCount = 75;
+
+    /// <summary>The Principal API's maximum files in one submission.</summary>
+    public const int MaximumPrincipalApiFileCount = 20;
+
+    /// <summary>The WhatsApp burst's maximum images in one submission.</summary>
+    public const int MaximumWhatsAppBurstFileCount = 20;
 
     /// <summary>
     /// One Principal API submission, decoded: every attached file together.
@@ -104,7 +111,7 @@ public static class IntakeEnvelopeLimits
     /// <remarks>
     /// The body budget adds fixed multipart overhead to the independently
     /// pinned file-content budget; it is deliberately not derived from
-    /// <see cref="MaximumBatchFileCount"/> times
+    /// <see cref="MaximumManualUploadFileCount"/> times
     /// <see cref="MaximumContentLength"/>: raising the per-file cap while
     /// deriving this figure would hand one request a body budget far past what
     /// the Web instance can hold. Every file may be at its individual cap; the
@@ -641,9 +648,9 @@ public sealed record IntakePdfReading(
     bool HasTextLayer);
 
 /// <param name="CarriesWordDocument">
-/// Whether the source carries a Word document (.doc or .docx) rather than
-/// being one. The reader states it before it opens the file, so a Word
-/// document it could not open, or whose read a limit stopped, is still one
+/// Whether the source carries a Word or OpenDocument file (.doc, .docx or .odt) rather than
+/// being one. The reader states it before it opens the file, so a Word or OpenDocument
+/// file it could not open, or whose read a limit stopped, is still one
 /// the source carries.
 /// </param>
 public sealed record IntakeSourceReadResult(
@@ -1385,12 +1392,7 @@ public sealed record AcceptIntakeRequest(
     DateTimeOffset? AllocationCompletedAtUtc = null);
 
 /// <summary>
-/// A staff link of one receipt to a Case. <paramref name="SettleUnidentified"/>
-/// is true unless the caller links a submission group's members one by one:
-/// when false, the link commits and files as before but does not synchronise
-/// any Unidentified item, and the caller settles it once for the whole group
-/// (the group, not the member, owns the item). The Worker's replay and the
-/// sweep remain the backstop.
+/// A staff link of one receipt to a Case.
 /// </summary>
 public sealed record LinkIntakeRequest(
     Guid ReceiptId,
@@ -1400,8 +1402,18 @@ public sealed record LinkIntakeRequest(
     string EditLeaseToken,
     ActionActor Actor,
     string OperationKey,
-    string? Reason,
-    bool SettleUnidentified = true);
+    string? Reason);
+
+/// <summary>One reviewed upload in submission order, under a single Case or Triage edit authority.</summary>
+public sealed record LinkIntakeGroupRequest(
+    Guid GroupId,
+    Guid CaseId,
+    long ExpectedCaseVersion,
+    string EditLeaseToken,
+    ActionActor Actor,
+    IReadOnlyList<LinkIntakeGroupMember> Members);
+
+public sealed record LinkIntakeGroupMember(Guid ReceiptId, long ExpectedIntakeVersion, string OperationKey);
 
 public sealed record ReverseIntakeLinkRequest(
     Guid ReceiptId,
@@ -1453,6 +1465,12 @@ public interface IIntakeMutationStore
 
     Task LinkAsync(
         LinkIntakeRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>Commit the full roster, including any open group resolution, before returning.</summary>
+    Task LinkGroupAsync(
+        LinkIntakeGroupRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
@@ -1621,6 +1639,10 @@ public interface IAcceptIntake
 
 public interface ILinkIntake
 {
+    Task ExecuteGroupAsync(
+        LinkIntakeGroupRequest request,
+        CancellationToken cancellationToken = default);
+
     Task ExecuteAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken = default);

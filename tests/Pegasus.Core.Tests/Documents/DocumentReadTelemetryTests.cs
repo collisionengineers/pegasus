@@ -53,6 +53,11 @@ public sealed class DocumentReadTelemetryTests
     [InlineData("web.workcentre.newcases")]
     [InlineData("web.workcentre.systemactions")]
     [InlineData("web.workcentre.aijobs")]
+    [InlineData("report.artifact")]
+    [InlineData("report.gate.wait")]
+    [InlineData("report.estimate.render")]
+    [InlineData("report.custody.stage")]
+    [InlineData("report.custody.box")]
     [InlineData("report.photos.prepare")]
     [InlineData("report.pdf.generate")]
     public void EveryPhaseTheDiagnosticsLaneAddsIsAllowlisted(string phase)
@@ -61,6 +66,60 @@ public sealed class DocumentReadTelemetryTests
         // Neither entry point refuses it.
         DocumentReadTelemetry.Start(phase)?.Dispose();
         DocumentReadTelemetry.Record(phase, TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task PhotoCacheCountsAreScopedToTheirReportAndSafeAcrossConcurrentReads()
+    {
+        var stopped = new List<Activity>();
+        using var scope = new Activity(nameof(PhotoCacheCountsAreScopedToTheirReportAndSafeAcrossConcurrentReads))
+            .SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var listener = Listen(scope, stopped);
+        using var artifact = DocumentReadTelemetry.StartReportArtifact("AssessmentReport");
+        using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+        Assert.NotNull(photos);
+        var counts = new DocumentReadTelemetry.PhotoCounts();
+        photos.SetCustomProperty("report.photo.counts", counts);
+
+        await Task.WhenAll(
+            Task.Run(() => DocumentReadTelemetry.RecordPhotoCache(hit: true)),
+            Task.Run(() => DocumentReadTelemetry.RecordPhotoCache(hit: false)));
+
+        Assert.Equal(1, counts.Hits);
+        Assert.Equal(1, counts.Misses);
+        Assert.Equal("AssessmentReport", photos.GetTagItem("artifact.kind"));
+    }
+
+    [Fact]
+    public async Task OverlappingReportPhotoCountsStayIsolatedFromEachOtherAndUnrelatedReads()
+    {
+        var stopped = new List<Activity>();
+        using var scope = new Activity(nameof(OverlappingReportPhotoCountsStayIsolatedFromEachOtherAndUnrelatedReads))
+            .SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var listener = Listen(scope, stopped);
+        var entered = 0;
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(int Hits, int Misses)> PrepareAsync(int hits, int misses)
+        {
+            using var artifact = DocumentReadTelemetry.StartReportArtifact("AssessmentReport");
+            using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+            Assert.NotNull(photos);
+            var counts = new DocumentReadTelemetry.PhotoCounts();
+            photos.SetCustomProperty("report.photo.counts", counts);
+            if (Interlocked.Increment(ref entered) == 2) bothEntered.SetResult();
+            await release.Task;
+            for (var index = 0; index < hits; index++) DocumentReadTelemetry.RecordPhotoCache(hit: true);
+            for (var index = 0; index < misses; index++) DocumentReadTelemetry.RecordPhotoCache(hit: false);
+            return (counts.Hits, counts.Misses);
+        }
+        var first = Task.Run(() => PrepareAsync(2, 1));
+        var second = Task.Run(() => PrepareAsync(1, 3));
+        await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        DocumentReadTelemetry.RecordPhotoCache(hit: true);
+        release.SetResult();
+        Assert.Equal((2, 1), await first);
+        Assert.Equal((1, 3), await second);
     }
 
     [Fact]
@@ -82,7 +141,7 @@ public sealed class DocumentReadTelemetryTests
             {
                 if (activity.TraceId == scope.TraceId)
                 {
-                    stopped.Add(activity);
+                    lock (stopped) { stopped.Add(activity); }
                 }
             }
         };

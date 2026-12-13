@@ -128,6 +128,8 @@ export interface IntakeDetail {
   classifiedCaseType: string | null;
   /** The Principal the item established: its draft's, else its accepted mail route's. */
   establishedPrincipalCode: string | null;
+  /** The receipt proved a sender. The Inbox can also display a provisional address. */
+  hasEffectiveSender: boolean;
   /**
    * With none established: the one active Principal Contact the sender
    * belongs to by the Contacts directory, which accept takes as principalCode.

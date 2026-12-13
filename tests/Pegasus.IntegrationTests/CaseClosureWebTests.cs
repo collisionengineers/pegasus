@@ -157,6 +157,43 @@ public sealed class CaseClosureWebTests
     }
 
     /// <summary>
+    /// Return to work states Core's approved refusal of Report sent without a
+    /// linked report e-mail or a mark; any other failure keeps the generic
+    /// refusal.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnToWorkStatesTheApprovedReportSentRefusal(bool approved)
+    {
+        const string approvedRefusal = "Report sent requires a linked report e-mail or a report marked sent.";
+        var store = new RecordingCaseDetailsStore();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IReopenCase>(services, new RefusingReopen(
+                new InvalidOperationException(approved ? approvedRefusal : "An internal reopen failure."))));
+
+        using var refused = await workspace.PostAsync(
+            "Closure?handler=Reopen",
+            workspace.MutationForm("reopen-report-sent", "Report went by WhatsApp", ("destination", "ReportSent")));
+
+        AssertPrg(refused, store.CaseId);
+        var html = await workspace.GetWorkspaceAsync();
+        Assert.Contains(
+            approved
+                ? approvedRefusal
+                : "The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
+            html,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("An internal reopen failure.", html, StringComparison.Ordinal);
+    }
+
+    private sealed class RefusingReopen(Exception refusal) : IReopenCase
+    {
+        public Task<CaseWorkflowRecord> ExecuteAsync(ReopenCaseRequest request, CancellationToken cancellationToken) =>
+            Task.FromException<CaseWorkflowRecord>(refusal);
+    }
+
+    /// <summary>
     /// Log query (operator, 11 October 2026): its dialog takes the channel the
     /// query came by and what it is, and posts both to the one Core command
     /// under the session's lease; the details also stand as the history reason.

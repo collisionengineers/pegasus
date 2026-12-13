@@ -84,6 +84,24 @@ function urlOfFetchInput(input: string | URL): URL {
   return input instanceof URL ? input : new URL(input);
 }
 
+/** How many times one request waits out a rate refusal before the refusal is given back. */
+export const MaxRateLimitWaits = 3;
+const MaxRetryAfterSeconds = 60;
+const McpRequestTimeoutMs = 60_000;
+/** One MCP request's time limit: the SDK's own minute, and room for every wait a rate refusal may ask for. */
+const RateLimitedRequestTimeoutMs = McpRequestTimeoutMs + MaxRateLimitWaits * MaxRetryAfterSeconds * 1000;
+
+/** The wait a 429 names in Retry-After, in milliseconds: a minute when it names none, and never more. */
+export function retryAfterMs(response: Response): number {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  const wait = Number.isFinite(seconds) && seconds >= 1 ? Math.min(seconds, MaxRetryAfterSeconds) : MaxRetryAfterSeconds;
+  return wait * 1000;
+}
+
+function canSendAgain(body: RequestInit["body"]): boolean {
+  return body === undefined || body === null || typeof body === "string";
+}
+
 export class StreamableHttpMcpInvoker implements McpToolInvoker {
   private readonly allowedOrigin: string;
   private readonly fetchImpl: HttpFetch;
@@ -93,13 +111,19 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
   constructor(
     private readonly config: Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret">,
     fetchImpl: HttpFetch = (input, init) => fetch(input, init),
+    private readonly wait: (milliseconds: number) => Promise<void> =
+      (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   ) {
     const { mcp } = assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
     this.allowedOrigin = mcp.origin.toLowerCase();
     this.fetchImpl = fetchImpl;
   }
 
-  /** Creates the authorized, redirect-blocking fetch wrapper used by MCP transport requests. */
+  /**
+   * Creates the authorized, redirect-blocking fetch wrapper used by MCP transport requests.
+   * Pegasus's rate limit refuses a request with 429 and Retry-After before it reaches a tool,
+   * so the same request is sent again after that wait; nothing ran, so nothing is repeated.
+   */
   createAuthorizedFetch(): HttpFetch {
     return async (url, init) => {
       if (init?.method === "GET") {
@@ -111,15 +135,21 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
           `Refused Pegasus MCP request to unauthorized origin '${target.origin}' (expected '${this.allowedOrigin}').`,
         );
       }
-      const headers = new Headers(init?.headers);
-      headers.set("Authorization", `Bearer ${await this.accessToken()}`);
-      const response = await this.fetchImpl(url, { ...init, headers, redirect: "manual" });
-      if (isRedirectResponse(response)) {
-        throw new Error(
-          `Refused HTTP ${response.status} redirect on Pegasus MCP request to prevent credential leakage.`,
-        );
+      for (let waits = 0; ; waits++) {
+        const headers = new Headers(init?.headers);
+        headers.set("Authorization", `Bearer ${await this.accessToken()}`);
+        const response = await this.fetchImpl(url, { ...init, headers, redirect: "manual" });
+        if (isRedirectResponse(response)) {
+          throw new Error(
+            `Refused HTTP ${response.status} redirect on Pegasus MCP request to prevent credential leakage.`,
+          );
+        }
+        if (response.status !== 429 || waits >= MaxRateLimitWaits || !canSendAgain(init?.body)) {
+          return response;
+        }
+        await response.body?.cancel();
+        await this.wait(retryAfterMs(response));
       }
-      return response;
     };
   }
 
@@ -128,7 +158,7 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
       fetch: this.createAuthorizedFetch(),
     });
     this.client = new Client({ name: "pegasus-whatsapp-classifier-agent", version: "1.0.0" });
-    await this.client.connect(transport);
+    await this.client.connect(transport, { timeout: RateLimitedRequestTimeoutMs });
   }
 
   async close(): Promise<void> {
@@ -139,7 +169,11 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
     if (!this.client) {
       throw new Error("Pegasus MCP client is not connected.");
     }
-    const result = await this.client.callTool({ name, arguments: args });
+    const result = await this.client.callTool(
+      { name, arguments: args },
+      undefined,
+      { timeout: RateLimitedRequestTimeoutMs },
+    );
     return {
       structuredContent: result.structuredContent,
       content: Array.isArray(result.content)

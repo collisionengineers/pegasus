@@ -70,13 +70,14 @@ internal static class CaseGarage
             .Where(field => field.WorkId == caseId && field.FieldPath == AssessmentVocabulary.Outcome)
             .Select(field => field.Value)
             .SingleOrDefaultAsync(cancellationToken);
+        var repairInvoiceFiled = await HasConfirmedAsync(db, caseId, DocumentSemanticRole.RepairInvoice, cancellationToken);
         return new(
             true,
             garageAuthorisedAtUtc is not null,
             GarageAuthorisationPolicy.IsWaived(outcome),
             await HasConfirmedAsync(db, caseId, DocumentSemanticRole.ExternalEstimate, cancellationToken),
-            await HasConfirmedAsync(db, caseId, DocumentSemanticRole.RepairInvoice, cancellationToken),
-            await EfCaseReportSendHistoryQueries.InitialReportSentAsync(db, caseId, cancellationToken));
+            repairInvoiceFiled,
+            !repairInvoiceFiled && await EfCaseReportSendHistoryQueries.InitialAndRealReportSentAsync(db, caseId, cancellationToken));
     }
 
     /// <summary>The same, for a caller that holds only the Case's id.</summary>

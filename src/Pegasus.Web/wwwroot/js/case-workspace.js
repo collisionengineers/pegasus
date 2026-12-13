@@ -2831,6 +2831,17 @@
             return 1 + deepest;
         } catch (_) { return 1; }
     }
+    // The Glass's window still shows Pegasus's own vehicle picker (round v65),
+    // or the waiting card the pick goes on to: Pegasus pages, so the Case page
+    // may read them, and no estimator has been opened yet.
+    function showsVehiclePicker(popup) {
+        try {
+            return !!(popup.document && popup.document.querySelector('[data-glass-picker], [data-glass-wait]'));
+        } catch (_) {
+            // Glass's own pages are another origin and cannot be read.
+            return false;
+        }
+    }
     // After the handoff: a window closed without a return is said; an estimator
     // whose frames have not grown within the wait is pressed again once, the
     // same press as the staff member's (operator, 10 October 2026), then said.
@@ -2851,6 +2862,10 @@
                 }).catch(function (error) { showActionError(error.message); });
                 return;
             }
+            // While the window shows the vehicle picker the Engineer is
+            // choosing, and after the pick Glass's is being prepared: the
+            // estimator's wait starts again once the window has left both.
+            if (showsVehiclePicker(popup)) { since = Date.now(); loaded = false; return; }
             if (loaded) { return; }
             if (frameDepth(popup, 4) >= 4) { loaded = true; return; }
             if (Date.now() - since < wait) { return; }
@@ -3164,6 +3179,28 @@
 
     bindReportFiles(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindReportFiles);
+
+    // The other work's documents wait for its report (operator, 13 December
+    // 2026): they can be ticked only while the report's tick is on, and
+    // unticking the report unticks them.
+    function bindOtherReport(root) {
+        root.querySelectorAll('[data-report-attach-other-report]').forEach(function (report) {
+            var files = report.closest('[data-report-files]');
+            if (!files || report.dataset.otherBound) { return; }
+            report.dataset.otherBound = 'true';
+            function follow() {
+                files.querySelectorAll('[data-report-attach-other-choice]').forEach(function (choice) {
+                    choice.disabled = !report.checked;
+                    if (!report.checked) { choice.checked = false; }
+                });
+            }
+            report.addEventListener('change', follow);
+            follow();
+        });
+    }
+
+    bindOtherReport(document);
+    window.pegasusMountBinders.push(bindOtherReport);
 })();
 
 
@@ -7238,9 +7275,51 @@
         });
     }
 
+    function bindReportMarkForm(form) {
+        if (form.dataset.reportMarkBound === 'true') { return; }
+        var channel = form.querySelector('[data-report-mark-channel]');
+        var mailbox = form.querySelector('[data-report-mark-mailbox]');
+        var mailboxPanel = form.querySelector('[data-report-mark-mailbox-panel]');
+        var evidence = form.querySelector('[data-report-mark-evidence]');
+        var evidencePanel = form.querySelector('[data-report-mark-evidence-panel]');
+        if (!channel || !mailbox || !mailboxPanel) { return; }
+        form.dataset.reportMarkBound = 'true';
+        function update() {
+            var isEmail = channel.value === 'E-mail';
+            mailboxPanel.hidden = !isEmail;
+            mailbox.required = isEmail;
+            mailbox.disabled = !isEmail;
+            if (!isEmail) { mailbox.value = ''; }
+            if (!evidence || !evidencePanel) { return; }
+            if (!isEmail) {
+                evidence.value = '';
+            } else if (evidence.value) {
+                var selectedEvidence = evidence.options[evidence.selectedIndex];
+                if (!selectedEvidence || selectedEvidence.getAttribute('data-report-mailbox') !== mailbox.value) {
+                    evidence.value = '';
+                }
+            }
+            var matches = Array.prototype.filter.call(evidence.options, function (option) {
+                return option.value && option.getAttribute('data-report-mailbox') === mailbox.value;
+            });
+            Array.prototype.forEach.call(evidence.options, function (option) {
+                if (option.value) { option.hidden = option.getAttribute('data-report-mailbox') !== mailbox.value; }
+            });
+            var ambiguous = isEmail && matches.length > 1;
+            evidencePanel.hidden = !ambiguous;
+            evidence.required = ambiguous;
+            evidence.disabled = !ambiguous;
+            if (!ambiguous) { evidence.value = ''; }
+        }
+        channel.addEventListener('change', update);
+        mailbox.addEventListener('change', update);
+        update();
+    }
+
     function bind(root) {
         bindViewer(root);
         bindPreparationCards(root);
+        all(root, '[data-report-mark-form]').forEach(bindReportMarkForm);
     }
     bind(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bind);

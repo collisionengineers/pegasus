@@ -19,6 +19,9 @@ namespace Pegasus.Core.Intake.ThirdPartyReports;
 /// here and is filed as an Instruction. A video or an archive prints nothing
 /// and is Other. Recognising Audaglass reports changed
 /// no filed type, so the Audaglass signature takes no part here.
+/// An Audit of an original engineer's report types a recognised report
+/// before this rule, from the report reading intake recorded for the file
+/// (the Case's custody filing), so it is never an Instruction there.
 /// </summary>
 public static class IntakeAttachmentTypePolicy
 {

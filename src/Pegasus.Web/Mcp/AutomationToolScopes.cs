@@ -229,9 +229,9 @@ internal static class AutomationToolScopes
 /// the SDK's full list, then served as built. It varies by token, so it is
 /// marked private to the caller.
 /// </summary>
-internal sealed class AutomationToolListing
+internal sealed class AutomationToolListing(AutomationMcpOptions options)
 {
-    private readonly ConcurrentDictionary<(int Held, string? ProtocolVersion), Tool[]> lists = new();
+    private readonly ConcurrentDictionary<(int Held, string? ProtocolVersion, bool Classifier), Tool[]> lists = new();
 
     public McpRequestHandler<ListToolsRequestParams, ListToolsResult> Filter(
         McpRequestHandler<ListToolsRequestParams, ListToolsResult> next) =>
@@ -244,12 +244,14 @@ internal sealed class AutomationToolListing
                 return await next(request, cancellationToken);
             }
 
-            (int Held, string? ProtocolVersion) key =
-                (AutomationToolScopes.Held(request.User), request.Server.NegotiatedProtocolVersion);
+            (int Held, string? ProtocolVersion, bool Classifier) key =
+                (AutomationToolScopes.Held(request.User), request.Server.NegotiatedProtocolVersion,
+                    WhatsAppClassifierTools.IsClassifier(request.User, options));
             if (!lists.TryGetValue(key, out var tools))
             {
                 var all = await next(request, cancellationToken);
-                Tool[] listed = [.. all.Tools.Where(tool => AutomationToolScopes.IsListed(tool.Name, key.Held))];
+                Tool[] listed = [.. all.Tools.Where(tool => AutomationToolScopes.IsListed(tool.Name, key.Held)
+                    && (!key.Classifier || WhatsAppClassifierTools.Allows(tool.Name)))];
                 tools = lists.GetOrAdd(key, listed);
             }
 

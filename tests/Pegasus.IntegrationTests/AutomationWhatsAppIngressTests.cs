@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Identity;
+using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -49,6 +51,107 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status"
     ];
+
+    private const string ClassifierClientId = "test-whatsapp-classifier";
+    private const string ClassifierClientSecret = "test-whatsapp-classifier-secret-0123456789";
+    private static readonly string[] ClassifierTools =
+    [
+        "pegasus_case_get", "pegasus_case_search", "pegasus_classifier_run_record",
+        "pegasus_whatsapp_chat_get", "pegasus_whatsapp_link_case", "pegasus_whatsapp_mark_no_case",
+        "pegasus_whatsapp_media_download", "pegasus_whatsapp_message_list", "pegasus_whatsapp_message_window"
+    ];
+
+    [Fact]
+    public async Task ClassifierCredentialListsOnlyItsToolsAndCannotBypassTheWriteGuards()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automation = WithAutomationMcp(factory);
+        using var classifier = automation.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("AutomationMcp:WhatsAppClassifierClientId", ClassifierClientId);
+            builder.UseSetting("AutomationMcp:WhatsAppClassifierClientSecret", ClassifierClientSecret);
+        });
+        using var client = classifier.CreateClient();
+        using var tokenResponse = await client.PostAsync("/connect/token", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = ClassifierClientId,
+                ["client_secret"] = ClassifierClientSecret,
+                ["scope"] = "automation.whatsapp automation.cases"
+            }));
+        var tokenBody = await tokenResponse.Content.ReadAsStringAsync();
+        Assert.True(tokenResponse.IsSuccessStatusCode, tokenBody);
+        using var tokenJson = JsonDocument.Parse(tokenBody);
+        var token = tokenJson.RootElement.GetProperty("access_token").GetString()!;
+        using var excessScope = await client.PostAsync("/connect/token", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = ClassifierClientId,
+                ["client_secret"] = ClassifierClientSecret,
+                ["scope"] = "automation.whatsapp automation.cases openid"
+            }));
+        Assert.False(excessScope.IsSuccessStatusCode);
+        var ordinaryToken = await RequestTokenAsync(client, "automation.whatsapp automation.cases");
+        using var ordinaryList = await PostMcpAsync(client, ordinaryToken, ToolsListPayload(11));
+        using var ordinaryJson = await ReadJsonRpcAsync(ordinaryList);
+        var ordinaryTools = ordinaryJson.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(item => item.GetProperty("name").GetString()).ToArray();
+        Assert.Contains("pegasus_whatsapp_status", ordinaryTools);
+        Assert.Contains("pegasus_case_update_details", ordinaryTools);
+
+        using var list = await PostMcpAsync(client, token, ToolsListPayload(1));
+        using var listed = await ReadJsonRpcAsync(list);
+        var tools = listed.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(item => item.GetProperty("name").GetString()!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(ClassifierTools, tools);
+        using var allowedRead = await PostMcpAsync(client, token,
+            ToolCallPayload(6, "pegasus_whatsapp_message_list", new { undecidedOnly = true }));
+        _ = await ReadStructuredContentAsync(allowedRead);
+
+        using var refusedSession = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_session_get", new { }));
+        Assert.Contains("authorization", await ReadErrorTextAsync(refusedSession), StringComparison.OrdinalIgnoreCase);
+        using var refusedTool = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_status", new { }));
+        Assert.Contains("authorization", await ReadErrorTextAsync(refusedTool), StringComparison.OrdinalIgnoreCase);
+        var id = Guid.NewGuid();
+        using var link = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-link"
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(link), StringComparison.Ordinal);
+        using var linkWithoutVersions = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-link-versions", eligibleOnly = true
+        }));
+        Assert.Contains("expectedVersions", await ReadErrorTextAsync(linkWithoutVersions), StringComparison.Ordinal);
+        using var linkWithFollowOn = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_whatsapp_link_case", new
+        {
+            caseId = Guid.NewGuid(), messageIds = new[] { id }, operationKey = "mcp:classifier-follow-on",
+            eligibleOnly = true, recordChase = true
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(linkWithFollowOn), StringComparison.Ordinal);
+        using var mark = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { id }, decision = "NoCaseNeeded", operationKey = "mcp:classifier-mark"
+        }));
+        Assert.Contains("eligibleOnly", await ReadErrorTextAsync(mark), StringComparison.Ordinal);
+        using var missingVersions = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { id }, decision = "NoCaseNeeded", operationKey = "mcp:classifier-versions", eligibleOnly = true
+        }));
+        Assert.Contains("expectedVersions", await ReadErrorTextAsync(missingVersions), StringComparison.Ordinal);
+
+        using (var scope = classifier.Services.CreateScope())
+        {
+            var administrator = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var registry = scope.ServiceProvider.GetRequiredService<AutomationClientRegistry>();
+            await registry.SetEnabledAsync(false, administrator, "Integration-test stop", Guid.NewGuid().ToString("N"), CancellationToken.None);
+        }
+        using var stopped = await PostMcpAsync(client, token,
+            ToolCallPayload(8, "pegasus_whatsapp_message_list", new { undecidedOnly = true }));
+        Assert.Contains("disabled", await ReadErrorTextAsync(stopped), StringComparison.OrdinalIgnoreCase);
+    }
 
     [Fact]
     public async Task TheWhatsAppToolsNeedTheWhatsAppScope()
@@ -642,6 +745,80 @@ public sealed class AutomationWhatsAppIngressTests
         var text = string.Concat(blocks.EnumerateArray().Select(block => block.GetProperty("text").GetString()));
         Assert.Contains("Page 1 of 1 (little readable text; this page needs OCR)", text, StringComparison.Ordinal);
         Assert.Contains("Estimate total 1234.56", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPdfCutShortToTheInlineLimitPointsAtNoContentUrl()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var pdf = IntakeTestEvidence.CreateMultiPagePdf(
+            "First page " + new string('A', 100),
+            "Second page " + new string('B', 100),
+            "Third page " + new string('C', 100));
+        await StageFileAsync(mcpFactory, "m-pdf", pdf, "pages.pdf", "application/pdf");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var messageId = await MessageIdAsync(factory, "m-pdf");
+
+        // Page 1 fits the 150 characters whole, page 2 is cut at the limit, and page 3 is left out.
+        using var download = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(1, "pegasus_whatsapp_media_download", new { messageId, maxInlineBytes = 150 }));
+        var (blocks, structured) = await ReadToolResultAsync(download);
+        const string notice = "Only 2 of 3 pages fit the inline limit of 150 characters; raise maxInlineBytes.";
+        Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+        Assert.Equal(notice, structured.GetProperty("notice").GetString());
+        var texts = blocks.EnumerateArray().Select(block => block.GetProperty("text").GetString()!).ToArray();
+        Assert.EndsWith(" 3 page(s); text follows per page.", texts[0], StringComparison.Ordinal);
+        Assert.Equal(notice, texts[^1]);
+        Assert.DoesNotContain(texts, text => text.Contains("contentUrl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AWhatsAppFileThatCannotBeHandedOverInlineIsWithheldWithNoContentUrl()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var brokenPdf = "not a pdf"u8.ToArray();
+        var brokenPhoto = "not a photograph"u8.ToArray();
+        await StageFileAsync(mcpFactory, "m-pdf", brokenPdf, "broken.pdf", "application/pdf");
+        await StageFileAsync(mcpFactory, "m-photo", brokenPhoto, "broken.jpg", "image/jpeg");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        await AssertWithheldAsync(
+            2,
+            await MessageIdAsync(factory, "m-pdf"),
+            "broken.pdf",
+            "application/pdf",
+            brokenPdf,
+            "The PDF could not be read for text; Pegasus has no other way to hand a WhatsApp file over.");
+        await AssertWithheldAsync(
+            3,
+            await MessageIdAsync(factory, "m-photo"),
+            "broken.jpg",
+            "image/jpeg",
+            brokenPhoto,
+            "The image could not be rendered within 102400 bytes; Pegasus has no other way to hand a WhatsApp file over.");
+
+        async Task AssertWithheldAsync(int call, Guid messageId, string fileName, string mediaType, byte[] content, string notice)
+        {
+            using var download = await PostMcpAsync(
+                client,
+                token,
+                ToolCallPayload(call, "pegasus_whatsapp_media_download", new { messageId }));
+            var (blocks, structured) = await ReadToolResultAsync(download);
+            Assert.False(structured.GetProperty("contentIncluded").GetBoolean());
+            Assert.Equal(notice, structured.GetProperty("notice").GetString());
+            var sha256 = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+            Assert.Equal(
+                $"{fileName} ({mediaType}, {content.Length} bytes, SHA-256 {sha256}). {notice}",
+                Assert.Single(blocks.EnumerateArray()).GetProperty("text").GetString());
+        }
     }
 
     [Fact]

@@ -98,26 +98,39 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         Validate(request);
         RequireRetainAuthorization(request.Actor);
-        await using var staged = new StagedArtifact(
-            await StageVerifiedAsync(request.Content, request.ContentLength, request.Sha256, cancellationToken));
+        using var stageTiming = DocumentReadTelemetry.StartReportPhase("report.custody.stage");
+        StagedArtifact stagedValue;
+        try
+        {
+            stagedValue = new StagedArtifact(
+                await StageVerifiedAsync(request.Content, request.ContentLength, request.Sha256, cancellationToken));
+        }
+        catch { stageTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        await using var staged = stagedValue;
         // The caller read these verified bytes from the intake store's own
         // content-addressed copy, so that copy is the pending copy: storing
         // and reading it back again would only find the same blob.
-        var retained = request.RetainedStorageKey is { } retainedStorageKey
-            ? quarantineArtifactStore.TryAdopt(retainedStorageKey, request.Sha256, request.ContentLength)
-            : null;
-        if (retained is null)
+        IntakeQuarantineArtifact? retained;
+        try
         {
-            staged.Content.Position = 0;
-            retained = await quarantineArtifactStore.StoreStreamAsync(
-                staged.Content, request.ContentLength, cancellationToken);
-            if (retained.ContentLength != request.ContentLength
-                || !string.Equals(retained.ContentHash, NormalizeHash(request.Sha256), StringComparison.OrdinalIgnoreCase))
+            retained = request.RetainedStorageKey is { } retainedStorageKey
+                ? quarantineArtifactStore.TryAdopt(retainedStorageKey, request.Sha256, request.ContentLength)
+                : null;
+            if (retained is null)
             {
-                throw new InvalidDataException("The retained artifact does not match the verified content.");
+                staged.Content.Position = 0;
+                retained = await quarantineArtifactStore.StoreStreamAsync(
+                    staged.Content, request.ContentLength, cancellationToken);
+                if (retained.ContentLength != request.ContentLength
+                    || !string.Equals(retained.ContentHash, NormalizeHash(request.Sha256), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("The retained artifact does not match the verified content.");
+                }
+                await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
             }
-            await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
         }
+        catch { stageTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        stageTiming?.Stop();
         return request.CaseId is { } caseId
             ? await RetainCaseAsync(caseId, request, staged, retained.StorageKey, cancellationToken)
             : await RetainHoldingAsync(request, staged, cancellationToken);
@@ -427,11 +440,18 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             // The staged stream was verified against this hash when it was staged,
             // so the Box store takes it as is instead of copying and hashing again.
-            write = documentContentStore is BoxDocumentContentStore boxStore
-                ? await boxStore.StoreVerifiedStreamAsync(
-                    address, content, filing.ContentLength, version.Sha256, cancellationToken)
-                : await documentContentStore.StoreVersionAsync(
-                    address, content, filing.ContentLength, version.Sha256, cancellationToken);
+            using var boxTiming = DocumentReadTelemetry.StartReportPhase("report.custody.box");
+            try
+            {
+                write = documentContentStore is BoxDocumentContentStore boxStore
+                    ? await boxStore.StoreVerifiedStreamAsync(
+                        address, content, filing.ContentLength, version.Sha256, cancellationToken)
+                    : await documentContentStore.StoreVersionAsync(
+                        address, content, filing.ContentLength, version.Sha256, cancellationToken);
+                boxTiming?.SetStatus(write.Disposition == DocumentContentWriteDisposition.Deferred
+                    ? System.Diagnostics.ActivityStatusCode.Error : System.Diagnostics.ActivityStatusCode.Ok);
+            }
+            catch { boxTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
         catch (HttpRequestException exception) when (filing.IsAutomaticPromotion)
         {
@@ -888,7 +908,7 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         // A garage Audit's External estimate or Repair invoice, an upload's
         // declared type say, moves the Case as it is filed.
-        if (occurrence.SemanticRole is DocumentSemanticRole.ExternalEstimate or DocumentSemanticRole.RepairInvoice)
+        if (EfDocumentCustodyStore.EndsGarageWait(occurrence.SemanticRole))
         {
             await EfCaseWorkflowStore.EndGarageWaitOnFilingAsync(
                 db, caseId, timeProvider.GetUtcNow(), cancellationToken);
@@ -1146,19 +1166,54 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         // Every caller has already found the promotion target current inside
         // the same serializable confirmation, so it is not asked again here.
-        // The completion marker and the plan are read together.
-        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, associationVersion);
-        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, associationVersion);
+        // The completion marker and the plan are read together. A filing not
+        // bound to an association version completes the plan it was filed
+        // under on this Case, an earlier build's receipt-wide plan included,
+        // under that plan's own completion key (#2656).
+        var versionedPlanKey = associationVersion is { } planVersion
+            ? AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, planVersion)
+            : null;
+        var versionedCompletionKey = associationVersion is { } completionVersion
+            ? AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, completionVersion)
+            : null;
+        var ordinaryKeys = associationVersion is null
+            ? IntakePromotionTarget.OrdinaryPlanKeys(receiptId, caseId)
+            : [];
+        var ordinaryCompletionKeys = associationVersion is null
+            ? new[]
+            {
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId),
+                AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, (long?)null)
+            }
+            : [];
         var history = await db.IntakeMutationHistory.AsNoTracking()
-            .Where(item => item.OperationKey == completionKey || item.OperationKey == planKey)
+            .Where(item => item.OperationKey == versionedPlanKey
+                || item.OperationKey == versionedCompletionKey
+                || ordinaryKeys.Contains(item.OperationKey)
+                || ordinaryCompletionKeys.Contains(item.OperationKey))
             .ToArrayAsync(cancellationToken);
-        if (history.Any(item => item.OperationKey == completionKey))
+        string completionKey;
+        IntakeMutationHistoryEntity? plan;
+        if (versionedPlanKey is not null)
+        {
+            completionKey = versionedCompletionKey!;
+            plan = history.SingleOrDefault(item => item.OperationKey == versionedPlanKey);
+        }
+        else
+        {
+            var ordinary = IntakePromotionTarget.SelectOrdinaryPlan(history, receiptId, caseId);
+            completionKey = ordinary.CompletionKey;
+            plan = ordinary.Plan;
+        }
+        // A completion counts only as this receipt's on this Case.
+        if (history.Any(item => item.OperationKey == completionKey
+                && item.IntakeReceiptId == receiptId && item.CaseId == caseId))
         {
             return true;
         }
 
-        var plan = history.SingleOrDefault(item => item.OperationKey == planKey);
-        if (plan?.CaseId != caseId || string.IsNullOrWhiteSpace(plan.AfterJson))
+        if (plan is null || plan.IntakeReceiptId != receiptId || plan.CaseId != caseId
+            || string.IsNullOrWhiteSpace(plan.AfterJson))
         {
             return false;
         }
@@ -1772,6 +1827,16 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// </summary>
     private const string CaseRootUnavailableReason = "CaseRootUnavailable";
 
+    /// <summary>
+    /// The retained attempt that is recorded once: the version's Case is no
+    /// longer where its mail files (the mail was linked to another Case, or
+    /// the Case stopped being a filing target). While that stays so, the
+    /// sweep leaves the version pending and untouched: no further attempt and
+    /// no further row (#2678). The sweep reaches this check only for a Case
+    /// that has its Box folder; a Case with none keeps the no-folder waits.
+    /// </summary>
+    private const string TargetChangedReason = "AutomaticPromotionTargetChanged";
+
     public ReconcilePendingArtifactCustody(
         IDbContextFactory<PegasusDbContext> dbContextFactory,
         IDocumentContentStore contentStore,
@@ -1796,6 +1861,10 @@ public sealed partial class ReconcilePendingArtifactCustody
         // Left out before Take, so a version that is waiting does not use up one
         // of the slots that fresh work could have had.
         var waiting = await WaitingVersionIdsAsync(db, cancellationToken);
+        // Left out before Take as well: a file whose Case is still not its
+        // mail's target is neither tried nor counted, and never stands
+        // between the batch limit and a file that can be filed.
+        var leftAlone = await LeftAloneVersionIdsAsync(db, cancellationToken);
         // A version recorded moments ago is still being filed by the request
         // that recorded it; filing it here too races that upload in Box.
         var recordedBefore = timeProvider.GetUtcNow() - PendingCustodyRetryPolicy.InlineFilingGrace;
@@ -1811,6 +1880,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 && version.PendingContentStorageKey != null
                 && version.CreatedAtUtc <= recordedBefore
                 && !waiting.Contains(version.Id)
+                && !leftAlone.Contains(version.Id)
             let lastAttempt = db.Set<ActionHistoryEntity>()
                 .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
                     && history.AggregateId == version.Id.ToString()
@@ -1838,7 +1908,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 db, candidate.Case.Id, candidate.Occurrence.OperationKey, cancellationToken);
             if (automaticPromotion is { IsCurrent: false })
             {
-                await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                 retained++;
                 continue;
             }
@@ -1869,7 +1939,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                         db, candidate.Case.Id, sendingPromotion.ReceiptId, cancellationToken,
                         sendingPromotion.AssociationVersion))
                 {
-                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                     retained++;
                     continue;
                 }
@@ -1903,7 +1973,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                     && (currentTarget!.Disposition != CaseFilingTargetDisposition.Current
                         || currentTarget.AssociationVersion != checkedPromotion.AssociationVersion))
                 {
-                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                     retained++;
                     continue;
                 }
@@ -1924,9 +1994,18 @@ public sealed partial class ReconcilePendingArtifactCustody
                         cancellationToken);
                 if (changed == 1)
                 {
+                    var confirmedAt = timeProvider.GetUtcNow();
                     await EfCaseArtifactCustody.RecordConfirmedSourceChangeAsync(
                         update, candidate.Case.Id, candidate.Occurrence.OperationKey,
-                        timeProvider.GetUtcNow(), cancellationToken);
+                        confirmedAt, cancellationToken);
+                    // A file can be replaced, removed or retyped during the Box write.
+                    // Decide the Case changes from the kept version under the lock.
+                    var filed = await CaseGarage.Kept(update)
+                        .Where(item => item.Id == candidate.Occurrence.Id
+                            && item.VersionId == candidate.Version.Id
+                            && item.CaseId == candidate.Case.Id)
+                        .Select(item => new { item.SemanticRole, item.Source, item.OperationKey })
+                        .SingleOrDefaultAsync(cancellationToken);
                     if (automaticPromotion is { } completedPromotion)
                     {
                         await EfCaseArtifactCustody.RecordFiledIntakeAssetAsync(
@@ -1938,8 +2017,24 @@ public sealed partial class ReconcilePendingArtifactCustody
                         {
                             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                                 update, candidate.Case.Id, completedPromotion.ReceiptId,
-                                completedPromotion.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
+                                completedPromotion.ExpectedCaseVersion, confirmedAt, cancellationToken);
                         }
+                    }
+                    else if (filed is { SemanticRole: DocumentSemanticRole.Image,
+                        Source: DocumentSource.Automation or DocumentSource.StaffUpload })
+                    {
+                        await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(
+                            update,
+                            candidate.Case.Id,
+                            ActionActor.SystemWorker("artifact-custody-reconciliation"),
+                            filed.OperationKey,
+                            confirmedAt,
+                            cancellationToken);
+                    }
+                    if (filed is not null && EfDocumentCustodyStore.EndsGarageWait(filed.SemanticRole))
+                    {
+                        await EfCaseWorkflowStore.EndGarageWaitOnFilingAsync(
+                            update, candidate.Case.Id, confirmedAt, cancellationToken);
                     }
                     await confirmation.CommitAsync(cancellationToken);
                     confirmed++;
@@ -1984,7 +2079,9 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// delaying attempt is newer than the longest wait and than any other
     /// retained outcome can wait, so the query reads a handful of rows at most.
     /// An attempt retained for another reason (a contended series file, a
-    /// changed Case or promotion target) is tried again at the next sweep.
+    /// changed Case) is tried again at the next sweep; one whose Case is no
+    /// longer its mail's target is recorded once and then left alone
+    /// (<see cref="TargetChangedReason"/>).
     /// </summary>
     private async Task<Guid[]> WaitingVersionIdsAsync(
         PegasusDbContext db,
@@ -1992,9 +2089,33 @@ public sealed partial class ReconcilePendingArtifactCustody
     {
         var now = timeProvider.GetUtcNow();
         var since = now - PendingCustodyRetryPolicy.LongestWait;
+        // Only a version with a delaying attempt inside the longest wait can
+        // be waiting. The attempts' time index finds those few first, so a
+        // sweep with none reads no version's history, and the history of the
+        // rest is read only for them (#2674).
+        var delayedLately = await db.Set<ActionHistoryEntity>().AsNoTracking()
+            .Where(history => history.OccurredAtUtc > since
+                && history.AggregateType == nameof(DocumentVersionEntity)
+                && history.EventKind == AttemptEvent
+                && (history.Outcome == FailedOutcome
+                    || (history.Outcome == RetainedOutcome
+                        && history.Reason == CaseRootUnavailableReason)))
+            .Select(history => history.AggregateId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        var candidateIds = delayedLately
+            .Select(aggregateId => Guid.TryParse(aggregateId, out var versionId) ? versionId : (Guid?)null)
+            .OfType<Guid>()
+            .Distinct()
+            .ToArray();
+        if (candidateIds.Length == 0)
+        {
+            return [];
+        }
         var failedLately = await (
             from version in db.Set<DocumentVersionEntity>().AsNoTracking()
-            where version.CustodyStatus == DocumentCustodyStatus.Pending
+            where candidateIds.Contains(version.Id)
+                && version.CustodyStatus == DocumentCustodyStatus.Pending
                 && version.PendingContentStorageKey != null
             // Each let is a scalar over its own correlated subquery. A let that held
             // the attempts as a query would sit in the projection and EF cannot
@@ -2036,6 +2157,87 @@ public sealed partial class ReconcilePendingArtifactCustody
             .ToArray();
     }
 
+    /// <summary>
+    /// The pending versions the sweep leaves alone: the newest attempt of each
+    /// found its Case no longer its mail's filing target
+    /// (<see cref="TargetChangedReason"/>), and that is still so now. Every such
+    /// version is judged here at every sweep, outside the batch limit, so one
+    /// whose mail has come back is offered again however many others stay
+    /// away. A version whose mail has no active association to its Case
+    /// cannot be a target and costs no read of its own.
+    /// </summary>
+    private static async Task<Guid[]> LeftAloneVersionIdsAsync(
+        PegasusDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var marked = await (
+            from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                on version.Id equals occurrence.VersionId
+            where version.CustodyStatus == DocumentCustodyStatus.Pending
+                && version.PendingContentStorageKey != null
+            let lastAttempt = db.Set<ActionHistoryEntity>()
+                .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
+                    && history.AggregateId == version.Id.ToString()
+                    && history.EventKind == AttemptEvent)
+                .Max(history => (DateTimeOffset?)history.OccurredAtUtc)
+            // The newest attempt row is the one read, by the attempts' time
+            // index, however long the version's history is.
+            where db.Set<ActionHistoryEntity>()
+                .Any(history => history.AggregateType == nameof(DocumentVersionEntity)
+                    && history.AggregateId == version.Id.ToString()
+                    && history.OccurredAtUtc == lastAttempt
+                    && history.EventKind == AttemptEvent
+                    && history.Outcome == RetainedOutcome
+                    && history.Reason == TargetChangedReason)
+            select new { version.Id, occurrence.CaseId, occurrence.OperationKey })
+            .ToArrayAsync(cancellationToken);
+        if (marked.Length == 0)
+        {
+            return [];
+        }
+        // Only a mail filing carries the reason; anything else is not held back.
+        var mailFilings = new List<(Guid VersionId, Guid CaseId, Guid ReceiptId, string OperationKey)>();
+        foreach (var item in marked)
+        {
+            if (EfCaseArtifactCustody.TryGetAutomaticPromotionReceiptId(
+                    item.OperationKey, item.CaseId, out var receiptId))
+            {
+                mailFilings.Add((item.Id, item.CaseId, receiptId, item.OperationKey));
+            }
+        }
+        if (mailFilings.Count == 0)
+        {
+            return [];
+        }
+        var receiptIds = mailFilings.Select(item => item.ReceiptId).Distinct().ToArray();
+        var associations = await db.IntakeManualAssociations.AsNoTracking()
+            .Where(association => association.IsActive && receiptIds.Contains(association.IntakeReceiptId))
+            .Select(association => new { association.IntakeReceiptId, association.CaseId })
+            .ToArrayAsync(cancellationToken);
+        var associated = associations
+            .Select(association => (association.IntakeReceiptId, association.CaseId))
+            .ToHashSet();
+        var leftAlone = new HashSet<Guid>();
+        foreach (var filing in mailFilings)
+        {
+            if (!associated.Contains((filing.ReceiptId, filing.CaseId)))
+            {
+                // The mail is on another Case or on none: the target rule
+                // answers the same without being asked.
+                leftAlone.Add(filing.VersionId);
+                continue;
+            }
+            var target = await AutomaticPromotionTargetAsync(
+                db, filing.CaseId, filing.OperationKey, cancellationToken);
+            if (target is { IsCurrent: false })
+            {
+                leftAlone.Add(filing.VersionId);
+            }
+        }
+        return [.. leftAlone];
+    }
+
     private static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(
         PegasusDbContext db,
         Guid caseId,
@@ -2053,9 +2255,11 @@ public sealed partial class ReconcilePendingArtifactCustody
             return new(receiptId, 0, false, 0, null);
         }
         var currentPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, target.AssociationVersion);
-        var oldPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        // The ordinary plans are this Case's own and, from a build before
+        // #2656, the receipt's single plan when it was made on this Case.
+        var ordinaryPlanKeys = IntakePromotionTarget.OrdinaryPlanKeys(receiptId, caseId);
         var plans = await db.IntakeMutationHistory.AsNoTracking()
-            .Where(item => item.OperationKey == currentPlanKey || item.OperationKey == oldPlanKey)
+            .Where(item => item.OperationKey == currentPlanKey || ordinaryPlanKeys.Contains(item.OperationKey))
             .ToArrayAsync(cancellationToken);
         var plan = plans.SingleOrDefault(item => item.OperationKey == currentPlanKey && item.CaseId == caseId);
         if (plan is null)
@@ -2082,7 +2286,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 select association.IntakeReceiptId).AnyAsync(cancellationToken);
             if (!failedLinkedMail)
             {
-                plan = plans.SingleOrDefault(item => item.OperationKey == oldPlanKey && item.CaseId == caseId);
+                plan = IntakePromotionTarget.SelectOrdinaryPlan(plans, receiptId, caseId).Plan;
             }
         }
         if (plan?.CaseId != caseId)

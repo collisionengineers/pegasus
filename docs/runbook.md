@@ -923,12 +923,24 @@ even though general `WhatsApp:Readers:<id>:Token` configuration syntax
 (`WhatsAppReaderIds.IsValid`) permits hyphens, repeated underscores and a
 trailing underscore. To turn it on,
 set each reader's token as a secret on the Web App, restart the Web, and give
-each office PC reader its own value ([below](#the-reader-on-the-office-pc)).
+each office PC reader its own value ([below](#the-reader-on-an-office-pc)).
 Rotating a reader's token keeps its configured `<id>` unchanged; the old token
 is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
 security event.
 
-### The reader on the office PC
+**Production starts with automatic image intake off.** The order of the
+switch-over is: set each reader's token and restart the Web; untick
+**Automatic image intake** in the WhatsApp panel of Administration ›
+Configuration and save; only then point the readers at production. Chats and
+text flow from the first load; files come only for a chat switched on by
+itself and for a message linked to a Case, until the box is ticked
+([WhatsApp](product/whatsapp.md#retention)). The test instance keeps it on.
+
+### The reader on an office PC
+
+Any number of office PCs signed in to Collision Engineers' WhatsApp account
+can each run a reader. Each has its own `<id>` and token, and Pegasus stores
+what they send once: a message by its provider id, a file by its SHA-256.
 
 The reader is `WhatsAppSync.exe`, built from `tools/WhatsAppReader.Cli` in
 the `collision-packages` repository; the publish, update and remove commands
@@ -940,10 +952,29 @@ key ring protected for that account, its position (`cursor.json.gz`) and
 `sync.log`, which holds counts and outcomes only.
 
 - **Install.** Publish into `app`, put `bridge-token.txt` (the token alone)
-  and `ear_key.json` (a copy of the key file) in the folder, and run
+  and `ear_key.json` (that PC's key file) in the folder, and run
   `app\Register-WhatsAppSyncTask.ps1 -Server <Pegasus's https address> -Start`.
   The reader takes both files in, protects them and deletes them. The first
-  load is the whole directory and the last 14 days of messages.
+  load is the whole directory and the last 14 days of messages. Windows
+  PowerShell 5.1 runs the script. A PC with no .NET runtime takes a
+  self-contained publish made on another machine
+  (`dotnet publish … -r win-x64 --self-contained true -p:Windowless=true`,
+  which builds on Linux too) and copied into `app`.
+- **The key is each PC's own.** WhatsApp Desktop's key differs between PCs
+  signed in to the same account: another PC's key file loads and decrypts
+  nothing, and `check` counts every message as a decrypt failure. Capture it
+  on the PC itself with the reader's `capture-key`, while WhatsApp Desktop is
+  open with its window. `check` with that key reads healthy before the reader
+  is registered.
+- **WhatsApp Desktop must be open, not only running.** After a restart
+  Windows starts WhatsApp's background process (`WhatsApp.Root.exe` with
+  `/nowindow`) without its window. That process holds no key and writes no
+  message to the store, so the reader has nothing new to read until someone
+  opens WhatsApp Desktop, and the reader still reports WhatsApp as open: the
+  row reads "WhatsApp store not updating" once two working hours pass.
+- **The PC stays on and signed in.** The reader runs only while its Windows
+  account is logged on. A scheduled shutdown, or a restart for Windows Update
+  that nobody signs in after, stops it until the next log-on.
 - **A new token** is a new `bridge-token.txt` dropped in the folder.
 - **Starts.** The task starts the reader at log-on and, while that account
   is logged on, offers a start every five minutes, so a reader that has
@@ -965,8 +996,10 @@ key ring protected for that account, its position (`cursor.json.gz`) and
 Each configured reader reports to Administration › Health on its own row. A row
 that reads "No recorded activity" means nothing has reached Pegasus for that
 reader since it was configured; "Needs attention" names its reason: decrypt or
-undecoded faults, WhatsApp Desktop closed on that office PC, or the reader
-silent for five minutes. No WhatsApp row raises an alert.
+undecoded faults, WhatsApp Desktop closed on that office PC, the store not
+changed for two working hours, or the reader silent for five minutes. No
+WhatsApp row raises an alert. The pages read current while any one reader is
+current, so one PC switched off shows only on its own row.
 
 The hourly sweep offers each chat's likely contacts to staff as Suggested
 links and logs `Suggested N WhatsApp chat links to contacts.` only when it
@@ -1162,9 +1195,15 @@ read counts as lower bounds.
   including Entity Framework's own service provider) and `first connection`
   (the managed-identity token and the SQL login). Query:
   `AppTraces | where Message startswith "Startup warm-up step model" | project TimeGenerated, Message`.
-- **Report phases.** A Generate or Preview records `report.photos.prepare` and
-  `report.pdf.generate`; `report.renderer.initialize` fires once per process.
-  Query: the phase query with those names.
+- **Report phases.** Generate records `report.artifact`, `report.gate.wait`,
+  `report.photos.prepare`, `report.pdf.generate`, `report.estimate.render`,
+  `report.custody.stage` and `report.custody.box` as dependencies. Query:
+  `AppDependencies | where DependencyType == "Pegasus.Report" | summarize n=count(), p50=percentile(DurationMs,50), p95=percentile(DurationMs,95) by Name, tostring(Properties["artifact.kind"])`.
+  Photo preparation properties include `photo.count`, `photo.cache_hits` and
+  `photo.cache_misses`; a miss is a cache outcome, not a count of Box requests.
+  Preview records `report.photos.prepare` and `report.pdf.generate` as events;
+  `report.renderer.initialize` fires once per process as an event. Query:
+  `AppEvents | where Name == "Pegasus.Document.Read" and tostring(Properties.phase) in ("report.photos.prepare", "report.pdf.generate", "report.renderer.initialize") | project TimeGenerated, Properties, Measurements`.
 - **Deadlocks.** A command that loses a deadlock (SQL error 1205) logs one
   warning with its statement and how long it ran. Query:
   `AppTraces | where Message startswith "SQL deadlock victim" | project TimeGenerated, AppRoleName, Message`.
@@ -1284,6 +1323,17 @@ the `CorrelationId` of its `ArtifactCustodyReconciliationAttempt` row in
 `ActionHistory`. After a failure the item waits 1, 2, 4 and 8 minutes, then 10,
 before the next try (`PendingCustodyRetryPolicy` in Core). A Case found with
 no Box folder yet waits the same way; any other retained outcome never waits.
+
+One retained outcome is recorded once and not again: `Retained` with the
+reason `AutomaticPromotionTargetChanged`. The file came with a mail that no
+longer files on that Case (the mail was linked to another Case, or the Case
+is archived or no longer accepts the pipeline's own link). The sweep then
+leaves the file as it is, pending on its Case, and writes no further row. It
+looks at every such file again at each sweep, outside its batch of 50, and
+files the file if the mail comes back to the Case. Nothing is removed from
+the first Case. The sweep checks the Case's Box folder first, so a file on a
+Case with no folder yet keeps the no-folder waits above until the Case has
+one.
 
 The sweep skips a version recorded in the last two minutes: it still belongs
 to the request uploading it to Box, and a second upload would make Box refuse

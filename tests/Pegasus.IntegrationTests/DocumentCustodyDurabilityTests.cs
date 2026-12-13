@@ -378,7 +378,8 @@ public sealed class DocumentCustodyDurabilityTests
             var occurrenceId = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "connexus-report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             await SeedCurrentDocumentAsync(
                 database, caseId, 1, "other-case-file.pdf", role: DocumentSemanticRole.Correspondence,
                 sha256: new string('b', 64));
@@ -476,7 +477,8 @@ public sealed class DocumentCustodyDurabilityTests
             var report = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             var command = new RecordRecognisedOriginalReport(
                 caseId, receiptId, report, await VersionIdAsync(database, report),
                 ActionActor.SystemWorker("intake-processing"), OriginalReportRecognitionOperationKey.For(receiptId));
@@ -563,7 +565,8 @@ public sealed class DocumentCustodyDurabilityTests
             var report = await SeedCurrentDocumentAsync(
                 database, caseId, 0, "connexus-report.pdf",
                 AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-                DocumentSemanticRole.Correspondence);
+                DocumentSemanticRole.Correspondence,
+                source: DocumentSource.Intake);
             var versionId = await VersionIdAsync(database, report);
             var editor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
             await using var scope = database.CreateAsyncScope();
@@ -2620,6 +2623,52 @@ public sealed class DocumentCustodyDurabilityTests
             2,
             await context.Set<CaseDocumentEntity>().CountAsync(document =>
                 document.CaseId == caseId && document.CustodySubfolder == CaseCustodyFolders.MarketResearch));
+    }
+
+    /// <summary>
+    /// The Not ready queue's blockers read each listed Case's documents by
+    /// type: a Garage authorisation and invoice Audit has its External
+    /// estimate only when one is filed and not generated, an original-report
+    /// Audit has its report only when one of that type is filed, another
+    /// Case's or another type's document counts for nothing, and a Case that
+    /// does not exist is left out (#2674).
+    /// </summary>
+    [Fact]
+    public async Task NotReadyBlockersReadEachCasesDocumentsByType()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estimated = await SeedCaseAsync(database, "audit", sequence: 11);
+        var generatedEstimate = await SeedCaseAsync(database, "audit", sequence: 12);
+        var reported = await SeedCaseAsync(database, "audit", sequence: 13);
+        var unreported = await SeedCaseAsync(database, "audit", sequence: 14);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Cases.Where(item => item.Id == estimated || item.Id == generatedEstimate)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode));
+        }
+        await SeedCurrentDocumentAsync(database, estimated, 0, "estimate.pdf", role: DocumentSemanticRole.ExternalEstimate);
+        await SeedCurrentDocumentAsync(
+            database, generatedEstimate, 0, "estimate.pdf",
+            role: DocumentSemanticRole.ExternalEstimate, source: DocumentSource.Generated);
+        await SeedCurrentDocumentAsync(database, reported, 0, "audit-report.pdf", role: DocumentSemanticRole.AuditReport);
+        await SeedCurrentDocumentAsync(database, unreported, 0, "instruction.pdf");
+        await SeedCurrentDocumentAsync(database, unreported, 1, "estimate.pdf", role: DocumentSemanticRole.ExternalEstimate);
+
+        IReadOnlyDictionary<Guid, NotReadyCaseBlockers> blockers;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            blockers = await scope.ServiceProvider.GetRequiredService<INotReadyCaseQueries>().GetBlockersAsync(
+                [estimated, generatedEstimate, reported, unreported, Guid.NewGuid()], CancellationToken.None);
+        }
+
+        Assert.Equal(
+            new[] { estimated, generatedEstimate, reported, unreported }.Order(),
+            blockers.Keys.Order());
+        Assert.True(blockers[estimated].VehicleGate.ExternalEstimateFiled);
+        Assert.False(blockers[generatedEstimate].VehicleGate.ExternalEstimateFiled);
+        Assert.False(blockers[reported].OriginalReportMissing);
+        Assert.True(blockers[unreported].OriginalReportMissing);
     }
 
     private static async Task<Guid> SeedCaseAsync(

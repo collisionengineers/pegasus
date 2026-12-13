@@ -51,11 +51,13 @@ public sealed class IntakeEnvelopeLimitsTests
     }
 
     [Fact]
-    public void TheFourChannelLimitsAreTheExactValuesTheyWereSetTo()
+    public void ChannelFileCountsAndByteLimitsArePinned()
     {
         Assert.Equal(100_000_000, IntakeEnvelopeLimits.MaximumContentLength);
         Assert.Equal(200_000_000L + 65_536L, IntakeEnvelopeLimits.MaximumBatchContentLength);
-        Assert.Equal(20, IntakeEnvelopeLimits.MaximumBatchFileCount);
+        Assert.Equal(75, IntakeEnvelopeLimits.MaximumManualUploadFileCount);
+        Assert.Equal(20, IntakeEnvelopeLimits.MaximumPrincipalApiFileCount);
+        Assert.Equal(20, IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount);
         Assert.Equal(31_457_280, IntakeEnvelopeLimits.MaximumPrincipalApiEnvelopeLength);
     }
 
@@ -74,7 +76,7 @@ public sealed class IntakeEnvelopeLimitsTests
             IntakeEnvelopeLimits.MaximumBatchContentLength);
         Assert.True(
             IntakeEnvelopeLimits.MaximumBatchContentLength
-                < IntakeEnvelopeLimits.MaximumBatchFileCount
+                < IntakeEnvelopeLimits.MaximumManualUploadFileCount
                     * (long)IntakeEnvelopeLimits.MaximumContentLength,
             "The multipart body budget is a pinned figure, not the file count "
                 + "times the per-file cap: deriving it would grant one request "

@@ -4,6 +4,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 using System.IO;
 using System.Security.Cryptography;
@@ -21,7 +22,6 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Vehicle;
-using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Email;
 using EstimateVatLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.EstimateVat;
@@ -476,6 +476,8 @@ public sealed partial class DetailsModel
     /// artifact it was asked for. Null until the first generation.
     /// </summary>
     public CaseReportGenerationRecord? CurrentReportGeneration { get; private set; }
+
+    public IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> ReportSentEvidenceMatches { get; private set; } = [];
 
     private const string OpenReportKey = "CaseOpenReport";
 
@@ -1042,6 +1044,18 @@ public sealed partial class DetailsModel
         catch (ArgumentException)
         {
             TempData["CaseError"] = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportDelivery.MessageRefused;
+            return RedirectToReport(id, reopenSend: true);
+        }
+
+        // The other work's documents go only with its report (operator, 13
+        // December 2026): a post naming one without it, or its report without
+        // the version the form showed, is refused, never sent short. The
+        // version alone is every form's that offers that report.
+        if (secondGenerationId is null
+            ? secondAttach is { Length: > 0 }
+            : secondExpectedGenerationVersion is null)
+        {
+            TempData["CaseError"] = StaffMailAttachmentResolver.SelectionChanged;
             return RedirectToReport(id, reopenSend: true);
         }
 

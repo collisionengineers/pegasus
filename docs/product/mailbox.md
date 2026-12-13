@@ -331,6 +331,8 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
   time. Search and filter results update in place, keeping the search field
   mounted and preserving its current text and selection while staff type.
   There is no category filter and no Unread tab.
+- The Received heading sorts the list in both directions, using the same
+  `sort=` and `dir=` query keys as the Cases list. Newest first is the default.
 - Each row shows its Case (or its Vehicle images reference linking to
   `/VehicleImages/{id}`, or none), Type, subject, sender with the Principal,
   and received time. A New instruction shows its work type beneath its Type. A
@@ -375,6 +377,11 @@ classification, association, read state, Case state or custody.
 - **Head.** The subject, a context bar with Case, Type and Query, and the
   message's outcome said once beside its Case. Previous and Next move
   through the list and are disabled at its ends.
+- **No Case Found.** In the dialog and on the full page, the opened message
+  shows one stored reason beside Case and Type. The first that applies wins,
+  in order of failed Case creation, sender refusal, unsuccessful search for
+  an existing Case, then the remaining sorting decision. With no stored
+  reason, or once the message has its Case, it shows no such explanation.
 - **Conversation.** One column, oldest first: every retained message of the
   conversation in the same mailbox, from any folder, so what Pegasus sent
   from that mailbox sits with what it received. Each is marked Received or
