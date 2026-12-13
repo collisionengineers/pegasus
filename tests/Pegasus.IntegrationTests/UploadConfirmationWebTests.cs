@@ -2895,8 +2895,16 @@ public sealed class UploadConfirmationWebTests
             // implementation. Observe committed state before replay can settle anything.
             await using var scope = factory.Services.CreateAsyncScope();
             await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
-            LinksBeforeFiling = await db.IntakeManualAssociations.CountAsync(
-                item => item.CaseId == caseId && item.IsActive, cancellationToken);
+            // Acceptance also linked the instruction. Count only this upload's
+            // processed receipts, even when two members have identical bytes.
+            LinksBeforeFiling = await (
+                from member in db.IntakeSubmissionGroupMembers
+                join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
+                join link in db.IntakeManualAssociations on work.ProcessedReceiptId equals (Guid?)link.IntakeReceiptId
+                where member.GroupId == groupId && link.CaseId == caseId && link.IsActive
+                select link.IntakeReceiptId)
+                .Distinct()
+                .CountAsync(cancellationToken);
             StateBeforeFiling = (await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
                 .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), cancellationToken))?.State;
             VersionBeforeFiling = await CaseVersionAsync(factory, caseId);
