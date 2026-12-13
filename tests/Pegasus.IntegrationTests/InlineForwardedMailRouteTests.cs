@@ -125,6 +125,31 @@ public sealed class InlineForwardedMailRouteTests
         Assert.Equal("morgan.claims@qdosassist.co.uk", route.EffectiveSender?.Address);
     }
 
+    [Fact]
+    public async Task AStaffForwardRoutesWhenTheSecondBlockRepeatsTheSameSenderWithAMailtoLink()
+    {
+        const string sender = "fern.example@pch-ltd.com";
+        var result = await ReadAsync(
+            "rowan.staff@collisionengineers.co.uk",
+            $"From: Fern Example <{sender}>\r\n"
+            + "Sent: 11 August 2031 09:12\r\n"
+            + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
+            + "Subject: FW: Inspection request\r\n\r\n"
+            + "Please see below.\r\n\r\n"
+            + $"From: {sender}<mailto:{sender}>\r\n"
+            + "Sent: 10 August 2031 16:05\r\n"
+            + "To: Claims Team <claims.example@pch-ltd.com>\r\n"
+            + "Subject: Inspection request\r\n\r\n"
+            + "Please arrange an inspection.");
+
+        var route = new PrincipalMailRoutePolicy().Evaluate(result);
+
+        Assert.Equal(sender, Assert.Single(route.OriginalIdentities).Address);
+        Assert.Equal(sender, route.EffectiveSender?.Address);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal("PCH", route.SelectedRoute?.PrincipalCode);
+    }
+
     /// <summary>
     /// A thread proves no sender when its blocks name two different external
     /// senders (which counts is not stated), when a block names someone with

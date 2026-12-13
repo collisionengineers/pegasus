@@ -78,8 +78,11 @@ public sealed class MessageModel(
         string? LinkText = null,
         string? Reason = null);
 
-    /// <summary>The head's outcome chip; null where there is nothing to state beyond what Type says.</summary>
+    /// <summary>The head's outcome chip, omitted when the message has no destination.</summary>
     public MailOutcome? Outcome { get; private set; }
+
+    /// <summary>The receipt's explanation beside Type when there is no Case.</summary>
+    public string? NoCaseReason { get; private set; }
 
     /// <summary>
     /// One file of a conversation message: its Type word, its glyph, and what
@@ -952,11 +955,11 @@ public sealed class MessageModel(
     /// <summary>
     /// The message's one outcome, decided by Core from its receipt (the one
     /// the record already read is passed, to spare a second read). A message
-    /// with no receipt has nothing to state beyond its Type, and neither has
-    /// one whose receipt reached no destination of its own.
+    /// without a destination gives its reason beside the Type without a chip.
     /// </summary>
     private async Task LoadOutcomeAsync(ActionActor actor, CancellationToken cancellationToken)
     {
+        NoCaseReason = null;
         if (Detail.Summary.IntakeReceiptId is null)
         {
             Outcome = null;
@@ -967,13 +970,22 @@ public sealed class MessageModel(
         var outcome = receipt is null
             ? null
             : await messageOutcome.ExecuteAsync(actor, receipt.Id, receipt, cancellationToken);
+        if (outcome is { Kind: AttachmentOutcomeKind.NoDestination })
+        {
+            Outcome = null;
+            if (Detail.Summary.CaseId is null && Detail.Summary.ImageIntakeId is null)
+            {
+                NoCaseReason = outcome.Reason;
+            }
+            return;
+        }
+
         // When the message's Case cell and Type already name its Vehicle images
         // record (no Case link yet), omit the duplicate Vehicle images outcome
         // chip so the dialog shows the fact once.
-        Outcome = outcome is { Kind: AttachmentOutcomeKind.NoDestination }
-            || (outcome is { Kind: AttachmentOutcomeKind.VehicleImages }
-                && Detail.Summary.CaseId is null
-                && Detail.Summary.ImageIntakeId is not null)
+        Outcome = outcome is { Kind: AttachmentOutcomeKind.VehicleImages }
+            && Detail.Summary.CaseId is null
+            && Detail.Summary.ImageIntakeId is not null
             ? null
             : Describe(outcome, receipt);
     }

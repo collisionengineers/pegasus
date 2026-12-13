@@ -826,7 +826,9 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         if (intake.establishedPrincipalCode == null && senderPrincipal === undefined) {
           const refusal = choices.length > 0
             ? `The e-mail's sender belongs to several Principals (${choices.join(", ")}) and the instruction does not say whose work it is. The e-mail waits for staff.`
-            : "Pegasus knows no Principal for this e-mail: its sender matched no route and belongs to no one active Principal Contact. The e-mail waits for staff.";
+            : intake.hasEffectiveSender
+              ? "Pegasus knows no Principal for this e-mail: its sender matched no route and belongs to no one active Principal Contact. The e-mail waits for staff."
+              : "Pegasus knows no Principal for this e-mail. The e-mail waits for staff.";
           await leftForStaff(refusal);
           log("create case left for staff", { messageId: args.messageId, missing: ["Principal"] });
           return text(refusal, true);

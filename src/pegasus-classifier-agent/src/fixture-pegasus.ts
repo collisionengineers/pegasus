@@ -248,6 +248,7 @@ export class FixturePegasus implements ClassifierPegasus {
       caseReference: created ? `REPLAY-${created.slice(0, 8)}` : null,
       classifiedCaseType: null,
       establishedPrincipalCode: "REPLAY",
+      hasEffectiveSender: true,
       senderDirectoryPrincipalCode: null,
       senderDirectoryPrincipalChoices: [],
       websiteEnquiry: false,

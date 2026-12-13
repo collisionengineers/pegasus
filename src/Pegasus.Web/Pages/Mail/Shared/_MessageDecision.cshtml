@@ -47,6 +47,10 @@
         }
         <span class="mail-context-sep" aria-hidden="true">·</span>
         <span>@OperatorLabels.Inbox.Type <strong data-context-type>@typeLabel</strong></span>
+        @if (Model.NoCaseReason is { } noCaseReason)
+        {
+            <span class="mail-outcome-reason">@noCaseReason</span>
+        }
         @if (query is { IsOpen: true })
         {
             <span class="mail-context-sep" aria-hidden="true">·</span>
