@@ -24,6 +24,25 @@ public sealed record OriginalReportField(AssessmentFieldDefinition Definition, b
 public sealed record OriginalReportFigure(string Path, int Position, string Value, string? Label = null);
 
 /// <summary>
+/// How Pegasus's reading of a marked report ended. A report with no state has
+/// not been read, or its last reading failed for a reason that may pass.
+/// </summary>
+public enum OriginalReportReadState
+{
+    /// <summary>Its figures were read and recorded.</summary>
+    Read,
+
+    /// <summary>It is not a report whose printing Pegasus can read.</summary>
+    NotRecognised,
+
+    /// <summary>It is a scan whose text has not arrived yet.</summary>
+    AwaitingOcr,
+
+    /// <summary>The file could not be opened as a document.</summary>
+    Unreadable
+}
+
+/// <summary>
 /// The values kept for each report marked as an original report: the four
 /// Original report details and the report's printed figures. They belong to the
 /// report, not to the Case's own assessment, so they are not part of

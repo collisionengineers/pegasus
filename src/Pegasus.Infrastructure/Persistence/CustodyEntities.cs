@@ -1,3 +1,4 @@
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -83,6 +84,40 @@ internal sealed class DocumentOccurrenceEntity
 
     /// <summary>Whether this image prints on a page of its own (v28 P41).</summary>
     public bool PreparationFullPage { get; set; }
+
+    /// <summary>
+    /// When the document was marked as an original report, which orders a
+    /// Case's marked reports. Null on one filed as the original report at
+    /// intake, or marked before the time was kept: those come first. Cleared
+    /// when the document's type changes away.
+    /// </summary>
+    public DateTimeOffset? OriginalReportMarkedAtUtc { get; set; }
+
+    /// <summary>How the marked report's reading ended; null until it has been read.</summary>
+    public OriginalReportReadState? OriginalReportReadState { get; set; }
+}
+
+/// <summary>
+/// One value of one report marked as an original report
+/// (<see cref="OriginalReportFields"/>). A standalone Audit's first marked
+/// report keeps its four details as the Case's assessment fields instead; every
+/// other value of a marked report is here. A row with no value is one somebody
+/// cleared, so a later reading does not put it back.
+/// </summary>
+internal sealed class OriginalReportValueEntity
+{
+    public Guid OccurrenceId { get; set; }
+    public required string FieldPath { get; set; }
+
+    /// <summary>0, or the printed valuation adjustment's place in print order.</summary>
+    public int Position { get; set; }
+    public string? Value { get; set; }
+
+    /// <summary>The label the report printed beside a valuation adjustment.</summary>
+    public string? Label { get; set; }
+    public required string RecordedByKind { get; set; }
+    public required string RecordedBy { get; set; }
+    public DateTimeOffset RecordedAtUtc { get; set; }
 }
 
 /// <summary>

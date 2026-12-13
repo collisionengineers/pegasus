@@ -154,6 +154,7 @@ pegasus_web_runtime_role,G,DELETE,GlassRepairEstimateSessions
 pegasus_web_runtime_role,G,DELETE,GuideValuationFetches
 pegasus_web_runtime_role,G,DELETE,IntakeAllocationAttempts
 pegasus_web_runtime_role,G,DELETE,IntakeAssetTags
+pegasus_web_runtime_role,G,DELETE,OriginalReportValues
 pegasus_web_runtime_role,G,DELETE,StaffNotifications
 pegasus_web_runtime_role,G,DELETE,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,DELETE,TriageResponseEvidenceLinks
@@ -243,6 +244,7 @@ pegasus_web_runtime_role,G,INSERT,OpenIddictAuthorizations
 pegasus_web_runtime_role,G,INSERT,OpenIddictTokens
 pegasus_web_runtime_role,G,INSERT,OrganizationAdministrationOperations
 pegasus_web_runtime_role,G,INSERT,Organizations
+pegasus_web_runtime_role,G,INSERT,OriginalReportValues
 pegasus_web_runtime_role,G,INSERT,PhotoCaptureItems
 pegasus_web_runtime_role,G,INSERT,PhotoCaptureTokens
 pegasus_web_runtime_role,G,INSERT,PhotoCaptures
@@ -384,6 +386,7 @@ pegasus_web_runtime_role,G,SELECT,OpenIddictScopes
 pegasus_web_runtime_role,G,SELECT,OpenIddictTokens
 pegasus_web_runtime_role,G,SELECT,OrganizationAdministrationOperations
 pegasus_web_runtime_role,G,SELECT,Organizations
+pegasus_web_runtime_role,G,SELECT,OriginalReportValues
 pegasus_web_runtime_role,G,SELECT,PhotoCaptureItems
 pegasus_web_runtime_role,G,SELECT,PhotoCaptureTokens
 pegasus_web_runtime_role,G,SELECT,PhotoCaptures
@@ -489,6 +492,7 @@ pegasus_web_runtime_role,G,UPDATE,OpenIddictApplications
 pegasus_web_runtime_role,G,UPDATE,OpenIddictAuthorizations
 pegasus_web_runtime_role,G,UPDATE,OpenIddictTokens
 pegasus_web_runtime_role,G,UPDATE,Organizations
+pegasus_web_runtime_role,G,UPDATE,OriginalReportValues
 pegasus_web_runtime_role,G,UPDATE,PhotoCaptureItems
 pegasus_web_runtime_role,G,UPDATE,PhotoCaptureTokens
 pegasus_web_runtime_role,G,UPDATE,PhotoCaptures
@@ -664,6 +668,7 @@ pegasus_worker_runtime_role,G,DELETE,IntakeAllocationAttempts
 pegasus_worker_runtime_role,G,DELETE,IntakeCaseMatchDecisions
 pegasus_worker_runtime_role,G,DELETE,IntakeMailClassificationDecisions
 pegasus_worker_runtime_role,G,DELETE,IntakeSearchDocuments
+pegasus_worker_runtime_role,G,DELETE,OriginalReportValues
 pegasus_worker_runtime_role,G,DELETE,RetainedWhatsAppMessages
 pegasus_worker_runtime_role,G,DELETE,StaffNotifications
 pegasus_worker_runtime_role,G,DELETE,WhatsAppBurstClaimMembers
@@ -726,6 +731,7 @@ pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroupHistory
 pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroupMembers
 pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroups
 pegasus_worker_runtime_role,G,INSERT,IntakeWorkItems
+pegasus_worker_runtime_role,G,INSERT,OriginalReportValues
 pegasus_worker_runtime_role,G,INSERT,PhotoCaptureBatches
 pegasus_worker_runtime_role,G,INSERT,PrincipalSequenceLineages
 pegasus_worker_runtime_role,G,INSERT,RetainedInstructionAnalyses
@@ -816,6 +822,7 @@ pegasus_worker_runtime_role,G,SELECT,IntakeSubmissionGroupMembers
 pegasus_worker_runtime_role,G,SELECT,IntakeSubmissionGroups
 pegasus_worker_runtime_role,G,SELECT,IntakeWorkItems
 pegasus_worker_runtime_role,G,SELECT,Organizations
+pegasus_worker_runtime_role,G,SELECT,OriginalReportValues
 pegasus_worker_runtime_role,G,SELECT,PhotoCaptureBatches
 pegasus_worker_runtime_role,G,SELECT,PhotoCaptureItems
 pegasus_worker_runtime_role,G,SELECT,PhotoCaptureTokens
@@ -897,6 +904,7 @@ pegasus_worker_runtime_role,G,UPDATE,IntakeReceipts
 pegasus_worker_runtime_role,G,UPDATE,IntakeStagedReceipts
 pegasus_worker_runtime_role,G,UPDATE,IntakeSubmissionGroups
 pegasus_worker_runtime_role,G,UPDATE,IntakeWorkItems
+pegasus_worker_runtime_role,G,UPDATE,OriginalReportValues
 pegasus_worker_runtime_role,G,UPDATE,PhotoCaptureBatches
 pegasus_worker_runtime_role,G,UPDATE,PhotoCaptureItems
 pegasus_worker_runtime_role,G,UPDATE,PhotoCaptures

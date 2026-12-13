@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -80,6 +81,9 @@ internal static class CustodyModelConfiguration
             {
                 table.HasCheckConstraint("CK_DocumentOccurrences_Rotation", "[RotationDegrees] IN (0, 90, 180, 270)");
                 table.HasCheckConstraint("CK_DocumentOccurrences_Crop", "([CropLeft] IS NULL AND [CropTop] IS NULL AND [CropWidth] IS NULL AND [CropHeight] IS NULL) OR ([CropLeft] BETWEEN 0 AND 1 AND [CropTop] BETWEEN 0 AND 1 AND [CropWidth] > 0 AND [CropWidth] <= 1 AND [CropHeight] > 0 AND [CropHeight] <= 1 AND [CropLeft] + [CropWidth] <= 1 AND [CropTop] + [CropHeight] <= 1)");
+                table.HasCheckConstraint(
+                    "CK_DocumentOccurrences_OriginalReportReadState",
+                    "[OriginalReportReadState] IS NULL OR [OriginalReportReadState] IN (N'Read', N'NotRecognised', N'AwaitingOcr', N'Unreadable')");
             });
             entity.HasKey(value => value.Id);
             entity.Property(value => value.SemanticRole).HasConversion<string>().HasMaxLength(32).IsRequired();
@@ -92,6 +96,7 @@ internal static class CustodyModelConfiguration
             entity.Property(value => value.CropWidth).HasPrecision(8, 7);
             entity.Property(value => value.CropHeight).HasPrecision(8, 7);
             entity.Property(value => value.PreparedBy).HasMaxLength(200);
+            entity.Property(value => value.OriginalReportReadState).HasConversion<string>().HasMaxLength(20);
             entity.HasIndex(value => new { value.CaseId, value.OperationKey }).IsUnique();
             entity.HasIndex(value => new { value.CaseId, value.DocumentId });
             // The Case's paged document list reads newest first by this key.
@@ -102,9 +107,32 @@ internal static class CustodyModelConfiguration
             // and the source come with the key, so no probe scans the table.
             entity.HasIndex(value => new { value.CaseId, value.SemanticRole })
                 .IncludeProperties(value => new { value.VersionId, value.Source });
+            // The marked reports the Worker has still to read, found on its
+            // timer without walking every document.
+            entity.HasIndex(value => value.OriginalReportReadState)
+                .HasFilter("[SemanticRole] = N'AuditReport'")
+                .IncludeProperties(value => new { value.CaseId, value.VersionId });
             entity.HasOne<CaseEntity>().WithMany().HasForeignKey(value => value.CaseId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CaseDocumentEntity>().WithMany().HasForeignKey(value => value.DocumentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<DocumentVersionEntity>().WithMany().HasForeignKey(value => value.VersionId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OriginalReportValueEntity>(entity =>
+        {
+            entity.ToTable("OriginalReportValues", table =>
+            {
+                table.HasCheckConstraint("CK_OriginalReportValues_Position", "[Position] >= 0");
+                table.HasCheckConstraint(
+                    "CK_OriginalReportValues_RecordedByKind",
+                    "[RecordedByKind] IN (N'Staff', N'Automation')");
+            });
+            entity.HasKey(value => new { value.OccurrenceId, value.FieldPath, value.Position });
+            entity.Property(value => value.FieldPath).HasMaxLength(60).IsRequired();
+            entity.Property(value => value.Value).HasMaxLength(200);
+            entity.Property(value => value.Label).HasMaxLength(OriginalReportFields.MaximumLabelLength);
+            entity.Property(value => value.RecordedByKind).HasMaxLength(20).IsRequired();
+            entity.Property(value => value.RecordedBy).HasMaxLength(200).IsRequired();
+            entity.HasOne<DocumentOccurrenceEntity>().WithMany().HasForeignKey(value => value.OccurrenceId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<ImageTagEntity>(entity =>

@@ -83,6 +83,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseDueChaserEntity> CaseDueChasers => Set<CaseDueChaserEntity>();
     internal DbSet<CaseAssessmentFieldEntity> CaseAssessmentFields =>
         Set<CaseAssessmentFieldEntity>();
+    internal DbSet<OriginalReportValueEntity> OriginalReportValues => Set<OriginalReportValueEntity>();
     internal DbSet<CaseEstimateLineEntity> CaseEstimateLines => Set<CaseEstimateLineEntity>();
     internal DbSet<CaseRepairSpecificationEntity> CaseRepairSpecifications =>
         Set<CaseRepairSpecificationEntity>();
