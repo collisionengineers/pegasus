@@ -1827,6 +1827,15 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// </summary>
     private const string CaseRootUnavailableReason = "CaseRootUnavailable";
 
+    /// <summary>
+    /// The retained attempt that is recorded once: the version's Case is no
+    /// longer where its mail files (the mail was linked to another Case, or
+    /// the Case stopped being a filing target). While that stays so, the
+    /// sweep leaves the version pending and untouched: no further attempt and
+    /// no further row (#2678).
+    /// </summary>
+    private const string TargetChangedReason = "AutomaticPromotionTargetChanged";
+
     public ReconcilePendingArtifactCustody(
         IDbContextFactory<PegasusDbContext> dbContextFactory,
         IDocumentContentStore contentStore,
@@ -1871,11 +1880,29 @@ public sealed partial class ReconcilePendingArtifactCustody
                     && history.AggregateId == version.Id.ToString()
                     && history.EventKind == AttemptEvent)
                 .Max(history => (DateTimeOffset?)history.OccurredAtUtc)
-            orderby lastAttempt == null descending, lastAttempt, version.CreatedAtUtc, version.Id
-            select new { Version = version, Document = document, Occurrence = occurrence, Case = caseEntity })
+            // The version's newest attempt found its Case no longer its mail's
+            // target. It is judged again below, after every other candidate,
+            // so it never takes a slot other work could have had. The read is
+            // of that one newest row, however long the version's history is.
+            let targetChangedLast = db.Set<ActionHistoryEntity>()
+                .Any(history => history.AggregateType == nameof(DocumentVersionEntity)
+                    && history.AggregateId == version.Id.ToString()
+                    && history.OccurredAtUtc == lastAttempt
+                    && history.EventKind == AttemptEvent
+                    && history.Outcome == RetainedOutcome
+                    && history.Reason == TargetChangedReason)
+            orderby targetChangedLast, lastAttempt == null descending, lastAttempt, version.CreatedAtUtc, version.Id
+            select new
+            {
+                Version = version,
+                Document = document,
+                Occurrence = occurrence,
+                Case = caseEntity,
+                LeftAlone = targetChangedLast
+            })
             .Take(maximumItems)
             .ToArrayAsync(cancellationToken);
-        var confirmed = 0; var retained = 0; var failures = 0;
+        var confirmed = 0; var retained = 0; var failures = 0; var leftAlone = 0;
         string? firstFailure = null;
         using var batch = contentStore is BoxDocumentContentStore boxStore
             ? boxStore.BeginFolderProofBatch()
@@ -1893,7 +1920,14 @@ public sealed partial class ReconcilePendingArtifactCustody
                 db, candidate.Case.Id, candidate.Occurrence.OperationKey, cancellationToken);
             if (automaticPromotion is { IsCurrent: false })
             {
-                await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                if (candidate.LeftAlone)
+                {
+                    // Recorded already and still so: nothing is tried, read or
+                    // written, and the version is not one of this run's candidates.
+                    leftAlone++;
+                    continue;
+                }
+                await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                 retained++;
                 continue;
             }
@@ -1924,7 +1958,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                         db, candidate.Case.Id, sendingPromotion.ReceiptId, cancellationToken,
                         sendingPromotion.AssociationVersion))
                 {
-                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                     retained++;
                     continue;
                 }
@@ -1958,7 +1992,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                     && (currentTarget!.Disposition != CaseFilingTargetDisposition.Current
                         || currentTarget.AssociationVersion != checkedPromotion.AssociationVersion))
                 {
-                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                     retained++;
                     continue;
                 }
@@ -2029,7 +2063,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 failures++;
             }
         }
-        return new(candidates.Length, confirmed, retained, failures, firstFailure);
+        return new(candidates.Length - leftAlone, confirmed, retained, failures, firstFailure);
     }
 
     /// <summary>
@@ -2039,7 +2073,9 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// delaying attempt is newer than the longest wait and than any other
     /// retained outcome can wait, so the query reads a handful of rows at most.
     /// An attempt retained for another reason (a contended series file, a
-    /// changed Case or promotion target) is tried again at the next sweep.
+    /// changed Case) is tried again at the next sweep; one whose Case is no
+    /// longer its mail's target is recorded once and then left alone
+    /// (<see cref="TargetChangedReason"/>).
     /// </summary>
     private async Task<Guid[]> WaitingVersionIdsAsync(
         PegasusDbContext db,

@@ -1777,6 +1777,11 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         Assert.Equal((0, 1), (reconciled.Confirmed, reconciled.Retained));
         Assert.Equal(writesBefore, store.WriteCount);
+        // The next sweep leaves it alone: the one row below stays the only one.
+        var again = await new ReconcilePendingArtifactCustody(
+            factory, store, artifacts, PastInlineFilingGrace()).ExecuteAsync(10, default);
+        Assert.Equal((0, 0), (again.Candidates, again.Retained));
+        Assert.Equal(writesBefore, store.WriteCount);
         await using (var db = await database.CreateContextAsync())
         {
             Assert.Equal(DocumentCustodyStatus.Pending, await db.Set<DocumentVersionEntity>()
@@ -2617,6 +2622,117 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     /// <summary>
+    /// A file whose mail no longer belongs to its Case is recorded once as
+    /// retained with the target-changed reason. Every later sweep leaves it
+    /// pending and untouched: nothing is read, nothing more is recorded, and
+    /// it is not one of the run's candidates (#2678).
+    /// </summary>
+    [Fact]
+    public async Task AFileWhoseMailLeftItsCaseIsRecordedOnceAndThenLeftAlone()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1, MailFiledElsewhereKey(caseId));
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+        var reconciler = new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock);
+
+        var first = await reconciler.ExecuteAsync(50, default);
+        var second = await reconciler.ExecuteAsync(50, default);
+        var third = await reconciler.ExecuteAsync(50, default);
+
+        Assert.Equal((1, 0, 1, 0), (first.Candidates, first.Confirmed, first.Retained, first.Failures));
+        Assert.Equal((0, 0, 0, 0), (second.Candidates, second.Confirmed, second.Retained, second.Failures));
+        Assert.Equal((0, 0, 0, 0), (third.Candidates, third.Confirmed, third.Retained, third.Failures));
+        Assert.Equal(0, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(item => item.Id == versionId);
+        Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+        Assert.Equal("pending-1", version.PendingContentStorageKey);
+        var attempt = await verify.ActionHistory.AsNoTracking()
+            .SingleAsync(value => value.EventKind == "ArtifactCustodyReconciliationAttempt");
+        Assert.Equal("Retained", attempt.Outcome);
+        Assert.Equal("AutomaticPromotionTargetChanged", attempt.Reason);
+        Assert.Equal(versionId.ToString(), attempt.AggregateId);
+    }
+
+    /// <summary>
+    /// A left-alone file is judged after every other candidate. Its last
+    /// attempt is the older of the two here, so it would take the only slot
+    /// if it were ordered with the rest.
+    /// </summary>
+    [Fact]
+    public async Task ALeftAloneFileDoesNotUseUpASlot()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid leftAloneId;
+        Guid otherId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            leftAloneId = AddPendingVersion(db, caseId, 1, MailFiledElsewhereKey(caseId));
+            AddAttempt(db, leftAloneId, "Retained", clock.GetUtcNow().AddMinutes(-30),
+                retainedReason: "AutomaticPromotionTargetChanged");
+            otherId = AddPendingVersion(db, caseId, 2);
+            AddAttempt(db, otherId, "Retained", clock.GetUtcNow().AddMinutes(-1));
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(1, default);
+
+        Assert.Equal(1, result.Candidates);
+        Assert.Equal(1, artifacts.ReadCount);
+        await using var verify = await database.CreateContextAsync();
+        var attempts = await verify.ActionHistory
+            .Where(value => value.EventKind == "ArtifactCustodyReconciliationAttempt")
+            .ToArrayAsync();
+        Assert.Equal(1, attempts.Count(value => value.AggregateId == leftAloneId.ToString()));
+        Assert.Equal(2, attempts.Count(value => value.AggregateId == otherId.ToString()));
+    }
+
+    /// <summary>
+    /// The target-changed row holds nothing back by itself: the version is
+    /// judged again at each sweep, and one whose Case is where it files is
+    /// tried like any other candidate.
+    /// </summary>
+    [Fact]
+    public async Task AVersionRecordedAsTargetChangedIsTriedOnceItsCaseIsItsTarget()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        await using (var db = await database.CreateContextAsync())
+        {
+            var versionId = AddPendingVersion(db, caseId, 1);
+            AddAttempt(db, versionId, "Retained", clock.GetUtcNow().AddDays(-3),
+                retainedReason: "AutomaticPromotionTargetChanged");
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(50, default);
+
+        Assert.Equal(1, result.Candidates);
+        Assert.Equal(1, artifacts.ReadCount);
+    }
+
+    /// <summary>
     /// The sweep swallows a failed candidate, so its log line is the only place
     /// that says why: the exception type and message, once, at Warning, and the
     /// type is returned for the Worker's count line.
@@ -2687,7 +2803,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
             && entry.Message.Contains("could not be recorded", StringComparison.Ordinal));
     }
 
-    private static Guid AddPendingVersion(PegasusDbContext db, Guid caseId, int ordinal)
+    private static Guid AddPendingVersion(
+        PegasusDbContext db, Guid caseId, int ordinal, string? operationKey = null)
     {
         var documentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
@@ -2724,10 +2841,17 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Source = DocumentSource.Generated,
             SourceOccurrenceIdentity = $"pending-{ordinal}",
             RecordedAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(ordinal),
-            OperationKey = $"pending-{ordinal}"
+            OperationKey = operationKey ?? $"pending-{ordinal}"
         });
         return versionId;
     }
+
+    /// <summary>
+    /// The filing key of a mail's file on this Case when the mail has no
+    /// active association to it, as after the mail was linked to another Case.
+    /// </summary>
+    private static string MailFiledElsewhereKey(Guid caseId) =>
+        AutomaticCaseEvidencePromotionOperationKey.For(caseId, Guid.NewGuid(), Guid.NewGuid());
 
     /// <summary>
     /// A retained attempt defaults to a reason that does not delay the version
