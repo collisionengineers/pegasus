@@ -355,7 +355,7 @@ public sealed class AutomationDocumentIngressTests
                     new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, $"shift:{fixtureId}")),
                 CancellationToken.None);
             Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
-            await AutomationMcpTestSupport.SeedPrincipalAsync(services);
+            _ = await SeededPrincipals.QdosAsync(services);
             var accepted = await services.GetRequiredService<IAcceptIntake>().ExecuteAsync(
                 new(
                     receipt.Id,
