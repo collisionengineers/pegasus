@@ -948,11 +948,6 @@ public static class CaseWorkspacePolicy
     /// </summary>
     private static CaseWorkspaceOriginalReport ValidateOriginalReport(CaseWorkspaceOriginalReport report)
     {
-        if (report.OccurrenceId == Guid.Empty)
-        {
-            throw new ArgumentException("A document occurrence identifier is required.", nameof(report));
-        }
-
         var values = new SortedDictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (path, value) in report.Values)
         {

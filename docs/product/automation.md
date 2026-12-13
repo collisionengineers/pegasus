@@ -1089,8 +1089,9 @@ Quoted exactly:
   (an `original_report.*` value sent among the Case's own assessment fields),
   "The field path '{path}' is not one an original report is saved with.",
   "Name the original report the values belong to:
-  originalReportOccurrenceId.", "Authorise garage is not offered on this Case.",
-  "Undo garage authorisation is not offered on this Case."; history reasons
+  originalReportOccurrenceId.", and on a value `pegasus_vocabulary_get` lists
+  that nobody may change, "Shown as the report printed it."; "Authorise garage
+  is not offered on this Case.", "Undo garage authorisation is not offered on this Case."; history reasons
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."

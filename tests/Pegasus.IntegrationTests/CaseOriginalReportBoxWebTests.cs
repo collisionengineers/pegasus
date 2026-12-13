@@ -163,17 +163,71 @@ public sealed class CaseOriginalReportBoxWebTests
         Assert.True(editing.IsEditable);
         Assert.Equal(
             OriginalReportFields.Definitions.Values
-                .Where(field => field.IsEditable && field.Path != OriginalReportFields.MileageUnit)
+                .Where(field => field.IsEditable)
                 .Select(field => field.Path)
                 .Order(StringComparer.Ordinal),
             editing.Figures.Concat(editing.More)
-                .Where(row => row.Editor is not null)
-                .Select(row => row.Key)
+                .SelectMany(row => new[] { row, row.Unit })
+                .Where(row => row?.Editor is not null)
+                .Select(row => row!.Key)
                 .Order(StringComparer.Ordinal));
 
         var ours = OriginalReportBoxView.Of([Laird], Ours, null, editing: true)!;
         Assert.False(ours.IsEditable);
         Assert.DoesNotContain(ours.Figures.Concat(ours.More), row => row.Editor is not null);
+    }
+
+    /// <summary>
+    /// A marked report's mileage is edited with its own unit, miles where the
+    /// report states none; read, the unit is in the figure.
+    /// </summary>
+    [Fact]
+    public void AMarkedReportsMileageIsEditedWithItsUnit()
+    {
+        Assert.Equal(("kilometres", "Kilometres"), Unit(Laird, editing: true));
+        Assert.Equal(("miles", "Miles"), Unit(Connexus, editing: true));
+        Assert.Null(Unit(Laird, editing: false));
+
+        static (string?, string?)? Unit(MarkedOriginalReport report, bool editing) =>
+            Assert.Single(
+                OriginalReportBoxView.Of([report], null, null, editing)!.Figures,
+                row => row.Key == OriginalReportFields.Mileage).Unit is { } unit
+                    ? (unit.Value, unit.Text)
+                    : null;
+    }
+
+    /// <summary>
+    /// The unit is saved with a mileage, never alone, and a typed mileage takes
+    /// the unit shown beside it, so a later reading cannot give it another.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "kilometres", null, null)]
+    [InlineData("", "30500", "kilometres", "30500", "kilometres")]
+    [InlineData("", "30500", "miles", "30500", "miles")]
+    [InlineData("30500", "30500", "kilometres", null, "kilometres")]
+    public async Task AReportsMileageUnitIsSavedWithItsMileage(
+        string openedMileage, string mileage, string unit, string? savedMileage, string? savedUnit)
+    {
+        var store = Case();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Reports(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+
+        using var saved = await SaveAsync(
+            workspace,
+            ("originalReportId", First.ToString("D")),
+            (CaseWorkspaceLabels.OriginalReportBox.OpenedName(OriginalReportFields.Mileage), openedMileage),
+            (CaseWorkspaceLabels.OriginalReportBox.FormName(OriginalReportFields.Mileage), mileage),
+            (CaseWorkspaceLabels.OriginalReportBox.OpenedName(OriginalReportFields.MileageUnit), "miles"),
+            (CaseWorkspaceLabels.OriginalReportBox.FormName(OriginalReportFields.MileageUnit), unit));
+
+        AssertPrg(saved, store.CaseId);
+        var values = Assert.Single(store.Saves).OriginalReport?.Values;
+        Assert.Equal(savedUnit is null, values is null);
+        Assert.Equal(savedMileage, values?.GetValueOrDefault(OriginalReportFields.Mileage));
+        Assert.Equal(savedUnit, values?.GetValueOrDefault(OriginalReportFields.MileageUnit));
     }
 
     /// <summary>
@@ -205,6 +259,7 @@ public sealed class CaseOriginalReportBoxWebTests
             $"name=\"{CaseWorkspaceLabels.OriginalReportBox.FormName(OriginalReportFields.EngineersValue)}\"",
             editing,
             StringComparison.Ordinal);
+        Assert.Matches("data-typed-with=\"f-original-report-mileage\"[\\s\\S]*?value=\"kilometres\" selected", editing);
     }
 
     /// <summary>

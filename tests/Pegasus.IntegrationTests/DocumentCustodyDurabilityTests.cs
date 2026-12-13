@@ -2821,6 +2821,54 @@ public sealed class DocumentCustodyDurabilityTests
                     .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
         });
 
+    /// <summary>
+    /// A mileage staff type in kilometres stays with its own report: another
+    /// marked report's and the Case's own odometer are as they were.
+    /// </summary>
+    [Fact]
+    public Task AReportsMileageInKilometresIsItsOwn() =>
+        WithDatabaseAsync(async database =>
+        {
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+            var first = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+            var second = await SeedCurrentDocumentAsync(database, caseId, 1, "scan.pdf");
+            await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
+            await MarkReportAsync(database, caseId, second, new(OriginalReportReadState.Unreadable));
+            var odometer = await OdometerAsync();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            await using var scope = database.CreateAsyncScope();
+
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                await SaveReportRequestAsync(
+                    database, scope.ServiceProvider, caseId, actor, second,
+                    (OriginalReportFields.Mileage, "30500"),
+                    (OriginalReportFields.MileageUnit, "kilometres")),
+                CancellationToken.None);
+
+            var reports = await scope.ServiceProvider.GetRequiredService<IMarkedOriginalReportQueries>()
+                .ListAsync(caseId, CancellationToken.None);
+            Assert.Equal([first, second], reports.Select(report => report.OccurrenceId));
+            Assert.Equal("30500", reports[1].Value(OriginalReportFields.Mileage));
+            Assert.Equal("kilometres", reports[1].Value(OriginalReportFields.MileageUnit));
+            Assert.NotEqual("30500", reports[0].Value(OriginalReportFields.Mileage));
+            Assert.NotEqual("kilometres", reports[0].Value(OriginalReportFields.MileageUnit));
+            Assert.Equal(odometer, await OdometerAsync());
+
+            async Task<string[]> OdometerAsync()
+            {
+                await using var context = await database.CreateContextAsync();
+                return await context.CaseDataFields
+                    .Where(item => item.WorkId == caseId
+                        && (item.FieldName == CaseDataFieldNames.VehicleMileage
+                            || item.FieldName == CaseDataFieldNames.VehicleMileageUnit))
+                    .OrderBy(item => item.FieldName)
+                    .ThenBy(item => item.ValueKind)
+                    .Select(item => item.FieldName + "=" + item.Value)
+                    .ToArrayAsync();
+            }
+        });
+
     private static readonly OriginalReportReading ConnexusReading = new(
         new string('a', 64), "Connexus Vehicle Assessors", "2026-03-09", "unroadworthy", "repairable", false, 28136, "miles")
     {

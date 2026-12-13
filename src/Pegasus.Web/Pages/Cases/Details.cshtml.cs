@@ -2467,8 +2467,8 @@ public sealed partial class DetailsModel(
             return DisplayValue(field, value ?? string.Empty);
         }
         if (OriginalReport is { } box
-            && box.Figures.Concat(box.More).FirstOrDefault(row =>
-                field == CaseWorkspaceLabels.OriginalReportBox.FormName(row.Key)) is { } reportFigure)
+            && box.Figures.Concat(box.More).SelectMany(row => new[] { row, row.Unit }).FirstOrDefault(row =>
+                row is not null && field == CaseWorkspaceLabels.OriginalReportBox.FormName(row.Key)) is { } reportFigure)
         {
             return reportFigure.Text ?? DisplayValue(field, string.Empty);
         }

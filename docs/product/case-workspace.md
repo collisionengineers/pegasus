@@ -378,8 +378,10 @@ the same on both [views](#inspection-and-audit-views).
   its own, Contract repair, under the repair cost, with neither inc nor ex
   VAT, since the report states neither. Where it prints its ordinary totals as
   £0.00 beside that sum, Repair cost inc VAT is blank and its other £0.00
-  costs are left out; its outcome stays what it prints. In the edit session
-  the line is there on every marked report, as the others are.
+  costs are left out; its outcome stays what it prints. A contract repair sum
+  printed as £0.00 counts as none: it has no line, and the repair cost stays
+  as printed. In the edit session the line is there on every marked report, as
+  the others are.
 - Roadworthiness and Outcome take only a word their list holds. Outcome never
   reads Cash in lieu or Contract repair.
 - **Our own report's** figures are read from the newest primary generation's
@@ -387,7 +389,9 @@ the same on both [views](#inspection-and-audit-views).
   from a card; until that report exists every one is the absent glyph. They
   are never edited in the box.
 - **Editing.** In the session staff correct a marked report's values in their
-  rows and Done saves them with the Case. Settlement, repair duration, the
+  rows and Done saves them with the Case. A mileage has its own unit beside it,
+  miles where the report states none, saved with the mileage and never alone;
+  it is not the Case's own odometer. Settlement, repair duration, the
   guide's name and the printed adjustments are shown as printed. Assessors
   are offered from Core's third-party report profiles, others typed; a new
   firm is a code change.

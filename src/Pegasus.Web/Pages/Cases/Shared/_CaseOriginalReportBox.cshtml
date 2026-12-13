@@ -110,7 +110,7 @@
             @if (row.Editor is { } editor)
             {
                 var name = BoxLabels.FormName(row.Key);
-                <dd class="figure-edit">
+                <dd class="figure-edit @(row.Unit is null ? null : "figure-edit--unit")">
                     <input type="hidden" name="@BoxLabels.OpenedName(row.Key)" form="case-edit-form" value="@row.Value" />
                     @switch (editor.Type)
                     {
@@ -136,6 +136,17 @@
                         default:
                             <input id="@id" class="fi" name="@name" form="case-edit-form" maxlength="@editor.MaximumLength" value="@row.Value" list="@(row.Key == AssessmentVocabulary.OriginalReportAssessor ? AssessorList : null)" />
                             break;
+                    }
+                    @if (row.Unit is { Editor: { } units } unit)
+                    {
+                        @* Saved with the mileage, never alone, as the Vehicle section's is. *@
+                        <input type="hidden" name="@BoxLabels.OpenedName(unit.Key)" form="case-edit-form" value="@unit.Value" />
+                        <select id="@(id)-unit" class="fi" name="@BoxLabels.FormName(unit.Key)" form="case-edit-form" aria-label="@unit.Label" data-typed-with="@id">
+                            @foreach (var code in units.Codes ?? [])
+                            {
+                                <option value="@code" selected="@(unit.Value == code)">@OriginalReportBoxView.UnitWord(code)</option>
+                            }
+                        </select>
                     }
                 </dd>
             }

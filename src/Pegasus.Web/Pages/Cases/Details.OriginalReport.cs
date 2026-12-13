@@ -106,6 +106,8 @@ public sealed partial class DetailsModel
     /// <summary>
     /// The values of the box this save posts that staff changed, or null when
     /// they changed none, so a save of another section never names the report.
+    /// The mileage's unit is saved with a mileage, never alone, and a changed
+    /// mileage takes the unit shown beside it.
     /// </summary>
     private static CaseWorkspaceOriginalReport? SubmittedOriginalReport(
         Guid? occurrenceId,
@@ -120,6 +122,15 @@ public sealed partial class DetailsModel
         var changed = posted
             .Where(value => (opened?.GetValueOrDefault(value.Key) ?? string.Empty) != (value.Value ?? string.Empty))
             .ToDictionary(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(posted.GetValueOrDefault(OriginalReportFields.Mileage)))
+        {
+            changed.Remove(OriginalReportFields.MileageUnit);
+        }
+        else if (changed.ContainsKey(OriginalReportFields.Mileage)
+            && posted.TryGetValue(OriginalReportFields.MileageUnit, out var unit))
+        {
+            changed[OriginalReportFields.MileageUnit] = unit;
+        }
         return changed.Count == 0 ? null : new(report, changed);
     }
 }

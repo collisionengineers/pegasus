@@ -1,5 +1,6 @@
 using System.Globalization;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Reports;
 using Pegasus.Web.Presentation;
 using BoxLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.OriginalReportBox;
@@ -19,6 +20,7 @@ public sealed record OriginalReportChoice(string Key, string Name, bool CouldNot
 /// One row of the box. A null <paramref name="Text"/> draws the absent glyph.
 /// <paramref name="Editor"/> is set where staff change the value in the row,
 /// <paramref name="Value"/> being what its control opens on.
+/// <paramref name="Unit"/> is the mileage's unit, chosen beside it.
 /// </summary>
 public sealed record OriginalReportFigureView(
     string Key,
@@ -26,7 +28,8 @@ public sealed record OriginalReportFigureView(
     string? Text,
     bool IsNumeric,
     AssessmentFieldDefinition? Editor = null,
-    string? Value = null);
+    string? Value = null,
+    OriginalReportFigureView? Unit = null);
 
 /// <summary>
 /// The Original report box: the reports it lists and the figures of the one it
@@ -43,6 +46,12 @@ public sealed record OriginalReportBoxView(
 {
     /// <summary>The address value that names our own report.</summary>
     public const string OursKey = "ours";
+
+    private static readonly string Miles = CaseOdometer.Format(CaseOdometerUnit.Miles);
+
+    /// <summary>What the mileage's unit reads, in the Vehicle section's own words.</summary>
+    public static string UnitWord(string unit) =>
+        unit == Miles ? CaseWorkspaceLabels.Vehicle.Miles : CaseWorkspaceLabels.Vehicle.Kilometres;
 
     /// <summary>The figures after the first rows, in the box's order.</summary>
     private static readonly string[] MorePaths =
@@ -171,7 +180,14 @@ public sealed record OriginalReportBoxView(
         }
         else
         {
-            Add(OriginalReportFields.Mileage);
+            // A mileage with no unit of its own reads in miles.
+            var unit = values.GetValueOrDefault(OriginalReportFields.MileageUnit, Miles);
+            rows.Add(Row(values, OriginalReportFields.Mileage, Text(values, OriginalReportFields.Mileage), editable) with
+            {
+                Unit = editable
+                    ? Row(values, OriginalReportFields.MileageUnit, UnitWord(unit), editable) with { Value = unit }
+                    : null
+            });
         }
 
         return rows;
@@ -232,7 +248,7 @@ public sealed record OriginalReportBoxView(
             value, NumberStyles.None, CultureInfo.InvariantCulture, out var mileage)
                 ? string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{mileage:N0} {values.GetValueOrDefault(OriginalReportFields.MileageUnit, "miles")}")
+                    $"{mileage:N0} {values.GetValueOrDefault(OriginalReportFields.MileageUnit, Miles)}")
                 : DetailsModel.DisplayAssessmentValue(OriginalReportFields.Definitions[path].Definition, value);
     }
 
