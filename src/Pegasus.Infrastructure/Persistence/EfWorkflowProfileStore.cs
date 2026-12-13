@@ -59,6 +59,13 @@ public sealed class EfWorkflowProfileStore(
             throw new WorkflowProfileException(WorkflowProfileError.VersionConflict);
         }
 
+        // A removed profile's identity is never used again: its history and the
+        // Cases it decided name it by identity and version.
+        if (entity is null && await HasHistoryAsync(context, request.ProfileId, cancellationToken))
+        {
+            throw new WorkflowProfileException(WorkflowProfileError.VersionConflict);
+        }
+
         // The database compares, so this agrees with the unique index.
         if (await context.WorkflowProfiles.AnyAsync(
             item => item.Id != request.ProfileId && item.Name == request.Name, cancellationToken))
@@ -166,6 +173,14 @@ public sealed class EfWorkflowProfileStore(
             item => item.AggregateType == AggregateType && item.CorrelationId == operationKey,
             cancellationToken);
 
+    private static Task<bool> HasHistoryAsync(
+        PegasusDbContext context, Guid profileId, CancellationToken cancellationToken)
+    {
+        var aggregateId = profileId.ToString("D");
+        return context.ActionHistory.AnyAsync(
+            item => item.AggregateType == AggregateType && item.AggregateId == aggregateId, cancellationToken);
+    }
+
     /// <param name="after">The profile as saved, or null when it was removed.</param>
     private void Record(
         PegasusDbContext context,
@@ -197,12 +212,12 @@ public sealed class EfWorkflowProfileStore(
 
     private static WorkflowProfile Replay(SaveWorkflowProfileRequest request, ActionHistoryEntity history)
     {
-        var asked = new WorkflowProfile(
-            request.ProfileId, request.Name, request.Requires, checked(request.ExpectedVersion + 1));
+        var asked = new WorkflowProfile(request.ProfileId, request.Name, request.Requires, request.ExpectedVersion);
         return IsFrom(history, request.Actor, request.ProfileId)
-            && history.AfterJson is { } saved
-            && JsonSerializer.Deserialize<WorkflowProfile>(saved) == asked
-                ? asked
+            && history.AfterJson is { } afterJson
+            && JsonSerializer.Deserialize<WorkflowProfile>(afterJson) is { } saved
+            && saved with { Version = saved.Version - 1 } == asked
+                ? saved
                 : throw new WorkflowProfileException(WorkflowProfileError.OperationConflict);
     }
 

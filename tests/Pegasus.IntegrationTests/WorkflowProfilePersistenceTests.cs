@@ -66,6 +66,8 @@ public sealed class WorkflowProfilePersistenceTests
         await RefusedAsync(WorkflowProfileError.DuplicateName, Save(Guid.NewGuid(), "COURT work", version: 0, "twin"));
         await RefusedAsync(WorkflowProfileError.DuplicateName, Save(Guid.NewGuid(), "default", version: 0, "second"));
         await RefusedAsync(WorkflowProfileError.OperationConflict, create with { Name = "Other" });
+        await RefusedAsync(WorkflowProfileError.OperationConflict, create with { ExpectedVersion = int.MaxValue });
+        Assert.Equal(1, (await store.SaveAsync(create, default)).Version);
         Assert.Equal(2, (await store.ListAsync(default)).Count);
 
         async Task RefusedAsync(WorkflowProfileError error, SaveWorkflowProfileRequest request) =>
@@ -95,6 +97,16 @@ public sealed class WorkflowProfilePersistenceTests
         await store.RemoveAsync(remove, default);
         await RefusedAsync(WorkflowProfileError.NotFound, remove with { OperationKey = "remove-again" });
         await RefusedAsync(WorkflowProfileError.OperationConflict, remove with { ExpectedVersion = 2 });
+
+        // Its identity is never a second profile's; its name can be.
+        var reused = await Assert.ThrowsAsync<WorkflowProfileException>(() =>
+            store.SaveAsync(create with { OperationKey = "create-again" }, default));
+        Assert.Equal(WorkflowProfileError.VersionConflict, reused.Error);
+        await store.SaveAsync(Save(Guid.NewGuid(), "Court work", version: 0, "replacement"), default);
+        await store.RemoveAsync(remove, default);
+        Assert.Equal(
+            [WorkflowProfile.DefaultName, "Court work"],
+            (await store.ListAsync(default)).Select(item => item.Profile.Name));
 
         async Task UseAsync(Guid profileId)
         {

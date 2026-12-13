@@ -37,6 +37,17 @@ public sealed class CaseReadinessFactsPersistenceTests
         Assert.Equal(
             [CaseReadinessItemKey.VehicleMake, CaseReadinessItemKey.IncidentDate], await MissingAsync(harness));
 
+        // Nor does an answer of nothing but white space.
+        foreach (var blank in new[] { " ", "\t", "\r\n" })
+        {
+            await ChangeAsync(harness, (_, snapshot) =>
+                Set(snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Confirmed, blank));
+            Assert.Contains(CaseReadinessItemKey.VehicleModel, await MissingAsync(harness));
+        }
+
+        await ChangeAsync(harness, (_, snapshot) =>
+            Set(snapshot, CaseDataFieldNames.VehicleModel, CaseDataCodes.Confirmed, "Focus"));
+
         // A box staff emptied hides the fact behind it.
         await ChangeAsync(harness, (_, snapshot) =>
         {

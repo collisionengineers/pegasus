@@ -18,6 +18,9 @@ internal static class CaseReadinessReads
 {
     private const string CustodyFailed = "failed";
 
+    /// <summary>A stored answer says something: it holds a character that is no space, tab or line break.</summary>
+    private const string SaysSomething = "%[^ \t\r\n]%";
+
     /// <summary>
     /// The facts of the Cases <paramref name="workflows"/> selects. A query
     /// narrows them with <see cref="CaseReadiness.NothingHolds"/>, or names
@@ -29,7 +32,7 @@ internal static class CaseReadinessReads
         // The rows that answer a field: the one staff confirmed, else the
         // intake fact. A confirmed blank is a box staff emptied, so it
         // answers nothing and hides the fact behind it.
-        var answers = db.CaseDataFields.Where(row => row.Value != CaseDataFieldValues.ClearedValue
+        var answers = db.CaseDataFields.Where(row => EF.Functions.Like(row.Value, SaysSomething)
             && (row.ValueKind == CaseDataCodes.Confirmed
                 || (row.ValueKind == CaseDataCodes.Fact
                     && !db.CaseDataFields.Any(confirmed => confirmed.WorkId == row.WorkId
