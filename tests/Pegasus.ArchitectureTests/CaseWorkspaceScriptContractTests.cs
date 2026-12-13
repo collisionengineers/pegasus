@@ -1196,16 +1196,63 @@ public sealed class CaseWorkspaceScriptContractTests
         var pick = FunctionBody(script, "    function pickReport(link) {", "    ");
         Assert.Contains("afterCommit(function () {", pick, StringComparison.Ordinal);
         Assert.Contains("if (!drawn) { pickReport(link); }", pick, StringComparison.Ordinal);
+        Assert.True(
+            pick.IndexOf("if (typedMeanwhile(true)) { return false; }", StringComparison.Ordinal)
+                < pick.IndexOf("window.location.assign(", StringComparison.Ordinal),
+            "A choice that loads the page saves what was typed meanwhile first.");
 
         var show = FunctionBody(script, "    function showOriginalReport(key) {", "    ");
         Assert.Contains("headers['X-Pegasus-Edit-Lease'] = lease;", show, StringComparison.Ordinal);
         Assert.True(
-            show.IndexOf("if (box && holdsUnsent(box)) { commitPending = true; }", StringComparison.Ordinal)
+            show.IndexOf("if (typedMeanwhile()) { return false; }", StringComparison.Ordinal)
                 < show.IndexOf("box.replaceWith(next);", StringComparison.Ordinal),
             "A value not yet saved must hold the box it was typed into.");
         Assert.Contains("window.history.replaceState(", show, StringComparison.Ordinal);
 
         Assert.Contains("headers['X-Pegasus-Original-Report'] = chosen;", script, StringComparison.Ordinal);
         Assert.Contains("if (form.hasAttribute('data-create-audit-form')) {", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A landed save makes what it sent each control's default whether or not
+    /// the control was changed since, so one changed back to its earlier value
+    /// is still to be sent; and the Inspection date's box, left alone, takes
+    /// the date a correction of the first original report's date gave the Case.
+    /// </summary>
+    [Fact]
+    public void ALandedSaveLeavesANewerEditUnsentAndTheInspectionDateFollows()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var mark = FunctionBody(script, "    function markSent(sent) {", "    ");
+        Assert.Contains("control.defaultChecked = state.checked;", mark, StringComparison.Ordinal);
+        Assert.Contains("option.defaultSelected = state.selected[index];", mark, StringComparison.Ordinal);
+        Assert.Contains("control.defaultValue = state.value;", mark, StringComparison.Ordinal);
+        Assert.DoesNotContain("control.value === state.value", mark, StringComparison.Ordinal);
+
+        var follow = FunctionBody(script, "    function followInspectionDate() {", "    ");
+        Assert.Contains("unsentControl(box)", follow, StringComparison.Ordinal);
+        Assert.Matches(@"markSent\(command\.sent\);\s+followInspectionDate\(\);", script);
+    }
+
+    /// <summary>
+    /// Once a colleague has taken the Case over, the Original report box that
+    /// holds typing stays on the page to copy from, with nothing in it to edit.
+    /// </summary>
+    [Fact]
+    public void TypingInTheOriginalReportBoxStaysToCopyAfterATakeover()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("if (typed && holdsUnsent(typed)) {", swap, StringComparison.Ordinal);
+        Assert.Contains("control.readOnly = true;", swap, StringComparison.Ordinal);
+        Assert.Contains("drawn.replaceWith(typed);", swap, StringComparison.Ordinal);
+        Assert.Contains(
+            "swapAside(current, next, incoming.getAttribute('data-case-editing') !== 'true');",
+            script,
+            StringComparison.Ordinal);
     }
 }

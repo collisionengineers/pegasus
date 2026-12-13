@@ -862,9 +862,10 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 .original-report-more.is-collapsed>.figures,.original-report-more.is-collapsed .when-open,.original-report-more:not(.is-collapsed) .when-folded{display:none}
 /* The edit session: a value swaps for its control in the same row. */
 .original-report-box .figure-edit{display:none}
-.case-record.is-editing .original-report-box .figure:not(.ro){align-items:center}
-.case-record.is-editing .original-report-box .figure:not(.ro)>dd:not(.figure-edit){display:none}
-.case-record.is-editing .original-report-box .figure-edit{display:block;flex:none;font-weight:400}
+/* The box itself is-editing: kept after editing ended, to copy what was typed. */
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure:not(.ro){align-items:center}
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure:not(.ro)>dd:not(.figure-edit){display:none}
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure-edit{display:block;flex:none;font-weight:400}
 .original-report-box .figure-edit .fi{width:120px;height:24px;min-height:0;padding:0 5px;font-size:12.5px;border:1px solid var(--line-strong);border-radius:var(--radius);background:#fff}
 @media (max-width:1440px){
   .case-record .workspace-aside>.original-report-box{grid-column:1/-1}

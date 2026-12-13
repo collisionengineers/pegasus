@@ -261,7 +261,8 @@ report's own, a Held Case included; otherwise the first that applies:
 - It redraws the ribbon, notices, aside, closed dialogs and every section
   holding no unsent value, keeping the place, focus, typing, open menus and
   the aside's scroll. If a colleague now holds the Case, every section stays
-  as it is so typing can be copied.
+  as it is so typing can be copied, and so does the Original report box where
+  it holds typing.
 - A guide card's notice survives a redraw. It goes when Get valuation is
   pressed again, a calculation succeeds or editing ends, or when the redrawn
   card holds figures or the save recorded the calculation.
@@ -409,8 +410,8 @@ roadworthiness are also the Audit's own:
   no report left, only a verdict declared without a report fills Outcome
   again.
 - On an Audit of an original engineer's report the first report's date, as
-  corrected, is the [Inspection date](cases.md#inspection-date). Its mileage
-  is placed by the
+  corrected, is the [Inspection date](cases.md#inspection-date), until staff
+  type or clear one. Its mileage is placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)
   when it is marked. On a Garage authorisation & invoice Audit it changes
   neither, at the Case's creation or later.

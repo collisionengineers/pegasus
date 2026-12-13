@@ -141,12 +141,14 @@
     // Another report is drawn from the box's own fragment, so the page stays
     // where it is. A choice that cannot be redrawn loads the page on it. A
     // value typed while the fragment was read belongs to the report still
-    // shown: it is saved first, and the choice is made again after it.
+    // shown: it is saved first, whichever way the read ended, and the choice
+    // is made again after it.
     function pickReport(link) {
         var key = new URL(link.href, window.location.href).searchParams.get('original');
         afterCommit(function () {
             submitting = true;
             showOriginalReport(key).catch(function () {
+                if (typedMeanwhile(true)) { return false; }
                 window.location.assign(chooseReport(new URL(window.location.href), key));
                 return true;
             }).then(function (drawn) {
@@ -155,6 +157,17 @@
                 settleQueue();
             });
         });
+    }
+    // Typing not yet sent that the choice would lose is committed first: what
+    // the box holds and, where the page is left, the cell the operator is
+    // in. Once editing ended nothing can be.
+    function typedMeanwhile(leaving) {
+        if (record.getAttribute('data-case-editing') !== 'true') { return false; }
+        var box = document.querySelector('[data-original-report-box]');
+        var cell = leaving ? document.activeElement : null;
+        if ((box && holdsUnsent(box))
+            || (cell && editorFor(cell) && !typedChoice(cell) && unsentControl(cell))) { commitPending = true; }
+        return commitTimer !== null || commitPending;
     }
     function showOriginalReport(key) {
         var address = new URL(window.location.href);
@@ -169,8 +182,7 @@
             return response.text();
         }).then(function (html) {
             var box = document.querySelector('[data-original-report-box]');
-            if (box && holdsUnsent(box)) { commitPending = true; }
-            if (commitTimer !== null || commitPending) { return false; }
+            if (typedMeanwhile()) { return false; }
             var next = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-original-report-box]');
             if (!box || !next) { throw new Error('original report: not returned'); }
             box.replaceWith(next);
@@ -1383,27 +1395,50 @@
         });
     }
     // A landed commit makes what it sent each control's default; a control
-    // changed since it was sent keeps its difference, still to be sent. A
-    // default already holding it is left alone: a textarea's default is its
-    // text, and writing it moves the caret of one the operator is in.
+    // changed since it was sent keeps its difference, still to be sent, also
+    // when it was changed back to what it was drawn with. A default already
+    // holding what was sent is left alone: a textarea's default is its text,
+    // and writing it moves the caret of one the operator is in.
     function markSent(sent) {
         (sent || []).forEach(function (state) {
             var control = state.control;
             if (awaitsTypedValue(control)) { return; }
             if (control.type === 'checkbox' || control.type === 'radio') {
-                if (control.checked === state.checked) { control.defaultChecked = state.checked; }
+                var checked = control.checked;
+                if (control.defaultChecked !== state.checked) { control.defaultChecked = state.checked; }
+                if (control.checked !== checked) { control.checked = checked; }
             } else if (control.tagName === 'SELECT') {
-                var same = Array.prototype.every.call(control.options, function (option, index) {
-                    return option.selected === state.selected[index];
+                // Rows a script drew since have no state of their own.
+                if (control.options.length !== state.selected.length) { return; }
+                var chosen = Array.prototype.map.call(control.options, function (option) { return option.selected; });
+                Array.prototype.forEach.call(control.options, function (option, index) { option.defaultSelected = state.selected[index]; });
+                Array.prototype.forEach.call(control.options, function (option, index) {
+                    if (chosen[index] && !option.selected) { option.selected = true; }
+                    if (control.multiple && !chosen[index] && option.selected) { option.selected = false; }
                 });
-                if (same) {
-                    Array.prototype.forEach.call(control.options, function (option) { option.defaultSelected = option.selected; });
-                }
             } else if (control.type !== 'hidden' && control.type !== 'file' && typeof control.defaultValue === 'string'
-                && control.value === state.value && control.defaultValue !== state.value) {
+                && control.defaultValue !== state.value) {
+                var value = control.value;
+                var start = control.tagName === 'TEXTAREA' ? control.selectionStart : null;
+                var end = control.tagName === 'TEXTAREA' ? control.selectionEnd : null;
                 control.defaultValue = state.value;
+                if (control.value !== value) { control.value = value; }
+                if (start !== null && document.activeElement === control) { control.setSelectionRange(start, end); }
             }
         });
+    }
+    // The Inspection date follows the first original report's date, so a save
+    // of that date moves it while its section stays as it was drawn. Left
+    // alone, its box takes the date the Case now holds: posted as it was, the
+    // next save would make the earlier date the operator's own. A date they
+    // have typed or cleared since stays theirs.
+    function followInspectionDate() {
+        var form = caseForm();
+        var held = form ? form.querySelector('[data-inspection-date-held]') : null;
+        var box = form ? form.elements.namedItem('inspectionDate') : null;
+        if (!held || !box || unsentControl(box) || box.value === held.value) { return; }
+        box.value = held.value;
+        box.defaultValue = held.value;
     }
     // The report's wording blocks travel with a commit only when the Engineer
     // changed them since they were drawn or last landed (#1800): rows
@@ -1545,10 +1580,22 @@
         });
     }
     // The aside drawn again while staff may be typing in its Original report
-    // box: what they typed, and where they are in it, stay.
-    function swapAside(current, next) {
+    // box: what they typed, and where they are in it, stay. Once editing
+    // ended the server draws the box with nothing to type in, or not at all:
+    // the box that holds the typing stays in its place, to copy from only.
+    function swapAside(current, next, editingEnded) {
         var values = unsentValues(current);
         var focused = current.contains(document.activeElement) ? focusedControl() : null;
+        var typed = editingEnded ? current.querySelector('[data-original-report-box]') : null;
+        if (typed && holdsUnsent(typed)) {
+            typed.classList.add('is-editing');
+            typed.querySelectorAll('input, select').forEach(function (control) {
+                if (control.tagName === 'SELECT') { control.disabled = true; } else { control.readOnly = true; }
+            });
+            var drawn = next.querySelector('[data-original-report-box]');
+            var figures = next.querySelector('[data-figures]');
+            if (drawn) { drawn.replaceWith(typed); } else if (figures) { figures.after(typed); } else { next.prepend(typed); }
+        }
         current.replaceWith(next);
         putValuesBack(values);
         refocus(focused);
@@ -1770,6 +1817,7 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            followInspectionDate();
             // The box opened on what it has just saved, also where the answer
             // does not draw the aside.
             (command.sent || []).forEach(function (state) {
@@ -1841,7 +1889,10 @@
         // its current version. The typed value stays for another go, and that
         // go carries the new authority: not a key the Case has already
         // applied, nor a version it has moved past.
-        if (commitRefused) { carryForward(parsed); }
+        if (commitRefused) {
+            carryForward(parsed);
+            followInspectionDate();
+        }
         var openDialog = document.querySelector('[data-case-dialogs] [data-dialog]:not([hidden])');
         swapRoots.forEach(function (selector) {
             if (keepSections && (selector === '#case-main' || selector === '[data-case-viewer-host]')) { return; }
@@ -1870,7 +1921,9 @@
                     }
                 });
             }
-            if (keepSections && selector === '[data-case-aside]') { swapAside(current, next); } else { current.replaceWith(next); }
+            if (keepSections && selector === '[data-case-aside]') {
+                swapAside(current, next, incoming.getAttribute('data-case-editing') !== 'true');
+            } else { current.replaceWith(next); }
         });
         if (commitLanded) {
             // The ribbon's status word says it; the notice would say it again.
@@ -1909,6 +1962,7 @@
                 });
             }
             carryForward(parsed);
+            followInspectionDate();
             // Wording the Case refused while its report was not ready is
             // offered again by the page once the Case as it now stands draws
             // its wording blocks, which it does only when the report can be
