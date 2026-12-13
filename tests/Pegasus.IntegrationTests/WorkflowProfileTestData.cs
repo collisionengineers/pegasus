@@ -14,4 +14,18 @@ internal static class WorkflowProfileTestData
         profile.Version++;
         await context.SaveChangesAsync();
     }
+
+    /// <summary>Requires none of the nine items, so nothing but storage or an External estimate holds a Case.</summary>
+    public static void AskForNothing(WorkflowProfileEntity profile)
+    {
+        profile.RequireClaimantName = false;
+        profile.RequireClaimNumber = false;
+        profile.RequireVehicleRegistration = false;
+        profile.RequireVehicleMake = false;
+        profile.RequireVehicleModel = false;
+        profile.RequireVehicleMileage = false;
+        profile.RequireIncidentDate = false;
+        profile.RequireInspectionAddress = false;
+        profile.RequireImages = false;
+    }
 }

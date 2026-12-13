@@ -20,6 +20,7 @@ using Pegasus.Core.CaseExport;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 using Pegasus.Core.Vehicle;
@@ -1058,6 +1059,480 @@ public sealed class CustodyOutboxIntegrationTests
                 scope.ServiceProvider,
                 accepted.CaseId,
                 "custody_failed"));
+    }
+
+    /// <summary>
+    /// Only a Case in Review with no Engineer goes back to Not ready when its
+    /// first filing fails, chased again. Every other stage keeps its Engineer,
+    /// its hold, its chase and the reason staff typed, and a second failure
+    /// changes nothing more.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedStorageMovesOnlyAnUnassignedReview(bool poisoned)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        (CaseLifecycleState State, bool Assigned, bool PastNotReady)[] stays =
+        [
+            (CaseLifecycleState.NotReady, false, false),
+            (CaseLifecycleState.NotReady, false, true),
+            (CaseLifecycleState.Review, true, true),
+            (CaseLifecycleState.Held, false, true),
+            (CaseLifecycleState.ReportPreparation, true, true),
+            (CaseLifecycleState.ReportSent, true, true),
+            (CaseLifecycleState.PrincipalCancelled, false, true)
+        ];
+        foreach (var (state, assigned, pastNotReady) in stays)
+        {
+            var kept = await AcceptDirectSourceAsync(services);
+            await ArrangeStageAsync(services, kept.CaseId, state, assigned, pastNotReady);
+            var stood = await ReadStandingAsync(services, kept.CaseId);
+
+            await FailFirstFilingAsync(services, kept, poisoned);
+
+            Assert.Equal("failed", await ReadCaseCustodyStateAsync(services, kept.CaseId));
+            Assert.Equal(stood with { Version = stood.Version + 1 }, await ReadStandingAsync(services, kept.CaseId));
+        }
+
+        var review = await AcceptDirectSourceAsync(services);
+        await ArrangeStageAsync(services, review.CaseId, CaseLifecycleState.Review);
+        var before = await ReadStandingAsync(services, review.CaseId);
+        await FailFirstFilingAsync(services, review, poisoned);
+
+        var returned = await ReadStandingAsync(services, review.CaseId);
+        Assert.Equal("failed", await ReadCaseCustodyStateAsync(services, review.CaseId));
+        Assert.Equal(nameof(CaseLifecycleState.NotReady), returned.State);
+        Assert.Equal(before.Version + 1, returned.Version);
+        Assert.False(returned.PastNotReady);
+        Assert.Equal(nameof(CaseDueWorkState.Scheduled), returned.ChaseState);
+        Assert.NotNull(returned.NextChaseAtUtc);
+
+        await RetryFailedCustodyAsync(services, review, "failed-storage-second-try");
+        await FailFirstFilingAsync(services, review, poisoned);
+        var again = await ReadStandingAsync(services, review.CaseId);
+        Assert.Equal(returned with { Version = again.Version }, again);
+        Assert.Equal(2, await CountCaseHistoryAsync(services, review.CaseId, "custody_failed"));
+
+        // Chased, it can be put on hold as any Not ready Case can.
+        Assert.Equal(CaseLifecycleState.Held, (await HoldAsync(services, review.CaseId)).State);
+    }
+
+    /// <summary>
+    /// A Case that lacks nothing else waits for its storage: the Worker's
+    /// sweep, a release from hold and a retry still running leave it there,
+    /// and the confirmation moves it on.
+    /// </summary>
+    [Fact]
+    public async Task AFailedStorageHoldsTheCaseUntilConfirmed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var accepted = await AcceptDirectSourceAsync(services);
+        await ChangeDefaultProfileAsync(services, WorkflowProfileTestData.AskForNothing);
+        await ArrangeStageAsync(services, accepted.CaseId, CaseLifecycleState.Review);
+
+        await FailFirstFilingAsync(services, accepted, poisoned: false);
+        await AssertWaitsAsync();
+
+        await HoldAsync(services, accepted.CaseId);
+        Assert.Equal(CaseLifecycleState.NotReady, (await ReleaseAsync(services, accepted.CaseId)).State);
+        await AssertWaitsAsync();
+
+        await RetryFailedCustodyAsync(services, accepted, "storage-holds-1");
+        await AssertWaitsAsync();
+        await FailFirstFilingAsync(services, accepted, poisoned: true);
+        await AssertWaitsAsync();
+
+        await RetryFailedCustodyAsync(services, accepted, "storage-holds-2");
+        await ProcessCustodyAsync(services, accepted);
+        Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
+        var moved = await ReadStandingAsync(services, accepted.CaseId);
+        Assert.Equal(nameof(CaseLifecycleState.Review), moved.State);
+        Assert.True(moved.PastNotReady);
+        Assert.Equal(nameof(CaseDueWorkState.Stopped), moved.ChaseState);
+
+        async Task AssertWaitsAsync()
+        {
+            Assert.Equal(0, await services.GetRequiredService<ReconcileRelaxedRequirements>()
+                .ExecuteAsync(10, CancellationToken.None));
+            Assert.Equal(
+                nameof(CaseLifecycleState.NotReady),
+                (await ReadStandingAsync(services, accepted.CaseId)).State);
+            Assert.Equal("failed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
+        }
+    }
+
+    /// <summary>
+    /// Neither a failure nor a confirmation moves a held Case; its release
+    /// reads the storage as it stands then.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseLifecycleState.Review, false, false, CaseLifecycleState.NotReady)]
+    [InlineData(CaseLifecycleState.Review, true, false, CaseLifecycleState.Review)]
+    [InlineData(CaseLifecycleState.NotReady, false, false, CaseLifecycleState.NotReady)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, false, CaseLifecycleState.ReportPreparation)]
+    [InlineData(CaseLifecycleState.Review, false, true, CaseLifecycleState.Review)]
+    [InlineData(CaseLifecycleState.NotReady, false, true, CaseLifecycleState.Review)]
+    public async Task ReleasingAHeldCaseReadsTheStorage(
+        CaseLifecycleState heldFrom, bool assigned, bool confirmed, CaseLifecycleState expected)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var accepted = await AcceptDirectSourceAsync(services);
+        await ChangeDefaultProfileAsync(services, WorkflowProfileTestData.AskForNothing);
+        await ArrangeStageAsync(
+            services, accepted.CaseId, heldFrom, assigned, pastNotReady: heldFrom != CaseLifecycleState.NotReady);
+        await HoldAsync(services, accepted.CaseId);
+        var held = await ReadStandingAsync(services, accepted.CaseId);
+
+        await FailFirstFilingAsync(services, accepted, poisoned: false);
+        if (confirmed)
+        {
+            await RetryFailedCustodyAsync(services, accepted, "held-storage-confirmed");
+            await ProcessCustodyAsync(services, accepted);
+        }
+        var still = await ReadStandingAsync(services, accepted.CaseId);
+        Assert.Equal(held with { Version = still.Version }, still);
+
+        Assert.Equal(expected, (await ReleaseAsync(services, accepted.CaseId)).State);
+
+        var released = await ReadStandingAsync(services, accepted.CaseId);
+        Assert.Equal(expected != CaseLifecycleState.NotReady, released.PastNotReady);
+        Assert.Equal(assigned, released.Engineer is not null);
+        Assert.Equal(
+            expected == CaseLifecycleState.NotReady
+                ? nameof(CaseDueWorkState.Scheduled)
+                : nameof(CaseDueWorkState.Stopped),
+            released.ChaseState);
+        if (heldFrom == CaseLifecycleState.NotReady && !confirmed)
+        {
+            Assert.Equal(TypedChaseReason, released.ChaseReason);
+        }
+    }
+
+    /// <summary>
+    /// The confirmation records the files it filed and then asks the one
+    /// decision, under the profile the Principal uses now and in the one Case
+    /// version it takes.
+    /// </summary>
+    [Fact]
+    public async Task ConfirmedStorageRunsTheOneDecision()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var waived = await AcceptDirectSourceAsync(services);
+        var incomplete = await AcceptDirectSourceAsync(services);
+        var returned = await AcceptDirectSourceAsync(services);
+        var garage = await AcceptDirectSourceAsync(services);
+        var garageShort = await AcceptDirectSourceAsync(services);
+        var folderOnly = await CreateManualCaseAsync(services);
+        AcceptedSource[] all = [waived, incomplete, returned, garage, garageShort, folderOnly];
+        foreach (var accepted in all)
+        {
+            await ArrangeStageAsync(
+                services, accepted.CaseId, CaseLifecycleState.NotReady, pastNotReady: accepted == returned);
+        }
+
+        await using (var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            {
+                WorkflowProfileTestData.AskForNothing(profile);
+                profile.RequireImages = true;
+            });
+            await context.Cases.ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, true));
+            await context.Cases.Where(item => item.Id == incomplete.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, false));
+            Guid[] garages = [garage.CaseId, garageShort.CaseId];
+            await context.Cases.Where(item => garages.Contains(item.Id)).ExecuteUpdateAsync(set => set
+                .SetProperty(item => item.Type, CaseTypeCodes.Audit)
+                .SetProperty(
+                    item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode));
+
+            // The garage Audit's attachment prints itself an Audatex estimate,
+            // so this filing files the External estimate its Case waits for.
+            var attachment = await context.Set<IntakeAssetEntity>()
+                .SingleAsync(asset => asset.IntakeReceiptId == garage.ReceiptId && asset.Kind == "attachment");
+            await context.IntakeSearchDocuments.Where(document => document.IntakeReceiptId == garage.ReceiptId)
+                .ExecuteDeleteAsync();
+            context.IntakeSearchDocuments.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                IntakeReceiptId = garage.ReceiptId,
+                Ordinal = 1,
+                AttachmentOrdinal = 0,
+                SourceLabel = attachment.SourceLabel,
+                AttachmentFileName = attachment.FileName,
+                Text = "Labour Parts Paint Audatex System"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        foreach (var accepted in all)
+        {
+            var before = await ReadStandingAsync(services, accepted.CaseId);
+            await ProcessCustodyAsync(services, accepted);
+
+            Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
+            var after = await ReadStandingAsync(services, accepted.CaseId);
+            Assert.Equal(before.Version + 1, after.Version);
+            if (accepted == incomplete || accepted == returned || accepted == garageShort)
+            {
+                Assert.Equal(before with { Version = after.Version }, after);
+            }
+            else
+            {
+                Assert.Equal(nameof(CaseLifecycleState.Review), after.State);
+                Assert.Equal(nameof(CaseDueWorkState.Stopped), after.ChaseState);
+                Assert.True(after.PastNotReady);
+                Assert.Equal(2, after.ProfileVersion);
+            }
+
+            // A delivery of the same message again finds the filing done.
+            await ProcessCustodyAsync(services, accepted);
+            Assert.Equal(after, await ReadStandingAsync(services, accepted.CaseId));
+        }
+    }
+
+    /// <summary>
+    /// A closed Case that is not archived finishes the first filing it owes,
+    /// on either route and after a retry. It stays closed, nothing is chased,
+    /// and it can then be archived.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AClosedCaseFinishesItsFiling(bool folderOnly)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var accepted = folderOnly ? await CreateManualCaseAsync(services) : await AcceptDirectSourceAsync(services);
+        await ChangeDefaultProfileAsync(services, WorkflowProfileTestData.AskForNothing);
+        await ArrangeStageAsync(services, accepted.CaseId, CaseLifecycleState.PrincipalCancelled);
+        var closed = await ReadStandingAsync(services, accepted.CaseId);
+        await FailFirstFilingAsync(services, accepted, poisoned: true);
+
+        // The Audit's own folder is no part of it: that retry stays refused.
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        var lease = await ClaimAsync(services, accepted.CaseId, actor);
+        await Assert.ThrowsAsync<CaseTerminalMutationException>(() =>
+            services.GetRequiredService<IRetryCaseCustody>().ExecuteAsync(
+                new(
+                    accepted.CaseId,
+                    lease.Version,
+                    actor,
+                    "closed-audit-folder-retry",
+                    "The Audit folder was asked for on a closed Case.",
+                    lease.Token,
+                    CustodyTargetKind.AuditReference),
+                CancellationToken.None));
+        await using (var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            await context.CaseWorkflows.Where(item => item.CaseId == accepted.CaseId).ExecuteUpdateAsync(
+                set => set.SetProperty(item => item.EditLeaseExpiresAtUtc, FixedUtcNow.AddMinutes(-1)));
+        }
+
+        await RetryFailedCustodyAsync(services, accepted, "closed-case-retry");
+        await ProcessCustodyAsync(services, accepted);
+        Assert.Equal("confirmed", await ReadCaseCustodyStateAsync(services, accepted.CaseId));
+        var filed = await ReadStandingAsync(services, accepted.CaseId);
+        Assert.Equal(closed with { Version = filed.Version }, filed);
+
+        await using (var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            await context.ExternalWorkItems
+                .Where(item => item.CaseId == accepted.CaseId && item.Kind == ExternalWorkKinds.VehicleLookup)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "completed"));
+        }
+        lease = await ClaimAsync(services, accepted.CaseId, actor);
+        var archived = await services.GetRequiredService<IArchiveCase>().ExecuteAsync(
+            new(accepted.CaseId, lease.Version, actor, "closed-case-archive", "Its documents are stored.", lease.Token),
+            CancellationToken.None);
+        Assert.Equal(CaseLifecycleState.PrincipalCancelled, archived.State);
+    }
+
+    private const string TypedChaseReason = "Clearer photographs asked for";
+
+    /// <summary>The parts of a Case that a storage write may or may not move.</summary>
+    private sealed record CaseStanding(
+        string State,
+        Guid? Engineer,
+        long Version,
+        DateTimeOffset? StateEnteredAtUtc,
+        string? HoldReason,
+        bool PastNotReady,
+        int ProfileVersion,
+        string? ChaseState,
+        string? ChaseReason,
+        DateTimeOffset? NextChaseAtUtc);
+
+    private static async Task<CaseStanding> ReadStandingAsync(IServiceProvider services, Guid caseId)
+    {
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var workflow = await context.CaseWorkflows.AsNoTracking()
+            .Include(item => item.DueWork)
+            .SingleAsync(item => item.CaseId == caseId);
+        var snapshot = await context.CaseDataSnapshots.AsNoTracking().SingleAsync(item => item.WorkId == caseId);
+        return new(
+            workflow.State,
+            workflow.AssignedEngineerId,
+            workflow.Version,
+            workflow.StateEnteredAtUtc,
+            workflow.HoldReason,
+            snapshot.CompletenessPolicySatisfied,
+            snapshot.CompletenessPolicyVersion,
+            workflow.DueWork?.State,
+            workflow.DueWork?.MissingMaterialReason,
+            workflow.DueWork?.NextChaseAtUtc);
+    }
+
+    /// <summary>
+    /// Stands the Case at a stage, chased for a reason staff typed while it is
+    /// Not ready and for nothing at any other.
+    /// </summary>
+    private static async Task ArrangeStageAsync(
+        IServiceProvider services,
+        Guid caseId,
+        CaseLifecycleState state,
+        bool assigned = false,
+        bool pastNotReady = true)
+    {
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var workflow = await context.CaseWorkflows
+            .Include(item => item.DueWork)
+            .SingleAsync(item => item.CaseId == caseId);
+        workflow.State = state.ToString();
+        workflow.StateEnteredAtUtc = FixedUtcNow.AddDays(-2);
+        workflow.AssignedEngineerId = assigned ? Guid.NewGuid() : null;
+        if (state == CaseLifecycleState.Held)
+        {
+            workflow.PreHoldState = nameof(CaseLifecycleState.Review);
+            workflow.HeldAtUtc = FixedUtcNow.AddDays(-2);
+            workflow.HoldReason = "Waiting for the claimant";
+        }
+
+        if (workflow.DueWork is not { } due)
+        {
+            due = new()
+            {
+                CaseId = caseId,
+                MissingMaterialReason = TypedChaseReason,
+                State = nameof(CaseDueWorkState.Stopped)
+            };
+            context.CaseDueWork.Add(due);
+        }
+        var chased = state == CaseLifecycleState.NotReady;
+        due.MissingMaterialReason = TypedChaseReason;
+        due.State = chased ? nameof(CaseDueWorkState.Scheduled) : nameof(CaseDueWorkState.Stopped);
+        due.NextChaseAtUtc = chased ? FixedUtcNow.AddDays(5) : null;
+        var snapshot = await context.CaseDataSnapshots.SingleAsync(item => item.WorkId == caseId);
+        snapshot.CompletenessPolicySatisfied = pastNotReady;
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task ChangeDefaultProfileAsync(
+        IServiceProvider services, Action<WorkflowProfileEntity> change)
+    {
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        await WorkflowProfileTestData.ChangeDefaultAsync(context, change);
+    }
+
+    /// <summary>Fails the Case's first filing at the provider, or by giving its message up as poison.</summary>
+    private static async Task FailFirstFilingAsync(IServiceProvider services, AcceptedSource accepted, bool poisoned)
+    {
+        var store = services.GetRequiredService<IExternalWorkStore>();
+        var clock = new MutableTimeProvider(FixedUtcNow.AddMinutes(1));
+        if (poisoned)
+        {
+            await new ReconcilePoisonedExternalWork(store, clock)
+                .ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
+            return;
+        }
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => new EfQueuedCustodyProcessor(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            store,
+            new AlwaysFailingCustody(),
+            clock).ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None));
+    }
+
+    private static Task ProcessCustodyAsync(IServiceProvider services, AcceptedSource accepted) =>
+        services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
+
+    private static async Task<CaseEditLease> ClaimAsync(IServiceProvider services, Guid caseId, ActionActor actor)
+    {
+        var workflow = Assert.IsType<CaseWorkflowRecord>(await services
+            .GetRequiredService<ICaseWorkflowQueries>().GetAsync(caseId, CancellationToken.None));
+        return await services.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+            new(caseId, workflow.Version, actor, $"storage-lease:{Guid.NewGuid():N}"), CancellationToken.None);
+    }
+
+    private static async Task<CaseWorkflowRecord> HoldAsync(IServiceProvider services, Guid caseId)
+    {
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await ClaimAsync(services, caseId, actor);
+        return await services.GetRequiredService<IHoldCase>().ExecuteAsync(
+            new(
+                caseId,
+                lease.Version,
+                actor,
+                $"storage-hold:{Guid.NewGuid():N}",
+                "Waiting for the claimant",
+                lease.Token),
+            CancellationToken.None);
+    }
+
+    private static async Task<CaseWorkflowRecord> ReleaseAsync(IServiceProvider services, Guid caseId)
+    {
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await ClaimAsync(services, caseId, actor);
+        return await services.GetRequiredService<IReleaseCase>().ExecuteAsync(
+            new ChangeCaseStateRequest(
+                caseId,
+                lease.Version,
+                actor,
+                $"storage-release:{Guid.NewGuid():N}",
+                "The claimant answered",
+                lease.Token),
+            CancellationToken.None);
+    }
+
+    /// <summary>A Case staff created with no intake source, whose filing is its folder alone.</summary>
+    private static async Task<AcceptedSource> CreateManualCaseAsync(IServiceProvider services)
+    {
+        await SeedPrincipalAsync(services, QdosPrincipal.Code);
+        var identity = await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                $"storage-manual-case:{Guid.NewGuid():N}",
+                QdosPrincipal.Code,
+                CaseType.Inspection,
+                new(
+                    ClaimantName: "Jane Doe",
+                    ClaimNumber: $"MAN-{Guid.NewGuid():N}",
+                    VehicleRegistration: "AB12CDE")),
+            CancellationToken.None);
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var workId = await context.ExternalWorkItems
+            .Where(item => item.CaseId == identity.CaseId && item.Kind == ExternalWorkKinds.CreateCaseCustody)
+            .Select(item => item.Id)
+            .SingleAsync();
+        return new(identity.CaseId, workId, Guid.Empty, []);
     }
 
     [Theory]

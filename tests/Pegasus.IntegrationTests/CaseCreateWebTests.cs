@@ -669,7 +669,7 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
-    public async Task ManualCustodyReloadsWhenAnotherWriterAdvancesTheCase()
+    public async Task ManualCustodyHoldsTheCaseWhileItConfirms()
     {
         var collision = new CustodyConfirmationCollision();
         using var factory = new IntakeWebApplicationFactory("Development", true, saveChangesInterceptor: collision);
@@ -696,7 +696,7 @@ public sealed partial class CaseCreateWebTests
             await scope.ServiceProvider.GetRequiredService<IProcessQueuedCustody>()
                 .ExecuteAsync(workId, CancellationToken.None);
         }
-        Assert.True(collision.Advanced);
+        Assert.True(collision.Refused);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
@@ -706,7 +706,7 @@ public sealed partial class CaseCreateWebTests
             Assert.Equal("confirmed", created.CustodyState);
             Assert.False(string.IsNullOrWhiteSpace(created.CustodyRootRemoteId));
             Assert.Equal("completed", work.State);
-            Assert.Equal(version + 2, workflow.Version);
+            Assert.Equal(version + 1, workflow.Version);
             Assert.Equal(1, await db.CaseHistory.CountAsync(item => item.CaseId == caseId
                 && item.EventType == "manual_case_folder_created"));
             Assert.False(await db.CaseHistory.AnyAsync(item => item.CaseId == caseId
@@ -717,7 +717,7 @@ public sealed partial class CaseCreateWebTests
     private sealed class CustodyConfirmationCollision : SaveChangesInterceptor
     {
         public bool Armed { get; set; }
-        public bool Advanced { get; private set; }
+        public bool Refused { get; private set; }
 
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData, InterceptionResult<int> result,
@@ -733,9 +733,16 @@ public sealed partial class CaseCreateWebTests
                 await using var connection = new SqlConnection(context.Database.GetConnectionString());
                 await connection.OpenAsync(cancellationToken);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "UPDATE CaseWorkflows SET Version = Version + 1, ConcurrencyToken = NEWID() WHERE CaseId = @caseId";
+                command.CommandText = "SET LOCK_TIMEOUT 0; UPDATE CaseWorkflows SET Version = Version + 1, ConcurrencyToken = NEWID() WHERE CaseId = @caseId";
                 command.Parameters.AddWithValue("@caseId", history.Entity.CaseId);
-                Advanced = await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+                try
+                {
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (SqlException exception) when (exception.Number == 1222)
+                {
+                    Refused = true;
+                }
             }
             return result;
         }

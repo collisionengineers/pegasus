@@ -138,7 +138,7 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
         }
 
         var beforeJson = JsonSerializer.Serialize(HistoryValue(workflow));
-        if (!await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
+        if (!await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
         {
             return false;
         }

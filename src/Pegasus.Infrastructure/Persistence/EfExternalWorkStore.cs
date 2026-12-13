@@ -64,7 +64,9 @@ internal sealed class EfExternalWorkStore(
             return policy.Decide(new(
                 false, false, null, false, null, false, null, false, null, false, true));
         }
-        authority.RequireMutable();
+        // A closed Case may finish the first filing it owes: it stays closed.
+        var anyLifecycleState = request.TargetKind == CustodyTargetKind.CaseSource;
+        authority.RequireMutable(anyLifecycleState);
         var caseEntity = authority.Case;
         var kind = request.TargetKind == CustodyTargetKind.CaseSource
             ? ExternalWorkKinds.CreateCaseCustody
@@ -95,7 +97,7 @@ internal sealed class EfExternalWorkStore(
             request.ExpectedCaseVersion,
             request.EditLeaseToken,
             timeProvider.GetUtcNow(),
-            anyLifecycleState: false,
+            anyLifecycleState,
             cancellationToken);
         if (request.TargetKind == CustodyTargetKind.CaseSource
             && string.Equals(caseEntity.CustodyState, "confirmed", StringComparison.Ordinal)
@@ -447,6 +449,7 @@ internal sealed class EfExternalWorkStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await LockCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
         await LockAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
@@ -476,25 +479,14 @@ internal sealed class EfExternalWorkStore(
                     failedAtUtc,
                     "queue_poisoned",
                     "Case evidence storage could not complete after queue delivery failed.");
-                work.Case!.CustodyState = "failed";
-                if (workflow is not null)
-                {
-                    var beforeVersion = workflow.Version;
-                    workflow.State = CaseLifecycleState.NotReady.ToString();
-                    CaseMutationGuard.Advance(workflow);
-                    context.CaseHistory.Add(new()
-                    {
-                        Id = Guid.NewGuid(),
-                        CaseId = workflow.CaseId,
-                        EventType = "custody_failed",
-                        Actor = "system",
-                        Reason = "Case evidence storage could not complete after queue delivery failed.",
-                        OccurredAtUtc = failedAtUtc,
-OperationKey = $"{work.OperationKey}:poisoned:{beforeVersion}",
-                        BeforeVersion = beforeVersion,
-                        AfterVersion = workflow.Version
-                    });
-                }
+                await FailCaseStorageAsync(
+                    context,
+                    work,
+                    workflow,
+                    "Case evidence storage could not complete after queue delivery failed.",
+                    $"{work.OperationKey}:poisoned:{workflow?.Version}",
+                    failedAtUtc,
+                    cancellationToken);
                 break;
 
             case ExternalWorkKinds.CreateAuditReferenceCustody:
@@ -622,6 +614,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await LockCaseOfFirstFilingAsync(context, workItemId, cancellationToken);
         await LockAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
@@ -654,25 +647,14 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 }
 
                 FailWork(work, failedAtUtc, failureCode, failureReason);
-                work.Case!.CustodyState = "failed";
-                if (workflow is not null)
-                {
-                    var beforeVersion = workflow.Version;
-                    workflow.State = CaseLifecycleState.NotReady.ToString();
-                    CaseMutationGuard.Advance(workflow);
-                    context.CaseHistory.Add(new()
-                    {
-                        Id = Guid.NewGuid(),
-                        CaseId = workflow.CaseId,
-                        EventType = "custody_failed",
-                        Actor = "system",
-                        Reason = failureReason,
-                        OccurredAtUtc = failedAtUtc,
-                        OperationKey = $"{work.OperationKey}:failed:{work.AttemptCount}",
-                        BeforeVersion = beforeVersion,
-                        AfterVersion = workflow.Version
-                    });
-                }
+                await FailCaseStorageAsync(
+                    context,
+                    work,
+                    workflow,
+                    failureReason,
+                    $"{work.OperationKey}:failed:{work.AttemptCount}",
+                    failedAtUtc,
+                    cancellationToken);
                 break;
 
             case ExternalWorkKinds.CreateAuditReferenceCustody:
@@ -971,6 +953,64 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [ExternalWorkItems] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {workItemId}",
             cancellationToken);
+
+    /// <summary>
+    /// Takes the Case's own lock before the work item's, the order a retry
+    /// takes them in, for the filing that creates the Case's folder: how it
+    /// ends is a fact the Case's readiness is decided from. Any other kind of
+    /// work leaves the Case unlocked.
+    /// </summary>
+    internal static async Task LockCaseOfFirstFilingAsync(
+        PegasusDbContext context,
+        Guid workItemId,
+        CancellationToken cancellationToken)
+    {
+        if (await context.ExternalWorkItems.AsNoTracking()
+                .Where(item => item.Id == workItemId && item.Kind == ExternalWorkKinds.CreateCaseCustody)
+                .Select(item => item.CaseId)
+                .SingleOrDefaultAsync(cancellationToken) is { } caseId)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Records that the Case's first filing failed. It takes only a Case in
+    /// Review with no Engineer back to Not ready; any other keeps its stage,
+    /// its chase and its reason, and shows the failure.
+    /// </summary>
+    private static async Task FailCaseStorageAsync(
+        PegasusDbContext context,
+        ExternalWorkItemEntity work,
+        CaseWorkflowEntity? workflow,
+        string reason,
+        string operationKey,
+        DateTimeOffset failedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        work.Case!.CustodyState = CaseReadinessReads.CustodyFailed;
+        if (workflow is null)
+        {
+            return;
+        }
+
+        var beforeVersion = workflow.Version;
+        await CaseInstructionCompleteness.ReturnUnstoredFromReviewAsync(
+            context, workflow, failedAtUtc, cancellationToken);
+        CaseMutationGuard.Advance(workflow);
+        context.CaseHistory.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            CaseId = workflow.CaseId,
+            EventType = "custody_failed",
+            Actor = "system",
+            Reason = reason,
+            OccurredAtUtc = failedAtUtc,
+            OperationKey = operationKey,
+            BeforeVersion = beforeVersion,
+            AfterVersion = workflow.Version
+        });
+    }
 
     private static async Task EnsureWorkExistsAsync(
         PegasusDbContext context,

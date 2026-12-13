@@ -16,7 +16,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal static class CaseReadinessReads
 {
-    private const string CustodyFailed = "failed";
+    internal const string CustodyFailed = "failed";
 
     /// <summary>A stored answer says something: it holds a character that is no space, tab or line break.</summary>
     private const string SaysSomething = "%[^ \t\r\n]%";

@@ -336,7 +336,7 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
                 GarageAuthorisationPolicy.ReturnedEventType,
                 GarageAuthorisationPolicy.RepairInvoiceFiledReason);
         }
-        else if (await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
+        else if (await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
         {
             (eventType, reason) = (
                 GarageAuthorisationPolicy.RequirementsCompletedEventType,
@@ -374,35 +374,5 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
             beforeJson,
             afterJson);
         return true;
-    }
-
-    /// <summary>
-    /// Applies a Not ready Case's stored facts to its state, writing no
-    /// history: a Case with no Engineer that lacks nothing enters Review. One
-    /// still missing its mileage, say, keeps its chase as it stands, and one
-    /// staff returned to Not ready stays there.
-    /// </summary>
-    /// <returns>Whether the Case entered Review.</returns>
-    private static async Task<bool> MoveOnFromNotReadyAsync(
-        PegasusDbContext context,
-        CaseWorkflowEntity workflow,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        if (workflow.AssignedEngineerId is not null)
-        {
-            return false;
-        }
-
-        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-            .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken);
-        if (snapshot is null)
-        {
-            return false;
-        }
-
-        await CaseInstructionCompleteness.ApplyReadinessAsync(
-            context, workflow, snapshot, now, cancellationToken);
-        return workflow.State == nameof(CaseLifecycleState.Review);
     }
 }

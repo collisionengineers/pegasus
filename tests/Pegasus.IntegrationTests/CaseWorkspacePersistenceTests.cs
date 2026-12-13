@@ -951,6 +951,38 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             .SingleAsync());
     }
 
+    /// <summary>A save that leaves nothing else missing still waits for the Case's documents to be stored.</summary>
+    [Fact]
+    public async Task ASaveWaitsForAFailedStorage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.Include(item => item.Case)
+                .SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.NotReady);
+            workflow.Case.CustodyState = "failed";
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(CaseLifecycleState.NotReady, await SaveAsync("storage-failed"));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Cases.Where(item => item.Id == harness.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.CustodyState, "confirmed"));
+        }
+        Assert.Equal(CaseLifecycleState.Review, await SaveAsync("storage-confirmed"));
+
+        async Task<CaseLifecycleState> SaveAsync(string key)
+        {
+            var version = (await harness.GetRequiredDataAsync()).Version;
+            var lease = await harness.AcquireLeaseAsync(version, harness.StaffActor, $"lease-{key}");
+            return (await harness.WorkspaceStore.SaveAsync(
+                Request(harness, version, lease.Token, key) with { Overview = Overview($"Jane {key}") },
+                CancellationToken.None)).Data.State;
+        }
+    }
+
     /// <summary>
     /// A Case staff returned to Not ready waits for them: any save of its data
     /// moves it on once it lacks nothing, whatever the save changed.

@@ -903,6 +903,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfExternalWorkStore.LockCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -917,7 +918,8 @@ internal sealed class EfQueuedCustodyProcessor(
             work.CaseId ?? throw new InvalidDataException("The case custody work item has no owning case."),
             cancellationToken)
             ?? throw new InvalidOperationException("The custody work item's Case is unavailable.");
-        authority.RequireMutable();
+        // A closed Case may finish the first filing it owes: it stays closed.
+        authority.RequireMutable(anyLifecycleState: true);
         var caseEntity = authority.Case;
 
         var beforeVersion = authority.Version;
@@ -931,19 +933,6 @@ internal sealed class EfQueuedCustodyProcessor(
         {
             caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
             caseEntity.AuditCustodyConfirmedAtUtc = now;
-        }
-        // Use the same factual completeness rule as intake acceptance, the
-        // vehicle gate included.
-        var completeness = new CaseCompleteness(
-            caseEntity.InstructionComplete,
-            caseEntity.ImagesComplete);
-        if (authority.Workflow is { } workflow
-            && workflow.State == CaseLifecycleState.NotReady.ToString()
-            && completeness.IsReadyForReview(
-                await CaseInstructionCompleteness.StoredVehicleGateAsync(
-                    context, caseEntity.Id, workflow.State, cancellationToken)))
-        {
-            workflow.State = CaseLifecycleState.Review.ToString();
         }
         var recorded = new List<FiledRetainedContent>(retainedFiles.Count);
         await MoveUnfiledDocumentsOffRetainedNumbersAsync(
@@ -987,7 +976,7 @@ internal sealed class EfQueuedCustodyProcessor(
         }
 
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
+        await SaveStoredAndDecideAsync(context, authority.Workflow, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await PublishWokenFoldsAsync(woken, cancellationToken);
         await PublishFiledAsync(recorded, cancellationToken);
@@ -1012,6 +1001,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfExternalWorkStore.LockCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -1029,7 +1019,8 @@ internal sealed class EfQueuedCustodyProcessor(
         {
             throw new InvalidDataException("Manual custody completion requires a receiptless Case.");
         }
-        authority.RequireMutable();
+        // A closed Case may finish the first filing it owes: it stays closed.
+        authority.RequireMutable(anyLifecycleState: true);
 
         var beforeVersion = authority.Version;
         caseEntity.CustodyRootRemoteId = root.RemoteId;
@@ -1050,9 +1041,28 @@ internal sealed class EfQueuedCustodyProcessor(
             AfterVersion = authority.Version
         });
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
+        await SaveStoredAndDecideAsync(context, authority.Workflow, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return woken;
+    }
+
+    /// <summary>
+    /// Saves the confirmation with the files it filed, then decides the Case's
+    /// readiness from them, in the caller's transaction and under the one Case
+    /// version the confirmation took. A Triage Case has no readiness.
+    /// </summary>
+    private static async Task SaveStoredAndDecideAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity? workflow,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await context.SaveChangesAsync(cancellationToken);
+        if (workflow is not null)
+        {
+            await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private async Task CompleteAuditCustodyAsync(

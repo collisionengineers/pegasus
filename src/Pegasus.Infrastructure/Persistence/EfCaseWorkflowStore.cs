@@ -804,8 +804,13 @@ public sealed partial class EfCaseWorkflowStore(
             // the words the sweep uses.
             if (previousState == CaseLifecycleState.NotReady && !CaseGarage.Applies(workflow.Case))
             {
-                await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
+                await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
             }
+
+            // A storage failure does not move a held Case, so one held from
+            // Review that nobody is working on waits for its storage now.
+            await CaseInstructionCompleteness.ReturnUnstoredFromReviewAsync(
+                context, workflow, now, cancellationToken);
         },
         cancellationToken,
         refuse: workflow => CaseLifecycleRules.RequireCanBeReleased(StateOf(workflow)),
