@@ -160,13 +160,14 @@
     }
     // Typing not yet sent that the choice would lose is committed first: what
     // the box holds and, where the page is left, the cell the operator is
-    // in. Once editing ended nothing can be.
+    // in. A choice that waits for its value is not typing, and once editing
+    // ended nothing can be sent.
     function typedMeanwhile(leaving) {
         if (record.getAttribute('data-case-editing') !== 'true') { return false; }
-        var box = document.querySelector('[data-original-report-box]');
-        var cell = leaving ? document.activeElement : null;
-        if ((box && holdsUnsent(box))
-            || (cell && editorFor(cell) && !typedChoice(cell) && unsentControl(cell))) { commitPending = true; }
+        var cells = Array.from(document.querySelectorAll(
+            '[data-original-report-box] input, [data-original-report-box] select'));
+        if (leaving && document.activeElement && editorFor(document.activeElement)) { cells.push(document.activeElement); }
+        if (cells.some(function (cell) { return !typedChoice(cell) && unsentControl(cell); })) { commitPending = true; }
         return commitTimer !== null || commitPending;
     }
     function showOriginalReport(key) {
@@ -1360,7 +1361,9 @@
             });
         }
         if (control.type === 'hidden' || control.type === 'file' || typeof control.defaultValue !== 'string') { return false; }
-        return control.value !== control.defaultValue;
+        // A number or a date only part typed reads as blank: the browser alone
+        // holds what is there.
+        return control.value !== control.defaultValue || !!(control.validity && control.validity.badInput);
     }
     // A section with an action in flight outside the queue (a card's Get
     // valuation, busy on its own button) stays as it is too: drawn afresh,
@@ -1565,7 +1568,7 @@
     }
     function unsentValues(root) {
         return Array.prototype.filter.call(
-            root.querySelectorAll('input[id], textarea[id], [data-original-report-box] select[id]'), unsentControl).map(function (control) {
+            root.querySelectorAll('input[id], textarea[id]'), unsentControl).map(function (control) {
             return { id: control.id, control: control, kind: focusKind(control), value: control.value, checked: control.checked };
         });
     }
@@ -1579,26 +1582,38 @@
             if (control.type === 'checkbox' || control.type === 'radio') { control.checked = was.checked; } else { control.value = was.value; }
         });
     }
-    // The aside drawn again while staff may be typing in its Original report
-    // box: what they typed, and where they are in it, stay. Once editing
-    // ended the server draws the box with nothing to type in, or not at all:
-    // the box that holds the typing stays in its place, to copy from only.
+    // The aside drawn again. Its Original report box stays as it is while it
+    // holds a value not yet sent, as a section does, with the rest of the
+    // aside drawn round it: the answer to an earlier save may have no row for
+    // what was typed since, and the browser keeps a part typed number only in
+    // the control itself. The save that sends the value draws the box. Once
+    // editing ended, what was typed stays to copy from only.
     function swapAside(current, next, editingEnded) {
+        var box = current.querySelector('[data-original-report-box]');
         var values = unsentValues(current);
         var focused = current.contains(document.activeElement) ? focusedControl() : null;
-        var typed = editingEnded ? current.querySelector('[data-original-report-box]') : null;
-        if (typed && holdsUnsent(typed)) {
-            typed.classList.add('is-editing');
-            typed.querySelectorAll('input, select').forEach(function (control) {
-                if (control.tagName === 'SELECT') { control.disabled = true; } else { control.readOnly = true; }
-            });
-            var drawn = next.querySelector('[data-original-report-box]');
-            var figures = next.querySelector('[data-figures]');
-            if (drawn) { drawn.replaceWith(typed); } else if (figures) { figures.after(typed); } else { next.prepend(typed); }
-        }
-        current.replaceWith(next);
+        if (box && holdsUnsent(box)) {
+            drawRound(box, current, next);
+            if (editingEnded) {
+                box.classList.add('is-editing');
+                box.querySelectorAll('input, select').forEach(function (control) {
+                    if (control.tagName === 'SELECT') { control.disabled = true; } else { control.readOnly = true; }
+                });
+            }
+        } else { current.replaceWith(next); }
         putValuesBack(values);
         refocus(focused);
+    }
+    // The box never leaves the page, so the caret and the typing stay in it.
+    function drawRound(box, current, next) {
+        var cards = Array.from(next.children);
+        var drawn = next.querySelector('[data-original-report-box]');
+        var place = drawn ? cards.indexOf(drawn) : cards.indexOf(next.querySelector('[data-figures]')) + 1;
+        Array.from(current.children).forEach(function (card) { if (card !== box) { card.remove(); } });
+        cards.forEach(function (card, index) {
+            if (card === drawn) { return; }
+            if (index < place) { box.before(card); } else { current.append(card); }
+        });
     }
     function openWork() {
         var active = document.activeElement;

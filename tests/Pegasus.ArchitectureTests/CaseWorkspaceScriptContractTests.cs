@@ -1237,22 +1237,43 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
-    /// Once a colleague has taken the Case over, the Original report box that
-    /// holds typing stays on the page to copy from, with nothing in it to edit.
+    /// The Original report box stays as it is while it holds a value not yet
+    /// sent, with the aside drawn round it: an earlier save's answer may have
+    /// no row for that value. Once a colleague has taken the Case over it stays
+    /// to copy from, with nothing in it to edit.
     /// </summary>
     [Fact]
-    public void TypingInTheOriginalReportBoxStaysToCopyAfterATakeover()
+    public void TheOriginalReportBoxStaysWhileItHoldsTyping()
     {
         var script = File.ReadAllText(Path.Combine(
             RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
 
         var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
-        Assert.Contains("if (typed && holdsUnsent(typed)) {", swap, StringComparison.Ordinal);
+        Assert.Contains("if (box && holdsUnsent(box)) {", swap, StringComparison.Ordinal);
+        Assert.Contains("drawRound(box, current, next);", swap, StringComparison.Ordinal);
         Assert.Contains("control.readOnly = true;", swap, StringComparison.Ordinal);
-        Assert.Contains("drawn.replaceWith(typed);", swap, StringComparison.Ordinal);
         Assert.Contains(
             "swapAside(current, next, incoming.getAttribute('data-case-editing') !== 'true');",
             script,
             StringComparison.Ordinal);
+        var round = FunctionBody(script, "    function drawRound(box, current, next) {", "    ");
+        Assert.Contains("if (card !== box) { card.remove(); }", round, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A number or a date only part typed has a blank value: it counts as
+    /// typing not yet sent, so it is never drawn away. A mileage's unit chosen
+    /// before its mileage is not, or a change of report would wait for it.
+    /// </summary>
+    [Fact]
+    public void APartTypedNumberIsTypingNotYetSent()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var unsent = FunctionBody(script, "    function unsentControl(control) {", "    ");
+        Assert.Contains("control.validity.badInput", unsent, StringComparison.Ordinal);
+        var meanwhile = FunctionBody(script, "    function typedMeanwhile(leaving) {", "    ");
+        Assert.Contains("return !typedChoice(cell) && unsentControl(cell);", meanwhile, StringComparison.Ordinal);
     }
 }
