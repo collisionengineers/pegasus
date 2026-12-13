@@ -40,6 +40,7 @@ public sealed class CaseReadinessTests
     /// <summary>A new Case that nobody has answered anything on, under a profile with every switch on.</summary>
     private static readonly CaseReadinessFacts Blank = new()
     {
+        CaseId = Guid.Parse("c2c7b3de-58a4-4a0c-8f5e-1b7f0d9a3e26"),
         OnTheWayIn = true,
         StorageFailed = false,
         OriginalReportMissing = false,

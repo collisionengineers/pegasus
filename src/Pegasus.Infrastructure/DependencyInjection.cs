@@ -501,6 +501,10 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfWorkflowConfigurationStore>());
         services.AddScoped<GetWorkflowConfiguration>();
         services.AddScoped<UpdateWorkflowConfiguration>();
+        services.AddScoped<IWorkflowProfileStore, EfWorkflowProfileStore>();
+        services.AddScoped<ListWorkflowProfiles>();
+        services.AddScoped<SaveWorkflowProfile>();
+        services.AddScoped<RemoveWorkflowProfile>();
         services.AddScoped<ILabourRateCardStore, EfLabourRateCardStore>();
         services.AddScoped<LabourRateCardAdministration>();
         services.AddScoped<EfEditScopeStore>();

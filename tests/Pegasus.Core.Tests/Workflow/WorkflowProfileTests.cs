@@ -27,10 +27,10 @@ public sealed class WorkflowProfileTests
     }
 
     [Theory]
-    [InlineData("", WorkflowProfileError.NameMissing)]
-    [InlineData("   ", WorkflowProfileError.NameMissing)]
-    public async Task ANameIsRequired(string name, WorkflowProfileError error) =>
-        Assert.Equal(error, await SaveRefusalAsync(Save(name)));
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ANameIsRequired(string name) =>
+        Assert.Equal(WorkflowProfileError.NameMissing, await SaveRefusalAsync(Save(name)));
 
     [Fact]
     public async Task ANameHoldsAHundredCharactersAndNoMore()

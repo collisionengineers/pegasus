@@ -1679,11 +1679,14 @@ internal sealed class EfDocumentCustodyStore(
 
     /// <summary>The Case's current, not removed document with the Audit report role.</summary>
     internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(PegasusDbContext context, Guid caseId) =>
+        CurrentAuditReports(context).Where(item => item.CaseId == caseId);
+
+    /// <summary>The same for every Case, for a query to join.</summary>
+    internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(PegasusDbContext context) =>
         from item in context.Set<DocumentOccurrenceEntity>()
         join itemVersion in context.Set<DocumentVersionEntity>()
             on item.VersionId equals itemVersion.Id
-        where item.CaseId == caseId
-            && item.SemanticRole == DocumentSemanticRole.AuditReport
+        where item.SemanticRole == DocumentSemanticRole.AuditReport
             && itemVersion.IsCurrent
             && !itemVersion.IsLogicallyRemoved
         select item;

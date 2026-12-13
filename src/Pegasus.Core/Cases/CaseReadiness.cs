@@ -29,6 +29,8 @@ public enum CaseReadinessItemKey
 /// </summary>
 public sealed record CaseReadinessFacts
 {
+    public required Guid CaseId { get; init; }
+
     /// <summary>The Case is being created or stands at Not ready.</summary>
     public required bool OnTheWayIn { get; init; }
 
