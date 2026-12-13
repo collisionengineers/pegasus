@@ -113,7 +113,8 @@ report's own, a Held Case included; otherwise the first that applies:
 3. Review, or With Engineer with no Engineer: Assign Engineer, opening the
    Actions menu's dialog, with Take beside it while Unassigned; named with
    no control where the menu does not offer it.
-4. Not ready: the first outstanding Case requirement, else the state's
+4. Not ready: the first thing the Case is missing
+   ([cases](cases.md#readiness-not-ready-to-review)), else the state's
    own step. Held: the hold, whatever requirement is outstanding: the state
    chip's text with its review date ("Held · review on 24 Sep"), the reason
    the hold was placed with beneath it, and Release Hold, opening the
@@ -146,9 +147,10 @@ report's own, a Held Case included; otherwise the first that applies:
 9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
    none.
 
-- A requirement or blocker step shows what is missing, its source and why,
-  with one control to where it is cleared. A blocker naming one field
-  outlines it and focuses it while editing.
+- A requirement step names the item and its one control goes to where it is
+  cleared; a blocker step shows what is missing, its source and why, with one
+  control the same. One that names a field outlines it and focuses it while
+  editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
 - Once Report sent is recorded, open tasks follow the step, oldest first,
@@ -161,17 +163,20 @@ report's own, a Held Case included; otherwise the first that applies:
 
 ### Report not ready
 
-- Lists everything outstanding, the step's item included: every outstanding
-  Case requirement, then every report blocker under the section that clears
-  it, each as a link with its source and why. Never a count or percentage.
+- Lists everything outstanding, the step's item included: everything the
+  Case is missing, a link each with its section's name under it, then every
+  report blocker under the section that clears it, each as a link with its
+  source and why. Never a count or percentage. Past Not ready the Case's
+  missing items are listed the same way and hold nothing.
 - Headed "Report not ready" while a blocker remains, else "Outstanding
   requirements".
 - Rows run in page order, section by section, then by where the clearing
   field sits; a blocker no section clears comes last under Accounts (a link
   only for an Administrator).
-- Original report missing and External estimate incomplete link to Files; Vehicle registration and mileage incomplete to
-  Vehicle; other Case requirements to Case details. A missing Overview or
-  report image opens Files on Images; the fee lines open Report on Fee.
+- Document storage failed, Original report missing and External estimate
+  incomplete link to Files, and Images incomplete to its Images tab; each
+  other item to its own field, in the section that records it. A missing
+  Overview or report image opens Files on Images; the fee lines open Report on Fee.
 
 ## Actions menu
 
@@ -473,6 +478,12 @@ else uses it: no report prints it and no workflow depends on it.
   closed or Held Case; omitted on Triage;
   [whatsapp](whatsapp.md)). Add evidence
   opens Upload for this Case ([intake](intake.md)).
+- **Retry storage** stands beside the folder chip "Document storage failed",
+  and beside the Audit folder's own chip when that failed, with no reason
+  asked. While the retry runs the chip reads "Box case folder: preparing"
+  and the button goes. It is not offered on an archived Case or while a
+  colleague is editing; a closed Case offers it for the Case folder only
+  ([documents](documents.md#a-new-cases-files)).
 - Documents, while editing: remove; Change type (type and reason, posted at
   once under the session's lease); Mark as original report on an Audit
   listing Original report missing; Import as repair spec on a confirmed file

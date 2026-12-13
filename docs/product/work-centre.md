@@ -232,6 +232,12 @@ One list. Every item is exactly one of these kinds, each from a Core query:
 | Open tasks | A Case with at least one open task, one row per Case: its oldest open task and how many more | None |
 | AI draft | An AI job in Draft ready, except Market research | AI draft target after the draft was written |
 
+A Case row's title is the Case's Next action, and its **Missing** names
+everything the Case is missing
+([cases](cases.md#readiness-not-ready-to-review)). A chase reason staff typed,
+or the garage hold's, stands in place of both; the reasons Pegasus itself
+stores never show. An open task that takes over Next action is the title.
+
 The targets are workflow settings ([administration](administration.md)).
 These day rules are fixed:
 
@@ -425,12 +431,10 @@ Find and Engineer stay with their queue. Sorting, filtering and paging close
 the open row.
 
 - **Not ready** holds formal instructed Cases only. Its **Missing** column
-  names what holds each Case in the Case page's words, first match wins:
-  "Document storage failed"; else "Original report missing" on an Audit
-  without its report; else the requirements the configuration names as
-  missing (Instructions, Vehicle registration, Vehicle mileage, Images, and
-  on a Garage authorisation & invoice Audit External estimate), two joined
-  as in "Instructions and images".
+  names everything each Case is missing, in the Case page's words and order
+  ([cases](cases.md#readiness-not-ready-to-review)), as in "Document storage
+  failed, vehicle mileage and images". "Original report missing" on an Audit
+  is named and holds nothing.
   "Review pending" is left for a Case lacking none of them, one staff
   reopened to Not ready.
 - **Unassigned Images** has three toggle buttons. **Identified** (the default)
@@ -484,14 +488,12 @@ full Case**.
   names, never the chase schedule's state; the row is omitted when no step
   remains. In Held it is the reason the hold was placed with, whatever
   requirement is outstanding, and "Held" where no reason is stored. In Not
-  ready it is the first outstanding requirement in the aside's order: a
-  failed document storage first, then a missing original report (the quick
-  detail reads an Audit's documents so it matches the aside), then the
-  configured requirements. An open task that takes over Next action is the
+  ready it is the first thing the Case is missing, as the aside names it. An
+  open task that takes over Next action is the
   step instead, and Current work is its description; never in Held.
-- A garage Audit's "External estimate incomplete" is named from any queue;
-  Vehicle registration and Vehicle mileage are named only from the Not ready
-  queue. A garage Audit on its repair invoice hold reads as any Held Case,
+- Outstanding requirements are listed for a Not ready Case only, each a link
+  to the place on the Case that clears it, with its section's name under it.
+  Search's preview lists the same. A garage Audit on its repair invoice hold reads as any Held Case,
   with the hold's reason "Awaiting repair invoice".
 - A Case's due is one instant wherever it shows (list, quick detail,
   Search): its chase due instant, dated by the day it falls due.

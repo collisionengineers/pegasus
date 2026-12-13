@@ -18,7 +18,8 @@ the Principal settings; engineers change the route and profile code.
 - A message's work type comes only from its instruction document's evidenced
   tells. Anything ambiguous fails closed for staff; there is no score.
 - Changing a Principal setting never rewrites a Case already made; most
-  settings are taken when a Case is created.
+  settings are taken when a Case is created. The workflow profile is read
+  live.
 
 ## A Principal and its contact
 
@@ -50,6 +51,7 @@ code. When a change takes effect is stated with each setting.
 
 | Setting | Owner of what it does |
 | --- | --- |
+| Workflow profile | this doc; what it asks for is [cases](cases.md#readiness-not-ready-to-review)'s |
 | Inspection mode and default inspection location | this doc |
 | Default fee (£) | this doc |
 | Notes on every Case | this doc |
@@ -62,6 +64,17 @@ code. When a change takes effect is stated with each setting.
 How a Principal's reports and Close case rejections go back (e-mail, the
 Principal API or both) is set per Principal; [principal-api](principal-api.md)
 owns the rule.
+
+### Workflow profile
+
+- What a Principal's Cases need to reach Review is its workflow profile,
+  chosen first in the contact's Cases section and saved by Save contact. The
+  profiles themselves are set on Workflow configuration
+  ([administration](administration.md#workflow-configuration)).
+- A new Principal starts on the Default profile; a successor code takes its
+  predecessor's.
+- Unlike the settings below it is read live: a change reaches the Cases
+  already waiting at Not ready, and moves none back.
 
 ### Inspection mode
 

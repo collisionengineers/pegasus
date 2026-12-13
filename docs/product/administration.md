@@ -93,8 +93,8 @@ their effects are in [principals](principals.md).
   50 at a time with Previous, Page n and Next and no total; paging opens
   that type's own list. A type with nothing to show is absent, and a list
   with nothing at all says "No contacts found." Rows show the contact's
-  details (a Principal's current code), the codes of its linked active
-  Principals, last Case (the latest Case naming it), state and, where
+  details (a Principal's current code and its workflow profile), the codes of
+  its linked active Principals, last Case (the latest Case naming it), state and, where
   WhatsApp is configured, its number of confirmed chats
   ([whatsapp](whatsapp.md#where-it-appears)).
 - **Name** searches the list (what it matches is in
@@ -193,17 +193,28 @@ means at send is in [reports-and-sending](reports-and-sending.md).
 
 One panel per concern, each with its own Save. A Save posts only its
 panel's settings, under the version the page showed, and keeps the others
-as stored; a save made after another Administrator's is refused ("Workflow
+as stored; a workflow profile is saved row by row, under its own version; a save made after another Administrator's is refused ("Workflow
 settings changed. Reload the page before trying again.").
 
 | Panel | Settings | Owner of the rule |
 | --- | --- | --- |
-| Required before Review | Whether instructions and images are required before Review | [cases](cases.md) |
+| Required before Review | The workflow profiles: what the Cases of the Principals that use each one need before Review | [cases](cases.md#readiness-not-ready-to-review) |
 | Case/PO | **Add -p to new Case/PO**, on by default | [cases](cases.md) |
 | Chasing and due targets | Chase interval, 1 to 365 days (default 7); due targets, 0 to 365 days: Unidentified (0, due by the midnight after receipt), Triage (1), Held decision (7), Review (1), AI draft (1) | [cases](cases.md), [work-centre](work-centre.md) |
 | WhatsApp (only where WhatsApp is configured) | WhatsApp retention, 1 to 14 days (default 14): how long messages not linked to a Case are kept | [whatsapp](whatsapp.md) |
 | Labour-rate cards | The hourly rate of the two fixed cards, Standard and Prestige/Aluminium | [estimates](estimates.md) |
 
+- **Workflow profiles** are one table: a row each, the Default first and the
+  rest by name, with a tick for each of the nine items, the number of
+  Principals that use it, and its own Save. The last row adds one and starts
+  with the Default's ticks. A profile with none ticked asks for nothing.
+- A profile needs a name of at most 100 characters ("Enter a name.") that no
+  other has, capitals aside ("That name is already used by a workflow
+  profile."). The Default's name is fixed.
+- **Remove** stands on a profile no Principal uses, and never on the Default.
+- A changed profile stands alone: editing the Default changes the Principals
+  that use it and no other profile. It reaches their waiting Cases on the
+  Worker's next run ([cases](cases.md#readiness-not-ready-to-review)).
 - Days are whole calendar days. A missing or out-of-range value is refused
   with the setting's range ("Chase interval must be between 1 and 365
   days.") and nothing is saved.

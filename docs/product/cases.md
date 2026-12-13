@@ -15,7 +15,7 @@ Automation Actor takes the same acts through Core
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way out of Review; Report sent requires a confirmed report and a
+  the only way on from Review; Report sent requires a confirmed report and a
   recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
@@ -212,7 +212,7 @@ received item; creation from a received item is [intake](intake.md)'s.
 | Label | Stored state | Meaning |
 | --- | --- | --- |
 | Not ready | `NotReady` | Something required is missing; chasing runs. |
-| Review | `Review` | Everything required is present; waiting for an Engineer. |
+| Review | `Review` | Nothing missing holds it; waiting for an Engineer. |
 | With Engineer | `ReportPreparation` | An Engineer, or nobody (Unassigned), is preparing the report. |
 | Report sent | `ReportSent` | Last stage, still editable, never a closure. No Completed state exists. |
 | Held | `Held` | Paused by staff with a reason. |
@@ -235,68 +235,71 @@ received item; creation from a received item is [intake](intake.md)'s.
 
 ## Readiness: Not ready to Review
 
-**What is required.**
+**What is required.** Each Principal uses one **workflow profile**
+([principals](principals.md#workflow-profile)): nine switches, set on
+Workflow configuration ([administration](administration.md)). The Default
+profile starts with all nine on. A Case is decided by the profile its
+Principal uses now.
 
-- Workflow configuration has two switches, both on by default: require
-  instructions, require images ([administration](administration.md)).
-- Required instruction items, in asking order: Claimant name, Claim number
-  (not for a one-off), Vehicle registration, Vehicle make, Vehicle model,
-  Vehicle mileage, Date of incident, Inspection address. The instruction is
-  complete once the Case's own data answers each.
-- Images complete ([below](#when-images-become-complete)).
-- Whatever the switches say, the registration and the mileage (the vehicle
-  gate).
-- On a Garage authorisation & invoice Audit, a confirmed External estimate.
+| In asking order | Missing when | Switch | Holds the Case at Not ready |
+| --- | --- | --- | --- |
+| Document storage failed | The Case's first filing failed and is not confirmed since; one still running has not failed ([documents](documents.md#a-new-cases-files)) | None | Yes |
+| Original report missing | An Audit has no original report | None | No, it only informs |
+| Claimant name, Claim number (not for a one-off), Vehicle registration, Vehicle make, Vehicle model, Vehicle mileage, Date of incident, Inspection address | The Case's own data does not answer it | One each | Yes |
+| Images | They are not complete ([below](#when-images-become-complete)) | Yes | Yes |
+| External estimate | A Garage authorisation & invoice Audit has no confirmed one on its way in | None | Yes |
 
-**Cleared once.** The instruction is re-checked whenever its items are saved
-or a vehicle lookup fills them; once complete, clearing an item never blocks
-the Case again. Complete images never become incomplete; staff cannot mark
-them so.
+**Cleared once.** The instruction is complete once all eight of its items
+have been answered, whatever the profile asks for, and stays so: from then
+on only the registration and the mileage are asked for again when cleared.
+Complete images never become incomplete; staff cannot mark them so.
 
 **The automatic route.** A Case created automatically from a definitive
 instruction counts its instruction complete, except a missing claimant name
-or claim number ([intake](intake.md)) and the vehicle gate; its images are
-complete when the instruction carried photographs.
-
-**The vehicle gate.**
-
-- No mileage: the Case is created and stays Not ready on every route,
-  naming **Vehicle mileage incomplete**.
-- No registration: any Not ready Case stays Not ready, even with a mileage,
-  naming **Vehicle registration**. No route marker is stored.
-- While the instruction is incomplete, its Instructions row lists these
-  among its missing items instead of naming them on their own.
-- Neither: the Not ready queue names "Vehicle registration and vehicle
-  mileage"; the Next action names the registration first, then the mileage.
-- A mileage recorded by a lookup, a staff edit or a recognised original
-  report (for a Case with none) moves the Case on when nothing else is
-  missing.
-- The gate stands only on the way in: a Case in Review or later is never
-  sent back.
+or claim number ([intake](intake.md)); its registration and mileage are
+asked for like any other Case's, and its images are complete when the
+instruction carried photographs.
 
 **Inspection address.** With Inspect at empty, Inspection address is a
-missing instruction item, so the Case starts Not ready naming it (unless the
-automatic route created it), and the report is blocked until staff choose
-Inspect at ([reports-and-sending](reports-and-sending.md)).
+missing item, and the report is blocked until staff choose Inspect at
+([reports-and-sending](reports-and-sending.md)).
 
-**The move.** When every requirement is met, a Not ready Case with no
-Engineer moves to Review inside the write that completed it (a save, lookup,
-filing or release from hold), from stored facts only, recording the
-readiness policy and version. A Case held only by a requirement that a
-Workflow configuration save no longer asks for moves to Review on a later
-Worker run, with a history line by the system; one open for editing waits for
-the session to end, and one returned to Not ready after it had met its
-requirements is left there. A claim posted from a screen is never
-evidence; there is no staff act of reviewing and no line of its own. A Not
-ready Case that has an Engineer never moves to Review by itself. Saving unchanged or unrelated data never
-unlocks an action or resets readiness.
+**The move.**
 
-**Naming what is missing.** Each unmet requirement is named on its own,
-"{requirement} incomplete"; never a score, percentage or count. The
-Instructions row reads "Case requirements · " and the missing items' field
-labels, for example "Case requirements · Date of incident, Vehicle make".
-The Not ready queue names every unmet requirement, the Next action the first
+- A Not ready Case with no Engineer moves to Review inside the write that
+  supplied the last thing holding it (a save, a lookup, a filing, its
+  storage confirmed, a release from hold), from stored facts only, recording
+  the profile and its version. One with an Engineer never moves by itself.
+- A Case held only by an item its profile no longer asks for, after a
+  profile is saved or its Principal is given another, moves on a later
+  Worker run with the history line "Workflow configuration updated" by the
+  system. One open for editing waits for the session to end.
+- The items stand only on the way in. A profile that asks for more moves no
+  Case back: past Not ready what is missing is only listed.
+- A storage failure is the one thing that takes a Case back, and only one in
+  Review with no Engineer. Any other Case stays where it is and shows the
+  failure.
+- A Case that had been past Not ready, was closed and was returned to Not
+  ready by staff moves at the next staff save of its data, on the page or
+  through the connector, whatever the save changed, once nothing holds it.
+  Lookups, filings, a release from hold and the Worker leave it there.
+- A claim posted from a screen is never evidence; there is no staff act of
+  reviewing and no line of its own.
+
+**Naming what is missing.** Each item is named on its own, by its field's
+label; never a score, percentage or count. Where it stands alone it reads
+"{item} incomplete", except "Document storage failed" and "Original report
+missing". A list joins them in asking order, for example "Vehicle mileage,
+date of incident and images". The Case page, the Cases list, Search, the
+Work Centre and the connector name the same items
 ([work-centre](work-centre.md), [case-workspace](case-workspace.md)).
+
+### What Review needs
+
+A staff act that puts a Case in Review, or assigns one from it, is refused
+while images are asked for and not complete, or while the instruction was
+never complete and an item the profile asks for has no answer. A
+registration or a mileage cleared after that refuses neither act.
 
 ### When images become complete
 
@@ -322,9 +325,9 @@ clears another requirement, assigns an Engineer or skips Review.
   to the taker. No reason; the line reads "Taken by {name}", "Assigned to
   {name}" or "Set to Unassigned".
 - One operation sets the Engineer, resolves the Sign-off Engineer and moves
-  a Review Case to With Engineer. From Review it is refused unless the
-  instruction and images are complete, as the switches require.
-- It is the only route out of Review; the Automation start-work command can
+  a Review Case to With Engineer. From Review it is refused while the Case
+  lacks [what Review needs](#what-review-needs).
+- It is the only route on from Review; the Automation start-work command can
   also hand a Review Case to its already-assigned enabled Engineer.
 - The first entry into With Engineer records First sent to Engineer. The
   Case export never moves a Case.
@@ -359,7 +362,7 @@ issuing Engineer is not automatically the signatory
   clears the hold's reason and review date. Holding
   Not ready keeps the remaining chase interval; release resumes it.
 - A release to Not ready re-checks readiness in the same act. An ordinary
-  Case with everything met enters Review, shown by the release's own line
+  Case that nothing holds enters Review, shown by the release's own line
   (after-state Review, no new sentence). A garage Audit whose External
   estimate was filed while it was held enters Review in a line of its own
   after it, in the sweep's words.
@@ -418,8 +421,8 @@ Report sent Case urgent again.
   Engineer it returns Unassigned; an Engineer's account must exist and be
   enabled. It is not needed to receive or answer a query.
 - **Return to Review** (reason) runs from With Engineer or Report sent; it
-  is refused unless the instruction and images are complete, as the
-  switches require.
+  is refused while the Case lacks [what Review needs](#what-review-needs),
+  or its document storage has failed.
 - **Unlink report evidence** (reason) runs only on a With Engineer Case,
   and the Case page offers it only there: it removes the Sent link and
   moves no state. **Remove report sent mark** (reason) also requires With
@@ -654,8 +657,8 @@ destination is required; Core refuses a request without one.
 
 | Destination | Rule |
 | --- | --- |
-| Not ready | A fresh chase is scheduled, the reason as what is missing. |
-| Review | Refused unless the instruction and images are complete, as the switches require. |
+| Not ready | A fresh chase is scheduled, the reason as what is missing. What moves it on is [Readiness](#readiness-not-ready-to-review)'s. |
+| Review | Refused while the Case lacks [what Review needs](#what-review-needs), or its document storage has failed. |
 | With Engineer | Keeps its Engineer; with none, Unassigned. |
 | Report sent | Only with retained report Sent evidence or an active report-sent mark; otherwise Core refuses. |
 
@@ -740,11 +743,12 @@ the Case, each file the reader passed over gets its own line, in the words
 
 | From | To | By |
 | --- | --- | --- |
-| Not ready | Review | Every requirement met, no Engineer (automatic) |
+| Not ready | Review | Nothing missing holds it, no Engineer (automatic) |
+| Review, no Engineer | Not ready | Its document storage failed (automatic) |
 | Review, With Engineer | With Engineer | Assign Engineer or Take; from Review also the start-work command |
 | Not ready, Review, With Engineer | Held | Place on Hold |
 | With Engineer (garage Audit) | Held, "Awaiting repair invoice" | Initial report's send accepted (automatic) |
-| Held | Previous state, or on from Not ready | Release Hold; for the repair invoice hold also a confirmed Repair invoice |
+| Held | Previous state, or on from Not ready; from Review with no Engineer, Not ready while its document storage is failed | Release Hold; for the repair invoice hold also a confirmed Repair invoice |
 | With Engineer | Report sent | Report Sent evidence linked or report marked sent |
 | Report sent | With Engineer | Return to Engineer |
 | With Engineer, Report sent | Review | Return to Review |

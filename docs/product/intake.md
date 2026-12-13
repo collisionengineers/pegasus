@@ -457,7 +457,9 @@ action posts once.
   documents, merged vehicle images included. A Triage takes no crop and no
   tag.
 - **Files** offers Add evidence (the declared upload), the documents with
-  view and download and no type change, and the Correspondence: the request
+  view and download and no type change, **Retry storage** beside "Document
+  storage failed" when its first filing failed
+  ([documents](documents.md#a-new-cases-files)), and the Correspondence: the request
   e-mail and every retained e-mail associated with the Triage. While the
   Triage is open, staff may link an approved-mailbox reply as its exact
   response evidence, or unlink one, with a reason.

@@ -363,18 +363,29 @@ files from 2; the numbers are part of their Box names.
 - A document filed on the Case before initial custody completes cannot reach
   Box, because there is no folder yet. If it holds one of those numbers and
   has no Box file, it moves to the Case's next free number when custody runs.
-- If Box fails after the reference is allocated, the Case stays Not ready (a
-  Triage Case keeps its Triage state) with the failure shown. The reference
+- If Box fails after the reference is allocated, the failure is shown as
+  "Document storage failed" and holds the Case at Not ready until its storage
+  is confirmed. A Case in Review with no Engineer goes back to Not ready and
+  is chased; one with an Engineer, Held, Report sent or closed stays where it
+  is, and a Triage Case keeps its Triage state. A Case held from Review whose
+  storage is still failed is released to Not ready, unless it has an
+  Engineer. The reference
   is never rolled back, reused or reallocated. A numbering collision gives the
   same reason as any storage failure: "Case evidence could not be stored
   because the storage service was unavailable."
+- Once its storage is confirmed, a Not ready Case that lacks nothing else
+  moves to Review in the same write
+  ([cases](cases.md#readiness-not-ready-to-review)).
 - A failure here is one that survives the upload's own resends
-  ([Retries](#retries)): the Case is Not ready only when the last attempt
-  fails. A file Box kept but did not confirm is recognised by its name and
+  ([Retries](#retries)): it is recorded only when the last attempt fails. A file Box kept but did not confirm is recognised by its name and
   bytes instead of being filed twice.
-- A failed initial custody, and a failed Audit folder, are retried only by
-  the Automation Actor's `retry_custody`. There is no retry on any page and
-  no automatic business retry.
+- A failed initial custody, and a failed Audit folder, are retried by staff
+  with **Retry storage**, in the Files head of the Case or Triage Case, or
+  through the connector's `retry_custody`, which takes a reason. History
+  reads "Document storage retried". There is no automatic business retry.
+- A closed Case that is not archived may finish its first filing, a retry
+  included: it stays closed and nothing is chased. Its Audit folder is not
+  retried while it is closed, and an archived Case's storage never is.
 
 ### Later filing
 
@@ -544,7 +555,7 @@ is the answer at once.
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
 | Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
-| A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
+| A failed initial custody or Audit folder | Never automatic; staff's **Retry storage**, or `retry_custody`. |
 
 ## Regenerated documents
 
