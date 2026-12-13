@@ -520,7 +520,10 @@ There is no separate "blocked" outcome.
   destination (a formal Case, a registered Image intake or an opened Triage),
   Pegasus resolves the item to it: in the receipt's own processing pass, in
   the staff link that gave it the destination, or by a sweep for receipts
-  promoted elsewhere. An item this reconciliation resolved is reopened, and
+  promoted elsewhere. When staff or Automation attach an upload group,
+  the open group item resolves in the same transaction if every original
+  reaches the same Case or Triage Case. A failed original keeps the item
+  open. An item this reconciliation resolved is reopened, and
   re-resolved where a destination remains, when a later manual association
   changes the receipt's destination. A resolution by staff or any other
   actor is never revisited. A receipt that is still unidentified is never

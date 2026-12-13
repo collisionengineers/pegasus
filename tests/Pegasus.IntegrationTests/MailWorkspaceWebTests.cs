@@ -3797,6 +3797,9 @@ public sealed class MailWorkspaceWebTests
     /// <summary>The first link fails for good, as a Core refusal does; every later one is the real command.</summary>
     private sealed class FailingFirstLinkIntake(ILinkIntake inner, ReleaseFailureGate gate) : ILinkIntake
     {
+        public Task ExecuteGroupAsync(LinkIntakeGroupRequest request, CancellationToken cancellationToken = default) =>
+            inner.ExecuteGroupAsync(request, cancellationToken);
+
         public Task ExecuteAsync(
             LinkIntakeRequest request,
             CancellationToken cancellationToken = default) =>

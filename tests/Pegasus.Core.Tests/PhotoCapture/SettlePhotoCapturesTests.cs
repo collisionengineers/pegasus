@@ -1366,6 +1366,10 @@ public sealed class SettlePhotoCapturesTests
         public Task<IntakeReceipt> ScheduleOcrRetryAsync(RetryIntakeOcrRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task LinkGroupAsync(
+            LinkIntakeGroupRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task LinkAsync(LinkIntakeRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

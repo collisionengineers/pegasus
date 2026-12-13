@@ -1392,12 +1392,7 @@ public sealed record AcceptIntakeRequest(
     DateTimeOffset? AllocationCompletedAtUtc = null);
 
 /// <summary>
-/// A staff link of one receipt to a Case. <paramref name="SettleUnidentified"/>
-/// is true unless the caller links a submission group's members one by one:
-/// when false, the link commits and files as before but does not synchronise
-/// any Unidentified item, and the caller settles it once for the whole group
-/// (the group, not the member, owns the item). The Worker's replay and the
-/// sweep remain the backstop.
+/// A staff link of one receipt to a Case.
 /// </summary>
 public sealed record LinkIntakeRequest(
     Guid ReceiptId,
@@ -1407,8 +1402,18 @@ public sealed record LinkIntakeRequest(
     string EditLeaseToken,
     ActionActor Actor,
     string OperationKey,
-    string? Reason,
-    bool SettleUnidentified = true);
+    string? Reason);
+
+/// <summary>One reviewed upload in submission order, under a single Case or Triage edit authority.</summary>
+public sealed record LinkIntakeGroupRequest(
+    Guid GroupId,
+    Guid CaseId,
+    long ExpectedCaseVersion,
+    string EditLeaseToken,
+    ActionActor Actor,
+    IReadOnlyList<LinkIntakeGroupMember> Members);
+
+public sealed record LinkIntakeGroupMember(Guid ReceiptId, long ExpectedIntakeVersion, string OperationKey);
 
 public sealed record ReverseIntakeLinkRequest(
     Guid ReceiptId,
@@ -1460,6 +1465,12 @@ public interface IIntakeMutationStore
 
     Task LinkAsync(
         LinkIntakeRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>Commit the full roster, including any open group resolution, before returning.</summary>
+    Task LinkGroupAsync(
+        LinkIntakeGroupRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
@@ -1628,6 +1639,10 @@ public interface IAcceptIntake
 
 public interface ILinkIntake
 {
+    Task ExecuteGroupAsync(
+        LinkIntakeGroupRequest request,
+        CancellationToken cancellationToken = default);
+
     Task ExecuteAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken = default);

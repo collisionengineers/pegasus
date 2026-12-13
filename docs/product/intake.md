@@ -590,8 +590,16 @@ through the staff link and is bound to the page operation id and the
 reviewed receipt and target versions; a typed reference shows its exact
 target first. A replay succeeds only for the identical decision; a stale
 version, competing lease, unavailable target or incomplete group changes
-nothing. A group gets one choice, and failed or elsewhere-linked members are
-reported, not counted as success.
+nothing.
+
+A group gets one choice on its page and through Automation. Every completed
+file is linked in one transaction, including resolution of the open
+Unidentified item when every original reaches that Case. Filing starts
+only after all the links are saved. If the transaction fails, nothing is
+attached and the page says “Nothing from this submission could be added to
+that case.” If the result is uncertain, Pegasus checks the saved decisions
+before reporting it. A failed original stays unlinked and is reported
+separately. A group closed by staff stays closed.
 
 **Leave** is offered only while the upload awaits its decision and every file
 is a possible match and image-only. Pages, handlers and the Automation tool

@@ -196,9 +196,8 @@ public sealed record UploadGroupState(
     /// The reviewed attach roster in the upload's own order: every member's receipt
     /// with the version it was reviewed at, the still-open members included. A post's
     /// keys can be reordered by its binder, so the upload is the only source of
-    /// execution order, and a receipt outside the upload is refused. Completed members
-    /// are included because the attach must prove their identical decision before
-    /// continuing a partial retry.
+    /// execution order. Even a replay must name every completed member,
+    /// and a receipt outside the upload is refused.
     /// </summary>
     public bool TryGetRoster(
         IReadOnlyDictionary<Guid, long>? receiptVersions,

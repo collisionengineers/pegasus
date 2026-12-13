@@ -626,18 +626,21 @@ public sealed class AutomationImageIntakeIngressTests
             staff,
             form.AntiforgeryToken,
             form.ExternalReceiptToken,
-            [("good.png", "image/png", png), ("failed.png", "image/png", png)]);
+            [("good.png", "image/png", png), ("failed.png", "image/png", png), ("another.png", "image/png", png)]);
         var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload);
-        Guid completedReceiptId;
+        Guid[] completedReceiptIds;
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
             var storedGroup = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
                 .GetAsync(groupId, CancellationToken.None))!;
-            var status0 = (await scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
-                .GetAsync(storedGroup.Members[0].StagedReceiptId, CancellationToken.None))!;
-            completedReceiptId = status0.ProcessedReceiptId!.Value;
+            var statuses = scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>();
+            completedReceiptIds =
+            [
+                (await statuses.GetAsync(storedGroup.Members[0].StagedReceiptId, CancellationToken.None))!.ProcessedReceiptId!.Value,
+                (await statuses.GetAsync(storedGroup.Members[2].StagedReceiptId, CancellationToken.None))!.ProcessedReceiptId!.Value
+            ];
             var failedStagedId = storedGroup.Members[1].StagedReceiptId;
             await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
@@ -656,10 +659,8 @@ public sealed class AutomationImageIntakeIngressTests
                 version = item.GetProperty("version").GetInt64()
             })
             .ToArray();
-        var singleAttach = Assert.Single(attachVersions);
-        Assert.Equal(completedReceiptId, singleAttach.receiptId);
-        var discardVersions = group.GetProperty("discardVersions").EnumerateArray().ToArray();
-        Assert.Single(discardVersions);
+        Assert.Equal(completedReceiptIds.Order(), attachVersions.Select(item => item.receiptId).Order());
+        Assert.Equal(2, group.GetProperty("discardVersions").GetArrayLength());
 
         long caseVersion;
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
@@ -669,7 +670,7 @@ public sealed class AutomationImageIntakeIngressTests
             caseVersion = workflow!.Version;
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_upload_group_action", new
+        var attach = new
         {
             groupId,
             action = "attach",
@@ -677,17 +678,27 @@ public sealed class AutomationImageIntakeIngressTests
             expectedCaseVersion = caseVersion,
             receiptVersions = attachVersions,
             operationKey = "mcp:upload-attach-with-failed-sibling"
-        })))
+        };
+        for (var call = 2; call <= 3; call++)
         {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(call, "pegasus_upload_group_action", attach));
             var attached = await ReadStructuredContentAsync(response);
             Assert.Equal(caseId, attached.GetProperty("caseId").GetGuid());
         }
 
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
-            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
-                .GetAsync(completedReceiptId, CancellationToken.None);
-            Assert.Equal(caseId, receipt!.CurrentCaseId);
+            var receipts = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+            foreach (var id in completedReceiptIds)
+            {
+                Assert.Equal(caseId, (await receipts.GetAsync(id, CancellationToken.None))!.CurrentCaseId);
+            }
+            var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
+                .GetAsync(caseId, CancellationToken.None);
+            Assert.Equal(caseVersion + 2, workflow!.Version);
+            var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None);
+            Assert.Equal(UnidentifiedState.Open, item!.State);
         }
 
         // Negative control: a failed sibling that already has a linked receipt blocks both canAttach and canDiscard.
@@ -728,7 +739,7 @@ public sealed class AutomationImageIntakeIngressTests
                 $"UPDATE IntakeWorkItems SET State = {"failed"}, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
         }
 
-        var blockedGroup = await GetGroupAsync(client, token, groupId2, rpcId: 3);
+        var blockedGroup = await GetGroupAsync(client, token, groupId2, rpcId: 4);
         Assert.False(blockedGroup.GetProperty("canAttach").GetBoolean());
         Assert.False(blockedGroup.GetProperty("canDiscard").GetBoolean());
     }

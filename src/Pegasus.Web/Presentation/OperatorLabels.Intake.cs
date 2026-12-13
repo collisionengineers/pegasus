@@ -17,6 +17,9 @@ namespace Pegasus.Web.Presentation;
 
 public static partial class OperatorLabels
 {
+    public const string AssociationResultUnconfirmed =
+        "The association result could not be confirmed. Retry this same confirmation.";
+
     /// <summary>
     /// The Upload surfaces' words (v30 Upload E, "Inspection studio",
     /// 25 September 2026): choosing files, the review of a stored upload and
