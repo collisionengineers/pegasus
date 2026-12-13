@@ -1612,7 +1612,7 @@
             var drawn = next.querySelector('[data-original-report-box]');
             waiting.forEach(function (was) {
                 var control = document.getElementById(was.id);
-                if (control && awaitsTypedValue(control)
+                if (drawn && control && awaitsTypedValue(control)
                     && drawn.getAttribute('data-original-report-shown') === box.getAttribute('data-original-report-shown')) {
                     control.value = was.value;
                 }
