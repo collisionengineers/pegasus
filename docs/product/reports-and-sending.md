@@ -333,7 +333,11 @@ only reference and provenance differ ([cases](cases.md) owns references).
   ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
   report as its own tick, each keeping its own name and send count (a
-  custom name collision between the two numbers the later attachment).
+  custom name collision between the two numbers the later attachment). The
+  other report's other documents cannot be ticked until that report is, and
+  unticking the report unticks them; a send from the dialogue that names one of
+  them without the report is refused with the "no longer available" sentence
+  below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
   reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
   standalone Audit), and an "Original report" card shows the primary
@@ -392,9 +396,10 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   also offers each confirmed current CE estimate, ticked. Required
   companions are ticked and fixed; the send is refused while one is not
   generated.
-- **Choice.** No choice (Automation only) sends every confirmed document; any
-  choice, an empty one included, sends the report plus exactly the chosen
-  documents and the required companions.
+- **Choice.** No choice (Automation only) sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any choice, an empty one included, sends the report plus exactly
+  the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
   become `_`; over 120 characters is refused with "A file name cannot exceed

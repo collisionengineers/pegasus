@@ -658,8 +658,8 @@ public static class CaseReportDeliveryPolicy
 
     /// <summary>
     /// Which generated documents one send attaches. The operator's choice
-    /// stands (no choice, null, means every confirmed document; an empty
-    /// choice is the report alone), and every companion the Principal
+    /// stands (no choice, null, means every document of the generation; an
+    /// empty choice is the report alone), and every companion the Principal
     /// requires is added to it and never removed. A required companion that
     /// is not confirmed refuses.
     /// </summary>

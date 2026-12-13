@@ -2334,6 +2334,54 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// The other work's documents go only with its report (operator, 13
+    /// December 2026): a post naming one without it, or the report without
+    /// its version, sends nothing rather than an e-mail short of what was
+    /// ticked.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendReportRefusesAnIncompleteChoiceOfTheOtherWorksReport(bool reportTicked)
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        var caseId = Guid.NewGuid();
+        var send = new RecordingSendReport(StaffMailState.Submitted);
+        using var factory = Compose(
+            baseFactory,
+            new FakeGetCase(caseId),
+            FullAssessmentProjection(caseId),
+            new FakeProjectionSource(ReadyInput(caseId)),
+            new FakeRenderer([1]),
+            sendReport: send);
+        using var client = Client(factory);
+        var html = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report");
+
+        using var response = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=SendReport&section=report",
+            Form(
+                AntiforgeryValue(html),
+                ("id", caseId.ToString("D")),
+                ("operationKey", Guid.NewGuid().ToString("N")),
+                ("editLeaseToken", "held-report-lease"),
+                ("expectedCaseVersion", "0"),
+                ("generationId", Guid.NewGuid().ToString("D")),
+                ("expectedGenerationVersion", "13"),
+                ("coveringMessage", "Both reports attached."),
+                ("toRecipients", "reviewed@recipient.example"),
+                reportTicked
+                    ? ("secondGenerationId", Guid.NewGuid().ToString("D"))
+                    : ("secondExpectedGenerationVersion", "4"),
+                ("secondAttach", nameof(CaseReportArtifactKind.FeeNote))));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Empty(send.Requests);
+        Assert.Contains("dialog=send-report", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        var reloaded = WebUtility.HtmlDecode(await GetHtmlAsync(client, response.Headers.Location!.OriginalString!));
+        Assert.Contains(StaffMailAttachmentResolver.SelectionChanged, reloaded, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// v28 P22: the delivery attaches the documents the operator ticked, and
     /// the Attach choice reaches the send as the operator made it.
     /// </summary>

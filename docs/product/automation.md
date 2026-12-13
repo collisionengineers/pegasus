@@ -439,9 +439,10 @@ never send. EVA submission is not part of it.
   connector or from Pegasus Desktop names the person, and a connector's carries
   its tag.
 - **Report send** ticks no hold and overrides no Stop of the Principal's
-  report sending rules. Leaving `attach` out sends every confirmed document;
-  any `attach` list, an empty one included, sends the report plus exactly
-  those documents and any companion the Principal requires (likewise
+  report sending rules. Leaving `attach` out sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any `attach` list, an empty one included, sends the report plus
+  exactly those documents and any companion the Principal requires (likewise
   `otherAttach` and the staff page). The result's `attachments` lists the
   file names the e-mail carries, in order, and the caller reports what was
   sent from it, not from what it asked for. An accepted send of an
