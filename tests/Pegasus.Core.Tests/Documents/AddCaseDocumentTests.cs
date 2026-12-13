@@ -85,7 +85,7 @@ public sealed class AddCaseDocumentTests
             throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
-            IntakeAssetRecord asset, CancellationToken cancellationToken) =>
+            Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
     }
 }

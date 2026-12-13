@@ -893,6 +893,13 @@ public static class DependencyInjection
                     provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
                     provider.GetRequiredService<TimeProvider>()));
             services.AddScoped<RecogniseFiledEstimates>();
+            // The Worker reads the figures of each marked original report
+            // nobody has read. One list per process, for its deferrals too.
+            services.AddSingleton<IUnreadOriginalReports>(provider =>
+                new EfUnreadOriginalReports(
+                    provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                    provider.GetRequiredService<TimeProvider>()));
+            services.AddScoped<ReadMarkedOriginalReports>();
             services.AddScoped<ILogicallyRemoveDocument>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IMarkAsOriginalReportStore>(provider =>

@@ -2316,6 +2316,213 @@ public sealed class DocumentCustodyDurabilityTests
             item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage));
     });
 
+    /// <summary>
+    /// A new version of a marked report is another report: its details take
+    /// the cells when it is an original report too, and the next marked
+    /// report's do when it is filed as anything else.
+    /// </summary>
+    [Theory]
+    [InlineData(DocumentSemanticRole.AuditReport)]
+    [InlineData(DocumentSemanticRole.Other)]
+    public Task ANewVersionOfTheFirstReportGivesUpItsPlace(DocumentSemanticRole filedAs) =>
+        WithDatabaseAsync(async database =>
+        {
+            var caseId = await SeedCaseAsync(database, "audit");
+            var sourceIdentity = $"replaced-report:{Guid.NewGuid():N}";
+            var first = (await AddReportAsync(
+                database, caseId, ConnexusReading, sourceIdentity: sourceIdentity)).Occurrence.Id;
+            var second = await SeedCurrentDocumentAsync(database, caseId, 5, "laird-report.pdf");
+            await MarkReportAsync(database, caseId, second, Read(LairdReading));
+
+            var replacing = (await AddReportAsync(
+                database, caseId, ConnexusReading with { Assessor = "Montgomery Assessors" },
+                sourceIdentity: sourceIdentity, role: filedAs, text: "%PDF its new version")).Occurrence.Id;
+
+            AssertDetails(LairdReading, await DetailCellsAsync(database, caseId));
+            AssertDetails(ConnexusReading, await ReportValuesAsync(database, first));
+            var replacingRows = await ReportValuesAsync(database, replacing);
+            if (filedAs == DocumentSemanticRole.AuditReport)
+            {
+                AssertDetails(ConnexusReading with { Assessor = "Montgomery Assessors" }, replacingRows);
+            }
+            else
+            {
+                Assert.Empty(replacingRows);
+            }
+        });
+
+    /// <summary>
+    /// The Worker reads a report marked before its figures were kept: the
+    /// figures are recorded with it, and the Case's four cells, its version
+    /// and its Inspection date stay. It is read once. It runs as the Worker's
+    /// own database role.
+    /// </summary>
+    [Fact]
+    public Task AReportMarkedBeforeFiguresKeepsItsFourValuesAndGainsFigures() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        await SeedUnfiledIntakeReportAsync(database, caseId);
+        await using (var context = await database.CreateContextAsync())
+        {
+            (await context.Cases.SingleAsync(item => item.Id == caseId)).CustodyState = "confirmed";
+            await context.SaveChangesAsync();
+        }
+        var report = await SeedCurrentDocumentAsync(
+            database, caseId, 0, "connexus-report.pdf",
+            role: DocumentSemanticRole.AuditReport, source: DocumentSource.Intake);
+        await database.ExecuteAsync("""
+            CREATE USER [pegasus_test_report_worker] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_report_worker];
+            """);
+
+        await database.AsDatabaseUserAsync("pegasus_test_report_worker", async connection =>
+        {
+            var reports = new EfUnreadOriginalReports(new ConnectedContextFactory(connection), TimeProvider.System);
+            var unread = Assert.Single(await reports.ListAsync(10, CancellationToken.None));
+            Assert.Equal(report, unread.OccurrenceId);
+            Assert.True(await reports.RecordAsync(
+                unread, Read(ConnexusReading with { Assessor = "Another Assessor" }), CancellationToken.None));
+            Assert.Empty(await reports.ListAsync(10, CancellationToken.None));
+            Assert.False(await reports.RecordAsync(unread, Read(LairdReading), CancellationToken.None));
+        });
+
+        AssertDetails(ConnexusReading, await DetailCellsAsync(database, caseId));
+        var rows = await ReportValuesAsync(database, report);
+        Assert.Equal("6143.90", Assert.Single(rows).Value);
+        Assert.Null(await InspectionDateAsync(database, caseId));
+        await using var verification = await database.CreateContextAsync();
+        Assert.Equal(0, await verification.CaseWorkflows
+            .Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync());
+    });
+
+    /// <summary>
+    /// A scan marked before its text was read is listed as soon as a reading
+    /// of the same bytes has its text, whenever that finished.
+    /// </summary>
+    [Fact]
+    public Task AScanIsReadWheneverItsOcrFinishes() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database, "inspection_and_audit");
+        var report = await SeedCurrentDocumentAsync(database, caseId, 0, "scanned-report.pdf");
+        await MarkReportAsync(database, caseId, report, new(OriginalReportReadState.AwaitingOcr));
+        var reports = UnreadReports(database);
+
+        Assert.Empty(await reports.ListAsync(10, CancellationToken.None));
+
+        await SeedCompletedOcrAsync(database, caseId, new string('A', 64));
+        var unread = Assert.Single(await reports.ListAsync(10, CancellationToken.None));
+        Assert.Equal(report, unread.OccurrenceId);
+        Assert.True(await reports.RecordAsync(unread, Read(ConnexusReading), CancellationToken.None));
+
+        AssertDetails(ConnexusReading, await ReportValuesAsync(database, report));
+        Assert.Empty(await DetailCellsAsync(database, caseId));
+        Assert.Equal(OriginalReportReadState.Read, (await OccurrenceAsync(database, report)).OriginalReportReadState);
+    });
+
+    /// <summary>
+    /// The Worker's reading never fills a value staff typed or cleared, and
+    /// records nothing for a report that was unmarked while it was read.
+    /// </summary>
+    [Fact]
+    public Task AClearedFigureIsNotFilledAgain() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database);
+        var report = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        var unmarked = await SeedCurrentDocumentAsync(database, caseId, 1, "unmarked-report.pdf");
+        await MarkReportAsync(database, caseId, report, OriginalReportRead.FailedForNow);
+        await MarkReportAsync(database, caseId, unmarked, OriginalReportRead.FailedForNow);
+        await using (var context = await database.CreateContextAsync())
+        {
+            foreach (var (path, value) in new[]
+            {
+                (OriginalReportFields.RepairCostIncVat, (string?)null),
+                (AssessmentVocabulary.OriginalReportAssessor, "Typed by staff")
+            })
+            {
+                context.OriginalReportValues.Add(new()
+                {
+                    OccurrenceId = report,
+                    FieldPath = path,
+                    Value = value,
+                    RecordedByKind = nameof(ActorKind.Staff),
+                    RecordedBy = "staff-engineer",
+                    RecordedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+        var reports = UnreadReports(database);
+        var unread = await reports.ListAsync(10, CancellationToken.None);
+        Assert.Equal(2, unread.Count);
+        await ChangeTypeAsync(database, caseId, unmarked, DocumentSemanticRole.Other);
+
+        foreach (var item in unread)
+        {
+            Assert.Equal(
+                item.OccurrenceId == report,
+                await reports.RecordAsync(item, Read(ConnexusReading), CancellationToken.None));
+        }
+
+        var rows = await ReportValuesAsync(database, report);
+        Assert.Null(rows[OriginalReportFields.RepairCostIncVat]);
+        AssertDetails(ConnexusReading with { Assessor = "Typed by staff" }, rows);
+        Assert.Empty(await ReportValuesAsync(database, unmarked));
+    });
+
+    /// <summary>
+    /// The printed adjustments are one set: a later reading of the report
+    /// replaces them all, two of one amount kept apart by their place.
+    /// </summary>
+    [Fact]
+    public Task AReadReplacesTheAdjustmentsAsASet() => WithDatabaseAsync(async database =>
+    {
+        var caseId = await SeedCaseAsync(database);
+        var report = await SeedCurrentDocumentAsync(database, caseId, 0, "connexus-report.pdf");
+        await MarkReportAsync(database, caseId, report, OriginalReportRead.FailedForNow);
+        await using (var context = await database.CreateContextAsync())
+        {
+            for (var position = 0; position < 3; position++)
+            {
+                context.OriginalReportValues.Add(new()
+                {
+                    OccurrenceId = report,
+                    FieldPath = OriginalReportFields.ValuationAdjustment,
+                    Position = position,
+                    Value = "999.00",
+                    Label = "Earlier reading",
+                    RecordedByKind = nameof(ActorKind.Automation),
+                    RecordedBy = OriginalReportPrefillPolicy.RecorderId,
+                    RecordedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+        var reports = UnreadReports(database);
+
+        Assert.True(await reports.RecordAsync(
+            Assert.Single(await reports.ListAsync(10, CancellationToken.None)),
+            Read(ConnexusReading with
+            {
+                Figures =
+                [
+                    new(OriginalReportFields.ValuationAdjustment, 0, "-100.00", "High mileage"),
+                    new(OriginalReportFields.ValuationAdjustment, 1, "-100.00", "Condition")
+                ]
+            }),
+            CancellationToken.None));
+
+        await using var verification = await database.CreateContextAsync();
+        var adjustments = await verification.OriginalReportValues
+            .Where(item => item.OccurrenceId == report && item.FieldPath == OriginalReportFields.ValuationAdjustment)
+            .OrderBy(item => item.Position)
+            .ToArrayAsync();
+        Assert.Collection(
+            adjustments,
+            item => Assert.Equal(("-100.00", "High mileage"), (item.Value, item.Label)),
+            item => Assert.Equal(("-100.00", "Condition"), (item.Value, item.Label)));
+    });
+
     private static readonly OriginalReportReading ConnexusReading = new(
         new string('a', 64), "Connexus Vehicle Assessors", "2026-03-09", "unroadworthy", "repairable", false, 28136, "miles")
     {
@@ -2393,11 +2600,16 @@ public sealed class DocumentCustodyDurabilityTests
         LocalDbTestDatabase database,
         Guid caseId,
         OriginalReportReading reading,
-        List<AddCaseDocumentResult>? replayed = null)
+        List<AddCaseDocumentResult>? replayed = null,
+        string? sourceIdentity = null,
+        DocumentSemanticRole role = DocumentSemanticRole.AuditReport,
+        string text = "%PDF added original report")
     {
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
-        var content = "%PDF added original report"u8.ToArray();
-        var read = Read(reading with { Sha256 = Convert.ToHexStringLower(SHA256.HashData(content)) });
+        var content = System.Text.Encoding.UTF8.GetBytes(text);
+        var read = role == DocumentSemanticRole.AuditReport
+            ? Read(reading with { Sha256 = Convert.ToHexStringLower(SHA256.HashData(content)) })
+            : null;
         await using var scope = database.CreateAsyncScope();
         var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
         var command = new AddCaseDocumentCommand(
@@ -2405,9 +2617,9 @@ public sealed class DocumentCustodyDurabilityTests
             "connexus-report.pdf",
             "application/pdf",
             content,
-            DocumentSemanticRole.AuditReport,
+            role,
             DocumentSource.StaffUpload,
-            $"added-report:{Guid.NewGuid():N}",
+            sourceIdentity ?? $"added-report:{Guid.NewGuid():N}",
             actor,
             $"add-report:{Guid.NewGuid():N}",
             lease.Version,
@@ -2479,6 +2691,46 @@ public sealed class DocumentCustodyDurabilityTests
         seeded.CustodyState = "pending";
         seeded.StandaloneAuditAssessment = "repairable";
         seeded.StandaloneAuditEvidenceId = evidenceId;
+        await context.SaveChangesAsync();
+    }
+
+    private static EfUnreadOriginalReports UnreadReports(LocalDbTestDatabase database)
+    {
+        // The context factory is the host's singleton, so it outlives this scope.
+        using var scope = database.CreateAsyncScope();
+        return new(
+            scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), TimeProvider.System);
+    }
+
+    /// <summary>A completed reading of a scan's text, recorded at intake under the hash in capitals.</summary>
+    private static async Task SeedCompletedOcrAsync(LocalDbTestDatabase database, Guid caseId, string sourceSha256)
+    {
+        await using var context = await database.CreateContextAsync();
+        var receiptId = (await context.Cases.SingleAsync(item => item.Id == caseId)).OriginIntakeReceiptId!.Value;
+        var assetId = Guid.NewGuid();
+        context.Add(new IntakeAssetEntity
+        {
+            Id = assetId,
+            IntakeReceiptId = receiptId,
+            SourceLabel = "scanned-report.pdf",
+            FileName = "scanned-report.pdf",
+            MediaType = "application/pdf",
+            Kind = "attachment",
+            Disposition = "attachment",
+            ContentLength = 1,
+            ContentHash = sourceSha256,
+            StorageKey = $"intake/{assetId:N}"
+        });
+        context.Add(new IntakeOcrOperationEntity
+        {
+            Id = Guid.NewGuid(),
+            IntakeAssetId = assetId,
+            SourceSha256 = sourceSha256,
+            QualifiedPagesJson = "[1]",
+            OperationKey = $"ocr:{assetId:N}",
+            State = "Completed",
+            ResultJson = "{}"
+        });
         await context.SaveChangesAsync();
     }
 

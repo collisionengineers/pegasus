@@ -60,6 +60,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         var logger = new RecordingLogger<StagedArtifactReconciliationFunction>();
         var thumbnailCandidates = new RecordingThumbnailCandidates();
         var estimateCandidates = new RecordingEstimateCandidates();
+        var unreadReports = new RecordingUnreadReports();
         var pairing = new RecordingPairing();
         var triagePairing = new RecordingTriagePairing();
         var settlement = new RecordingSettlement();
@@ -95,6 +96,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(thumbnailCandidates, new UnreachableDocumentThumbnails()),
             new RecogniseFiledEstimates(estimateCandidates, new UnreachableDocumentReads(), []),
+            new ReadMarkedOriginalReports(unreadReports, new UnreachableDocumentReads(), new UnreachableReportReads()),
             NoDeferredOriginalReports(),
             NoGarageWaits(),
             new Pegasus.Core.Workflow.ReconcileRelaxedRequirements(new EmptyRelaxedRequirementStore()),
@@ -114,6 +116,8 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         Assert.Equal(12, thumbnailCandidates.MaximumItems);
         // Estimate recognition asks for sixty, and with none to read it logs nothing.
         Assert.Equal(60, estimateCandidates.MaximumItems);
+        // So does the reading of marked original reports, ten at a time.
+        Assert.Equal(10, unreadReports.MaximumItems);
         Assert.Equal(1, purgeNotifications.Purges);
         // Four steps counted something: staged artifacts, the report settlement and both
         // pairings. The grouped-image, Unidentified, vehicle-lookup, Principal-submission
@@ -436,6 +440,8 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
                 thumbnailCandidates ?? new NoDocumentThumbnailCandidates(), new UnreachableDocumentThumbnails()),
             new RecogniseFiledEstimates(
                 estimateCandidates ?? new RecordingEstimateCandidates(), new UnreachableDocumentReads(), []),
+            new ReadMarkedOriginalReports(
+                new RecordingUnreadReports(), new UnreachableDocumentReads(), new UnreachableReportReads()),
             NoDeferredOriginalReports(),
             NoGarageWaits(),
             new Pegasus.Core.Workflow.ReconcileRelaxedRequirements(new EmptyRelaxedRequirementStore()),
@@ -887,6 +893,43 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             FiledEstimateReading reading,
             CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Nothing is read without a candidate.");
+    }
+
+    private sealed class RecordingUnreadReports : IUnreadOriginalReports
+    {
+        public int MaximumItems { get; private set; }
+
+        public Task<IReadOnlyList<UnreadOriginalReport>> ListAsync(int maximumItems, CancellationToken cancellationToken)
+        {
+            MaximumItems = maximumItems;
+            return Task.FromResult<IReadOnlyList<UnreadOriginalReport>>([]);
+        }
+
+        public Task<bool> RecordAsync(
+            UnreadOriginalReport report, OriginalReportRead read, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Nothing is recorded without a report.");
+
+        public void Defer(Guid versionId) =>
+            throw new InvalidOperationException("Nothing is deferred without a report.");
+    }
+
+    private sealed class UnreachableReportReads : IReadOriginalReport
+    {
+        public Task<OriginalReportReading?> ForIntakeAsync(
+            Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No report is read without a candidate.");
+
+        public Task<OriginalReportRead> ForDocumentAsync(
+            ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No report is read without a candidate.");
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No report is read without a candidate.");
+
+        public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
+            Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No report is read without a candidate.");
     }
 
     private sealed class UnreachableDocumentReads : IReadLogicalDocumentVersion

@@ -603,6 +603,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     FillCasePartiesFromWhatsApp fillCasePartiesFromWhatsApp,
     PrepareDocumentThumbnails prepareDocumentThumbnails,
     RecogniseFiledEstimates recogniseFiledEstimates,
+    ReadMarkedOriginalReports readMarkedOriginalReports,
     RetryDeferredOriginalReportRecognition retryDeferredOriginalReportRecognition,
     ReconcileGarageWaits reconcileGarageWaits,
     ReconcileRelaxedRequirements reconcileRelaxedRequirements,
@@ -650,6 +651,12 @@ public sealed partial class StagedArtifactReconciliationFunction(
 
     /// <summary>The longest estimate recognition may take in one run.</summary>
     private static readonly TimeSpan EstimateRecognitionBudget = TimeSpan.FromSeconds(20);
+
+    /// <summary>How many marked original reports one run reads the figures of.</summary>
+    private const int OriginalReportReadingsPerRun = 10;
+
+    /// <summary>The longest reading marked original reports may take in one run.</summary>
+    private static readonly TimeSpan OriginalReportReadingBudget = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// The staged objects one about-hourly upload sweep lists: one listing
@@ -1109,6 +1116,40 @@ public sealed partial class StagedArtifactReconciliationFunction(
             LogEstimateRecognitionFailed(logger, exception);
         }
 
+        // Each marked original report nobody has read yet is read once for
+        // the figures it printed, and a scan again once its text is there.
+        // Same existing timer trigger, in its own time budget; a failure is
+        // logged and the next run carries on.
+        using var originalReportBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        originalReportBudget.CancelAfter(OriginalReportReadingBudget);
+        try
+        {
+            var reports = await readMarkedOriginalReports.ExecuteAsync(
+                OriginalReportReadingsPerRun, originalReportBudget.Token);
+            if (reports.Candidates > 0)
+            {
+                var reportsLevel = FailureLevel(reports.Failures);
+                LogOriginalReportReading(
+                    logger,
+                    reportsLevel,
+                    reports.Candidates,
+                    reports.Read,
+                    reports.NotRead,
+                    reports.Failures,
+                    reports.FirstFailure);
+            }
+        }
+        catch (OperationCanceledException) when (originalReportBudget.IsCancellationRequested
+            && !cancellationToken.IsCancellationRequested)
+        {
+            // The budget ended the run: the rest wait for the next minute.
+            LogOriginalReportReadingBudgetEnded(logger, (int)OriginalReportReadingBudget.TotalSeconds);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogOriginalReportReadingFailed(logger, exception);
+        }
+
         // A Garage authorisation and invoice Audit moves on once a file has
         // ended its wait: into Review when its External estimate is
         // confirmed, off its automatic hold and back to With Engineer when its
@@ -1183,6 +1224,21 @@ public sealed partial class StagedArtifactReconciliationFunction(
         Level = LogLevel.Debug,
         Message = "Estimate recognition used its {BudgetSeconds} second budget; the next sweep carries on.")]
     private static partial void LogEstimateRecognitionBudgetEnded(ILogger logger, int budgetSeconds);
+
+    [LoggerMessage(
+        Message = "Read marked original reports: {Candidates} candidates, {Read} read, {NotRead} not read, {Failures} failures. First failure: {FirstFailure}")]
+    private static partial void LogOriginalReportReading(
+        ILogger logger, LogLevel level, int candidates, int read, int notRead, int failures, string? firstFailure);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Reading marked original reports failed; the next sweep tries again.")]
+    private static partial void LogOriginalReportReadingFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "Reading marked original reports used its {BudgetSeconds} second budget; the next sweep carries on.")]
+    private static partial void LogOriginalReportReadingBudgetEnded(ILogger logger, int budgetSeconds);
 
     [LoggerMessage(
         Level = LogLevel.Debug,
