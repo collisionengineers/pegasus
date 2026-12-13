@@ -1384,7 +1384,7 @@ internal sealed partial class EfCaseArtifactCustody(
     /// a Not ready Case with nothing else missing moves to Review.
     /// The caller owns the Case version and the history line.
     /// </summary>
-    internal static async Task<(CaseCompleteness Before, CaseCompleteness After, CaseCompletenessEvaluation Evaluation)>
+    internal static async Task<(CaseCompleteness Before, CaseCompleteness After, CaseReadinessEvaluation Evaluation)>
         CompleteCaseImagesAsync(
             PegasusDbContext db,
             CaseWorkflowEntity workflow,

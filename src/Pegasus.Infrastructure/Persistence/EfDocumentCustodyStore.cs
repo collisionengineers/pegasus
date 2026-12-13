@@ -1671,7 +1671,6 @@ internal sealed class EfDocumentCustodyStore(
         }
         if (applied && workId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady))
         {
-            CaseInstructionCompleteness.CompleteIfPresent(snapshot);
             await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
         }
         return filled;

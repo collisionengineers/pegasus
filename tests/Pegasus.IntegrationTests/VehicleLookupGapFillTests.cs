@@ -2191,10 +2191,14 @@ public sealed class VehicleLookupGapFillTests
     /// <summary>
     /// A Case whose instruction lacked only its vehicle make, model and mileage
     /// is complete once the lookup fills them, and with its images present it
-    /// moves from Not ready to Review on its own.
+    /// moves from Not ready to Review on its own. One staff had returned to
+    /// Not ready is left there for them.
     /// </summary>
-    [Fact]
-    public async Task ALookupThatAnswersTheLastRequiredItemsCompletesTheInstruction()
+    [Theory]
+    [InlineData(false, CaseLifecycleState.Review)]
+    [InlineData(true, CaseLifecycleState.NotReady)]
+    public async Task ALookupThatAnswersTheLastRequiredItemsCompletesTheInstruction(
+        bool returnedByStaff, CaseLifecycleState expected)
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
@@ -2204,6 +2208,8 @@ public sealed class VehicleLookupGapFillTests
                 $"UPDATE Cases SET InstructionComplete = {false} WHERE Id = {caseId}");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE CaseWorkflows SET State = {CaseLifecycleState.NotReady.ToString()} WHERE CaseId = {caseId}");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseDataSnapshots SET CompletenessPolicySatisfied = {returnedByStaff} WHERE WorkId = {caseId}");
             foreach (var (field, valueType, value) in new[]
             {
                 (CaseDataFieldNames.ClaimantName, "text", "Gap Fill Claimant"),
@@ -2222,7 +2228,7 @@ public sealed class VehicleLookupGapFillTests
 
         Assert.True(await database.ScalarAsync<bool>(
             $"SELECT InstructionComplete FROM Cases WHERE Id = '{caseId:D}'"));
-        Assert.Equal(CaseLifecycleState.Review.ToString(), await database.ScalarAsync<string>(
+        Assert.Equal(expected.ToString(), await database.ScalarAsync<string>(
             $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
     }
 

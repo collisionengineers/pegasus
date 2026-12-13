@@ -923,41 +923,83 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
-    public async Task ReadinessIsReEvaluatedFromPersistedFactsInsideTheTransaction()
+    public async Task ASaveNeverSendsACaseBackToNotReady()
     {
+        // Staff may clear what the Case was let into Review with: it stays.
         await using var harness = await Harness.CreateAsync(database);
         var initial = await harness.GetRequiredDataAsync();
-        Assert.True(initial.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.Equal(CaseLifecycleState.Review, initial.State);
 
         var lease = await harness.AcquireLeaseAsync(
             initial.Version,
             harness.StaffActor,
             "lease-readiness");
-        var demoted = await harness.WorkspaceStore.SaveAsync(
+        var cleared = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-readiness-1") with
             {
-                Completeness = new(false, null)
+                Completeness = new(false, false)
             },
             CancellationToken.None);
 
-        Assert.False(demoted.Completeness.Values.InstructionComplete);
-        Assert.True(demoted.Completeness.Values.ImagesComplete);
-        Assert.False(demoted.Completeness.Evaluation.SatisfiesPolicy);
-        Assert.Equal(CaseLifecycleState.NotReady, demoted.Data.State);
+        Assert.Equal(new CaseCompleteness(false, false), cleared.Completeness.Values);
+        Assert.Equal(CaseLifecycleState.Review, cleared.Data.State);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await context.CaseDueWork.AnyAsync(item => item.CaseId == harness.CaseId));
+        Assert.True(await context.CaseDataSnapshots
+            .Where(item => item.WorkId == harness.CaseId)
+            .Select(item => item.CompletenessPolicySatisfied)
+            .SingleAsync());
+    }
 
-        var restoreLease = await harness.AcquireLeaseAsync(
-            demoted.Version,
-            harness.StaffActor,
-            "lease-readiness-2");
-        var restored = await harness.WorkspaceStore.SaveAsync(
-            Request(harness, demoted.Version, restoreLease.Token, "workspace-readiness-2") with
+    /// <summary>
+    /// A Case staff returned to Not ready waits for them: any save of its data
+    /// moves it on once it lacks nothing, whatever the save changed.
+    /// </summary>
+    [Fact]
+    public async Task AnyStaffSaveMovesOnACaseStaffReturnedToNotReady()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.NotReady);
+            context.CaseDueWork.Add(new()
             {
-                Completeness = new(true, true)
-            },
-            CancellationToken.None);
+                CaseId = harness.CaseId,
+                MissingMaterialReason = "Clearer photographs asked for",
+                State = nameof(CaseDueWorkState.Scheduled),
+                NextChaseAtUtc = harness.TimeProvider.GetUtcNow().AddDays(7)
+            });
+            await context.SaveChangesAsync();
+        }
 
-        Assert.True(restored.Completeness.Evaluation.SatisfiesPolicy);
-        Assert.Equal(CaseLifecycleState.Review, restored.Data.State);
+        // Still short of its images, it stays, chased for the reason staff gave.
+        var first = await SaveAsync("returned-1", request => request with { Completeness = new(null, false) });
+        Assert.Equal(CaseLifecycleState.NotReady, first.Data.State);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var due = await context.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId);
+            Assert.Equal("Clearer photographs asked for", due.MissingMaterialReason);
+            Assert.Equal(nameof(CaseDueWorkState.Scheduled), due.State);
+            (await context.Cases.SingleAsync(item => item.Id == harness.CaseId)).ImagesComplete = true;
+            await context.SaveChangesAsync();
+        }
+
+        var second = await SaveAsync("returned-2", request => request with { Overview = Overview("Jane Corrected") });
+        Assert.Equal(CaseLifecycleState.Review, second.Data.State);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(
+            nameof(CaseDueWorkState.Stopped),
+            (await after.CaseDueWork.SingleAsync(item => item.CaseId == harness.CaseId)).State);
+
+        async Task<SaveCaseWorkspaceResult> SaveAsync(
+            string key, Func<SaveCaseWorkspaceRequest, SaveCaseWorkspaceRequest> change)
+        {
+            var version = (await harness.GetRequiredDataAsync()).Version;
+            var lease = await harness.AcquireLeaseAsync(version, harness.StaffActor, $"lease-{key}");
+            return await harness.WorkspaceStore.SaveAsync(
+                change(Request(harness, version, lease.Token, key)), CancellationToken.None);
+        }
     }
 
     [Fact]
@@ -2811,7 +2853,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     [Fact]
     public async Task ReviewGatedTransitionsReadThePersistedFacts()
     {
-        // The case is demoted through the workspace save, and the
+        // The save that clears them leaves the Case in Review, and the
         // Review-gated transitions then refuse.
         await using var harness = await Harness.CreateAsync(database);
         var initial = await harness.GetRequiredDataAsync();
@@ -2819,16 +2861,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             initial.Version,
             harness.StaffActor,
             "lease-gate");
-        var demoted = await harness.WorkspaceStore.SaveAsync(
+        var cleared = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-gate") with
             {
                 Completeness = new(false, false)
             },
             CancellationToken.None);
-        Assert.Equal(CaseLifecycleState.NotReady, demoted.Data.State);
+        Assert.Equal(CaseLifecycleState.Review, cleared.Data.State);
 
         var transitionLease = await harness.AcquireLeaseAsync(
-            demoted.Version,
+            cleared.Version,
             harness.StaffActor,
             "lease-return");
         // Return to Review asks its state rule (With Engineer or Report sent)
@@ -2843,10 +2885,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkflowStore.ReturnToReviewAsync(
                 new(
                     harness.CaseId,
-                    demoted.Version,
+                    cleared.Version,
                     harness.StaffActor,
                     "return-to-review-refused",
-                    "Return to Review while the case is demoted",
+                    "Return to Review while the Case is incomplete",
                     transitionLease.Token),
                 CancellationToken.None));
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -2864,16 +2906,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkflowStore.AssignEngineerAsync(
                 new(
                     harness.CaseId,
-                    demoted.Version,
+                    cleared.Version,
                     harness.StaffActor,
                     "assign-engineer-refused",
-                    "Assign Engineer while the case is demoted",
+                    "Assign Engineer while the Case is incomplete",
                     transitionLease.Token,
                     engineerId),
                 CaseLifecycleState.ReportPreparation,
                 CancellationToken.None));
 
-        Assert.Equal(demoted.Version, (await harness.GetRequiredDataAsync()).Version);
+        Assert.Equal(cleared.Version, (await harness.GetRequiredDataAsync()).Version);
     }
 
     /// <summary>

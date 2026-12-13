@@ -49,16 +49,19 @@ public sealed class CaseDataCompletenessPersistenceTests
     }
 
     [Fact]
-    public async Task TheWorkspaceSaveEvaluatesCompletenessAgainstThePersistedConfiguration()
+    public async Task ASaveIsDecidedByTheProfileThePrincipalUsesNow()
     {
-        await using var harness = await CaseDataHarness.CreateAsync();
+        // Created Not ready for its mileage, under the Default's first version.
+        await using var harness = await CaseDataHarness.CreateAsync(mileage: null);
         var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal((1, false), await DecidedByAsync());
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            var configuration = await context.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await context.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            {
+                profile.RequireImages = false;
+                profile.RequireVehicleMileage = false;
+            });
         }
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-configured-readiness");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -74,11 +77,53 @@ public sealed class CaseDataCompletenessPersistenceTests
             },
             default);
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
-        Assert.True(saved.Completeness.Evaluation.SatisfiesPolicy);
         Assert.False(saved.Completeness.Values.ImagesComplete);
-        var reloaded = await harness.GetRequiredDataAsync();
-        Assert.Empty(reloaded.Completeness.Evaluation.MissingRequirements);
-        Assert.True(reloaded.Completeness.Evaluation.PolicyVersion > 1);
+        Assert.Equal((2, true), await DecidedByAsync());
+
+        async Task<(int Version, bool PastNotReady)> DecidedByAsync()
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var snapshot = await context.CaseDataSnapshots.AsNoTracking()
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            Assert.Equal(WorkflowProfile.PolicyKeyOf(WorkflowProfile.DefaultId), snapshot.CompletenessPolicyKey);
+            return (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied);
+        }
+    }
+
+    /// <summary>
+    /// A profile that asks for more never sends back a Case that is past Not
+    /// ready: neither the change nor a later save moves it.
+    /// </summary>
+    [Fact]
+    public async Task ATighterProfileNeverSendsACaseBack()
+    {
+        await using var harness = await CaseDataHarness.CreateAsync(
+            mileage: null,
+            beforeAcceptance: (context, _) => WorkflowProfileTestData.ChangeDefaultAsync(
+                context, profile => profile.RequireVehicleMileage = false));
+        var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal(CaseLifecycleState.Review, initial.State);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireVehicleMileage = true);
+        }
+
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-tighter-profile");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            new SaveCaseWorkspaceRequest(
+                harness.CaseId, initial.Version, harness.StaffActor, "save-tighter-profile", null, lease.Token)
+            {
+                Completeness = new(true, true)
+            },
+            default);
+
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await after.CaseDueWork.AnyAsync(item => item.CaseId == harness.CaseId));
+        var snapshot = await after.CaseDataSnapshots.AsNoTracking()
+            .SingleAsync(item => item.WorkId == harness.CaseId);
+        // Still what it was when the Case was created past Not ready.
+        Assert.Equal((2, true), (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied));
     }
 
     [Fact]
@@ -633,7 +678,7 @@ public sealed class CaseDataCompletenessPersistenceTests
         return CaseDataSnapshotFactory.Create(accepted, receipt,
             new(receiptId, 1, ActionActor.SystemWorker("system-worker:intake-processing"),
                 "provenance-probe", CaseType.Inspection, "PCH",
-                new(true, false), new(false, "completeness-probe", 1),
+                new(true, false),
                 new Pegasus.Core.Workflow.CaseWorkflowConfiguration("completeness-probe", 1), CaseInspectionMode.PhysicalAddress),
             DateTimeOffset.UtcNow,
             claimSource,

@@ -510,41 +510,18 @@ public sealed class EfCaseWorkspaceStore(
             CaseInstructionCompleteness.CompleteIfPresent(snapshot);
         }
 
-        // Readiness is evaluated from the row that was just written,
-        // never from anything the caller claimed, and never forced to false as
-        // a side effect of editing an unrelated fact.
+        // Readiness is decided from the row that was just written, never from
+        // anything the caller claimed. A save moves a Case on from Not ready
+        // and never back to it.
         var afterCompleteness = Completeness(snapshot);
-        var garage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            afterCompleteness,
-            configuration,
-            CaseInstructionCompleteness.VehicleGate(snapshot, state, garage));
-        snapshot.CompletenessPolicyKey = evaluation.PolicyKey;
-        snapshot.CompletenessPolicyVersion = evaluation.PolicyVersion;
-        snapshot.CompletenessPolicySatisfied = evaluation.SatisfiesPolicy;
         if (movesCase
             && workflow.AssignedEngineerId is null
-            && state is CaseLifecycleState.NotReady or CaseLifecycleState.Review)
+            && state == CaseLifecycleState.NotReady)
         {
-            if (evaluation.SatisfiesPolicy)
+            await CaseInstructionCompleteness.ApplyReadinessAsync(
+                context, workflow, snapshot, now, cancellationToken, staffSave: true);
+            if (workflow.State == nameof(CaseLifecycleState.NotReady))
             {
-                var enteringReview = state != CaseLifecycleState.Review;
-                workflow.State = nameof(CaseLifecycleState.Review);
-                CaseChaseState.Stop(workflow);
-                if (enteringReview)
-                {
-                    workflow.StateEnteredAtUtc = now;
-                }
-            }
-            else
-            {
-                if (state != CaseLifecycleState.NotReady)
-                {
-                    workflow.StateEnteredAtUtc = now;
-                }
-
-                workflow.State = nameof(CaseLifecycleState.NotReady);
                 await CaseDueWorkScheduler.ScheduleAsync(
                     context,
                     workflow,

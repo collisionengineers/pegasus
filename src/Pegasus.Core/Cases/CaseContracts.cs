@@ -246,7 +246,6 @@ public sealed record CaseAcceptanceRequest(
     CaseType CaseType,
     string PrincipalCode,
     CaseCompleteness Completeness,
-    CaseCompletenessEvaluation CompletenessEvaluation,
     CaseWorkflowConfiguration WorkflowConfiguration,
     CaseInspectionMode PrincipalInspectionMode,
     Guid? StandaloneAuditEvidenceId = null,

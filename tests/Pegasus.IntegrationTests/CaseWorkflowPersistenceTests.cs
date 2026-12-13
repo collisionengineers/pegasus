@@ -1582,7 +1582,6 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var actor = ActionActor.Staff(actorId, [StaffRole.Engineer]);
         var sut = new AssignCaseEngineer(
             harness.Store,
-            new CaseDataCompletenessPersistenceTests.FixedConfiguration(),
             new EfStaffAccountQueries(harness.Factory, new StaffAccountReads(new MemoryCache(new MemoryCacheOptions()))));
 
         async Task<CaseWorkflowRecord> HandAsync(Guid? to, string operationKey)
@@ -2003,6 +2002,52 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(
             await context.CaseQueries.AnyAsync(item => item.CaseId == caseId && item.ClosedAtUtc == null),
             marked);
+    }
+
+    /// <summary>
+    /// A stage staff take a Case to past Not ready records that it has been
+    /// there, with the profile it was read by; one to Not ready records nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(CaseReopenDestination.Review, true)]
+    [InlineData(CaseReopenDestination.ReportPreparation, true)]
+    [InlineData(CaseReopenDestination.NotReady, false)]
+    public async Task AStageStaffChoosePastNotReadyIsRecorded(CaseReopenDestination? reopenedTo, bool recorded)
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = reopenedTo is null
+                ? nameof(CaseLifecycleState.ReportSent)
+                : nameof(CaseLifecycleState.PrincipalCancelled);
+            workflow.ClosureOutcome = reopenedTo is null ? null : nameof(CaseClosureOutcome.PrincipalCancelled);
+            var snapshot = await context.CaseDataSnapshots.SingleAsync(item => item.WorkId == harness.CaseId);
+            snapshot.CompletenessPolicyKey = "before";
+            snapshot.CompletenessPolicySatisfied = false;
+            await context.SaveChangesAsync();
+        }
+
+        var lease = await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-past-not-ready"), default);
+        if (reopenedTo is null)
+        {
+            await new ReturnCaseToReview(harness.Store).ExecuteAsync(
+                new(harness.CaseId, 0, actor, "return-past-not-ready", "Wanted again", lease.Token), default);
+        }
+        else
+        {
+            await new ReopenCase(harness.Store).ExecuteAsync(
+                new(harness.CaseId, 0, actor, "reopen-past-not-ready", "Wanted again", lease.Token, reopenedTo),
+                default);
+        }
+
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var read = await after.CaseDataSnapshots.AsNoTracking().SingleAsync(item => item.WorkId == harness.CaseId);
+        Assert.Equal(recorded, read.CompletenessPolicySatisfied);
+        Assert.Equal(
+            recorded ? WorkflowProfile.PolicyKeyOf(WorkflowProfile.DefaultId) : "before", read.CompletenessPolicyKey);
     }
 
     [Fact]
@@ -3111,7 +3156,6 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var operationKey = $"assign-ineligible-{role}-{isEnabled}-{createAccount}";
         var sut = new AssignCaseEngineer(
             harness.Store,
-            new CaseDataCompletenessPersistenceTests.FixedConfiguration(),
             new EfStaffAccountQueries(harness.Factory, new StaffAccountReads(new MemoryCache(new MemoryCacheOptions()))));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -3159,7 +3203,6 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             engineerId);
         var sut = new AssignCaseEngineer(
             harness.Store,
-            new CaseDataCompletenessPersistenceTests.FixedConfiguration(),
             new EfStaffAccountQueries(harness.Factory, new StaffAccountReads(new MemoryCache(new MemoryCacheOptions()))));
 
         await Assert.ThrowsAsync<CaseVersionConflictException>(() =>

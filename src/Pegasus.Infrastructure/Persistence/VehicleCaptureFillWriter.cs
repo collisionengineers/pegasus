@@ -94,13 +94,13 @@ internal sealed partial class EfVehicleCaptureFill(
 
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
-            if (mileageApplied && workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+            // Any of them can be the last item the Case waits for.
+            if (facts.Count > 0 && workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady))
             {
                 var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                     .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
                 if (snapshot is not null)
                 {
-                    CaseInstructionCompleteness.CompleteIfPresent(snapshot);
                     await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
                 }
             }

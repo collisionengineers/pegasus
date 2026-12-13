@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Tests.Cases;
@@ -205,4 +206,46 @@ public sealed class CaseReadinessTests
             CaseReadinessItemKey.Images => requires with { Images = on },
             _ => throw new ArgumentOutOfRangeException(nameof(item), item, "The item has no switch.")
         };
+
+    /// <summary>
+    /// What refuses a staff move to Review, and an assignment from it: an item
+    /// asked for and never answered, or the images. A registration or mileage
+    /// cleared later, the original report and the awaited estimate refuse neither.
+    /// </summary>
+    [Fact]
+    public void ReviewIsRefusedWhileAnItemAskedForWasNeverAnswered()
+    {
+        Assert.Equal((true, true), Refused(Blank));
+        Assert.Equal((false, false), Refused(Answered));
+        Assert.Equal((true, true), Refused(Answered with { InstructionComplete = false, VehicleMakeRecorded = false }));
+        Assert.Equal((true, true), Refused(Answered with { ImagesComplete = false }));
+        Assert.Equal((false, false), Refused(Blank with { Requires = NothingRequired }));
+        Assert.Equal((false, false), Refused(Answered with
+        {
+            VehicleRegistrationRecorded = false, VehicleMileageRecorded = false,
+            OriginalReportMissing = true, ExternalEstimateAwaited = true
+        }));
+    }
+
+    /// <summary>A failed storage refuses the move to Review, naming itself; a Case in Review may still be assigned.</summary>
+    [Fact]
+    public void AFailedStorageRefusesTheMoveToReviewOnly()
+    {
+        var failed = Answered with { StorageFailed = true };
+
+        Assert.Equal((true, false), Refused(failed));
+        Assert.Contains(
+            "Document storage failed",
+            Assert.Throws<CaseReviewReadinessException>(() =>
+                CaseLifecycleRules.RequireReviewReadiness(failed, entersReview: true)).Message,
+            StringComparison.Ordinal);
+    }
+
+    private static (bool Move, bool Assign) Refused(CaseReadinessFacts facts)
+    {
+        return (Refuses(entersReview: true), Refuses(entersReview: false));
+
+        bool Refuses(bool entersReview) => Record.Exception(() =>
+            CaseLifecycleRules.RequireReviewReadiness(facts, entersReview)) is CaseReviewReadinessException;
+    }
 }

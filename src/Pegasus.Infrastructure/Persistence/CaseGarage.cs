@@ -16,26 +16,6 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal static class CaseGarage
 {
-    /// <summary>
-    /// The facts of a Case being created: nothing is filed or authorised yet,
-    /// so a Garage authorisation and invoice Audit starts Not ready until its
-    /// External estimate arrives.
-    /// </summary>
-    internal static CaseGarageFacts ForNewCase(CaseEntity caseEntity) =>
-        new(Applies(caseEntity), false, false, false, false);
-
-    /// <summary>The same, before the Case row exists: its type and its Principal's Audit workflow.</summary>
-    internal static CaseGarageFacts ForNewCase(CaseType caseType, string principalAuditWorkflowCode) =>
-        new(
-            GarageAuthorisationPolicy.Applies(
-                caseType,
-                PrincipalAuditWorkflowPolicy.ForNewCase(
-                    caseType, PrincipalAuditWorkflowPolicy.Parse(principalAuditWorkflowCode))),
-            false,
-            false,
-            false,
-            false);
-
     internal static bool Applies(CaseEntity caseEntity) => Applies(caseEntity.Type, caseEntity.AuditWorkflow);
 
     internal static bool Applies(string caseTypeCode, string auditWorkflowCode) =>

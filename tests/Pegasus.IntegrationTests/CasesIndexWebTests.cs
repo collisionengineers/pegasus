@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Actors;
@@ -1049,14 +1048,8 @@ public sealed class CasesIndexWebTests
             factory, client, "QD21 CFG", "QUICK-DETAIL-03", CaseLifecycleState.NotReady);
         await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
         {
-            var configuration = await context.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await context.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireImages = false);
         }
-        // The row was changed beneath the store, so drop the kept configuration
-        // as the store's own update does.
-        ((MemoryCache)factory.Services.GetRequiredService<IMemoryCache>()).Compact(1.0);
         var step = Pegasus.Web.Presentation.OperatorLabels.CaseStage(CaseLifecycleState.NotReady);
 
         Assert.Matches(
@@ -1106,10 +1099,7 @@ public sealed class CasesIndexWebTests
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
         await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
         {
-            var configuration = await context.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await context.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireImages = false);
             var expires = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(5);
             await context.CaseWorkflows.Where(item => item.CaseId == edited)
                 .ExecuteUpdateAsync(set => set.SetProperty(item => item.EditLeaseExpiresAtUtc, expires));

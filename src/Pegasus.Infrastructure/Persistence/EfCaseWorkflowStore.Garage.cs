@@ -378,9 +378,9 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
 
     /// <summary>
     /// Applies a Not ready Case's stored facts to its state, writing no
-    /// history: a Case with no Engineer that lacks nothing enters Review.
-    /// Readiness is asked before anything is written, so a Case still missing
-    /// its mileage, say, keeps its chase as it stands.
+    /// history: a Case with no Engineer that lacks nothing enters Review. One
+    /// still missing its mileage, say, keeps its chase as it stands, and one
+    /// staff returned to Not ready stays there.
     /// </summary>
     /// <returns>Whether the Case entered Review.</returns>
     private static async Task<bool> MoveOnFromNotReadyAsync(
@@ -397,18 +397,6 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken);
         if (snapshot is null)
-        {
-            return false;
-        }
-
-        var garage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        var ready = CaseCompletenessPolicy.Evaluate(
-            new CaseCompleteness(workflow.Case.InstructionComplete, workflow.Case.ImagesComplete),
-            configuration,
-            CaseInstructionCompleteness.VehicleGate(snapshot, CaseLifecycleState.NotReady, garage));
-        if (!ready.SatisfiesPolicy)
         {
             return false;
         }

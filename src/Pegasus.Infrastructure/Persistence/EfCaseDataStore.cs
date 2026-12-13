@@ -871,7 +871,6 @@ internal static class CaseDueWorkScheduler
             return;
         }
 
-        due.MissingMaterialReason = MissingMaterialReason;
         if (!due.DueBySetByStaff)
         {
             due.DueBy = dueBy;
@@ -879,9 +878,11 @@ internal static class CaseDueWorkScheduler
         if (due.State == nameof(CaseDueWorkState.Held)
             || (due.State == nameof(CaseDueWorkState.Scheduled) && due.NextChaseAtUtc is not null))
         {
+            // A chase already standing keeps its reason: staff may have typed it.
             due.Version++;
             return;
         }
+        due.MissingMaterialReason = MissingMaterialReason;
         due.State = nameof(CaseDueWorkState.Scheduled);
         due.NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
         due.HeldAtUtc = null;

@@ -351,9 +351,10 @@ public sealed class CaseEditLeaseExpiredException(Guid caseId, long caseVersion)
 /// the transition store inside its own transaction, so this is never a report
 /// of what a client claimed.
 /// </summary>
-public sealed class CaseReviewReadinessException(Guid caseId)
+/// <param name="reason">The refusal's own words; null where the instruction or the images are incomplete.</param>
+public sealed class CaseReviewReadinessException(Guid caseId, string? reason = null)
     : InvalidOperationException(
-        $"Case '{caseId}' requires complete instructions and images before Review.")
+        reason ?? $"Case '{caseId}' requires complete instructions and images before Review.")
 {
     public Guid CaseId { get; } = caseId;
 }
