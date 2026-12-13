@@ -3349,6 +3349,28 @@
 
     bindReportFiles(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindReportFiles);
+
+    // The other work's documents wait for its report (operator, 13 December
+    // 2026): they can be ticked only while the report's tick is on, and
+    // unticking the report unticks them.
+    function bindOtherReport(root) {
+        root.querySelectorAll('[data-report-attach-other-report]').forEach(function (report) {
+            var files = report.closest('[data-report-files]');
+            if (!files || report.dataset.otherBound) { return; }
+            report.dataset.otherBound = 'true';
+            function follow() {
+                files.querySelectorAll('[data-report-attach-other-choice]').forEach(function (choice) {
+                    choice.disabled = !report.checked;
+                    if (!report.checked) { choice.checked = false; }
+                });
+            }
+            report.addEventListener('change', follow);
+            follow();
+        });
+    }
+
+    bindOtherReport(document);
+    window.pegasusMountBinders.push(bindOtherReport);
 })();
 
 

@@ -1212,16 +1212,18 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
-    /// An initial report has no fee note and no ULA Invoice: neither is
-    /// made after it, though its generation is Confirmed with its report.
+    /// An initial report has its separate fee note, as any report has, and
+    /// no ULA Invoice: none is made after it, even from a snapshot that holds
+    /// the invoice's facts.
     /// </summary>
     [Fact]
-    public void AnInitialReportHasNoFeeNoteAndNoInvoice()
+    public void AnInitialReportHasItsFeeNoteAndNoInvoice()
     {
         var store = new FakeStore();
         var initial = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
         {
             InitialReport = true,
+            PrincipalInvoice = InvoiceFacts,
         };
         var generation = store.Generation(
             CaseReportGenerationState.Confirmed,
@@ -1231,13 +1233,15 @@ public sealed class CaseReportGenerationTests
             IsInitial = true,
         };
 
-        Assert.Null(GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+        Assert.Equal(
+            store.GenerationId,
+            GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
         Assert.Null(GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
         // The same report, not initial, has both.
         var real = store.Generation(
             CaseReportGenerationState.Confirmed,
             [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Confirmed)],
-            initial with { InitialReport = false, PrincipalInvoice = InvoiceFacts });
+            initial with { InitialReport = false });
         Assert.Equal(store.GenerationId, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, real));
         Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, real));
     }

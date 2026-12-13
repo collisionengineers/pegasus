@@ -1276,4 +1276,22 @@ public sealed class CaseWorkspaceScriptContractTests
         var meanwhile = FunctionBody(script, "    function typedMeanwhile(leaving) {", "    ");
         Assert.Contains("return !typedChoice(cell) && unsentControl(cell);", meanwhile, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Send report (operator, 13 December 2026): the other report's documents
+    /// can be ticked only while its report is, and unticking the report
+    /// unticks them, on first draw and on every change.
+    /// </summary>
+    [Fact]
+    public void TheOtherReportsDocumentsWaitForItsReportsTick()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var bind = FunctionBody(script, "    function bindOtherReport(root) {", "    ");
+        Assert.Contains("choice.disabled = !report.checked;", bind, StringComparison.Ordinal);
+        Assert.Contains("if (!report.checked) { choice.checked = false; }", bind, StringComparison.Ordinal);
+        Assert.Contains("report.addEventListener('change', follow);", bind, StringComparison.Ordinal);
+        Assert.Contains("window.pegasusMountBinders.push(bindOtherReport);", script, StringComparison.Ordinal);
+    }
 }

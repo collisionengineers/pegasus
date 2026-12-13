@@ -156,10 +156,9 @@ takes the edit lease for that one generation (a colleague's live lease
 refuses it); in edit mode it saves first. The Automation Actor's
 `generate_report` runs the same command. In order it makes:
 
-1. the report, which ends with its fee note in the same file (an
-   [initial report](#the-initial-report) has none);
+1. the report, which ends with its fee note in the same file;
 2. once the report is confirmed, the separate fee note from the same frozen
-   date and fee, except for an initial report;
+   date and fee;
 3. the ULA Invoice where due ([below](#the-ula-invoice));
 4. each companion the Principal's sending rules would require at send, the
    images document before the figure breakdown.
@@ -240,12 +239,12 @@ could not be generated."
 A Garage authorisation & invoice Audit whose garage is authorised, with no
 confirmed Repair invoice and no waiving Outcome generates its **initial report**:
 the ordinary Audit report from the Current repair spec, frozen as any
-generation is, with no fee note page, no separate
-fee note and no ULA Invoice. Nothing on its face says initial. The report
-can be changed and regenerated after its first send. The next report after a
-Repair invoice is confirmed is the real report, which makes them. If an
-initial and a real report have been sent and the confirmed Repair invoice is
-removed, Generate waits for a confirmed Repair invoice.
+generation is, with its fee note, included and separate, and no ULA Invoice.
+Nothing on its face says initial. The report can be changed and regenerated
+after its first send. The next report after a Repair invoice is confirmed is
+the real report, which has its own fee note and, where due, the ULA Invoice.
+If an initial and a real report have been sent and the confirmed Repair
+invoice is removed, Generate waits for a confirmed Repair invoice.
 
 - **Not counted.** Its send shows only in the Case's history and
   correspondence. It is not a report sent in any figure or list, it is not
@@ -334,7 +333,11 @@ only reference and provenance differ ([cases](cases.md) owns references).
   ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
   report as its own tick, each keeping its own name and send count (a
-  custom name collision between the two numbers the later attachment).
+  custom name collision between the two numbers the later attachment). The
+  other report's other documents cannot be ticked until that report is, and
+  unticking the report unticks them; a send from the dialogue that names one of
+  them without the report is refused with the "no longer available" sentence
+  below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
   reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
   standalone Audit). The aside's
@@ -393,9 +396,10 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   also offers each confirmed current CE estimate, ticked. Required
   companions are ticked and fixed; the send is refused while one is not
   generated.
-- **Choice.** No choice (Automation only) sends every confirmed document; any
-  choice, an empty one included, sends the report plus exactly the chosen
-  documents and the required companions.
+- **Choice.** No choice (Automation only) sends every document of the
+  generation, and the whole send is refused while any of them is not
+  confirmed; any choice, an empty one included, sends the report plus exactly
+  the chosen documents and the required companions.
 - **Renames** hold for that send only. Generated documents keep `.pdf`, Case
   files their own extension; Reset restores the name. Unfileable characters
   become `_`; over 120 characters is refused with "A file name cannot exceed
@@ -475,9 +479,10 @@ numbered rules, each "If … Then …". Send from,
   this Case." The offered files list each confirmed current External
   estimate or Repair invoice not already attached, and on an initial report
   each CE estimate, Glass's files included. A confirmed separate fee note
-  and ULA Invoice are offered ticked; Attach Separate fee note with no fee
-  note confirmed warns "This Principal expects the fee note as a separate
-  document and none is confirmed.", except on an initial report.
+  and ULA Invoice are offered ticked, an initial report's separate fee note
+  unticked; Attach Separate fee note with no fee note confirmed warns "This
+  Principal expects the fee note as a separate document and none is
+  confirmed.", except on an initial report.
 - **Hold** must be ticked Done or the send is refused. **Stop** refuses it
   unless staff with casework rights give a reason. Both are recorded.
 - **Add a Case task** becomes a Case task once the report is sent

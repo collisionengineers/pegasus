@@ -992,6 +992,18 @@ public sealed partial class DetailsModel
             return RedirectToReport(id, reopenSend: true);
         }
 
+        // The other work's documents go only with its report (operator, 13
+        // December 2026): a post naming one without it, or its report without
+        // the version the form showed, is refused, never sent short. The
+        // version alone is every form's that offers that report.
+        if (secondGenerationId is null
+            ? secondAttach is { Length: > 0 }
+            : secondExpectedGenerationVersion is null)
+        {
+            TempData["CaseError"] = StaffMailAttachmentResolver.SelectionChanged;
+            return RedirectToReport(id, reopenSend: true);
+        }
+
         StaffMailOperation operation;
         try
         {

@@ -308,7 +308,8 @@ public sealed class EfIntakeOcrOperationStore(
                         AttemptCount = envelope.AttemptCount + 1,
                         SubmitAttemptedAtUtc = state == IntakeOcrState.RetryScheduled
                             ? null
-                            : envelope.SubmitAttemptedAtUtc
+                            : envelope.SubmitAttemptedAtUtc,
+                        FailureCodes = WithFailureCode(envelope.FailureCodes, failure.Code)
                     },
                     SerializerOptions);
 
@@ -534,6 +535,15 @@ public sealed class EfIntakeOcrOperationStore(
 
     private static int[] Pages(string qualifiedPagesJson) => Envelope(qualifiedPagesJson).Pages;
 
+    /// <summary>
+    /// How many of an operation's most recent failure codes its envelope keeps.
+    /// Room for two full attempt budgets (a staff Retry OCR starts a second).
+    /// </summary>
+    private const int KeptFailureCodes = 12;
+
+    private static string[] WithFailureCode(string[]? codes, string code) =>
+        [.. (codes ?? []).Append(code).TakeLast(KeptFailureCodes)];
+
     private static OperationEnvelope Envelope(string qualifiedPagesJson) =>
         JsonSerializer.Deserialize<OperationEnvelope>(qualifiedPagesJson, SerializerOptions)
         ?? throw new InvalidDataException("The OCR operation request envelope is unreadable.");
@@ -543,6 +553,13 @@ public sealed class EfIntakeOcrOperationStore(
     /// the retry schedule; it never authorizes a resend of an operation whose
     /// side effect is uncertain.
     /// </param>
+    /// <param name="FailureCodes">
+    /// The codes of the most recent non-completing outcomes, oldest first, at
+    /// most <see cref="KeptFailureCodes"/>. A staff retry and the completion
+    /// keep them, so a finished operation still shows what delayed it. Nothing
+    /// in the application reads them; they are evidence for a production read.
+    /// Absent on an operation that recorded no failure since they were kept.
+    /// </param>
     private sealed record OperationEnvelope(
         int Version,
         Guid IntakeReceiptId,
@@ -550,7 +567,8 @@ public sealed class EfIntakeOcrOperationStore(
         int AttemptCount,
         DateTimeOffset? SubmitAttemptedAtUtc,
         DateTimeOffset? SubmittedAtUtc,
-        long SourceContentLength);
+        long SourceContentLength,
+        string[]? FailureCodes = null);
 
     private sealed record ResultEnvelope(
         int Version,

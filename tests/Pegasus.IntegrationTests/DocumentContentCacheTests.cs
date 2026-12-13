@@ -287,6 +287,110 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A system read of a received file whose Box custody is not confirmed
+    /// (OCR, and the instruction reading after it) gets the copy intake
+    /// retained: Box is asked for nothing and no cache entry is written.
+    /// </summary>
+    [Theory]
+    [InlineData("pending", true)]
+    [InlineData("unknown", true)]
+    [InlineData("failed", true)]
+    [InlineData("confirmed", false)]
+    public async Task IntakeAssetBeforeCustodyIsServedFromTheRetainedCopy(string custodyStatus, bool folderRecorded)
+    {
+        var bytes = "scan retained before custody"u8.ToArray();
+        var estate = await Estate.CreateAsync(bytes);
+        await using (estate)
+        {
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var asset = await db.Set<IntakeAssetEntity>().SingleAsync();
+                asset.CustodyStatus = custodyStatus;
+                asset.BoxParentFolderId = folderRecorded ? asset.BoxParentFolderId : null;
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { ["staging"] = bytes }));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { BeforeCustody = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(estate.Request.IntakeAssetId, read.IntakeAssetId);
+            Assert.Equal(0, estate.Box.Downloads);
+            Assert.Equal(0, estate.Blob.UploadCount);
+            await using var check = await estate.Database.CreateContextAsync();
+            Assert.False(await check.Set<DocumentContentCacheEntryEntity>().AnyAsync());
+        }
+    }
+
+    /// <summary>
+    /// Without a retained copy the read is refused as unavailable custody, the
+    /// refusal a read without the flag gets, so OCR retries as before.
+    /// </summary>
+    [Fact]
+    public async Task IntakeAssetBeforeCustodyWithoutARetainedCopyIsStillUnavailable()
+    {
+        var estate = await Estate.CreateAsync("scan not yet retained"u8.ToArray());
+        await using (estate)
+        {
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<IntakeAssetEntity>().SingleAsync()).CustodyStatus = "pending";
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(new RetainedCopies(new()));
+
+            await Assert.ThrowsAsync<IntakeCustodyUnavailableException>(() => reader.OpenAsync(
+                estate.Request with { BeforeCustody = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>A retained copy that no longer holds the recorded bytes is refused, not handed over.</summary>
+    [Fact]
+    public async Task IntakeAssetBeforeCustodyWhoseRetainedCopyDiffersIsRefused()
+    {
+        var estate = await Estate.CreateAsync("scan as received"u8.ToArray());
+        await using (estate)
+        {
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<IntakeAssetEntity>().SingleAsync()).CustodyStatus = "pending";
+                await db.SaveChangesAsync();
+            }
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { ["staging"] = "scan as altered"u8.ToArray() }));
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => reader.OpenAsync(
+                estate.Request with { BeforeCustody = true }, CancellationToken.None));
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// Once custody is confirmed the flag changes nothing: the confirmed copy
+    /// is served, not the retained one.
+    /// </summary>
+    [Fact]
+    public async Task IntakeAssetBeforeCustodyWithConfirmedCustodyIsServedAsAnyOtherRead()
+    {
+        var bytes = "scan filed to Box"u8.ToArray();
+        var estate = await Estate.CreateAsync(bytes);
+        await using (estate)
+        {
+            var reader = await estate.RetainedCopyPublisherAsync(
+                new RetainedCopies(new() { ["staging"] = "a retained copy that must not be read"u8.ToArray() }));
+
+            await using var read = await reader.OpenAsync(
+                estate.Request with { BeforeCustody = true }, CancellationToken.None);
+
+            Assert.Equal(bytes, await ReadAsync(read.Content));
+            Assert.Equal(1, estate.Box.Downloads);
+        }
+    }
+
     [Fact]
     public async Task AColdDocumentReadEmitsOnlyAllowlistedCacheProviderAndVerificationPhases()
     {

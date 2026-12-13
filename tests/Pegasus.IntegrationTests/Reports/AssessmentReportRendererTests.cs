@@ -532,11 +532,11 @@ public sealed partial class AssessmentReportRendererTests
     }
 
     /// <summary>
-    /// An initial report's document carries no fee note pages: it ends with
-    /// the signatory's page.
+    /// An initial report's document is drawn as any report's: the signatory's
+    /// page, then the fee note's own pages last.
     /// </summary>
     [Fact]
-    public async Task AnInitialReportRendersNoFeeNotePages()
+    public async Task AnInitialReportEndsWithItsFeeNotePages()
     {
         await using var provider = RendererProvider();
         var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
@@ -548,10 +548,12 @@ public sealed partial class AssessmentReportRendererTests
         var initial = await draft.ExecuteAsync(
             snapshot with { InitialReport = true }, CaseReportArtifactKind.AssessmentReport);
 
-        Assert.Equal(real.PageCount - feeNote.PageCount, initial.PageCount);
+        Assert.Equal(real.PageCount, initial.PageCount);
         var pages = PageTexts(initial.Pdf);
-        Assert.All(pages, page => Assert.DoesNotContain("TOTAL DUE", page, StringComparison.Ordinal));
-        Assert.Contains(snapshot.Signatory.PrintedName, pages[^1], StringComparison.Ordinal);
+        Assert.Contains("TOTAL DUE", pages[^1], StringComparison.Ordinal);
+        var reportPages = pages[..^feeNote.PageCount];
+        Assert.All(reportPages, page => Assert.DoesNotContain("TOTAL DUE", page, StringComparison.Ordinal));
+        Assert.Contains(snapshot.Signatory.PrintedName, reportPages[^1], StringComparison.Ordinal);
     }
 
     /// <summary>
