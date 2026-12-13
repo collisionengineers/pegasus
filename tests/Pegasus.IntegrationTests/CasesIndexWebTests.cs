@@ -2061,7 +2061,7 @@ public sealed class CasesIndexWebTests
                     query.Page,
                     query.PageSize,
                     false,
-                    CustomItems.Count > query.PageSize));
+                    CustomItems.Length > query.PageSize));
             }
 
             if (WithPairedStandaloneAudit)
