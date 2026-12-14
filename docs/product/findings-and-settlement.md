@@ -74,7 +74,7 @@ valuations from providers) is in
 - There is no separate Engineer's comments field. The Engineer's Comments
   block composes the mileage sentence, the unroadworthy sentence when the
   vehicle is unroadworthy and the charges sentence when a storage per day or
-  recovery charge is recorded, and the Engineer writes any comments as that
+  recovery charge is above zero, and the Engineer writes any comments as that
   block's wording. A report already issued keeps what it printed.
 
 ### Pre-incident condition
