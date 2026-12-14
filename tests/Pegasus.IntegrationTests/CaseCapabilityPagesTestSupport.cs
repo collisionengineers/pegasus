@@ -1190,6 +1190,8 @@ internal static partial class CaseWebTestSupport
             {
                 EditRequest = EditRequest,
                 AuditLimit = AuditLimit,
+                CreateAuditPrompt = CreateAuditPrompt,
+                FinalReportSent = FinalReportSent,
                 PrimaryOriginalReportOutcome = PrimaryOriginalReportOutcome,
                 PrimaryAssessmentOutcome = PrimaryAssessmentOutcome
             };

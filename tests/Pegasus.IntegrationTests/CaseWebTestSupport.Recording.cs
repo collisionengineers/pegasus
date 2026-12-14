@@ -513,6 +513,8 @@ internal static partial class CaseWebTestSupport
 
         /// <summary>The Claim Source rule the Case's frame carries, when a test names one.</summary>
         public CaseAuditLimit? AuditLimit { get; init; }
+        public CreateAuditPrompt CreateAuditPrompt { get; init; }
+        public bool FinalReportSent { get; init; }
 
         /// <summary>The hold's review date the workflow reports.</summary>
         public DateOnly? HoldReviewOn { get; set; }

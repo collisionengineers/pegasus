@@ -6,7 +6,7 @@ using Pegasus.Core.Lifecycle;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The Claim Source rule of an Inspection + Audit Case, read live: Create audit
+/// The Claim Source rule of the primary work, read live: Create audit
 /// asks it inside its transaction and the Case page and Cases list ask it with
 /// the frame, so all three see the setting as the Administrator last saved it.
 /// </summary>
@@ -17,7 +17,7 @@ internal static class EfCaseAuditLimit
     /// <summary>
     /// The rule of the Claim Source the Case's <paramref name="workId"/> names,
     /// or null when the Case names none or its Claim Source allows Audit
-    /// reports. The Inspection's outcome is read only when the setting turns on it.
+    /// reports. CE's outcome is read only when the setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)

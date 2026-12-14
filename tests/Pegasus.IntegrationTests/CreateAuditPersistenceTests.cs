@@ -700,6 +700,24 @@ public sealed class CreateAuditPersistenceTests
     }
 
     [Fact]
+    public async Task APlainInspectionCanCreateFromActionsEvenUnderNever()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ExecuteSqlAsync($"UPDATE Cases SET Type = N'inspection' WHERE Id = '{harness.CaseId:D}'");
+        await harness.ExecuteSqlAsync("UPDATE WorkflowProfiles SET CreateAuditPrompt = N'never' WHERE Name = N'QDOS'");
+        var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
+        var frame = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(frame);
+        Assert.Equal(CaseType.Inspection, frame.Summary.CaseType);
+        Assert.False(AuditPolicy.TakesAuditStep(frame));
+
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-on-inspection"), default);
+        Assert.Equal(AuditReference, created.AuditReference);
+        await using var context = await harness.ContextAsync();
+        Assert.Equal(CaseTypeCodes.Inspection, (await context.Cases.SingleAsync(item => item.Id == harness.CaseId)).Type);
+    }
+
+    [Fact]
     public async Task AGarageAuditIsRefusedInTheStoreWithItsApprovedMessage()
     {
         await using var harness = await Harness.CreateAsync();
@@ -710,31 +728,38 @@ public sealed class CreateAuditPersistenceTests
         var refused = await Assert.ThrowsAsync<AuditCreationException>(
             () => harness.CreateAudit.ExecuteAsync(request, default));
 
-        Assert.Equal(AuditRefusal.GarageAudit, refused.Refusal);
-        Assert.Equal("A garage audit cannot have an audit created from it.", refused.Message);
+        Assert.Equal(AuditRefusal.FinalReportRequired, refused.Refusal);
+        Assert.Equal("Send the final report first.", refused.Message);
         await harness.AssertNoAuditAsync();
     }
 
-    /// <summary>
-    /// Claim Source limits apply only to Inspection + Audit Cases: a standalone
-    /// Audit naming a Never Claim Source is neither withheld on the frame nor
-    /// refused under the store's lock.
-    /// </summary>
-    [Fact]
-    public async Task ClaimSourceLimitsDoNotWithholdAStandaloneAuditInTheStoreOrOnTheFrame()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaimSourceLimitsWithholdOnTheFrameAndUnderLock(bool standalone)
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31008-p");
+        if (standalone)
+        {
+            await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31008-p");
+        }
+        else
+        {
+            await harness.ExecuteSqlAsync($"UPDATE Cases SET Type = N'inspection' WHERE Id = '{harness.CaseId:D}'");
+        }
         await harness.NameClaimSourceAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
 
         var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
         var frame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         Assert.NotNull(frame);
-        Assert.Null(frame.AuditLimit);
-
-        var created = await harness.CreateAudit.ExecuteAsync(
-            await harness.RequestAsync("create-audit-standalone-claim-source"), default);
-        Assert.Equal("ap.PCH31008-p", created.AuditReference);
+        Assert.NotNull(frame.AuditLimit);
+        Assert.True(frame.AuditLimit.Withholds);
+        var request = await harness.RequestAsync("create-audit-claim-source");
+        var refusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => harness.CreateAudit.ExecuteAsync(request, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, refusal.Refusal);
+        Assert.Equal(frame.AuditLimit.Notice, refusal.Message);
+        await harness.AssertNoAuditAsync();
     }
 
     [Fact]
@@ -751,17 +776,13 @@ public sealed class CreateAuditPersistenceTests
         await harness.ExecuteSqlAsync(
             $"UPDATE Cases SET AuditReference = NULL, Type = N'inspection', Reference = N'PCH31009-p' WHERE Id = '{harness.CaseId:D}'");
         await Assert.ThrowsAsync<SqlException>(() => harness.ExecuteSqlAsync(
-            $"UPDATE Cases SET AuditReference = N'a.PCH31009-p' WHERE Id = '{harness.CaseId:D}'"));
+            $"UPDATE Cases SET AuditReference = N'ap.PCH31009-p' WHERE Id = '{harness.CaseId:D}'"));
+        await harness.ExecuteSqlAsync(
+            $"UPDATE Cases SET AuditReference = N'a.PCH31009-p' WHERE Id = '{harness.CaseId:D}'");
     }
 
-    /// <summary>
-    /// Unpaired PCH standalone Audit Cases on the Original engineer report
-    /// workflow project primary outcome cells onto <see cref="CaseSectionFrame"/>
-    /// for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>; PCH
-    /// Inspection + Audit Cases and paired standalone Audits read none.
-    /// </summary>
     [Fact]
-    public async Task SectionAndPageFramesProjectPrimaryOutcomesForUnpairedPchStandaloneAuditsOnly()
+    public async Task TheTotalLossPromptReadsOriginalDetailsFromTheirOwnerAndStopsWhenPaired()
     {
         await using var harness = await Harness.CreateAsync();
         await harness.AddAssessmentFieldsAsync(
@@ -783,7 +804,7 @@ public sealed class CreateAuditPersistenceTests
         var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         Assert.NotNull(inspectionAndAuditFrame);
         Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
-        Assert.Null(inspectionAndAuditFrame.PrimaryAssessmentOutcome);
+        Assert.Equal("repairable", inspectionAndAuditFrame.PrimaryAssessmentOutcome);
         Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
 
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");

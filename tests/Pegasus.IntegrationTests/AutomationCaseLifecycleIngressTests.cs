@@ -939,6 +939,7 @@ public sealed class AutomationCaseLifecycleIngressTests
     /// so naming the first report is refused and neither report's evidence goes.
     /// </summary>
     [Theory]
+    [InlineData(CaseType.Inspection, "inspection")]
     [InlineData(CaseType.InspectionAndAudit, "inspection")]
     [InlineData(CaseType.Audit, "primary")]
     public async Task EachReportKeepsItsOwnSentEvidenceAndWording(CaseType caseType, string firstWork)

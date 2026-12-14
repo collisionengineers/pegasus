@@ -504,6 +504,7 @@ public sealed class EfCaseQueryStore(
             .AsNoTracking()
             .Include(item => item.Case)
                 .ThenInclude(item => item.Principal)
+                    .ThenInclude(item => item.WorkflowProfile)
             .Include(item => item.ReportApproval)
             .Include(item => item.ReportSentEvidence)
             .Include(item => item.DueWork)
@@ -519,50 +520,65 @@ public sealed class EfCaseQueryStore(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
+            workflow.Case.Principal.WorkflowProfile,
             cancellationToken);
     }
 
-    /// <summary>
-    /// The Claim Source's Audit reports rule (Inspection + Audit Cases with no
-    /// Audit yet) and the primary outcome cells an unpaired PCH standalone
-    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
-    /// </summary>
+    /// <summary>The command reads the same limits under lock. A profile affects only the suggestion.</summary>
     private static async Task<CaseSectionFrame> WithAuditFactsAsync(
-        PegasusDbContext context, CaseSectionFrame frame, CancellationToken cancellationToken)
+        PegasusDbContext context,
+        CaseSectionFrame frame,
+        WorkflowProfileEntity profile,
+        CancellationToken cancellationToken)
     {
         if (frame.Works is not { HasAudit: false } works)
         {
             return frame;
         }
 
-        if (frame.Summary.CaseType == CaseType.InspectionAndAudit)
+        var primaryId = works.Primary.Id;
+        var prompt = CreateAuditPrompts.Parse(profile.CreateAuditPrompt);
+        frame = frame with
         {
-            frame = frame with
-            {
-                AuditLimit = await EfCaseAuditLimit.ReadAsync(context, works.Primary.Id, cancellationToken)
-            };
+            AuditLimit = await EfCaseAuditLimit.ReadAsync(context, primaryId, cancellationToken),
+            CreateAuditPrompt = prompt,
+            FinalReportSent = frame.Workflow.AuditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
+                && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0
+        };
+
+        if (AuditPolicy.EffectivePrompt(
+                frame.Summary.CaseType, frame.Workflow.AuditWorkflow, frame.Workflow.Identity.PrincipalCode, prompt)
+            != CreateAuditPrompt.OnTotalLoss)
+        {
+            return frame;
         }
 
-        if (string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase)
-            && frame.Summary.CaseType == CaseType.Audit
-            && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport)
-        {
-            var outcomes = await context.CaseAssessmentFields.AsNoTracking()
-                .Where(field => field.WorkId == works.Primary.Id
-                    && (field.FieldPath == AssessmentVocabulary.OriginalReportOutcome
-                        || field.FieldPath == AssessmentVocabulary.Outcome))
-                .Select(field => new { field.FieldPath, field.Value })
-                .ToListAsync(cancellationToken);
-            frame = frame with
+        // A standalone Audit keeps the first original's details in the
+        // primary assessment. An Inspection keeps them on the occurrence.
+        var assessment = context.CaseAssessmentFields.AsNoTracking().Where(field => field.WorkId == primaryId);
+        var originalInAssessment = OriginalReportPolicy.KeepsFirstReportsDetails(frame.Summary.CaseType);
+        var marked = OriginalReportValueStore.InMarkOrder(
+            EfDocumentCustodyStore.CurrentAuditReports(context, primaryId));
+        var outcomes = await context.CaseWorks.AsNoTracking().Where(work => work.Id == primaryId)
+            .Select(work => new
             {
-                PrimaryOriginalReportOutcome = outcomes
-                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value,
-                PrimaryAssessmentOutcome = outcomes
-                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.Outcome)?.Value
-            };
-        }
-
-        return frame;
+                Ce = assessment.Where(field => field.FieldPath == AssessmentVocabulary.Outcome)
+                    .Select(field => field.Value).FirstOrDefault(),
+                Original = originalInAssessment
+                    ? assessment.Where(field => field.FieldPath == AssessmentVocabulary.OriginalReportOutcome)
+                        .Select(field => field.Value).FirstOrDefault()
+                    : marked.Select(report => context.OriginalReportValues
+                            .Where(value => value.OccurrenceId == report.Id
+                                && value.FieldPath == AssessmentVocabulary.OriginalReportOutcome)
+                            .Select(value => value.Value).FirstOrDefault())
+                        .FirstOrDefault()
+            })
+            .SingleAsync(cancellationToken);
+        return frame with
+        {
+            PrimaryOriginalReportOutcome = outcomes.Original,
+            PrimaryAssessmentOutcome = outcomes.Ce
+        };
     }
 
     /// <summary>
@@ -579,6 +595,7 @@ public sealed class EfCaseQueryStore(
             .AsNoTracking()
             .Include(item => item.Case)
                 .ThenInclude(item => item.Principal)
+                    .ThenInclude(item => item.WorkflowProfile)
             .Include(item => item.ReportApproval)
             .Include(item => item.ReportSentEvidence)
             .Include(item => item.DueWork)
@@ -639,6 +656,7 @@ public sealed class EfCaseQueryStore(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
+            workflow.Case.Principal.WorkflowProfile,
             cancellationToken);
         // The Next action's cancellation row reads the linked mail's current
         // classification on every render, and only while the Case can show one.

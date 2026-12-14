@@ -944,7 +944,7 @@ public sealed class IndexModel(
                 nextReportIsInitial = reportInputs.Projection.InitialReport;
             }
             currentReport = currentTask?.Result;
-            reportSent = historyTask?.Result.Accepted ?? false;
+            reportSent = historyTask?.Result.Accepted == true || frame.Works?.Current.DeclaredReportSent is not null;
             hasOpenTasks = openTasksTask?.Result ?? false;
         }
         var takesAuditStep = Pegasus.Core.Lifecycle.AuditPolicy.TakesAuditStep(frame);

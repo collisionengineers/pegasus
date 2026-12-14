@@ -103,16 +103,17 @@ public sealed class EfCreateAuditStore(
         var works = await context.CaseWorks
             .Where(item => item.CaseId == request.CaseId)
             .ToListAsync(cancellationToken);
-        // The one Create audit rule, asked of what this transaction read: never
-        // from Held or a closed disposition, whether the primary report was
-        // sent does not matter, and the Claim Source's own rule last (for
-        // Inspection + Audit Cases only, matching the read-side gate).
+        // The primary work supplies both the Claim Source and any garage
+        // final send, re-read under the Case lock regardless of the prompt.
         var caseType = CaseTypeCodes.Parse(caseEntity.Type);
         var auditWorkflow = PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow);
         var primaryWorkId = works.SingleOrDefault(item => item.Kind == CaseWorkKinds.Primary)?.Id;
-        var limit = caseType == CaseType.InspectionAndAudit && primaryWorkId is { } inspectionWorkId
+        var limit = primaryWorkId is { } inspectionWorkId
             ? await EfCaseAuditLimit.ReadAsync(context, inspectionWorkId, cancellationToken)
             : null;
+        var finalSent = auditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
+            && primaryWorkId is { } garageWorkId
+            && await EfCaseReportSendHistoryQueries.SentCountAsync(context, garageWorkId, cancellationToken) > 0;
         if (AuditPolicy.Refusal(
                 caseType,
                 Enum.Parse<CaseLifecycleState>(workflow.State),
@@ -120,7 +121,8 @@ public sealed class EfCreateAuditStore(
                 works.Any(item => item.Kind == CaseWorkKinds.Audit),
                 workflow.AssignedEngineerId is not null,
                 limit,
-                auditWorkflow) is { } refusal)
+                auditWorkflow,
+                finalSent) is { } refusal)
         {
             throw new AuditCreationException(request.CaseId, refusal, limit);
         }

@@ -57,11 +57,9 @@ public static class CaseNextAction
     /// 2026). With Engineer, while the report is not ready, it names the first
     /// blocker at the section that clears it, and at the Report section when
     /// that blocker has none, and carries that blocker. Once the report is
-    /// stored, an Inspection + Audit Case without its Audit — or a standalone
-    /// Audit Case for which Core's <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// holds (PCH total loss; operator, 7 December 2026) — offers Create audit
-    /// with Send report beside it, until the report is sent (operator, 5
-    /// November 2026); any other Case sends the report. On a Garage
+    /// stored, a Case for which <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
+    /// holds offers Create audit with Send report beside it until the send is
+    /// accepted. Any other Case sends the report. On a Garage
     /// authorisation and invoice Audit the generate and send steps name the
     /// initial report while it is the one. Once a send of the
     /// report is accepted the step is its open tasks while it has any
@@ -70,7 +68,7 @@ public static class CaseNextAction
     /// page draws no Next action card for it and the Cases quick detail no
     /// Current work row.
     /// </summary>
-    /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case, or of a standalone Audit Case for which <paramref name="takesAuditStep"/> holds.</param>
+    /// <param name="caseType">The instructed Case's type.</param>
     /// <param name="works">The Case's works; null reads as the primary work alone.</param>
     /// <param name="firstRequirement">The first outstanding requirement's words, if any; read in Not ready only.</param>
     /// <param name="reportBlockers">The report readiness items; empty when the report is ready or its readiness was not read.</param>
@@ -93,8 +91,7 @@ public static class CaseNextAction
     /// </param>
     /// <param name="takesAuditStep">
     /// Whether Core's <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// holds for this standalone Audit Case: once its first report is stored
-    /// and unsent, it takes the Create audit step as Inspection + Audit does.
+    /// applies to this Case once its first report is stored and unsent.
     /// </param>
     public static CaseNextActionStep? Of(
         CaseWorkflowRecord workflow,
@@ -326,14 +323,8 @@ public static class CaseNextAction
             ? new(OperatorLabels.WorkCentre.OpenTasks, "overview", ListsOpenTasks: true)
             : null;
 
-    // What follows the stored, unsent report of an Inspection + Audit Case that
-    // has no Audit yet, or a standalone Audit Case for which Core's
-    // AuditPolicy.TakesAuditStep holds (PCH total loss; operator, 7 December
-    // 2026): Create audit, with Send report beside it for a Case that needs no
-    // Audit (operator, 5 November 2026). A Case without an Engineer is handed
-    // on first (BeforeTheReport). Any other Case sends its report, and an
-    // Inspection + Audit Case whose Claim Source withholds the Audit says so
-    // beneath.
+    // Apply the Claim Source's rule only where the primary prompt would
+    // appear. A withheld prompt leaves Send and the existing notice.
     private static CaseNextActionStep AuditStep(
         CaseWorkflowRecord workflow,
         CaseType caseType,
@@ -342,7 +333,7 @@ public static class CaseNextAction
         bool takesAuditStep,
         CaseNextActionStep delivery)
     {
-        if (caseType != CaseType.InspectionAndAudit && !takesAuditStep)
+        if (!takesAuditStep)
         {
             return delivery;
         }

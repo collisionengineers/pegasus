@@ -11,6 +11,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Custody;
@@ -2701,6 +2702,50 @@ public sealed class DocumentCustodyDurabilityTests
             item => Assert.Equal(("100.00", "High mileage"), (item.Value, item.Label)),
             item => Assert.Equal(("100.00", "Condition"), (item.Value, item.Label)));
     });
+
+    [Fact]
+    public Task AnInspectionReadsItsLiveProfileAndOnlyTheFirstMarkForTheAuditPrompt() =>
+        WithDatabaseAsync(async database =>
+        {
+            var caseId = await SeedCaseAsync(database);
+            var later = await SeedCurrentDocumentAsync(database, caseId, 0, "total-loss.pdf");
+            var first = await SeedCurrentDocumentAsync(database, caseId, 1, "repairable.pdf");
+            await MarkReportAsync(database, caseId, first, Read(ConnexusReading));
+            await MarkReportAsync(database, caseId, later, Read(LairdReading));
+            await using var scope = database.CreateAsyncScope();
+            var queries = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
+            var initial = await FrameAsync();
+            Assert.Equal(CreateAuditPrompt.Always, initial.CreateAuditPrompt);
+            Assert.True(Suggest(initial));
+
+            await using var db = await database.CreateContextAsync();
+            var profile = await db.Cases.Where(item => item.Id == caseId)
+                .Select(item => item.Principal.WorkflowProfile).SingleAsync();
+            profile.CreateAuditPrompt = CreateAuditPrompts.OnTotalLoss;
+            profile.Version++;
+            await db.SaveChangesAsync();
+            var changed = await FrameAsync();
+            Assert.Equal(initial.Workflow.State, changed.Workflow.State);
+            Assert.Equal(initial.Workflow.Version, changed.Workflow.Version);
+            Assert.Equal("repairable", changed.PrimaryOriginalReportOutcome);
+            Assert.False(Suggest(changed));
+
+            await RemoveReportAsync(database, caseId, first);
+            var promoted = await FrameAsync();
+            Assert.Equal("total_loss", promoted.PrimaryOriginalReportOutcome);
+            Assert.True(Suggest(promoted));
+            profile.CreateAuditPrompt = CreateAuditPrompts.Never;
+            profile.Version++;
+            await db.SaveChangesAsync();
+            Assert.False(Suggest(await FrameAsync()));
+
+            async Task<CaseSectionFrame> FrameAsync() =>
+                Assert.IsType<CaseSectionFrame>(await queries.GetSectionFrameAsync(caseId, default));
+
+            // Isolate the prompt from the unassigned fixture's Actions refusal.
+            static bool Suggest(CaseSectionFrame frame) => AuditPolicy.TakesAuditStep(
+                frame with { Workflow = frame.Workflow with { AssignedEngineerId = Guid.NewGuid() } });
+        });
 
     /// <summary>
     /// The box reads every marked report in mark order, each with its own

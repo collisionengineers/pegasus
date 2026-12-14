@@ -116,15 +116,9 @@ public sealed partial class DetailsModel
         (TasksSection?.Frame.Workflow ?? Case?.Workflow) is { } workflow
         && CaseTaskActions.MayChange(workflow, ColleagueIsEditing);
 
-    /// <summary>
-    /// Create audit is listed in the Actions menu of every Inspection + Audit
-    /// Case, in every state (operator, 1 October 2026), and of every Audit
-    /// Case (operator, 7 December 2026); the type is fixed identity, so no
-    /// other Case lists it. Where Core refuses it, as on a garage Audit, the
-    /// listed item states why.
-    /// </summary>
+    /// <summary>Every instructed Case lists Create audit, irrespective of the prompt or a previous send.</summary>
     public bool OffersCreateAudit =>
-        Case is { } details && details.Summary.CaseType is CaseType.InspectionAndAudit or CaseType.Audit;
+        Case is { } details && AuditPolicy.OffersCreate(details.Summary.CaseType);
 
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
@@ -146,7 +140,8 @@ public sealed partial class DetailsModel
             {
                 return $"{EditModeDisplay.HolderName(holder)} is editing";
             }
-            return AuditPolicy.Refusal(details.Summary.CaseType, details.Workflow, Works, details.AuditLimit) is { } refusal
+            return AuditPolicy.Refusal(
+                details.Summary.CaseType, details.Workflow, Works, details.AuditLimit, details.Frame.FinalReportSent) is { } refusal
                 ? AuditPolicy.Message(refusal, details.AuditLimit)
                 : null;
         }

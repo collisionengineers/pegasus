@@ -340,32 +340,19 @@ public sealed record CaseSectionFrame(
     /// </summary>
     public CaseEditRequestSnapshot? EditRequest { get; init; }
 
-    /// <summary>
-    /// The rule of the Claim Source the Case names, read live, for an
-    /// Inspection + Audit Case that has no Audit yet and whose Claim Source's
-    /// Audit reports setting is not Allow; null otherwise. Whether it
-    /// withholds the Audit is <see cref="CaseAuditLimit.Withholds"/>.
-    /// </summary>
+    /// <summary>The primary Claim Source's rule, read live for any Case without further work.</summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded original-report outcome
-    /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
-    /// read for an unpaired PCH standalone Audit Case on the Original engineer
-    /// report workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>The current Principal's prompt, independent of the profile used for admission.</summary>
+    public CreateAuditPrompt CreateAuditPrompt { get; init; }
+
+    /// <summary>Matched Sent or a standing mark for the primary garage Audit's non-initial report.</summary>
+    public bool FinalReportSent { get; init; }
+
+    /// <summary>The first marked third-party report's outcome for an On Total loss prompt.</summary>
     public string? PrimaryOriginalReportOutcome { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded assessment outcome
-    /// (<see cref="AssessmentVocabulary.Outcome"/>), read for an
-    /// unpaired PCH standalone Audit Case on the Original engineer report
-    /// workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>CE's primary assessment outcome for an On Total loss prompt.</summary>
     public string? PrimaryAssessmentOutcome { get; init; }
 }
 

@@ -824,18 +824,21 @@ public sealed class CaseViewsWebTests
     /// 11 October and 5 November 2026).
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, true, true)]
-    [InlineData(CaseType.InspectionAndAudit, false, true)]
-    [InlineData(CaseType.InspectionAndAudit, false, false)]
-    [InlineData(CaseType.Inspection, true, true)]
-    [InlineData(CaseType.Inspection, false, true)]
+    [InlineData(CaseType.InspectionAndAudit, true, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.InspectionAndAudit, false, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.InspectionAndAudit, false, true, CreateAuditPrompt.Never)]
+    [InlineData(CaseType.InspectionAndAudit, false, false, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Inspection, true, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Never)]
+    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Always)]
     public async Task CreateAuditBesideSendReportIsTheNextActionUntilTheInspectionReportIsSent(
-        CaseType caseType, bool sent, bool engineerAssigned)
+        CaseType caseType, bool sent, bool engineerAssigned, CreateAuditPrompt prompt)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = sent ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
             SummaryCaseType = caseType,
+            CreateAuditPrompt = prompt,
             AssignedEngineerId = engineerAssigned ? Guid.NewGuid() : null,
             ReportSentEvidence = sent ? SentEvidence(InspectionSentAtUtc) : null
         };
@@ -862,7 +865,7 @@ public sealed class CaseViewsWebTests
             Assert.DoesNotContain("data-next-create-audit", next, StringComparison.Ordinal);
             return;
         }
-        if (caseType != CaseType.InspectionAndAudit)
+        if (prompt == CreateAuditPrompt.Never)
         {
             Assert.Contains(
                 $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>",
@@ -907,6 +910,7 @@ public sealed class CaseViewsWebTests
             State = CaseLifecycleState.ReportPreparation,
             SummaryCaseType = CaseType.InspectionAndAudit,
             AssignedEngineerId = Guid.NewGuid(),
+            CreateAuditPrompt = CreateAuditPrompt.Always,
             AuditLimit = limit
         };
         using var host = new ReadingHost(store, services =>
@@ -1447,10 +1451,10 @@ public sealed class CaseViewsWebTests
     [Theory]
     [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, false, true)]
     [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", null, "total_loss", false, true)]
-    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, true)]
+    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, false)]
     [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", null, false, false)]
     [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false, false)]
-    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false, true)]
+    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false, false)]
     [InlineData("pch-ia-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false, true)]
     public async Task TheNextActionOffersCreateAuditBesideSendReportWhenPchStandaloneAuditTakesTheAuditStep(
         string scenario,
@@ -1471,6 +1475,7 @@ public sealed class CaseViewsWebTests
                 PrincipalCode = principal,
                 AssignedEngineerId = Guid.NewGuid(),
                 ReportSentEvidence = sentEvidence ? SentEvidence(InspectionSentAtUtc) : null,
+                CreateAuditPrompt = CreateAuditPrompt.OnTotalLoss,
                 AuditLimit = claimSourceNever
                     ? new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false)
                     : null,
@@ -1495,6 +1500,10 @@ public sealed class CaseViewsWebTests
 
         var unsent = NextAction(await ReadAsync(sentEvidence: false, acceptedSend: false));
 
+        if (claimSourceNever)
+        {
+            Assert.Contains("Hastings Insurance rule (no audit on any Case).", unsent, StringComparison.Ordinal);
+        }
         if (expectsAuditStep)
         {
             Assert.DoesNotContain("data-next-label", unsent, StringComparison.Ordinal);
