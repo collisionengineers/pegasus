@@ -89,10 +89,11 @@ function fixture() {
     var lazy = editing ? { files: 1, notes: 1 } : { vehicle: 1, valuation: 1, files: 1, notes: 1 };
     window.trace = []; window.holding = {}; window.held = {}; window.failing = {};
     window.state = { version: 1, lease: editing ? 'lease-1' : '', reference: 'CL-1', wording: 'Composed.', heading: 'Nature of Incident',
-        // The wording blocks in the order the Case holds them; the Repair Spec's lines, which every save
-        // writes afresh with new ids; the image's preparation; the Other rows the calculation records.
+        // The wording blocks in the order the Case holds them; the Repair Spec's lines, which a changed
+        // spec writes afresh with new ids; the image's preparation; the Other rows the calculation records.
         order: ['nature', 'settlement'], lines: [{ id: 'L1', text: 'Bumper' }, { id: 'L2', text: 'Wing' }, { id: 'L3', text: 'Door' }],
-        lineSeq: 3, identities: '', prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
+        lineSeq: 3, identities: '', estimateName: 'Engineer', labourRate: '45',
+        prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
         // The Cazana card's figures and the calculation the Case records (selection.Opening).
         cazana: { retail: '', trade: '' }, opening: 'calc-1' };
     var manyImages = params.get('images') === 'many';
@@ -306,7 +307,8 @@ function fixture() {
             + '<a class="estimate-tab" role="tab" id="spec-e1" href="/case?section=estimate&estimate=E1" aria-selected="true" data-estimate-tab="E1">Repairer</a>'
             + '<a class="estimate-tab" role="tab" id="spec-e2" href="/case?section=estimate&estimate=E2" aria-selected="false" data-estimate-tab="E2">Engineer</a></div>'
             + '<div class="stack" data-estimate-form data-line-removed-label="Line removed" data-lines-removed-label="lines removed">'
-            + (params.get('lost-estimate') === '1' ? '<input name="estimateName" value="Engineer" form="case-edit-form"><input type="hidden" name="estimateLabourRate" value="45" form="case-edit-form">' : '')
+            + (params.get('lost-estimate') === '1' ? '<input name="estimateName" value="' + state.estimateName + '" form="case-edit-form">'
+                + '<input type="hidden" name="estimateLabourRate" value="' + state.labourRate + '" form="case-edit-form">' : '')
             + '<input type="hidden" name="estimateId" value="E1" form="case-edit-form">'
             + '<template data-estimate-line-template>' + lineRow(null, 0) + '</template>'
             + '<table><tbody data-estimate-grid-body>' + state.lines.map(lineRow).join('') + '</tbody></table>'
@@ -315,7 +317,8 @@ function fixture() {
     function lineRow(line, index) {
         return '<tr' + (line ? ' data-estimate-line' : ' class="phantom" data-estimate-phantom') + '><td>'
             + '<input type="hidden" name="lineId" value="' + (line ? line.id : '') + '" form="case-edit-form">'
-            + '<select name="lineOperation" form="case-edit-form"><option value="Replace"' + (line ? ' selected' : '') + '>Replace</option><option value="Repair">Repair</option></select></td>'
+            + '<select name="lineOperation" form="case-edit-form"><option value="Replace"' + (line && line.operation !== 'Repair' ? ' selected' : '') + '>Replace</option>'
+            + '<option value="Repair"' + (line && line.operation === 'Repair' ? ' selected' : '') + '>Repair</option></select></td>'
             + '<td><input name="lineDescription" form="case-edit-form" value="' + (line ? line.text : '') + '"></td>'
             + '<td><button type="submit" class="del" name="removeLine" value="' + (line ? index : '') + '" form="case-edit-form" aria-label="Remove this line">×</button></td></tr>';
     }
@@ -430,6 +433,11 @@ function fixture() {
         var entry = { type: 'fetch', url: url }; trace.push(entry);
         var key = 'page', status = 200, text, answered = location.href;
         var section = /\\/Section\\?section=([a-z-]+)/.exec(url);
+        // The layout polls on load and visibility changes. Counting that poll as a Case read
+        // gave saves a fictitious extra GET and consumed failures and holds meant for the Case.
+        if (url === '/maintenance/shutdown-status') {
+            return Promise.resolve(new Response(null, { status: 204 }));
+        }
         if (section) {
             key = section[1]; entry.section = key; entry.lease = (options.headers || {})['X-Pegasus-Edit-Lease'] || '';
             if (failing[key]) { status = 500; text = ''; } else { text = key === 'alert-check' ? checkFragment() : body(key); }
@@ -493,8 +501,10 @@ function fixture() {
             });
             // The Repair Spec's lines as posted, a rotation staged on the image, the Other rows.
             var lineIds = posted.getAll('lineId'), lineTexts = posted.getAll('lineDescription');
-            entry.postedLines = lineTexts.map(function (lineText, i) { return { text: lineText, id: lineIds[i] || '' }; })
-                .filter(function (row) { return row.text.trim(); });
+            var operations = posted.getAll('lineOperation');
+            entry.postedLines = lineTexts.map(function (lineText, i) {
+                return { text: lineText, id: lineIds[i] || '', operation: operations[i] };
+            }).filter(function (row) { return row.text.trim(); });
             var known = state.lines.map(function (line) { return line.id; });
             var rotation = posted.get('preparationEdits[0].Rotation');
             if (rotation !== null) { entry.rotation = Number(rotation); }
@@ -533,17 +543,26 @@ function fixture() {
                         return Number(posted.get('wordingEdits[' + slots[a] + '].Order')) - Number(posted.get('wordingEdits[' + slots[b] + '].Order'));
                     });
                 }
-                // Every save writes the lines afresh with new ids, and answers each line's id by the row
-                // it was posted from. A blank line is dropped.
+                // EstimatePolicy.IsUnchanged keeps an untouched spec's ids. Replacing them on every
+                // Case save made a lost answer retire lines that the server would still accept.
                 var writtenEstimate = '';
                 if (posted.has('estimateId')) {
                     writtenEstimate = posted.get('estimateId') || 'E1';
+                    var changed = entry.postedLines.length !== state.lines.length || entry.postedLines.some(function (line, i) {
+                        return line.id !== state.lines[i].id || line.text !== state.lines[i].text
+                            || line.operation !== (state.lines[i].operation || 'Replace');
+                    });
+                    if (posted.has('estimateName')) {
+                        changed = changed || posted.get('estimateName') !== state.estimateName || posted.get('estimateLabourRate') !== state.labourRate;
+                        state.estimateName = posted.get('estimateName');
+                        state.labourRate = posted.get('estimateLabourRate');
+                    }
                     var identities = [];
                     state.lines = [];
                     lineTexts.forEach(function (lineText, row) {
                         if (!lineText.trim()) { return; }
-                        var id = 'L' + ++state.lineSeq;
-                        state.lines.push({ id: id, text: lineText });
+                        var id = changed ? 'L' + ++state.lineSeq : lineIds[row];
+                        state.lines.push({ id: id, text: lineText, operation: operations[row] });
                         identities.push(row + ':' + id);
                     });
                     state.identities = identities.join(' ');
@@ -2257,13 +2276,16 @@ try {
     });
 
     await scenario('Cause E: a newer Case version wins while the receipt is in flight', async () => {
-        await open('editing=1');
+        // Include the editor header so both posts exercise the unchanged spec, including its blank row.
+        await open('editing=1&lost-estimate=1');
         await evaluate("holding.receipt = true; window.loseSaveAnswer = true; edit('first');");
         await waitFor("(held.receipt || []).length === 1");
         await evaluate("state.version = 5; state.lease = 'lease-5'; edit('second'); release('receipt');");
         await waitFor("at().version === '6'");
         assert.deepEqual(await evaluate("trace.filter(function (e) { return e.save; }).map(function (e) { return [e.expected, e.saveLease]; })"),
             [['1', 'lease-1'], ['5', 'lease-5']]);
+        assert.deepEqual(await evaluate("saved().map(function (e) { return e.postedLines.map(function (line) { return line.id; }); })"),
+            [['L1', 'L2', 'L3'], ['L1', 'L2', 'L3']]);
         assert.deepEqual(await saveTrace(), ['save', 'receipt', 'page', 'save', 'page']);
     });
 

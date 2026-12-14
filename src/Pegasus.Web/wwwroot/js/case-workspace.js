@@ -121,12 +121,7 @@
         (window.pegasusMountBinders || []).forEach(function (bind) { bind(root); });
         if (root && root.querySelectorAll) {
             root.querySelectorAll('[data-task-when]').forEach(syncTaskWhen);
-            root.querySelectorAll('[data-estimate-grid-body]').forEach(function (grid) {
-                if (!grid.pegasusSavedLineIds) {
-                    rememberEstimateRows(grid, Array.prototype.slice.call(grid.querySelectorAll('tr[data-estimate-line]')));
-                    if (caseForm()) { acknowledgedEstimate = estimateSnapshot(new FormData(caseForm())); }
-                }
-            });
+            rememberDrawnEstimate(root);
         }
     }
     document.querySelectorAll('[data-task-when]').forEach(syncTaskWhen);
@@ -833,11 +828,16 @@
     function rememberEstimate(command) {
         if (command && command.estimateSnapshot) { acknowledgedEstimate = command.estimateSnapshot; }
     }
-    var initialEstimateGrid = document.querySelector('[data-estimate-grid-body]');
-    if (initialEstimateGrid) {
-        rememberEstimateRows(initialEstimateGrid, Array.prototype.slice.call(initialEstimateGrid.querySelectorAll('tr[data-estimate-line]')));
+    function rememberDrawnEstimate(root) {
+        var grid = root.querySelector('[data-estimate-grid-body]');
+        if (!grid || grid.pegasusSavedLineIds) { return; }
+        rememberEstimateRows(grid, Array.prototype.slice.call(grid.querySelectorAll('tr[data-estimate-line]')));
         if (caseForm()) { acknowledgedEstimate = estimateSnapshot(new FormData(caseForm())); }
     }
+    // On the first drawing the grid binder below still has to append the
+    // blank line that posts with every save. Take the same baseline as a
+    // mounted section once all the binders have run, before the first edit.
+    queueMicrotask(function () { rememberDrawnEstimate(document); });
 
     function omitBlockedEstimate(form, body) {
         // During a receipt check a leaving beacon has no mapping either.
@@ -2136,7 +2136,6 @@
             section.replaceWith.apply(section, incoming);
             blockedEstimate = false;
             bindMounted(main);
-            if (caseForm()) { acknowledgedEstimate = estimateSnapshot(new FormData(caseForm())); }
             measure();
             spy();
             window.history.replaceState(null, '', href);
