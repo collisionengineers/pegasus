@@ -22,10 +22,13 @@ when it passes the MOT check.
 
 ## In short
 
-- Every Case carries vehicle identity and specification; where the
-  instruction omits them, the DVLA/DVSA lookup supplies them. A lookup fills
-  only empty fields and never overwrites what the instruction or a person
-  recorded; its mileage follows the
+- Every Case carries vehicle identity and specification from the instruction
+  and the DVLA/DVSA lookup. Where the lookup answers with a make or a model, it
+  replaces an extracted value read from the instruction (operator, 14 December
+  2026: "extraction shouldn't superseded DVLA/DVSA on this matter"); a value a
+  person recorded is never replaced, and where the lookup gives no make or
+  model the instruction's value stands. Every other lookup field fills only
+  where empty, and mileage follows the
   [mileage ladder](#what-fills-the-case-mileage).
 - The MOT answer can provide an exact or estimated mileage. A qualified
   range or an abstention does not fill a mileage.
@@ -60,9 +63,13 @@ suggestion).
 
 **What an answer fills.**
 
-- Make, Model and Year fill only where the Case holds neither an
-  extracted fact nor a confirmed value, including an earlier lookup's.
-  Mileage follows the ladder below. Filled values carry Lookup provenance.
+- Make and Model fill where empty and also replace an extracted value read from
+  the instruction; a value a person recorded or cleared, an earlier lookup's
+  value, or any other non-extraction provenance is never replaced, and where
+  the lookup gives no make or model the instruction's value stands. Year fills
+  only where the Case holds neither an extracted fact nor a confirmed value,
+  including an earlier lookup's. Mileage follows the ladder below. Filled
+  values carry Lookup provenance.
 - Model comes from DVSA's MOT history record (DVLA supplies none). Every
   other described member is DVLA's, else DVSA's.
 - Vehicle type follows [Vehicle type](#vehicle-type) and fills only where

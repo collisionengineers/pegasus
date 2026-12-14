@@ -218,12 +218,13 @@ public sealed class EfCaseWorkspaceStore(
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
         {
             // System work filled the work since the page read it: a box the
-            // page showed empty before the fill is not one staff emptied.
-            var (filledNames, replacedInspectionDate) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
+            // page showed empty (or still showing an extracted value the lookup
+            // replaced) before the fill is not one staff edited.
+            var (filledNames, replacedInspectionDate, replacedValues) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
                 context, request.CaseId, request.ExpectedVersion, snapshot.Fields, cancellationToken);
             var submittedMileage = data.VehicleMileage;
             var submittedUnit = data.VehicleMileageUnit;
-            data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames);
+            data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames, replacedValues);
             if (request.MileageTyped)
             {
                 data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
