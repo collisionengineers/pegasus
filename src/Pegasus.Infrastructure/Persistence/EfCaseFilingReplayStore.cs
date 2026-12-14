@@ -7,6 +7,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -18,7 +19,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// reads no clock of its own.
 /// </summary>
 internal sealed class EfCaseFilingReplayStore(
-    IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody) : ICaseFilingReplayStore
+    IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody,
+    EfCaseFolderHold? caseFolderHold = null) : ICaseFilingReplayStore
 {
     internal const string ReplayFailedEventType = "replay_failed";
     internal const string ReplayExhaustedEventType = "replay_exhausted";
@@ -77,7 +79,7 @@ internal sealed class EfCaseFilingReplayStore(
     public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
         CancellationToken cancellationToken) =>
         EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
-            contextFactory, custody, now, maximumItems, onFailure, cancellationToken);
+            contextFactory, custody, now, maximumItems, onFailure, cancellationToken, caseFolderHold: caseFolderHold);
 
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,
@@ -106,7 +108,6 @@ internal sealed class EfCaseFilingReplayStore(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var automaticStates = IntakePromotionTarget.AutomaticPromotionEligibleStates;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // A failed intake linked by staff waits without consuming a replay attempt or page slot.
         var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
             .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value)
             .ToArrayAsync(cancellationToken);
@@ -144,7 +145,6 @@ internal sealed class EfCaseFilingReplayStore(
                 on association.CaseId equals workflowRow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             where association.IsActive
-                && (work.State != "failed" || !heldCases.Contains(association.CaseId))
                 && (stagedReceiptId == null || (work.StagedReceiptId == stagedReceiptId && work.State == "failed"))
                 && (work.State == "completed"
                     || (work.State == "failed"
@@ -215,6 +215,17 @@ internal sealed class EfCaseFilingReplayStore(
                         ? history.OperationKey.EndsWith(":" + association.Version.ToString())
                         : history.OccurredAtUtc > association.LinkedAtUtc))
             select new { association, receipt.Version, work.State };
+        if (heldCases.Length != 0)
+        {
+            // A completed intake can still prepare its first plan during a
+            // hold. A prepared receipt waiting on a versionless claim has no
+            // occurrence to keep it out of the oldest page on the next sweep.
+            listed = listed.Where(row => !heldCases.Contains(row.association.CaseId)
+                || (row.State == "completed" && !context.IntakeMutationHistory.Any(history =>
+                    history.IntakeReceiptId == row.association.IntakeReceiptId
+                    && history.CaseId == row.association.CaseId
+                    && history.EventType == PromotionStartedEventType)));
+        }
         if (after is { } cursor)
         {
             listed = listed.Where(row => row.association.LinkedAtUtc > cursor.LinkedAtUtc

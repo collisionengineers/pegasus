@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
+using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -173,7 +174,7 @@ internal sealed partial class EfQueuedCustodyProcessor
     internal static async Task ResolveFailedImageMovesAsync(IDbContextFactory<PegasusDbContext> factory,
         ICaseCustody custody, DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
         CancellationToken cancellationToken, FailedImageMoveCursor? cursor = null,
-        TimeSpan? batchBudget = null, TimeSpan? checkLimit = null)
+        TimeSpan? batchBudget = null, TimeSpan? checkLimit = null, EfCaseFolderHold? caseFolderHold = null)
     {
         if (maximumItems <= 0)
         {
@@ -181,9 +182,11 @@ internal sealed partial class EfQueuedCustodyProcessor
         }
         var activeCursor = cursor ?? DefaultFailedImageMoveCursor;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var holds = EfCaseFolderHold.Active(db);
         var candidates = db.ExternalWorkItems.Where(work =>
             work.Kind == ExternalWorkKinds.MergeImageCaseCustody && work.State == ExternalWorkStatePersistence.Failed
             && work.ImageIntakeId != null && work.CaseId != null
+            && !holds.Any(hold => hold.WorkId == work.CaseId)
             && db.Set<CaseImageFilingEntity>().Any(row => row.CaseId == work.CaseId && row.OwnsHash
                 && row.VersionId == null && row.RequestFingerprint != null
                 && row.OperationKey.StartsWith(work.OperationKey + ":photograph:")));
@@ -230,7 +233,7 @@ internal sealed partial class EfQueuedCustodyProcessor
             try
             {
                 await ResolveFailedImageMoveAsync(factory, custody, work.Id, work.ImageIntakeId!.Value,
-                    work.CaseId!.Value, work.OperationKey, now, limit.Token, cancellationToken);
+                    work.CaseId!.Value, work.OperationKey, now, caseFolderHold, limit.Token, cancellationToken);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested
                 && (IntakeExceptionPolicy.IsRecoverable(exception) || exception is OperationCanceledException))
@@ -242,7 +245,7 @@ internal sealed partial class EfQueuedCustodyProcessor
 
     private static async Task ResolveFailedImageMoveAsync(IDbContextFactory<PegasusDbContext> factory,
         ICaseCustody custody, Guid workId, Guid imageIntakeId, Guid caseId, string operationKey, DateTimeOffset now,
-        CancellationToken checkCancellationToken, CancellationToken saveCancellationToken)
+        EfCaseFolderHold? caseFolderHold, CancellationToken checkCancellationToken, CancellationToken saveCancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(checkCancellationToken);
         var payload = await LoadImageMergePayloadAsync(db, imageIntakeId, operationKey, checkCancellationToken);
@@ -252,12 +255,15 @@ internal sealed partial class EfQueuedCustodyProcessor
             throw new InvalidDataException("The image fold changed during custody.");
         }
         var prefix = operationKey + ":photograph:";
+        var holds = EfCaseFolderHold.Active(db);
         var ids = await (
             from row in db.Set<CaseImageFilingEntity>()
             join asset in db.IntakeAssets on row.IntakeAssetId equals asset.Id
             where row.CaseId == caseId && row.OwnsHash && row.VersionId == null
                 && row.RequestFingerprint != null && row.OperationKey.StartsWith(prefix)
                 && asset.BoxParentFolderId == source && asset.BoxFileId != null
+                // An earlier merge on this page may have just placed the hold.
+                && !holds.Any(hold => hold.WorkId == caseId)
             select asset.BoxFileId!).ToArrayAsync(checkCancellationToken);
         if (ids.Length == 0)
         {
@@ -275,6 +281,13 @@ internal sealed partial class EfQueuedCustodyProcessor
             if (files.Unproved.Count != 0)
             {
                 throw new IOException("The image fold locations could not be checked.");
+            }
+        }
+        catch (CaseFolderMissingException missing) when (caseFolderHold is not null && missing.FolderId == destination)
+        {
+            if (!await caseFolderHold.HoldAsync(caseId, missing.FolderId, checkCancellationToken))
+            {
+                throw;
             }
         }
         finally

@@ -27,13 +27,14 @@ internal sealed class EfTriageCaseFilesCopy(
     EfCaseFolderHold? caseFolderHold = null) : IProcessQueuedTriageCaseFiles
 {
     internal const string ActorId = "triage-case-files";
+    internal const string FileKeyStart = "triage-case-file:";
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// The operation key every file copied from this Triage Case starts with;
     /// a Case's occurrence keys are unique within the Case.
     /// </summary>
-    internal static string FileKeyPrefix(Guid triageCaseId) => $"triage-case-file:{triageCaseId:N}:";
+    internal static string FileKeyPrefix(Guid triageCaseId) => $"{FileKeyStart}{triageCaseId:N}:";
 
     public async Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
     {

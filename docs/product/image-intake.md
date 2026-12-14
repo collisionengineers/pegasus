@@ -466,6 +466,12 @@ below find exactly one target. Otherwise staff decide.
   with the next document number. Crop, rotation and tags travel with the
   photograph. The fold is system work, holds no staff lease and files
   nothing twice on replay.
+- **Interrupted moves.** If a move loses its reply, Pegasus checks the
+  file's location before deciding whether the Case holds it. A
+  [missing Case folder](documents.md#missing-case-folder) pauses those
+  checks until the same folder is back. A missing Vehicle images folder
+  alone leaves the Case free to receive other files. Pegasus keeps each
+  uncertain move reserved until it can account for the file.
 - **Pictures already held.** When a Vehicle images merge or a direct link
   from an Unidentified item leaves out pictures, it adds one line to the
   [destination's History](case-workspace.md#files), including when staff

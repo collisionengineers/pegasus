@@ -828,7 +828,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         ValidateLease(workItemId, leaseToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
-        await context.ExternalWorkItems
+        var deferred = await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && item.State == ExternalWorkStatePersistence.Processing
                 && item.LeaseToken == leaseToken
@@ -842,6 +842,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 .SetProperty(item => item.FailureCode, (string?)null)
                 .SetProperty(item => item.FailureReason, (string?)null),
                 cancellationToken);
+        if (deferred == 1 && dueAtUtc == EfCaseFolderHold.ParkedUntil)
+        {
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(context, workItemId, now, cancellationToken);
+        }
     }
 
     private static async Task FailOcrAsync(
@@ -971,6 +975,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         // Start with the active set and re-arm only work with no held Case.
         var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
             .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
+        if (heldCases.Length != 0)
+        {
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(context, null, nowUtc, cancellationToken);
+        }
         await context.ExternalWorkItems.Where(item => item.State == ExternalWorkStatePersistence.Pending
                 && item.DueAtUtc == EfCaseFolderHold.ParkedUntil
                 && (!item.CaseId.HasValue || !heldCases.Contains(item.CaseId.Value))
