@@ -20,8 +20,6 @@ internal static class DevelopmentOfflineIdentity
 /// </summary>
 internal static class DevelopmentOfflineInitialization
 {
-    private const string DevelopmentOfflineProfile = "DevelopmentOffline";
-
     public static async Task InitializeAsync(
         IServiceProvider services,
         CancellationToken cancellationToken = default)
@@ -184,11 +182,7 @@ internal static class DevelopmentOfflineInitialization
         ArgumentNullException.ThrowIfNull(services);
         var environment = services.GetRequiredService<IHostEnvironment>();
         var configuration = services.GetRequiredService<IConfiguration>();
-        if (!environment.IsDevelopment()
-            || !string.Equals(
-                configuration["Runtime:Profile"],
-                DevelopmentOfflineProfile,
-                StringComparison.Ordinal))
+        if (!WebRuntimeProfile.IsDevelopmentOffline(environment, configuration))
         {
             throw new InvalidOperationException(
                 "DevelopmentOffline initialization is a local test-fixture operation and requires " +

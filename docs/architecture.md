@@ -57,6 +57,10 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   and release rehearsal run: a `DevelopmentOffline` run on one
   operator-owned Linux/WSL machine, reached over Tailscale, with opt-in live
   integrations ([skill](../.agents/skills/pegasus-test-instance/SKILL.md)).
+  Whenever the Web runs under the `DevelopmentOffline` profile it shows a
+  persistent top **TEST ENVIRONMENT** banner on staff and sign-in pages (above
+  the Case image viewer and full-screen expanded panels, hidden in print, and
+  omitted from the customer photo capture pages); `Production` renders none.
 - **Local development.** The same profile on Azurite and SQL Server
   (LocalDB on Windows, a container on Linux) ([runbook](runbook.md)).
 - **External services.** Microsoft Graph, Box, DVLA and DVSA, Glass's,
