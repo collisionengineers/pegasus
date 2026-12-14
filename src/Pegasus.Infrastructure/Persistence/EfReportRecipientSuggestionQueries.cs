@@ -109,7 +109,7 @@ public sealed class EfReportRecipientSuggestionQueries(
                 var cc = StaffMailAnswer.OriginalSender(
                         retained.MailboxAddress, retained.SenderAddress, row.EffectiveSender) is null
                     ? JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? []
-                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty).Cc
+                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty, row.EffectiveSender).Cc
                         .Where(address => !string.Equals(
                             address, retained.SenderAddress?.Trim(), StringComparison.OrdinalIgnoreCase))
                         .ToArray();

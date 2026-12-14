@@ -1088,8 +1088,15 @@ public sealed class ProcessIntake(
                 Companions = CompanionContent(readResult, instructionSelection.InstructionContent)
             }
             : principalContext?.PrincipalCode == QdosInstructionExtractionPolicy.SupportedPrincipalCode
+                && !PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
                 ? readResult
-                : readResult with { Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray() };
+                : readResult with
+                {
+                    Content = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult).ToArray(),
+                    Companions = PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
+                        ? PrincipalMailRoutePolicy.CurrentInstructionContent(readResult with { Content = readResult.CompanionContent }).ToArray()
+                        : readResult.Companions
+                };
         // Every mail message leaves with a decision, so staff can correct one no
         // policy classified; an uploaded or API file without a route keeps none.
         var mailClassificationDecision = retainedClassification
@@ -1561,8 +1568,10 @@ public sealed class ProcessIntake(
             return null;
         }
 
-        // No intermediary is accepted without a selected instruction profile.
+        // Multi-sender forwards must also rule out every other sender's
+        // intermediary route, even when no instruction profile was selected.
         var intermediaries = instruction.Outcome == InstructionPolicySelectionOutcome.Selected
+            || PrincipalMailRoutePolicy.HasMultipleInlineOriginals(readResult.TransportEvidence)
             ? await intermediaryRegistry.LoadAsync(cancellationToken)
             : null;
         var result = mailRoutePolicy.Evaluate(readResult, instruction, intermediaries);

@@ -96,21 +96,28 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
     {
         var transport = SenderIdentities(readResult.TransportEvidence, IntakeSenderIdentityKind.Transport);
         var originals = OriginalIdentities(readResult.TransportEvidence);
-        var staffForward = transport.Length == 1 && originals.Length == 1
+        var selectedOriginal = SelectOriginal(originals, HasInlineOriginal(readResult.TransportEvidence));
+        var staffForward = transport.Length == 1 && selectedOriginal is not null
             && TryGetMailboxDomain(transport[0].Address, out var domain)
             && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
         foreach (var fragment in readResult.Content)
         {
             var nested = fragment.SourceLabel.IndexOf(", attached email ", StringComparison.Ordinal);
             if (nested >= 0 && (!staffForward
-                || !fragment.SourceLabel.StartsWith(originals[0].SourceLabel + ",", StringComparison.Ordinal)
+                || !fragment.SourceLabel.StartsWith(selectedOriginal!.SourceLabel + ",", StringComparison.Ordinal)
                 || fragment.SourceLabel.IndexOf(", attached email ", nested + 1, StringComparison.Ordinal) >= 0))
             {
                 continue;
             }
-            var forwardedBody = staffForward && fragment.Source == IntakeEvidenceSource.EmailBody
-                && string.Equals(StaffForwardBodyCleaner.ForwardedSenderAddress(fragment.Text),
-                    originals[0].Address, StringComparison.OrdinalIgnoreCase);
+            var headers = staffForward && fragment.Source == IntakeEvidenceSource.EmailBody
+                ? StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(fragment.Text)
+                    .Cast<System.Text.RegularExpressions.Match>()
+                : Enumerable.Empty<System.Text.RegularExpressions.Match>();
+            // The old one-sender path considered only the first header.
+            if (originals.Length == 1) headers = headers.Take(1);
+            var senderHeader = headers.FirstOrDefault(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value)
+                .Any(address => string.Equals(address, selectedOriginal!.Address, StringComparison.OrdinalIgnoreCase)));
+            var forwardedBody = senderHeader is not null;
             if (fragment.Locator?.MessagePart == IntakeMessagePart.QuotedHistory && !forwardedBody)
             {
                 continue;
@@ -120,7 +127,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 yield return fragment with
                 {
                     Text = StaffForwardBodyCleaner.FreshBody(
-                        StaffForwardBodyCleaner.Clean(fragment.Text, isStaffForward: true),
+                        StaffForwardBodyCleaner.Clean(fragment.Text[senderHeader!.Index..], isStaffForward: true),
                         isStaffForward: true)
                 };
             }
@@ -219,9 +226,16 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 StaffTransportDomain,
                 StringComparison.OrdinalIgnoreCase);
         var hasOneOriginalSender = originalIdentities.Length == 1;
+        var multiInline = HasMultipleInlineOriginals(readResult.TransportEvidence);
+        var malformedInline = multiInline && readResult.TransportEvidence.Any(item =>
+            item.Source == IntakeEvidenceSource.Sender
+            && item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal
+            && !TryGetMailboxDomain(item.Value.Trim(), out _));
+        var selectedOriginal = malformedInline ? null
+            : SelectOriginal(originalIdentities, HasInlineOriginal(readResult.TransportEvidence), intermediaries);
         var originalDomain = string.Empty;
-        var hasValidOriginalSender = hasOneOriginalSender
-            && TryGetMailboxDomain(originalIdentities[0].Address, out originalDomain);
+        var hasValidOriginalSender = selectedOriginal is not null
+            && TryGetMailboxDomain(selectedOriginal.Address, out originalDomain);
         var hasExternalOriginalSender = hasValidOriginalSender
             && !string.Equals(
                 originalDomain,
@@ -229,7 +243,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 StringComparison.OrdinalIgnoreCase);
         var effectiveSender = isStaffForward
             ? hasExternalOriginalSender
-                ? originalIdentities[0]
+                ? selectedOriginal
                 : null
             : hasValidTransportSender
                 ? transportIdentities[0]
@@ -237,11 +251,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         var effectiveDomain = string.Empty;
         var hasValidEffectiveSender = effectiveSender is not null
             && TryGetMailboxDomain(effectiveSender.Address, out effectiveDomain);
-        var directMatch = AcceptedIdentities
-            .SelectMany(entry => entry.Value.Select(identity => (Principal: entry.Key, Identity: identity)))
-            .SingleOrDefault(entry => hasValidEffectiveSender && string.Equals(
-                entry.Identity.Contains('@') ? effectiveSender!.Address : effectiveDomain,
-                entry.Identity, StringComparison.OrdinalIgnoreCase));
+        var directMatch = hasValidEffectiveSender ? DirectMatch(effectiveSender!.Address, effectiveDomain) : default;
         var matchedPrincipal = directMatch.Principal;
         var matchesDirectIdentity = matchedPrincipal is not null;
         var intermediaryPrincipal = instruction is { Outcome: InstructionPolicySelectionOutcome.Selected }
@@ -266,11 +276,15 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                     ? "The transport sender uses the Collision Engineers staff domain."
                     : "The transport sender is not a Collision Engineers staff forward."),
             new(
-                "forward.original-exactly-one",
-                hasOneOriginalSender,
-                hasOneOriginalSender
-                    ? "Exactly one original sender address was supplied."
-                    : $"Expected one original sender address for a staff forward; found {originalIdentities.Length}."),
+                multiInline ? "forward.original-single-direct-match" : "forward.original-exactly-one",
+                multiInline ? selectedOriginal is not null : hasOneOriginalSender,
+                multiInline
+                    ? selectedOriginal is not null
+                        ? "Exactly one original sender matches a direct Principal route."
+                        : "The original senders do not prove a single direct Principal route."
+                    : hasOneOriginalSender
+                        ? "Exactly one original sender address was supplied."
+                        : $"Expected one original sender address for a staff forward; found {originalIdentities.Length}."),
             new(
                 "forward.original-external",
                 hasExternalOriginalSender,
@@ -315,7 +329,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 null);
         }
 
-        if (isStaffForward && !hasOneOriginalSender)
+        if (isStaffForward && selectedOriginal is null)
         {
             return Result(
                 MailRouteDisposition.NeedsSorting,
@@ -389,6 +403,42 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
             effectiveSender);
     }
 
+    internal static bool HasMultipleInlineOriginals(IReadOnlyList<IntakeTransportEvidence> evidence) =>
+        SenderIdentities(evidence, IntakeSenderIdentityKind.AttachedOriginal).Length == 0
+        && evidence.Where(item => item.Source == IntakeEvidenceSource.Sender
+                && item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal)
+            .Select(item => item.Value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+
+    private static bool HasInlineOriginal(IReadOnlyList<IntakeTransportEvidence> evidence)
+    {
+        var inline = SenderIdentities(evidence, IntakeSenderIdentityKind.InlineForwardedOriginal);
+        var attached = SenderIdentities(evidence, IntakeSenderIdentityKind.AttachedOriginal);
+        return inline.Length > 0 && (inline.Length == 1 || attached.Length == 0);
+    }
+
+    private static (string? Principal, string? Identity) DirectMatch(string address, string domain) =>
+        AcceptedIdentities.SelectMany(entry => entry.Value.Select(identity => (Principal: entry.Key, Identity: identity)))
+            .SingleOrDefault(entry => string.Equals(entry.Identity.Contains('@') ? address : domain,
+                entry.Identity, StringComparison.OrdinalIgnoreCase));
+
+    private static MailRouteIdentity? SelectOriginal(
+        MailRouteIdentity[] originals, bool inline, IntermediaryDomains? intermediaries = null)
+    {
+        if (originals.Length == 1) return originals[0];
+        if (!inline || originals.Any(original => !TryGetMailboxDomain(original.Address, out _))) return null;
+        var matching = originals.Where(original =>
+        {
+            _ = TryGetMailboxDomain(original.Address, out var domain);
+            return !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)
+                && DirectMatch(original.Address, domain).Principal is not null;
+        }).Take(2).ToArray();
+        if (matching.Length != 1) return null;
+        if (intermediaries is not null && originals.Any(original =>
+                !string.Equals(original.Address, matching[0].Address, StringComparison.OrdinalIgnoreCase)
+                && intermediaries.PrincipalCodesFor(original.Address).Count > 0)) return null;
+        return matching[0];
+    }
+
     /// <summary>
     /// The original sender of a staff forward. A forwarded-message header in
     /// the forward's body names it; an e-mail the forwarded message carried
@@ -400,9 +450,11 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
         IReadOnlyList<IntakeTransportEvidence> transportEvidence)
     {
         var inline = SenderIdentities(transportEvidence, IntakeSenderIdentityKind.InlineForwardedOriginal);
-        return inline.Length > 0
-            ? inline
-            : SenderIdentities(transportEvidence, IntakeSenderIdentityKind.AttachedOriginal);
+        var attached = SenderIdentities(transportEvidence, IntakeSenderIdentityKind.AttachedOriginal);
+        // The earlier reader emitted no inline identity for multiple senders,
+        // so an attached original then owned the route.
+        return inline.Length > 1 && attached.Length > 0 ? attached
+            : inline.Length > 0 ? inline : attached;
     }
 
     private static MailRouteIdentity[] SenderIdentities(

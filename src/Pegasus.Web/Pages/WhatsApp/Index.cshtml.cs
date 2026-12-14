@@ -1448,10 +1448,10 @@ public sealed class IndexModel(
                     : string.IsNullOrWhiteSpace(holder.DisplayName)
                         ? "another member of staff"
                         : holder.DisplayName;
-                return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, editorName);
+                return OperatorLabels.CaseCurrentlyBeingEdited(caseReference, editorName);
             }
 
-            return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
+            return OperatorLabels.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
         }
 
         return Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(exception);

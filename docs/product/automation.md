@@ -334,8 +334,10 @@ there is none of is written as `null`, never left out.
 - A write given no edit lease token claims the record's lease through the
   same Core port as staff, runs its one command and releases it. While
   another editor holds the record, or the expected version is newer than the
-  record's, the claim is refused. An act missing an input is refused before
-  any lease is claimed.
+  record's, the claim is refused. When a Case is held by a named member of
+  staff, the refusal names the Case and editor; if the holder is Automation
+  or cannot be named, it keeps the general refusal. An act missing an input
+  is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
   write by the Automation Actor or through a connector keeps the lease, so one

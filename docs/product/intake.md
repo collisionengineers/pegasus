@@ -81,10 +81,15 @@ Principal API, accepted or rejected on arrival, in
 
 **Staff forwards.** A staff forward is routed by its proved original sender:
 the forwarded-message header in its body names it, and an e-mail it also
-carried as an attachment is then just an attachment. With no such header,
+carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
 the e-mail staff attached is the original. A malformed sender address, or a
 sender matching both a direct identity and an intermediary, needs sorting
-([principals](principals.md)).
+([principals](principals.md)). When a forwarded thread has several outside
+senders, each is checked against the direct Principal routes. Exactly one
+matching sender supplies the route, reply and current message; none or more
+than one matching sender needs sorting, including two senders of the same
+Principal. A thread with several senders and an intermediary match also
+needs sorting, including one that also has a direct match.
 
 ## What material becomes
 
