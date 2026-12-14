@@ -67,6 +67,7 @@ public sealed class CaseWorkspaceScriptContractTests
         var recover = FunctionBody(script, "async function recoverSave(pending, beforeSend) {", "    ");
         Assert.Contains("pending.phase = 'recovering';", recover, StringComparison.Ordinal);
         Assert.Contains("acknowledgeFields(pending.command);", recover, StringComparison.Ordinal);
+        Assert.Contains("setCommitStatus('saved', clockNow());", recover, StringComparison.Ordinal);
         Assert.Contains("await readSavePage(pending);", recover, StringComparison.Ordinal);
         Assert.DoesNotContain("submitInPlace", recover, StringComparison.Ordinal);
     }
@@ -79,7 +80,8 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("phase: 'gave-up', ack: pending.ack && { version: pending.ack.version }", stop, StringComparison.Ordinal);
         Assert.Contains("deferred: beforeSend && commitPending", stop, StringComparison.Ordinal);
         Assert.Contains("if (pending.ack && !saveState.deferred)", stop, StringComparison.Ordinal);
-        Assert.Contains("setCommitStatus('saved', clockNow());", stop, StringComparison.Ordinal);
+        Assert.Contains("if (!heartbeat) { bindHeartbeat(); }", stop, StringComparison.Ordinal);
+        Assert.DoesNotContain("clockNow()", stop, StringComparison.Ordinal);
         Assert.Contains("if (beforeSend) { commitPending = false; }", stop, StringComparison.Ordinal);
         Assert.Contains("var actionWaiting = commitWaiters.length > 0;", stop, StringComparison.Ordinal);
         Assert.Contains("if (!actionWaiting) { return; }", stop, StringComparison.Ordinal);
@@ -155,6 +157,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("pending.ack ? pending.preparation.snapshot : null", script, StringComparison.Ordinal);
         Assert.Contains("preserveSections: !pending.ack || commitPending || commitTimer !== null", read, StringComparison.Ordinal);
         Assert.Contains("refocus(focused);", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("clockNow()", read, StringComparison.Ordinal);
         Assert.Contains("saveState = { phase: 'idle' };", read, StringComparison.Ordinal);
         Assert.Contains("next.appendChild(bank);", script, StringComparison.Ordinal);
     }

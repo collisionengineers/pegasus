@@ -47,6 +47,8 @@
     // read        Edit starts a new session           off          follow after any post
     // A read showing a lost lease enters read mode and drops queued
     // presses. Done enters read mode and lets those presses through.
+    // A failed takeover read restores the beat. Only a save acknowledgement
+    // sets the Saved time, even if a later beat redraws the Case.
     var saveState = { phase: record.getAttribute('data-case-editing') === 'true' ? 'idle' : 'read' };
     var blockedEstimate = false;
     var CASE_REQUEST_TIMEOUT_MS = 30000;
@@ -2326,7 +2328,7 @@
         refocus(focused);
         if (!editing) { return; } // swap entered read mode and abandoned the queue.
         saveState = { phase: 'idle' };
-        if (pending.ack) { setCommitStatus('saved', clockNow()); }
+        if (pending.ack && (commitPending || commitTimer !== null)) { setCommitStatus('saving'); }
     }
     function giveUpSave(pending, beforeSend) {
         var actionWaiting = commitWaiters.length > 0;
@@ -2345,10 +2347,12 @@
         if (beforeSend) { commitPending = false; }
         var key = caseForm() && caseForm().elements.namedItem('operationKey');
         if (key && pending.nextOperationKey) { key.value = pending.nextOperationKey; }
+        // A 409 or a takeover notice stopped the beat before this read.
+        // Leave an active timer alone, so failed reads cannot postpone it.
+        if (!heartbeat) { bindHeartbeat(); }
         if (pending.ack && !saveState.deferred) {
             // The save landed. Only a press abandoned by this read needs
             // a notice. A background redraw has no action to report.
-            if (!beforeSend) { setCommitStatus('saved', clockNow()); }
             if (!actionWaiting) { return; }
         } else {
             setCommitStatus('refused', 'The server could not confirm the action.');

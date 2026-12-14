@@ -2077,6 +2077,38 @@ try {
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
     });
 
+    await scenario('Cause C: a failed takeover read leaves the next heartbeat able to end editing', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 2; edit('landed')");
+        await saveIdle();
+        await evaluate("editing = false; beatNow()");
+        await waitFor("trace.filter(function (e) { return e.page; }).length === 2");
+        assert.equal(await evaluate("document.querySelector('[data-case-record]').getAttribute('data-case-editing')"), 'true');
+        await evaluate("beatNow()");
+        await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
+        assert.equal(await evaluate("at().status"), null);
+        assert.deepEqual(await evaluate("trace.filter(function (e) { return e.beatStatus; }).map(function (e) { return e.beatStatus; })"), [409, 409]);
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'page']);
+    });
+
+    await scenario('Cause B: a failed redraw and a later heartbeat read keep the acknowledgement time', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.minute = 32; Date.prototype.getHours = function () { return 10; }; Date.prototype.getMinutes = function () { return window.minute; };"
+            + " window.separateAck = true; window.failPageReads = 1; holding.page = true; edit('landed')");
+        await waitFor("(held.page || []).length === 1");
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        await evaluate("window.minute = 40; release('page')");
+        await saveIdle();
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        await evaluate("window.minute = 45; state.version = 3; beatNow()");
+        await waitFor("at().version === '3'");
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        await evaluate("window.minute = 46; edit('later')");
+        await waitFor("at().version === '4'");
+        assert.equal(await evaluate('at().status'), 'Saved 10:46');
+    });
+
     await scenario('A slow ordinary redraw still draws Settlement beyond the recovery deadline', async () => {
         await open('editing=1');
         await evaluate("mark('#section-settlement'); holding.page = true; edit('landed')");
