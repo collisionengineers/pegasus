@@ -547,7 +547,7 @@ public sealed class AdministrationReportsWebTests
 
         Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
         var html = await plain.Content.ReadAsStringAsync();
-        Assert.Contains("Choose both received dates", html, StringComparison.Ordinal);
+        Assert.Contains("Choose both created dates", html, StringComparison.Ordinal);
         Assert.Contains("value=\"case.reference\" checked=\"checked\"", html, StringComparison.Ordinal);
     }
 
