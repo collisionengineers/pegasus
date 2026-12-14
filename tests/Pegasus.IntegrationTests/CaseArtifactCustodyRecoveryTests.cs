@@ -3610,7 +3610,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
         {
             var owner = await db.Cases.SingleAsync(item => item.Id == caseId);
             owner.OriginIntakeReceiptId = null;
-            owner.AuditReference = "A.QDOS001";
+            owner.Type = "inspection_and_audit";
+            owner.AuditReference = $"a.{owner.Reference}";
             db.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {
                 Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
@@ -3862,10 +3863,23 @@ public sealed class CaseArtifactCustodyRecoveryTests
     {
         using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
         using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "FOLDER-HOLD-VISIBILITY");
+        // Establish that the Case page and site probes work before the hold,
+        // then assert the same endpoints while the hold is active.
+        _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
+        using (var readyBefore = await client.GetAsync("/health/ready"))
+            Assert.Equal(HttpStatusCode.OK, readyBefore.StatusCode);
+        using (var liveBefore = await client.GetAsync("/health/live"))
+            Assert.Equal(HttpStatusCode.OK, liveBefore.StatusCode);
         var database = await factory.DatabaseAsync;
-        var caseId = await SeedCaseAsync(database);
         await using (var context = await database.CreateContextAsync())
         {
+            // The test host discards external work; record the folder that a
+            // completed custody operation would have stored for this Case.
+            var owner = await context.Cases.SingleAsync(item => item.Id == caseId);
+            owner.CustodyState = "confirmed";
+            owner.CustodyRootRemoteId = "case-root";
             context.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {
                 Id = Guid.NewGuid(), WorkId = caseId, Kind = ExternalWorkKinds.CaseFolderHold,
@@ -3876,6 +3890,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
         }
         var files = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
         var health = await IntakeWebDriver.GetHtmlAsync(client, "/Administration/Health");
+        using var readyWithHold = await client.GetAsync("/health/ready");
+        using var liveWithHold = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, readyWithHold.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, liveWithHold.StatusCode);
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, files, StringComparison.Ordinal);
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, health, StringComparison.Ordinal);
         Assert.DoesNotContain("status--red status--plain\" data-custody-chip", files, StringComparison.Ordinal);
