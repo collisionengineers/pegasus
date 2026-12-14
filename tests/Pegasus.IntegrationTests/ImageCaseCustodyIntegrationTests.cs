@@ -2073,8 +2073,8 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// Two photographs uploaded together and registered as one Vehicle images
     /// record, through the upload and registration staff use.
     /// </summary>
-    private static Task<(ImageIntakeRecord Record, Guid[] MemberReceiptIds)> RegisterTwoPhotographsAsync(
-        IntakeWebApplicationFactory factory,
+    internal static Task<(ImageIntakeRecord Record, Guid[] MemberReceiptIds)> RegisterTwoPhotographsAsync(
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         HttpClient client,
         IServiceProvider services) =>
         RegisterPhotographsAsync(factory, client, services, ["overview.png", "close-up.png"]);
@@ -2084,7 +2084,7 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// Vehicle images record, through the upload and registration staff use.
     /// </summary>
     private static async Task<(ImageIntakeRecord Record, Guid[] MemberReceiptIds)> RegisterPhotographsAsync(
-        IntakeWebApplicationFactory factory,
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         HttpClient client,
         IServiceProvider services,
         IReadOnlyList<string> fileNames)
@@ -2179,7 +2179,7 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// fold back to publish only when the fold is due, not when it was
     /// created waiting for a folder.
     /// </summary>
-    private static async Task<Guid> LinkAndMergeAsync(
+    internal static async Task<Guid> LinkAndMergeAsync(
         IServiceProvider services,
         ImageIntakeRecord record,
         Guid[] memberReceiptIds,

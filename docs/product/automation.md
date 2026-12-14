@@ -482,6 +482,11 @@ never send. EVA submission is not part of it.
 
 ## WhatsApp
 
+In the chat, message list, window and search results, each standing Case
+link reports `heldOnCaseByContent` when a different filing owns the kept
+picture's bytes there. `isFiledOnCase` covers that and a direct filing
+from the message. Only a direct filing sets `promotedCaseDocumentId`.
+
 Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
 Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read
 with the WhatsApp or Case page, the same rules, refusals and history apply.

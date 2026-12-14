@@ -481,6 +481,14 @@ what they made.
   Case's images; a document with its other documents. The file keeps the name
   WhatsApp gave it, or one made from when the message was sent. A picture
   [already held](#files-into-image-intake) creates no new Case file.
+  A kept picture also shows **Filed in Images** when the Case owns the
+  same stored bytes through another filing, including a Vehicle images
+  merge. The Case tab checks that Case. The WhatsApp page checks each
+  linked Case for the filing dialogue. A selection leaves those pictures
+  out silently. A folder move alone or a failed version does not count.
+  Removing a filed picture leaves the filing in place for this check.
+  This badge uses recorded ownership from the duplicate check onwards.
+  Older files still count when Pegasus checks an incoming picture.
   When a file is added, its identity is kept on the link, so a message is
   filed once and asking again adds nothing. On a Case with no Box folder
   yet, the file is recorded on the Case

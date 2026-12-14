@@ -587,6 +587,9 @@ public sealed class IndexModel(
                         cancellationToken);
                     if (filing.DocumentOccurrenceId is null)
                     {
+                        // A stale selection can include a picture just filed
+                        // elsewhere. Its one-command lease has ended too.
+                        refreshWorkflow = true;
                         continue;
                     }
                     outcomes.Add(filing.AlreadyFiled
@@ -1541,7 +1544,7 @@ public sealed class IndexModel(
             if (pm.FileKept && !string.IsNullOrWhiteSpace(pm.MimeType))
             {
                 var filedCaseIds = pm.Cases
-                    .Where(c => c.PromotedCaseDocumentId is not null)
+                    .Where(c => c.IsFiledOnCase)
                     .Select(c => c.CaseId.ToString("D"))
                     .Distinct()
                     .ToArray();
