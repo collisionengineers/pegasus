@@ -23,15 +23,32 @@ public sealed class InstructedCaseTypeMigrationTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
         var work = Guid.NewGuid();
+        var standalone = Guid.NewGuid();
+        var second = Guid.NewGuid();
         Guid paired;
         await using (var before = await database.CreateContextAsync())
         {
             await before.Database.GetService<IMigrator>().MigrateAsync(Previous);
             paired = await BeforeAuditUndo.AddCaseAsync(before, Opened, work);
+
+            var qdos = await SeededPrincipals.QdosAsync(before);
+            before.Cases.Add(new()
+            {
+                Id = standalone, PrincipalId = qdos.Id, SequenceLineageId = qdos.SequenceLineageId,
+                Year = 2031, Sequence = 2, Reference = "a.QDOS31002", AuditReference = "ap.QDOS31002",
+                Type = CaseTypeCodes.Audit, InitialState = "review", CustodyState = "confirmed",
+                CreatedAtUtc = Opened, Version = 1
+            });
+            before.CaseWorks.Add(new()
+            {
+                Id = second, CaseId = standalone, Kind = CaseWorkKinds.Audit, CreatedAtUtc = Opened.AddHours(1)
+            });
+            await before.SaveChangesAsync();
         }
 
         await using var scope = database.CreateAsyncScope();
         var services = scope.ServiceProvider;
+        var triage = await MailboxIntakeTestData.SeedTriageCaseAsync(services, null, "t.QDOS31003");
         var allocation = services.GetRequiredService<IAllocateIntake>();
         var settled = await AllocationTestData.StoreDefinitiveReceiptAsync(services, CaseType.Inspection, "PCH");
         var settledKey = Guid.NewGuid();
@@ -79,6 +96,18 @@ public sealed class InstructedCaseTypeMigrationTests
             Assert.Equal("a.QDOS31001", converted.AuditReference);
             Assert.Equal(new[] { paired, work }, await after.CaseWorks.Where(row => row.CaseId == paired)
                 .OrderBy(row => row.CreatedAtUtc).Select(row => row.Id).ToListAsync());
+            var audit = await after.Cases.SingleAsync(row => row.Id == standalone);
+            Assert.Equal("audit", audit.Type);
+            Assert.Equal("a.QDOS31002", audit.Reference);
+            Assert.Equal("ap.QDOS31002", audit.AuditReference);
+            Assert.Equal(new[] { standalone, second }, await after.CaseWorks.Where(row => row.CaseId == standalone)
+                .OrderBy(row => row.CreatedAtUtc).Select(row => row.Id).ToListAsync());
+            var untouched = await after.Cases.SingleAsync(row => row.Id == triage);
+            Assert.Equal("triage", untouched.Type);
+            Assert.Equal("t.QDOS31003", untouched.Reference);
+            Assert.Null(untouched.InitialState);
+            Assert.Null(untouched.AuditReference);
+
             var link = await after.CaseIntakeLinks.Include(row => row.Case)
                 .SingleAsync(row => row.IntakeReceiptId == settled.Id);
             Assert.Equal("inspection", link.Case.Type);
@@ -114,7 +143,7 @@ public sealed class InstructedCaseTypeMigrationTests
         Assert.Equal(resumed.State.CaseId, repeated?.State.CaseId);
         Assert.Null(await allocation.AttemptAutomaticAsync(services, pending.Id, pendingKey));
         await using var check = await database.CreateContextAsync();
-        Assert.Equal(3, await check.Cases.CountAsync());
+        Assert.Equal(5, await check.Cases.CountAsync());
         Assert.Equal(3, await check.IntakeAllocationAttempts.CountAsync());
         Assert.Equal(2, await check.CaseIntakeLinks.CountAsync());
         Assert.Equal(4, await database.ScalarAsync<int>("""
@@ -173,6 +202,11 @@ public sealed class InstructedCaseTypeMigrationTests
         await context.SaveChangesAsync();
         await StopsBeforeWritingAsync(51604);
         pending.CommandHash = hash;
+        var source = await context.IntakeReceipts.SingleAsync(row => row.Id == receipt.Id);
+        source.Version++;
+        await context.SaveChangesAsync();
+        await StopsBeforeWritingAsync(51604);
+        source.Version = pending.ExpectedReceiptVersion;
 
         // A key was reserved, but source retention failed.
         context.PrincipalSubmissions.Add(new()
