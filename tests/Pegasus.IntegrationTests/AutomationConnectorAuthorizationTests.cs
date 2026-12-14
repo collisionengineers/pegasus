@@ -12,6 +12,7 @@ using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using Pegasus.Core.Identity;
+using Pegasus.Core.AiWork;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
@@ -59,6 +60,33 @@ public sealed class AutomationConnectorAuthorizationTests
         else Assert.Equal(50, result.GetProperty("pageSize").GetInt32());
     }
 
+    [Theory]
+    [InlineData("Attention", 1, "tab must be one of")]
+    [InlineData("needs-attention", 1, "tab must be one of")]
+    [InlineData("attention", int.MaxValue, "page must be at most")]
+    public async Task WorkCentreListRefusesInvalidTabAndPage(string tab, int page, string message)
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithAutomationMcp(factory);
+        using var client = CreateConnector(host);
+        var token = await ConnectorTokenAsync(host, client, AutomationMcp.CasesScope);
+        using var response = await PostMcpAsync(client, token,
+            ToolCallPayload(1, "pegasus_work_centre_list", new { tab, page }));
+        Assert.Contains(message, await ReadErrorTextAsync(response), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task WorkCentreListRequiresCasesScope()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithAutomationMcp(factory);
+        using var client = CreateConnector(host);
+        var token = await ConnectorTokenAsync(host, client, AutomationMcp.JobsScope);
+        using var response = await PostMcpAsync(client, token,
+            ToolCallPayload(1, "pegasus_work_centre_list", new { tab = "new-cases" }));
+        Assert.Contains("scope", await ReadErrorTextAsync(response), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task WorkCentreNewCasesPassesTheRequestedPageAndReturnsItsRecordId()
     {
@@ -103,6 +131,73 @@ public sealed class AutomationConnectorAuthorizationTests
             ToolCallPayload(3, "pegasus_work_centre_list", new { tab = "new-cases" }));
         Assert.DoesNotContain((await ReadStructuredContentAsync(after)).GetProperty("items").EnumerateArray(),
             item => item.GetProperty("recordId").GetGuid() == caseId);
+    }
+
+    [Fact]
+    public async Task WorkCentreListMapsAiJobRecordAndSummary()
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await using var scope = host.Services.CreateAsyncScope();
+        var job = await scope.ServiceProvider.GetRequiredService<IAiJobStore>().CreateAsync(
+            new NewAiJob(AiJobKind.QueryResponse, AiJobSubjectKind.Case, caseId, "QDOS1", "A reply", null, null,
+                ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                "work-centre-ai-row", AiJobPolicy.DefaultExpiry), CancellationToken.None);
+        using var client = CreateConnector(host);
+        var token = await ConnectorTokenAsync(host, client, AutomationMcp.CasesScope);
+        using var response = await PostMcpAsync(client, token,
+            ToolCallPayload(1, "pegasus_work_centre_list", new { tab = "ai-actions" }));
+        var row = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("recordId").GetGuid() == job.JobId);
+        Assert.Equal(caseId, row.GetProperty("caseId").GetGuid());
+        Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("kind").GetString()));
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("owner").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("attention")]
+    [InlineData("system-actions")]
+    public async Task WorkCentreListMapsAttentionAndSystemRows(string tab)
+    {
+        using var factory = new IntakeWebApplicationFactory("Development", true);
+        var id = Guid.NewGuid();
+        using var host = WithAutomationMcp(factory).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IGetOperationsSnapshot>();
+            services.AddSingleton<IGetOperationsSnapshot>(new StubAttention(id));
+            services.RemoveAll<IListSystemActions>();
+            services.AddSingleton<IListSystemActions>(new StubSystemActions(id));
+        }));
+        using var client = CreateConnector(host);
+        var token = await ConnectorTokenAsync(host, client, AutomationMcp.CasesScope);
+        using var response = await PostMcpAsync(client, token,
+            ToolCallPayload(1, "pegasus_work_centre_list", new { tab }));
+        var row = Assert.Single((await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray());
+        Assert.Equal(id, row.GetProperty("recordId").GetGuid());
+        Assert.False(string.IsNullOrEmpty(row.GetProperty("kind").GetString()));
+        Assert.Equal("QDOS1", row.GetProperty("reference").GetString());
+    }
+
+    private sealed class StubAttention(Guid id) : IGetOperationsSnapshot
+    {
+        public Task<OperationsSnapshot> ExecuteAsync(ActionActor actor, CancellationToken cancellationToken = default) =>
+            ExecuteAsync(new NeedsAttentionQuery(actor), cancellationToken);
+        public Task<OperationsSnapshot> ExecuteAsync(NeedsAttentionQuery query, CancellationToken cancellationToken = default)
+        {
+            var row = new NeedsAttentionItem(NeedsAttentionKind.Triage, id, "QDOS1", "Triage", null,
+                "Open", NeedsAttentionPriority.Normal, "Office", null, null, null, null);
+            return Task.FromResult(new OperationsSnapshot(DateTimeOffset.UtcNow, 1, 0, [], new CaseStageCounts(0, 0, 0, 0), [row]));
+        }
+    }
+
+    private sealed class StubSystemActions(Guid id) : IListSystemActions
+    {
+        public Task<SystemActionPage> ExecuteAsync(ActionActor actor, SystemActionFilter filter, string? search,
+            int page, CancellationToken cancellationToken, DateTimeOffset? asOfUtc = null) =>
+            Task.FromResult(new SystemActionPage([new SystemActionRow(id, SystemActionKind.AutoMatchedMail,
+                Guid.NewGuid(), "QDOS1", null, null, null, DateTimeOffset.UtcNow, null, false)],
+                page, 50, 1, new Dictionary<SystemActionKind, int>()));
     }
 
     private sealed class RecordingRecentCases : IListRecentCases

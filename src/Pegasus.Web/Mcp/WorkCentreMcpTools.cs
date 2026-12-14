@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
+using ModelContextProtocol;
 using Pegasus.Core.Operations;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Actors;
@@ -30,15 +31,14 @@ internal sealed record WorkCentreListRow(
     string? Title = null,
     bool Urgent = false,
     IReadOnlyList<string>? Actions = null,
-    string? Group = null);
+    string? Group = null,
+    string? Summary = null);
 
 internal sealed record WorkCentreListResult(
-    string Tab, int Page, int? PageSize, int TotalCount, IReadOnlyList<WorkCentreListRow> Items);
+    string Tab, int Page, int? PageSize, int TotalCount, IReadOnlyList<WorkCentreListRow> Items, string? CorrelationId = null);
 
 /// <summary>
-/// Work Centre Dismiss for the Automation Actor: the same
-/// Core command as the row's Dismiss, under <c>automation.cases</c>. Core takes
-/// no key, so a caller's key only labels the call's audit row.
+/// Work Centre Office list and dismissal under <c>automation.cases</c>.
 /// </summary>
 [McpServerToolType]
 internal sealed class WorkCentreMcpTools(
@@ -55,6 +55,11 @@ internal sealed class WorkCentreMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor)
 {
+    private static readonly string[] QueryActions = [Labels.OpenQuery, Labels.Take];
+    private static readonly string[] OpenQueryActions = [Labels.OpenQuery];
+    private static readonly string[] OpenCaseActions = [Labels.OpenCase];
+    private const int MaximumPage = (int.MaxValue / 50) + 1;
+
     [McpServerTool(
         Name = "pegasus_work_centre_list",
         Title = "Work Centre",
@@ -63,15 +68,18 @@ internal sealed class WorkCentreMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Needs attention, New cases, System Actions, AI Actions.")]
+    [Description("Lists the Work Centre Office scope for staff connectors only; the Automation Actor is refused. RecordId is passed to pegasus_work_centre_dismiss. New cases does not mark the visit. AI Actions is unpaged; the other tabs have 50 rows per page.")]
     public Task<WorkCentreListResult> ListAsync(
-        [Description("new-cases, system-actions, ai-actions, attention.")] string tab = "new-cases",
-        [Description("Page.")] int page = 1,
+        [Description("Tab: new-cases (default), system-actions, ai-actions or attention, exactly as written.")] string tab = "new-cases",
+        [Description("Page number, 50 rows per page; AI Actions ignores it. Values below 1 use page 1.")] int page = 1,
         CancellationToken cancellationToken = default) =>
         auditor.CallAsync("pegasus_work_centre_list", "work-centre", async context =>
         {
             StaffAuthorization.Require(context.Actor, StaffAccessRight.AccessStaffApplication);
             page = Math.Max(1, page);
+            if (page > MaximumPage) throw new McpException($"The page must be at most {MaximumPage}.");
+            if (tab is not ("new-cases" or "system-actions" or "ai-actions" or "attention"))
+                throw new McpException("The tab must be one of: new-cases, system-actions, ai-actions, attention.");
             var now = timeProvider.GetUtcNow();
             switch (tab)
             {
@@ -94,7 +102,7 @@ internal sealed class WorkCentreMcpTools(
                             _ => data.Attention.LaterCount
                         }))).ToArray();
                     return await AttachUrgencyAsync(new WorkCentreListResult(Labels.NeedsAttention, data.Attention.Page,
-                        data.Attention.PageSize, data.Attention.TotalCount, rows), cancellationToken);
+                        data.Attention.PageSize, data.Attention.TotalCount, rows, context.TraceIdentifier), cancellationToken);
                 }
                 case "new-cases":
                 {
@@ -103,7 +111,7 @@ internal sealed class WorkCentreMcpTools(
                         item.Reference, string.Join(" · ", new[] { item.Registration, item.Claimant, item.Principal }
                             .Where(value => !string.IsNullOrWhiteSpace(value))),
                         Labels.Arrival(item.Arrival), null, null, null, OperatorLabels.OfficeTime(item.CreatedAtUtc), null, null)).ToArray();
-                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.NewCases, feed.Page.Page, feed.Page.PageSize, feed.Page.TotalCount, rows), cancellationToken);
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.NewCases, feed.Page.Page, feed.Page.PageSize, feed.Page.TotalCount, rows, context.TraceIdentifier), cancellationToken);
                 }
                 case "system-actions":
                 {
@@ -115,9 +123,9 @@ internal sealed class WorkCentreMcpTools(
                         OperatorLabels.OfficeTime(item.OccurredAtUtc),
                         item.Kind == SystemActionKind.QueryOpenedAutomatically ? Labels.OpenQuery : Labels.OpenCase, null,
                         Actions: item.Kind == SystemActionKind.QueryOpenedAutomatically
-                            ? item.QueryUnassigned && item.QueryId is not null ? [Labels.OpenQuery, Labels.Take] : [Labels.OpenQuery]
-                            : [Labels.OpenCase])).ToArray();
-                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.SystemActions, result.Page, result.PageSize, result.TotalCount, rows), cancellationToken);
+                            ? item.QueryUnassigned && item.QueryId is not null ? QueryActions : OpenQueryActions
+                            : OpenCaseActions)).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.SystemActions, result.Page, result.PageSize, result.TotalCount, rows, context.TraceIdentifier), cancellationToken);
                 }
                 case "ai-actions":
                 {
@@ -134,18 +142,17 @@ internal sealed class WorkCentreMcpTools(
                         NeedsAttentionPresentation.ReferenceLabel(row.Job.SubjectReference),
                         OperatorLabels.AiJobs.Instruction(row.Job), Labels.AiActionLabel(row.Job.Kind, row.Job.State),
                         OperatorLabels.AiJobs.State(row.Job.State),
-                        row.AdoptedByStaffId is { } adopted && names.TryGetValue(adopted, out var name) ? Labels.TakenBy(name)
-                            : row.Job.State == AiJobState.Taken && row.Job.LeaseExpiresAtUtc is { } until ? Labels.TakenUntil(until)
-                            : row.Job.State == AiJobState.Failed ? (string.IsNullOrWhiteSpace(row.Job.ClosureReason) ? Labels.NoReasonRecorded : row.Job.ClosureReason)
-                            : null,
-                        null, OperatorLabels.OfficeTime(row.Job.CreatedAtUtc),
+                        null, null, OperatorLabels.OfficeTime(row.Job.CreatedAtUtc),
                         row.Draft is { Route.Length: > 0 } draft ? Labels.AiDraftAction(draft.Action.ToString()) : null,
                         AiJobActions.StartedBy(row.Job, names, options.ClientId),
-                        Actions: AiActions(row))).ToArray();
-                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.AiActions, 1, null, rows.Length, rows), cancellationToken);
+                        Actions: AiActions(row), Summary: row.AdoptedByStaffId is { } adopted && names.TryGetValue(adopted, out var name) ? Labels.TakenBy(name)
+                            : row.Job.State == AiJobState.Taken && row.Job.LeaseExpiresAtUtc is { } until ? Labels.TakenUntil(until)
+                            : row.Job.State == AiJobState.Failed ? (string.IsNullOrWhiteSpace(row.Job.ClosureReason) ? Labels.NoReasonRecorded : row.Job.ClosureReason)
+                            : null)).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.AiActions, 1, null, rows.Length, rows, context.TraceIdentifier), cancellationToken);
                 }
                 default:
-                    goto case "new-cases";
+                    throw new McpException("The tab must be one of: new-cases, system-actions, ai-actions, attention.");
             }
         }, cancellationToken);
 
