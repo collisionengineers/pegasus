@@ -131,6 +131,9 @@ public static class DependencyInjection
             provider.GetService<ILogger<IntakeProcessingFailureLog>>() ?? NullLogger<IntakeProcessingFailureLog>.Instance));
         services.AddSingleton<IIncomingArtifactHandOverLog>(provider => new IncomingArtifactHandOverLog(
             provider.GetService<ILogger<IncomingArtifactHandOverLog>>() ?? NullLogger<IncomingArtifactHandOverLog>.Instance));
+        services.AddSingleton<IAutomaticRequestLog>(provider => new Pegasus.Infrastructure.Assessment.AutomaticRequestLog(
+            provider.GetService<ILogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>>()
+                ?? NullLogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
         services.AddScoped(provider => new DispatchPendingIntakeWork(
             provider.GetRequiredService<IIntakeWorkStore>(),

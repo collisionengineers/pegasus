@@ -47,6 +47,21 @@ public sealed partial class AutomaticRequestService(
 
     private async Task PassAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            await using var recoveryScope = scopes.CreateAsyncScope();
+            var recovered = await recoveryScope.ServiceProvider.GetRequiredService<RunAutomaticRequest>()
+                .RecoverStaleProcessingAsync(stoppingToken);
+            if (recovered > 0)
+            {
+                LogRecovered(logger, recovered);
+            }
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            LogRecoveryFailed(logger, exception);
+        }
+
         IReadOnlyList<AutomaticRequest> due;
         try
         {
@@ -84,6 +99,16 @@ public sealed partial class AutomaticRequestService(
         Message = "The automatic {Kind} for case {CaseId} ended {Outcome}")]
     private static partial void LogOutcome(
         ILogger logger, AutomaticRequestKind kind, Guid caseId, AutomaticRequestOutcome outcome);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Recovered {Count} stale automatic request(s) from processing")]
+    private static partial void LogRecovered(ILogger logger, int count);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The automatic request pass could not recover stale processing requests")]
+    private static partial void LogRecoveryFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

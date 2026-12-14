@@ -2141,7 +2141,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await ledger.ReleaseAsync(key, claim!, CancellationToken.None);
         var second = await ledger.TryClaimAsync(key, actor, now, expires, CancellationToken.None);
         Assert.NotNull(second);
-        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
+        await ledger.MarkAnsweredAsync(key, second, actor, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
         await ledger.ReleaseAsync(key, second, CancellationToken.None);
         Assert.Null(await ledger.TryClaimAsync(key, actor, now.AddHours(1), now.AddHours(2), CancellationToken.None));
 
@@ -2185,7 +2185,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             if (claim is not null)
             {
                 Assert.NotNull(
-                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
+                    await ledger.MarkAnsweredAsync(key, claim, actor, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
             }
 
             return claim;
@@ -2216,6 +2216,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             "guide-valuation-reask-card",
             card,
             now,
+            null,
             CancellationToken.None));
         var first = Assert.Single(await AnswersAsync());
         var cardId = Assert.Single(first.CardIds);
@@ -2328,7 +2329,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         // The guide quoted a later month for Glass's; CAP quotes the month it was asked in.
         var quotedMonth = DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture);
         var answer = await ledger.MarkAnsweredAsync(
-            key, claim!, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
+            key, claim!, harness.EngineerActor, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
         Assert.NotNull(answer);
 
         // The card the save writes names the answer it was priced from, in the
@@ -2348,6 +2349,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture),
                 answer),
             savedAt,
+            null,
             CancellationToken.None));
 
         Assert.Equal(1, await harness.Database.ScalarAsync<int>(
@@ -2373,7 +2375,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var claim = await ledger.TryClaimAsync(
             key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
         var april = await ledger.MarkAnsweredAsync(
-            key, claim!, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
+            key, claim!, harness.EngineerActor, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
@@ -2390,6 +2392,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 new DateOnly(2031, 5, 1),
                 april),
             now,
+            null,
             CancellationToken.None));
 
         Assert.Equal(0, await harness.Database.ScalarAsync<int>(
@@ -2421,7 +2424,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
             return claim is null
                 ? null
-                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
+                : await ledger.MarkAnsweredAsync(key, claim, actor, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
         }
 
         var answerA = await AskAsync(a, 17_000m, 0);
@@ -2434,6 +2437,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             new ValuationDetails(
                 ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, month, answerA),
             now,
+            null,
             CancellationToken.None));
 
         // Create audit copies the card with its reference.
@@ -2516,6 +2520,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             new ValuationDetails(
                 ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, new DateOnly(2031, 5, 1)),
             now,
+            begunOn,
             CancellationToken.None));
         await store.CompleteAutomaticAsync(
             request, AutomaticRequestPhase.Processing, begunOn,
@@ -2675,7 +2680,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var month = new DateOnly(2031, 5, 1);
         var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
         var claim = await ledger.TryClaimAsync(key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
-        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
+        var answerId = await ledger.MarkAnsweredAsync(key, claim!, harness.EngineerActor, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
@@ -2692,6 +2697,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 month,
                 answerId),
             now,
+            null,
             CancellationToken.None));
 
         var answer = Assert.Single(await ledger.AnswersAsync(caseId, CancellationToken.None));
@@ -3122,6 +3128,400 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     [Fact]
+    public async Task AProcessingAutomaticValuationRecoversOnceAfterItsLeaseThenEnds()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-stale-recovery-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        var firstClaim = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
+        Assert.NotNull(firstClaim);
+        Assert.False(string.IsNullOrWhiteSpace(firstClaim.LeaseToken));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var inFlight = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("processing", inFlight.State);
+            Assert.Equal(firstClaim.LeaseToken, inFlight.LeaseToken);
+            Assert.Equal(now + AutomaticRequestPolicy.ProcessingLeaseDuration, inFlight.LeaseExpiresAtUtc);
+        }
+
+        // Before the 10-minute lease expires, recovery leaves the active row alone.
+        var beforeExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration - TimeSpan.FromMinutes(1);
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                beforeExpiry,
+                beforeExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                beforeExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        // Once the lease expires, recovery moves the first ask back to Pending once and fences the stale claim.
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var retryDue = afterExpiry + AutomaticRequestPolicy.AskAgainAfter;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                retryDue,
+                CancellationToken.None));
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                retryDue,
+                CancellationToken.None));
+        Assert.False(await store.CompleteAutomaticAsync(
+            request, AutomaticRequestPhase.Processing, firstClaim,
+            AutomaticRequestOutcome.Recorded, null, afterExpiry, CancellationToken.None));
+        Assert.False(await store.AskAgainAutomaticAsync(firstClaim, retryDue, CancellationToken.None));
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var recovered = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("pending", recovered.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), recovered.FailureCode);
+            Assert.Equal(caseId, recovered.WorkId);
+            Assert.Equal(retryDue, recovered.DueAtUtc);
+            Assert.Equal(0, recovered.AttemptCount);
+            Assert.Null(recovered.LeaseToken);
+            Assert.Null(recovered.LeaseExpiresAtUtc);
+        }
+
+        // Simulate a second crash during the retry: after its lease expires, recovery ends it as Unavailable (no 3rd ask).
+        var retryRequest = Assert.Single(await store.ListDueAutomaticAsync(retryDue, 10, CancellationToken.None));
+        var secondClaim = await store.BeginAutomaticAsync(retryRequest, retryDue, CancellationToken.None);
+        Assert.NotNull(secondClaim);
+        Assert.True(secondClaim.AskedBefore);
+
+        var afterSecondExpiry = retryDue + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterSecondExpiry,
+                afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                afterSecondExpiry,
+                afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Empty(await store.ListDueAutomaticAsync(afterSecondExpiry.AddHours(1), 10, CancellationToken.None));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var settled = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("completed", settled.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), settled.FailureCode);
+            Assert.Null(settled.LeaseToken);
+            Assert.Null(settled.LeaseExpiresAtUtc);
+            Assert.Equal(afterSecondExpiry, settled.CompletedAtUtc);
+        }
+    }
+
+    [Fact]
+    public async Task TwoWebInstancesRacingRecoveryRecoverEachStaleRowExactlyOnce()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-race-recovery-case");
+        var storeA = new EfAutomaticRequestStore(harness.Factory);
+        var storeB = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await storeA.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.NotNull(await storeA.BeginAutomaticAsync(request, now, CancellationToken.None));
+
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var retryDue = afterExpiry + AutomaticRequestPolicy.AskAgainAfter;
+        var firstRaceA = storeA.RecoverStaleProcessingAsync(
+            afterExpiry, afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration, retryDue, CancellationToken.None);
+        var firstRaceB = storeB.RecoverStaleProcessingAsync(
+            afterExpiry, afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration, retryDue, CancellationToken.None);
+        var firstCounts = await Task.WhenAll(firstRaceA, firstRaceB);
+
+        Assert.Equal(1, firstCounts[0] + firstCounts[1]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("pending", row.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), row.FailureCode);
+            Assert.Equal(0, row.AttemptCount);
+            Assert.Null(row.LeaseToken);
+            Assert.Null(row.LeaseExpiresAtUtc);
+        }
+
+        // Second race on the retry's expired lease: exactly one instance settles it Completed.
+        var retryRequest = Assert.Single(await storeA.ListDueAutomaticAsync(retryDue, 10, CancellationToken.None));
+        Assert.NotNull(await storeB.BeginAutomaticAsync(retryRequest, retryDue, CancellationToken.None));
+        var afterSecondExpiry = retryDue + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var secondRaceA = storeA.RecoverStaleProcessingAsync(
+            afterSecondExpiry,
+            afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+            afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+            CancellationToken.None);
+        var secondRaceB = storeB.RecoverStaleProcessingAsync(
+            afterSecondExpiry,
+            afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+            afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+            CancellationToken.None);
+        var secondCounts = await Task.WhenAll(secondRaceA, secondRaceB);
+
+        Assert.Equal(1, secondCounts[0] + secondCounts[1]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var settled = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("completed", settled.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), settled.FailureCode);
+        }
+    }
+
+    [Fact]
+    public async Task AStaleProcessingHistoryCheckSettlesAsUnavailableAndIsNeverAskedTwice()
+    {
+        await using var harness = await Harness.CreateAsync();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        IAutomaticRequestControl control = new EfSendToAiControlStore(harness.Factory, harness.Clock, cache);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        await control.SetEnabledAsync(
+            AutomaticRequestKind.VehicleHistoryCheck, true, administrator, reason: null, "enable-history-check-recovery", CancellationToken.None);
+
+        var accepted = await harness.AcceptAsync("automatic-history-stale-recovery-case");
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var due = await store.ListDueAutomaticAsync(now, 10, CancellationToken.None);
+        var historyRequest = Assert.Single(due, item => item.Kind == AutomaticRequestKind.VehicleHistoryCheck);
+        Assert.NotNull(await store.BeginAutomaticAsync(historyRequest, now, CancellationToken.None));
+
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        var remainingDue = await store.ListDueAutomaticAsync(afterExpiry.AddHours(1), 10, CancellationToken.None);
+        Assert.DoesNotContain(remainingDue, item => item.Kind == AutomaticRequestKind.VehicleHistoryCheck);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var row = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == historyRequest.WorkItemId);
+        Assert.Equal("completed", row.State);
+        Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), row.FailureCode);
+        Assert.Null(row.LeaseToken);
+        Assert.Null(row.LeaseExpiresAtUtc);
+        Assert.Equal(afterExpiry, row.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task ALegacyProcessingRowWithoutALeaseSettlesUnavailableAndIsNeverAskedAgain()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-legacy-null-lease-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        // Simulate a pre-deploy Processing row with null LeaseToken / LeaseExpiresAtUtc.
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            await seed.ExternalWorkItems
+                .Where(item => item.Id == request.WorkItemId)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(item => item.State, "processing")
+                        .SetProperty(item => item.WorkId, caseId)
+                        .SetProperty(item => item.DueAtUtc, now)
+                        .SetProperty(item => item.AttemptCount, 1)
+                        .SetProperty(item => item.FailureCode, (string?)null)
+                        .SetProperty(item => item.LeaseToken, (string?)null)
+                        .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null));
+        }
+
+        var afterStale = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterStale,
+                afterStale - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterStale + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        Assert.Empty(await store.ListDueAutomaticAsync(afterStale.AddHours(1), 10, CancellationToken.None));
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+        await using var verify = await harness.Factory.CreateDbContextAsync();
+        var settled = await verify.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+        Assert.Equal("completed", settled.State);
+        Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), settled.FailureCode);
+        Assert.Equal(afterStale, settled.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task ALateOriginalPassCannotMarkAnsweredOrRecordCardAfterRecoveryTakeover()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-late-original-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+        var now = harness.Clock.GetUtcNow();
+        var month = new DateOnly(2031, 5, 1);
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+
+        var firstRequest = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        var firstClaim = await store.BeginAutomaticAsync(firstRequest, now, CancellationToken.None);
+        Assert.NotNull(firstClaim);
+        var firstFetchToken = await ledger.TryClaimAsync(
+            key, actor, now, now + GuideValuationFetchPolicy.ClaimDuration, CancellationToken.None);
+        Assert.NotNull(firstFetchToken);
+
+        // Lease expires, recovery runs, and Attempt 2 takes over both ExternalWorkItems and GuideValuationFetches.
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var retryDue = afterExpiry + AutomaticRequestPolicy.AskAgainAfter;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                retryDue,
+                CancellationToken.None));
+        var secondRequest = Assert.Single(await store.ListDueAutomaticAsync(retryDue, 10, CancellationToken.None));
+        var secondClaim = await store.BeginAutomaticAsync(secondRequest, retryDue, CancellationToken.None);
+        Assert.NotNull(secondClaim);
+        var secondFetchToken = await ledger.TryClaimAsync(
+            key, actor, retryDue, retryDue + GuideValuationFetchPolicy.ClaimDuration, CancellationToken.None);
+        Assert.NotNull(secondFetchToken);
+
+        // Late Attempt 1 cannot mark the ledger answered, cannot record a card, and cannot transition the row.
+        Assert.Null(await ledger.MarkAnsweredAsync(
+            key, firstFetchToken!, actor, 16_000m, 14_000m, month, retryDue, CancellationToken.None));
+        var staleCard = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 16_000m, 14_000m, month);
+        Assert.False(await store.RecordAutomaticAsync(
+            caseId, firstClaim!.WorkId, actor, "late-original-card", staleCard, retryDue, firstClaim, CancellationToken.None));
+        Assert.False(await store.CompleteAutomaticAsync(
+            firstRequest, AutomaticRequestPhase.Processing, firstClaim,
+            AutomaticRequestOutcome.Recorded, null, retryDue, CancellationToken.None));
+        Assert.False(await store.AskAgainAutomaticAsync(firstClaim, retryDue.AddMinutes(2), CancellationToken.None));
+
+        // Attempt 2 commits its answer, records the one card, and settles cleanly.
+        var secondAnswerId = await ledger.MarkAnsweredAsync(
+            key, secondFetchToken!, actor, 17_500m, 15_500m, month, retryDue, CancellationToken.None);
+        Assert.NotNull(secondAnswerId);
+        var freshCard = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 45), null, 17_500m, 15_500m, month, secondAnswerId);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, secondClaim!.WorkId, actor, "retry-card", freshCard, retryDue, secondClaim, CancellationToken.None));
+        Assert.True(await store.CompleteAutomaticAsync(
+            secondRequest, AutomaticRequestPhase.Processing, secondClaim,
+            AutomaticRequestOutcome.Recorded, null, retryDue, CancellationToken.None));
+
+        await using var verify = await harness.Factory.CreateDbContextAsync();
+        var recorded = Assert.Single(await verify.CaseValuations.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync());
+        Assert.Equal(17_500m, recorded.RetailValue);
+        Assert.Equal(secondAnswerId, recorded.PricedAtFetchId);
+    }
+
+    [Fact]
+    public async Task FindLatestAnswerByActorReturnsTheAutomaticAsksStoredAnswerAndIgnoresStaffPresses()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-find-by-actor-case");
+        var caseId = accepted.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var autoActor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+        var now = harness.Clock.GetUtcNow();
+        var may = new DateOnly(2031, 5, 1);
+        var june = new DateOnly(2031, 6, 1);
+
+        var autoKey = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, may, "AB12CDE", 42_000, "miles");
+        var autoToken = await ledger.TryClaimAsync(autoKey, autoActor, now, now.AddMinutes(10), CancellationToken.None);
+        var autoAnswerId = await ledger.MarkAnsweredAsync(autoKey, autoToken!, autoActor, 17_000m, 15_000m, may, now, CancellationToken.None);
+
+        var staffKey = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, june, "ZZ99YYY", 50_000, "miles");
+        var staffToken = await ledger.TryClaimAsync(staffKey, harness.EngineerActor, now.AddMinutes(1), now.AddMinutes(11), CancellationToken.None);
+        Assert.NotNull(await ledger.MarkAnsweredAsync(staffKey, staffToken!, harness.EngineerActor, 19_000m, 17_000m, june, now.AddMinutes(1), CancellationToken.None));
+
+        var found = await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None);
+        Assert.NotNull(found);
+        Assert.Equal(autoAnswerId, found!.Id);
+        Assert.Equal(may, found.GuideMonth);
+        Assert.Equal(17_000m, found.RetailValue);
+        Assert.Equal(15_000m, found.TradeValue);
+        Assert.Null(await ledger.FindLatestAnswerByActorAsync(
+            caseId, ValuationSource.Brego, AutomaticRequestPolicy.Actor(AutomaticRequestKind.BregoValuation), CancellationToken.None));
+
+        // Once a CaseValuations card records that fetch answer, FindLatestAnswerByActorAsync skips it.
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var card = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 15_000m, may, autoAnswerId);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, caseId, autoActor, "find-by-actor-recorded-card", card, now.AddMinutes(2), null, CancellationToken.None));
+        Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TakeoverAndReleaseOfAnAnsweredRowDoesNotAttributeItsFiguresToTheAutomaticActor()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-takeover-release-case");
+        var caseId = accepted.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var autoActor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+        var now = harness.Clock.GetUtcNow();
+        var may = new DateOnly(2031, 5, 1);
+
+        // Staff asks at mileage A, then asks at mileage B and saves card B so row A can be taken over.
+        var keyA = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, may, "AB12CDE", 42_000, "miles");
+        var tokenA = await ledger.TryClaimAsync(keyA, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(await ledger.MarkAnsweredAsync(keyA, tokenA!, harness.EngineerActor, 17_000m, 15_000m, may, now, CancellationToken.None));
+
+        var keyB = keyA with { Mileage = 43_000 };
+        var tokenB = await ledger.TryClaimAsync(keyB, harness.EngineerActor, now.AddMinutes(1), now.AddMinutes(11), CancellationToken.None);
+        var answerB = await ledger.MarkAnsweredAsync(keyB, tokenB!, harness.EngineerActor, 16_500m, 14_500m, may, now.AddMinutes(1), CancellationToken.None);
+        Assert.NotNull(answerB);
+        var cardB = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 31), null, 16_500m, 14_500m, may, answerB);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, caseId, harness.EngineerActor, "takeover-release-card-b", cardB, now.AddMinutes(1), null, CancellationToken.None));
+
+        // Automatic actor takes over the old answered row A, then releases when the provider is down.
+        var takeoverAt = now.AddMinutes(2);
+        var takeoverToken = await ledger.TryClaimAsync(keyA, autoActor, takeoverAt, takeoverAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(takeoverToken);
+        await ledger.ReleaseAsync(keyA, takeoverToken!, CancellationToken.None);
+
+        // Row A's old staff figures must never be attributed to the automatic actor.
+        Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
+
+        // Once the automatic actor takes over and commits new figures, MarkAnsweredAsync attributes the row to it.
+        var answeredAt = now.AddMinutes(3);
+        var secondTakeover = await ledger.TryClaimAsync(keyA, autoActor, answeredAt, answeredAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(secondTakeover);
+        var autoAnswerId = await ledger.MarkAnsweredAsync(keyA, secondTakeover!, autoActor, 17_250m, 15_250m, may, answeredAt, CancellationToken.None);
+        Assert.NotNull(autoAnswerId);
+        var attributed = await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None);
+        Assert.NotNull(attributed);
+        Assert.Equal(autoAnswerId, attributed!.Id);
+        Assert.Equal(17_250m, attributed.RetailValue);
+    }
+
+    [Fact]
     public async Task AStaleFirstPassCannotClaimOrRescheduleTheSingleGlassRetry()
     {
         await using var harness = await Harness.CreateAsync();
@@ -3303,7 +3703,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         }
 
         Assert.True(await store.RecordAutomaticAsync(
-            caseId, auditId, actor, "automatic-valuation-ask-again-audit-card", card, now, CancellationToken.None));
+            caseId, auditId, actor, "automatic-valuation-ask-again-audit-card", card, now, null, CancellationToken.None));
 
         var target = (await store.ReadAutomaticTargetAsync(
             caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
@@ -3313,7 +3713,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var retryWork = await store.BeginAutomaticAsync(retryRequest, due, CancellationToken.None);
         Assert.Equal(caseId, retryWork?.WorkId);
         Assert.True(await store.RecordAutomaticAsync(
-            caseId, caseId, actor, "automatic-valuation-ask-again-inspection-card", card, due, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation-ask-again-inspection-card", card, due, retryWork, CancellationToken.None));
         await store.CompleteAutomaticAsync(
             retryRequest, AutomaticRequestPhase.Processing, retryWork,
             AutomaticRequestOutcome.Recorded, null, due, CancellationToken.None);
@@ -3447,9 +3847,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.NotNull(begunWork);
         Assert.Null(await store.BeginAutomaticAsync(request, now, CancellationToken.None));
         Assert.True(await store.RecordAutomaticAsync(
-            caseId, caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:first", card, now, begunWork, CancellationToken.None));
         Assert.False(await store.RecordAutomaticAsync(
-            caseId, caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:again", card, now, begunWork, CancellationToken.None));
         await store.CompleteAutomaticAsync(
             request, AutomaticRequestPhase.Processing, begunWork,
             AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);

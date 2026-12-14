@@ -217,6 +217,7 @@ public interface IGuideValuationFetchLedger
     Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,
@@ -234,6 +235,20 @@ public interface IGuideValuationFetchLedger
     /// </summary>
     Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
         Guid caseId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The latest answered ask recorded by <paramref name="actor"/> for this
+    /// Case and source (carrying the month the guide quoted and the figures),
+    /// or null when that actor has no committed answer. Lets a retried or
+    /// recovered automatic request record the first ask's already-paid answer
+    /// without recomputing a key from the Case's current facts or asking the
+    /// provider again.
+    /// </summary>
+    Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId,
+        ValuationSource source,
+        ActionActor actor,
         CancellationToken cancellationToken);
 }
 
@@ -265,11 +280,14 @@ public static class GuideValuationFetchPolicy
             caseId,
             source,
             LedgerMonth(source, guideMonth, today),
-            string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
-                .ToUpperInvariant(),
+            NormalizeRegistration(registration),
             mileage,
             mileageUnit?.Trim() ?? string.Empty));
     }
+
+    internal static string NormalizeRegistration(string registration) =>
+        string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
+            .ToUpperInvariant();
 
     /// <summary>
     /// The month an ask is kept under: a later month is valued today and filled
@@ -468,7 +486,7 @@ public sealed class FetchGuideValuation(
 
         // The figures are the paid answer; whatever follows, the ask is used.
         var answerId = await _ledger.MarkAnsweredAsync(
-            key, claim, quote.RetailValue, quote.TradeValue, quote.GuideMonth,
+            key, claim, request.Actor, quote.RetailValue, quote.TradeValue, quote.GuideMonth,
             _timeProvider.GetUtcNow(), CancellationToken.None);
         quote = quote with { AnswerId = answerId };
 

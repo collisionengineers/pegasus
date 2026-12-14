@@ -347,6 +347,47 @@ public sealed class VehicleHistoryCheckTests
         Assert.Equal([$"defer:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
     }
 
+    /// <summary>
+    /// An unexpected failure in the automatic Experian history check settles
+    /// the request as Unavailable immediately and releases the edit lease:
+    /// a paid history check is never asked twice.
+    /// </summary>
+    [Fact]
+    public async Task AnUnexpectedHistoryCheckFailureSettlesUnavailableAndIsNeverAskedTwice()
+    {
+        var caseId = Guid.NewGuid();
+        var failure = new InvalidOperationException("Unexpected history fault.");
+        var provider = new ThrowingProvider(failure);
+        var saves = new RecordingAssessmentStore();
+        var leases = new ScriptedCaseLeases();
+        var store = new RecordingAutomaticStore(AutomaticRequestDoubles.Open());
+        var runner = AutomaticCheck(provider, saves, store, leases);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(1, provider.Calls);
+        Assert.Empty(saves.Saves);
+        Assert.Equal(["begin", "complete:Unavailable"], store.Steps);
+        Assert.Single(leases.Releases);
+
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default);
+        Assert.Equal(AutomaticRequestOutcome.NotRecorded, second);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    private sealed class ThrowingProvider(Exception failure) : IVehicleHistoryCheckProvider
+    {
+        public int Calls { get; private set; }
+
+        public Task<VehicleHistoryCheckResult> CheckAsync(string registration, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromException<VehicleHistoryCheckResult>(failure);
+        }
+    }
+
     private static readonly Guid WorkItem = Guid.NewGuid();
 
     private static RunAutomaticRequest AutomaticCheck(

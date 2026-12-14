@@ -380,6 +380,13 @@ internal sealed class DatabaseLessCaseReads :
         AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 
+    Task<int> IAutomaticRequestStore.RecoverStaleProcessingAsync(
+        DateTimeOffset nowUtc,
+        DateTimeOffset staleBeforeUtc,
+        DateTimeOffset askAgainDueAtUtc,
+        CancellationToken cancellationToken) =>
+        Refused<int>(nameof(IAutomaticRequestStore));
+
     Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
         AutomaticRequest request,
         AutomaticRequestPhase expectedPhase,
@@ -397,6 +404,7 @@ internal sealed class DatabaseLessCaseReads :
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 
