@@ -58,7 +58,7 @@ describe("classifier tick", () => {
     const memory: SweepMemory = { lastScheduledSlot: undefined };
     const reports: unknown[] = [];
     await handleTick(now("12:12:00"), 15, marker, memory, async () => {}, quiet, (_message, properties) => { reports.push(properties); });
-    assert.deepEqual(reports, [{ reasons: ["requested"] }]);
+    assert.deepEqual([...reports], [{ reasons: ["requested"] }]);
     assert.ok(!marker.calls.includes("write-slot"));
     assert.equal(memory.lastScheduledSlot, slot("12:00:00"));
     marker.observed = absent;
