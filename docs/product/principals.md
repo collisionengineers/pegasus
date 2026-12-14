@@ -603,7 +603,7 @@ facts are fixed for particular Principals:
   repairs@irevolutionrepairnetwork.co.uk from Cc whenever the report
   reference starts with prefix `a` or `ap` (covering both a standalone
   Audit's `a.` primary report and its `ap.` second Audit report, as well as
-  an Inspection + Audit Case's `a.` Audit report) or a previous report has
+  an Inspection's `a.` Audit report) or a previous report has
   been sent for another PCH Case of the same registration.
 - **QCL.** Notes on every Case carry the Quick Reference's Hackney note word
   for word (73% when Hackney is not involved; Hackney must say on every job

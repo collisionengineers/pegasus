@@ -299,13 +299,16 @@ and other Case work.
   source's contact, while one named when the Case has no Claim source is
   refused (the Case page ignores its contact boxes in both situations,
   because they belong to the previous source).
-- `create_audit` in `pegasus_case_action` is the staff Create audit under
-  Core's one rule ([cases](cases.md#create-audit)); the result's
-  `auditReference` is the new report's reference and the Case/PO is
-  unchanged. `pegasus_report_list`,
+- `create_audit` in `pegasus_case_action` uses the staff [Create audit
+  rules](cases.md#create-audit) on every instructed Case. It returns
+  `auditReference` and `auditWorkId`. The Case/PO stays unchanged.
+  `undo_audit` requires the active `auditWorkId` from `pegasus_case_get`,
+  a reason and the expected Case version. It follows [Undo audit](cases.md#undo-audit)
+  including the Held and send checks. A replacement gets a new work id.
+  `pegasus_report_list`,
   `pegasus_report_action`, `pegasus_report_send` and the two report wording
   tools take `work`: `current` (the default, the Audit once a Case has one),
-  or the first report's own key, `inspection` on an Inspection + Audit Case
+  or the first report's own key, `inspection` on an Inspection
   and `primary` on a standalone Audit Case that has its second Audit. Any
   other value is refused, naming the Case's own two. `unlink_sent_evidence`
   removes linked evidence on `current`; a `declarationId` from the selected
@@ -541,6 +544,9 @@ reason.
 | `pegasus_glass_catalogue_search` | Read-only: the open session's part list and special operations, or with `list` one list a person opens; each row with the value an add takes it by. |
 | `pegasus_glass_position_act` | One `action`: `add`, `change`, `remove` or `preview`. |
 
+- The connector's Glass's tools address the current work. A session
+  stays with the work on which it started. A replacement Audit cannot
+  resume it or receive its estimate.
 - `start` makes a new Glass's estimate for the Case's vehicle, as a first
   press of **Glass's** does, and opens the estimate in Glass's editor, which
   stays open between calls. It never reopens a spec already on the Case. While
@@ -1135,6 +1141,6 @@ Quoted exactly:
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."
-- `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
-  an Inspection + Audit or Audit case can have an audit created from it."
-  and "A garage audit cannot have an audit created from it."
+- `create_audit` on a garage Audit before its final report is sent returns
+  "Send the final report first." The primary Claim Source's rule applies
+  to every [Create audit](cases.md#create-audit).

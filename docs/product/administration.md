@@ -213,7 +213,9 @@ settings changed. Reload the page before trying again.").
   beside Send on an Inspection. QDOS starts on **Always**, PCH on **On Total
   loss** and Default on **Never**. Changing the prompt changes no requirement
   before Review and leaves Create audit in Actions subject to the usual
-  [Case rules](cases.md).
+  [Case rules](cases.md#create-audit). A changed prompt reaches existing
+  Inspections at their next read. QDOS and PCH each start on a separate
+  profile with their existing nine requirements.
 - A profile needs a name of at most 100 characters ("Enter a name.") that no
   other has, capitals aside ("That name is already used by a workflow
   profile."). The Default's name is fixed.
@@ -546,9 +548,9 @@ Reports are counted by sending, never by Generate; Reports sent and Re-send
 are defined in the [glossary](../../CONTEXT.md), and the Work Centre counts
 the same way ([work-centre](work-centre.md)).
 
-- A report is one work's report: an Inspection report, or an Audit report
-  (one on an unpaired standalone Audit, two on a paired standalone Audit or
-  an Inspection + Audit Case).
+- Each work has its own report. An Inspection with a further Audit has one
+  Inspection report and one Audit report. A standalone Audit with a further
+  Audit has two Audit reports.
 - A report counts once in Reports sent, at its earliest send. An e-mail uses
   its Outlook Sent time, falling back to when Pegasus first observed it if
   that time is absent; a report-sent mark uses the time it was marked. One
@@ -568,8 +570,7 @@ the same way ([work-centre](work-centre.md)).
   amendment request is a query), credited to the Case's assigned Engineer;
   reports sent, split Inspection and Audit; re-sends; each send credited to
   its sender. Turnaround runs from the instruction's receipt to each first
-  send; for a created Audit work it runs from when that work began (Create
-  audit, on an Inspection + Audit or paired standalone Audit Case).
+  send. A further Audit's turnaround starts at Create audit.
   Automation's sends are their own row. **Person** narrows this report, its
   CSV and its workbook sheet only.
 - **Reports by Principal** and **By month** (Principals): reports sent,
@@ -582,9 +583,8 @@ the same way ([work-centre](work-centre.md)).
   (Repairable, Total loss, Cash in lieu, Contract repair), adding up to
   Reports sent, and the Audit reports that Agrees or Differs with the report
   they review (the third-party original report for a standalone Audit's
-  primary work; Collision Engineers' primary work for a created Audit work
-  on an Inspection + Audit or paired standalone Audit Case). **Turnaround**:
-  each Principal's average time to first send.
+  primary work, Collision Engineers' primary work for a further Audit).
+  **Turnaround** gives each Principal's average time to first send.
 - **Queues**: now, whatever the period: Cases held and open Triages per
   Principal with the oldest of each, and open Unidentified items with the
   oldest; with none, "Nothing is currently held."
@@ -605,22 +605,20 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   Engineers, Claim and vehicle, Money, Parties and activity), Case ticked by
   default, and come out in the list's own order. No column or an unknown
   one is refused; a failed read refuses the download.
-- An Inspection + Audit Case has two rows, Inspection then Audit, named by
-  **Report**; the Audit's row is listed before Create audit, its report
-  cells blank. A standalone Audit Case has one Audit row before Create audit
-  and two Audit rows afterwards, its primary Audit then its `ap.` second
-  Audit. The Case's own facts (Case/PO, Principal, Case type, Received date,
-  Stage, Assigned engineer) are on each row; **Audit reference** is on the
-  created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
-  paired standalone Audit); each report's measures and claim, vehicle and
+- The Case list shows only work that exists. An Inspection has its
+  Inspection row. A standalone Audit has its Audit row. Create audit adds
+  the further Audit row immediately after the primary row. Undo audit
+  removes that further row. The Case's own facts (Case/PO, Principal, Case
+  type, Received date, Stage, Assigned engineer) are on each row. **Audit
+  reference** is on the further Audit row only (`a.` on an Inspection, `ap.`
+  on a paired standalone Audit). Each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit
   work's row, so a total counts each Case once.
 - **N/A** means the column does not apply; blank means nothing is recorded
   yet. **Original firm** and **Original outcome** are the reviewed report's
   (the third-party assessor and original outcome on a standalone Audit's
-  primary row; Collision Engineers Ltd and the primary work's outcome on an
-  Inspection + Audit Case's Audit row or a paired standalone Audit's second
-  Audit row); **Audit agrees with original** reads Agrees or Differs.
+  primary row, Collision Engineers Ltd and the primary work's outcome on
+  a further Audit row). **Audit agrees with original** reads Agrees or Differs.
 - **Outcome** is the work's outcome now; a salvage category of N/A reads
   **Not categorised**; **Agreed fee** is the first send's, blank until sent;
   **Repair cost** and **Sign-off engineer** are the latest confirmed

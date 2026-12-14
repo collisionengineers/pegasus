@@ -363,15 +363,19 @@ rebuilt from the kept source, and are never a second custody owner.
 
 - Every Case has a Box folder named by its permanent reference, directly
   under the approved custody root. A Triage Case has one too.
-- A Case folder is flat, with two exceptions. An Inspection + Audit Case's
-  Audit has an `a.{Case/PO}` subfolder inside the Case folder, made by Create
-  audit, which holds the Audit's reports. A `market-research` subfolder
+- A Case folder is flat, with two exceptions. Create audit provides a
+  subfolder for the further Audit's reports, fee note and any ULA Invoice.
+  It is `a.{Case/PO}` on an Inspection and `ap.{base}` on a standalone Audit.
+  [Undo audit](cases.md#undo-audit) keeps that folder, its files and the
+  original filing operation. A late confirmation still belongs to it.
+  Creating again uses the same folder, creation token and operation even
+  while filing is pending. Each new work keeps its own document series.
+  A `market-research` subfolder
   holds the Advert Evidence Pack and advert screenshots of market research
   submitted from Pegasus Desktop; it is made when a submission first needs
   it, and a Case with no Box folder yet is refused a submission's files.
-- Every other file, images included, sits in the Case folder. An
-  Inspection + Audit Case has one set of documents that its Inspection and
-  Audit share; nothing is copied.
+- Every other file, images included, sits in the Case folder. Both
+  works share one set of documents.
 - Each document records which folder holds it, and is always found through
   that record, never from a reference prefix. An Audit report waits as
   pending custody until the audit folder exists.

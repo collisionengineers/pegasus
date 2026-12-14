@@ -84,12 +84,12 @@ and the Actions menu.
   closed Case "Not recorded"; the Cases list's quick detail reads "Not
   assigned".
 
-The aside holds **Pinned notes** first while a note is pinned
-([Notes](#notes)); **Views** once an Inspection + Audit or standalone
-Audit Case has its Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
-state and current finding); **Figures** (Repair cost inc VAT, Engineer's
-Value, Repair cost of value); **Original report**
-([its box](#original-report)); **Next action**; and **Report not ready** while anything is outstanding.
+The aside starts with **Pinned notes** while a note is pinned
+([Notes](#notes)). **Views** appears while a further Audit stands.
+**Linked cases** shows a linked Triage Case's `t.` Case/PO, state and
+current finding. Then come **Figures** (Repair cost inc VAT, Engineer's
+Value, Repair cost of value), the [**Original report** box](#original-report),
+**Next action** and, while anything is outstanding, **Report not ready**.
 
 ### Next action
 
@@ -127,19 +127,16 @@ report's own, a Held Case included; otherwise the first that applies:
    be stored" while it files to Box. It reads Generate initial report while
    the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Stored, not sent: on an Inspection + Audit Case with no Audit, or an
-   unpaired PCH standalone Audit Case on the Original engineer report
-   workflow whose primary original report or Collision Engineers' outcome is
-   Total loss ([cases](cases.md#create-audit)), Create audit with Send report
-   beside it; otherwise Send report, which reads Send initial report while
-   the stored report is one. While editing
+8. Once stored, **Send report** or **Send initial report**. Where the
+   [Create audit prompt](cases.md#create-audit) applies, **Create audit**
+   is the step with Send report beside it. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
    "Audit not produced — {Claim Source} rule (no audit on Total loss)." or
    "(no audit on any Case).".
-9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
-   none.
+9. An accepted send or a current report-sent mark ends that delivery
+   step. Actions still offers Create audit under the Case rules.
 
 - A requirement step names the item and its one control goes to where it is
   cleared; a blocker step shows what is missing, its source and why, with one
@@ -178,9 +175,9 @@ report's own, a Held Case included; otherwise the first that applies:
 ## Actions menu
 
 - Offers only what Core permits for the state and viewer, in and out of a
-  session. Create audit alone is always listed on an Inspection + Audit or
-  Audit Case, greyed with Core's refusal on hover when refused (the Claim Source's
-  rule reads as that same line).
+  session. Create audit is listed on every instructed Case, greyed with
+  Core's refusal on hover when refused. Undo audit is offered only on an
+  eligible further Audit, with the same Case authority.
 - Inside a session an item keeps it: the page holds the next lease and stays
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
@@ -207,7 +204,8 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
+| Create audit | Instructed Case. Opens the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
+| Undo audit | [Unsent further Audit](cases.md#undo-audit) while the Case is open and outside Held. Returns to the primary work | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving
@@ -684,9 +682,8 @@ has an **Urgent** filter.
 
 ## Inspection and Audit views
 
-An Inspection + Audit or standalone Audit Case whose Audit exists has two
-views; no other Case has any. The primary view is the first report's: the
-Inspection, or a standalone Audit Case's first Audit.
+A Case has two views while a further Audit stands. The primary view shows
+the Inspection or a standalone Audit Case's first Audit.
 
 - The Views card's rows are "Inspection · {Case/PO}", or on a standalone
   Audit Case "Audit · {Case/PO}", with a "Report sent" chip (dot included)
@@ -694,7 +691,7 @@ Inspection, or a standalone Audit Case's first Audit.
   ([cases](cases.md#create-audit)) with the Case's state chip ("Report sent"
   with the dot too).
 - `?view=audit` (the default) addresses the Audit. The primary view is
-  `?view=inspection` on an Inspection + Audit Case and `?view=primary` on a
+  `?view=inspection` on an Inspection and `?view=primary` on a
   standalone Audit Case. A read naming the other type's key opens the default
   view; a write naming it is not found and changes neither report.
 - Every write names its view, writes that view's work and returns to it.
@@ -708,7 +705,9 @@ Inspection, or a standalone Audit Case's first Audit.
   records the primary report on its own work without moving the Case; a sent
   report may be sent again. Its Next action is that report's step, gone once
   a send is accepted unless the report goes stale.
-- Files, Notes and Tasks are shared.
+- Files, Notes and Tasks are shared. [Glass's](estimates.md#audits) opens
+  and returns to the selected work. A login already in use on the other
+  work can be closed here or opened on that work while it stands.
 - The [Original report](#original-report) box is the same on both views and
   shows the primary report first.
 
