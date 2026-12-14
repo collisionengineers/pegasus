@@ -149,7 +149,7 @@ internal sealed class WorkCentreMcpTools(
             }
         }, cancellationToken);
 
-    private static IReadOnlyList<string> AiActions(WorkCentreAiJob row)
+    private static List<string> AiActions(WorkCentreAiJob row)
     {
         var actions = new List<string>();
         if (row.Draft is { Route.Length: > 0 } draft) actions.Add(Labels.AiDraftAction(draft.Action.ToString()));
