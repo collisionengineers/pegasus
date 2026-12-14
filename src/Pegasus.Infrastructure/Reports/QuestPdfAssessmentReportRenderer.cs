@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Custody;
@@ -14,7 +16,10 @@ namespace Pegasus.Infrastructure.Reports;
 /// bytes with their SHA-256, page count, template and engine versions, and
 /// fails closed on anything the snapshot does not supply in a printable form.
 /// </summary>
-internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IMemoryCache cache) : IAssessmentReportRenderer
+internal sealed partial class QuestPdfAssessmentReportRenderer(
+    ReportRenderGate gate,
+    IMemoryCache cache,
+    ILogger<QuestPdfAssessmentReportRenderer>? logger = null) : IAssessmentReportRenderer
 {
     /// <summary>How many prepared signatures are kept: the most recently prepared.</summary>
     internal const int SignatureCapacity = 16;
@@ -133,7 +138,10 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
     /// <see cref="ImagesPreparedAtOnce"/> images are open at a time, each let
     /// go once it is prepared, and each prints in its own place whatever order
     /// they finish in; the Overview is opened once and prepared for both its
-    /// slot and the image pages. A report generated without vehicle images
+    /// slot and the image pages. A picture the content cache already keeps for
+    /// an image is printed as it is, an image whose pictures are all kept is
+    /// not opened, and those made here are kept for the next render (by
+    /// version, rotation, crop and size). A report generated without vehicle images
     /// opens none: it has no lead and no image pages, and its image pack still
     /// prints every image.
     /// </summary>
@@ -159,6 +167,7 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
             : null;
         byte[]? leadImage = null;
         var photos = new PreparedReportPhoto[ordered.Count];
+        var made = new ConcurrentQueue<MadePicture>();
         // Each photo lands in its own place, so the order the Engineer gave is
         // the order printed whatever order the photos finish in. The loop's
         // token is the gate's, linked: a photo that fails cancels the others
@@ -174,20 +183,99 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
             async (index, token) =>
             {
                 var photo = ordered[index];
-                var content = await photo.OpenAsync(token).ConfigureAwait(false);
-                if (ReferenceEquals(photo, lead))
+                var leads = ReferenceEquals(photo, lead);
+                var slot = leads
+                    ? await ReadKeptAsync(photo, ReportChrome.LeadSlotHeight, token).ConfigureAwait(false)
+                    : null;
+                var page = await ReadKeptAsync(photo, null, token).ConfigureAwait(false);
+                if (page is null || (leads && slot is null))
                 {
-                    leadImage = Prepare(content, photo, ReportChrome.LeadSlotHeight, token);
+                    var content = await photo.OpenAsync(token).ConfigureAwait(false);
+                    if (leads)
+                    {
+                        slot ??= Prepare(content, photo, ReportChrome.LeadSlotHeight, made, token);
+                    }
+                    page ??= Prepare(content, photo, null, made, token);
                 }
-                photos[index] = new PreparedReportPhoto(Prepare(content, photo, null, token), photo.FullPage);
+                else
+                {
+                    // Served from the cache without its source being read.
+                    DocumentReadTelemetry.RecordPhotoCache(hit: true);
+                }
+                if (leads)
+                {
+                    leadImage = slot;
+                }
+                photos[index] = new PreparedReportPhoto(page, photo.FullPage);
             }).ConfigureAwait(false);
+        if (!made.IsEmpty)
+        {
+            // Not awaited: the render has its pictures, and the next one is
+            // the only thing that reads these.
+            _ = KeepAsync([.. made]);
+        }
         return new(leadImage, photos, SignatureFor(snapshot.Signatory), ReportResources.Logo());
     }
 
+    private sealed record MadePicture(VersionDerivedCopies Copies, string Variant, byte[] Content);
+
+    private static async Task<byte[]?> ReadKeptAsync(
+        ReportImageEvidence photo, float? slotHeight, CancellationToken cancellationToken) =>
+        photo.Content.DerivedCopies is { } copies
+            ? await copies.ReadAsync(
+                ReportPhotoPreparation.KeptVariant(photo.Sha256, photo.Rotation, photo.AppliedCrop, slotHeight),
+                cancellationToken).ConfigureAwait(false)
+            : null;
+
     private static byte[] Prepare(
-        byte[] content, ReportImageEvidence photo, float? slotHeight, CancellationToken cancellationToken) =>
-        ReportPhotoPreparation.Prepare(
+        byte[] content,
+        ReportImageEvidence photo,
+        float? slotHeight,
+        ConcurrentQueue<MadePicture> made,
+        CancellationToken cancellationToken)
+    {
+        var picture = ReportPhotoPreparation.Prepare(
             content, photo.CustodyReference, photo.Rotation, photo.AppliedCrop, slotHeight, cancellationToken);
+        if (photo.Content.DerivedCopies is { } copies)
+        {
+            made.Enqueue(new(
+                copies,
+                ReportPhotoPreparation.KeptVariant(photo.Sha256, photo.Rotation, photo.AppliedCrop, slotHeight),
+                picture));
+        }
+        return picture;
+    }
+
+    /// <summary>
+    /// Keeps the pictures one render made, one at a time, so that a large
+    /// report never writes many at once. Best effort: after one failure the
+    /// rest are left, and the next render prepares whatever is not there.
+    /// </summary>
+    private async Task KeepAsync(IReadOnlyList<MadePicture> made)
+    {
+        foreach (var picture in made)
+        {
+            try
+            {
+                using var bounded = new CancellationTokenSource(CachedDocumentContentStore.FilingPublishTimeout);
+                await picture.Copies.KeepAsync(picture.Variant, picture.Content, bounded.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                if (logger is not null)
+                {
+                    LogPictureNotKept(logger, exception);
+                }
+                return;
+            }
+        }
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "A report's print pictures could not all be kept in the content cache, so the next render prepares the rest again.")]
+    private static partial void LogPictureNotKept(ILogger logger, Exception exception);
 
     private RenderedReportArtifact Artifact(string fileName, byte[] pdf, int pageCount) =>
         new(

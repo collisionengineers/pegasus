@@ -243,14 +243,29 @@ public sealed class ReportImageContent
 {
     private readonly Func<CancellationToken, Task<byte[]>> open;
 
-    private ReportImageContent(Func<CancellationToken, Task<byte[]>> open) => this.open = open;
+    private ReportImageContent(Func<CancellationToken, Task<byte[]>> open, VersionDerivedCopies? derivedCopies)
+    {
+        this.open = open;
+        DerivedCopies = derivedCopies;
+    }
 
-    /// <summary>Bytes read from custody each time the image is opened.</summary>
-    public static ReportImageContent Opened(Func<CancellationToken, Task<byte[]>> open)
+    /// <summary>
+    /// Bytes read from custody each time the image is opened.
+    /// <paramref name="derivedCopies"/>, where the adapter keeps them, holds
+    /// the pictures a renderer made of these bytes before, so that it need not
+    /// open them again.
+    /// </summary>
+    public static ReportImageContent Opened(
+        Func<CancellationToken, Task<byte[]>> open,
+        VersionDerivedCopies? derivedCopies = null)
     {
         ArgumentNullException.ThrowIfNull(open);
-        return new(open);
+        return new(open, derivedCopies);
     }
+
+    /// <summary>The derived copies of this image's bytes, or <c>null</c> where none are kept.</summary>
+    [JsonIgnore]
+    public VersionDerivedCopies? DerivedCopies { get; }
 
     internal Task<byte[]> OpenAsync(CancellationToken cancellationToken) => open(cancellationToken);
 }

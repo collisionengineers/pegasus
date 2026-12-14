@@ -121,6 +121,27 @@ internal sealed partial class CachedDocumentContentStore(
     /// </summary>
     internal const string OriginalVariant = "";
 
+    /// <summary>The derived entries of this same cache, over the same container.</summary>
+    private DocumentThumbnailCache Derived => new(dbContextFactory, container, timeProvider);
+
+    /// <summary>
+    /// A cached copy that cannot be read is a miss, as a cached original is:
+    /// the caller makes the picture again from the version itself.
+    /// </summary>
+    public VersionDerivedCopies DerivedCopiesOf(ActionActor actor, Guid versionId) => new(
+        async (variant, token) =>
+        {
+            try
+            {
+                return await Derived.TryReadAsync(actor, versionId, variant, token);
+            }
+            catch (Exception exception) when (exception is RequestFailedException or IOException)
+            {
+                return null;
+            }
+        },
+        (variant, content, token) => Derived.WriteAsync(versionId, variant, content, token));
+
     public async Task<LogicalDocumentContent> OpenAsync(
         ReadLogicalDocumentVersionRequest request,
         CancellationToken cancellationToken)
@@ -172,7 +193,9 @@ internal sealed partial class CachedDocumentContentStore(
     /// when it is opened, so a render holds only the few source images it is
     /// preparing at that moment (two, the renderer's bound). A version that
     /// cannot be served fails when its handle is opened, as a single read of it
-    /// would.
+    /// would. A cached original is read straight into memory: these handles
+    /// serve callers that hold the whole file. A handle offers derived copies
+    /// only for a version it would serve under the identity asked for.
     /// </summary>
     public async Task<IReadOnlyList<PreparedLogicalDocumentRead>> PrepareAsync(
         ActionActor actor,
@@ -233,9 +256,15 @@ internal sealed partial class CachedDocumentContentStore(
                 return await ServeAsync(
                     request,
                     source,
-                    CachedReader(entry, source),
+                    CachedReader(entry, source, inMemory: true),
                     token);
-            });
+            },
+            row is not null
+                && row.Version.DocumentId == request.DocumentId
+                && row.Version.ContentLength == request.ExpectedContentLength
+                && FixedHashEquals(row.Version.Sha256, request.ExpectedSha256)
+                    ? DerivedCopiesOf(actor, row.Version.Id)
+                    : null);
         }
         return prepared;
     }
@@ -491,10 +520,11 @@ internal sealed partial class CachedDocumentContentStore(
     private Func<CancellationToken, Task<Stream?>> CachedReader(
         DocumentContentCacheEntryEntity? entry,
         ResolvedSource source,
-        bool seekable = false) =>
+        bool seekable = false,
+        bool inMemory = false) =>
         entry is null
             ? _ => Task.FromResult<Stream?>(null)
-            : token => TryOpenCachedAsync(entry, source, seekable, timeProvider.GetUtcNow(), token);
+            : token => TryOpenCachedAsync(entry, source, seekable, inMemory, timeProvider.GetUtcNow(), token);
 
     /// <summary>
     /// One round trip: the intake asset, its cache entry, and whether its
@@ -645,6 +675,7 @@ internal sealed partial class CachedDocumentContentStore(
         DocumentContentCacheEntryEntity entry,
         ResolvedSource source,
         bool seekable,
+        bool inMemory,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -654,7 +685,7 @@ internal sealed partial class CachedDocumentContentStore(
         }
         return seekable && await TryOpenRangesAsync(entry, source, cancellationToken) is { } ranges
             ? ranges
-            : await OpenCachedObjectAsync(entry, source, cancellationToken);
+            : await OpenCachedObjectAsync(entry, source, inMemory, cancellationToken);
     }
 
     /// <summary>
@@ -720,6 +751,7 @@ internal sealed partial class CachedDocumentContentStore(
     private async Task<Stream?> OpenCachedObjectAsync(
         DocumentContentCacheEntryEntity entry,
         ResolvedSource source,
+        bool inMemory,
         CancellationToken cancellationToken)
     {
         var response = await TryDownloadAsync(container, entry, cancellationToken);
@@ -728,8 +760,13 @@ internal sealed partial class CachedDocumentContentStore(
             return null;
         }
         await using var content = response.Value.Content;
-        return await ReadVerifiedToTemporaryAsync(
-            content, source.Length, source.Sha256, cancellationToken);
+        if (!inMemory)
+        {
+            return await ReadVerifiedToTemporaryAsync(
+                content, source.Length, source.Sha256, cancellationToken);
+        }
+        var bytes = await ReadVerifiedBytesAsync(content, source.Length, source.Sha256, cancellationToken);
+        return new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: true);
     }
 
     /// <summary>
@@ -1542,7 +1579,11 @@ internal sealed class DocumentThumbnailCache(
     /// </summary>
     internal static readonly TimeSpan PlainIdleLifetime = TimeSpan.FromDays(30);
 
-    /// <summary>How long an unused prepared-region rendering is kept.</summary>
+    /// <summary>
+    /// How long any other derived copy is kept unused: a prepared-region
+    /// thumbnail, or a report's print picture
+    /// (<see cref="Reports.ReportPhotoPreparation.KeptPrefix"/>).
+    /// </summary>
     internal static readonly TimeSpan PreparedIdleLifetime = TimeSpan.FromHours(24);
 
     private static TimeSpan IdleLifetimeOf(string variant) =>
@@ -1566,7 +1607,7 @@ internal sealed class DocumentThumbnailCache(
         string variant,
         CancellationToken cancellationToken)
     {
-        using var cacheRead = DocumentReadTelemetry.Start("document.thumbnail.cache.read");
+        using var cacheRead = TimedAsThumbnail(variant, "document.thumbnail.cache.read");
         CachedDocumentContentStore.RequireStaffRight(actor);
         var now = timeProvider.GetUtcNow();
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -1613,7 +1654,7 @@ internal sealed class DocumentThumbnailCache(
         byte[] content,
         CancellationToken cancellationToken)
     {
-        using var cacheWrite = DocumentReadTelemetry.Start("document.thumbnail.cache.write");
+        using var cacheWrite = TimedAsThumbnail(variant, "document.thumbnail.cache.write");
         var now = timeProvider.GetUtcNow();
         var identity = $"{CachedDocumentContentStore.CachePrefix}document-versions/{versionId:D}/{variant}";
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -1676,6 +1717,15 @@ internal sealed class DocumentThumbnailCache(
             // derives it again.
         }
     }
+
+    /// <summary>
+    /// A report's print picture is no thumbnail, and is read and written
+    /// around report.photos.prepare, so it is not timed as one.
+    /// </summary>
+    private static System.Diagnostics.Activity? TimedAsThumbnail(string variant, string span) =>
+        variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
+            ? null
+            : DocumentReadTelemetry.Start(span);
 
     private static IQueryable<DocumentContentCacheEntryEntity> Query(
         PegasusDbContext db,

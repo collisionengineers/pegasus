@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Custody;
@@ -47,6 +50,28 @@ internal static class ReportPhotoPreparation
 
     internal const int PhotoJpegQuality = 85;
     private const int CancellationRowInterval = 64;
+
+    /// <summary>How the content cache's name for a kept print picture begins.</summary>
+    internal const string KeptPrefix = "print-";
+
+    // Changes whenever this assembly, which holds the preparation, or anything
+    // it references changes, so a release that could prepare a picture
+    // differently never prints one an earlier release kept.
+    private static readonly Guid Build = typeof(ReportPhotoPreparation).Module.ModuleVersionId;
+
+    /// <summary>
+    /// The content cache's name, beside one version, for the picture
+    /// <see cref="Prepare"/> makes of it: everything that changes the picture
+    /// is in it. Another rotation, crop or size is another entry, and another
+    /// version has entries of its own.
+    /// </summary>
+    internal static string KeptVariant(
+        string sourceSha256, CaseAssetRotation rotation, CaseAssetCrop crop, float? slotHeight) =>
+        KeptPrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(
+            CultureInfo.InvariantCulture,
+            // G29 drops trailing zeros, so 0.5 and 0.5000000 name one picture.
+            $"{Build:N}|{sourceSha256.ToUpperInvariant()}|{(int)rotation}|{crop.Left:G29}|{crop.Top:G29}|{crop.Width:G29}|{crop.Height:G29}|{slotHeight}")))
+            .AsSpan(0, 16));
 
     /// <summary>The prepared JPEG for one image, ready to embed.</summary>
     /// <param name="content">The verified source bytes.</param>

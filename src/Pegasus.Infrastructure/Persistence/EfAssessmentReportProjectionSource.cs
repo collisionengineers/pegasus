@@ -195,7 +195,9 @@ internal sealed class EfAssessmentReportProjectionSource(
                 return new ReportImageEvidence(
                     pair.Row.FileName,
                     pair.Row.MediaType,
-                    ReportImageContent.Opened(token => ReadImageAsync(read, token)),
+                    ReportImageContent.Opened(
+                        token => ReadImageAsync(read, token),
+                        cachedVersions?.DerivedCopiesOf(actor, pair.Row.VersionId)),
                     pair.Row.Sha256,
                     pair.Image.Role,
                     pair.Image.Order,
