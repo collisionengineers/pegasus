@@ -191,6 +191,21 @@ stands, by the system or by staff. A link records who made it, why and when,
 and who ended it and why; ending one keeps the row, so the message is kept
 past retention with it and the system never links it again.
 
+- **A link after Image Intake.** The [burst rule](image-intake.md#whatsapp-bursts)
+  applies whenever the links are made. If every message in the original
+  set, apart from revoked messages, has a standing link and exactly one
+  Case is common to them all, the Worker takes the open Vehicle images
+  record or Unidentified item to that Case. It checks each minute, so
+  linking the messages can finish before the pictures arrive. Unlinking
+  a message afterwards leaves the Case's files alone.
+- A late choice counts staff links, Automation links and system links
+  supported by the message's own quoted reply, reference or registration.
+  A merge's links for photographs or nearby chat do not count. Neither
+  does a link based only on another message in the same album or from
+  the same sender within 75 seconds. Linking a nearby chat or album
+  message to the same Case by hand confirms that standing link. It
+  records who chose it, when and why, adds the usual History entry
+  and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
   record shows. In the merge transaction Pegasus links the photographs'
   own messages and the retained conversation in that chat from 15 minutes
@@ -237,9 +252,10 @@ past retention with it and the system never links it again.
   [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
-  already on the Case is left as it is, and so is one a request linked
-  before and staff have since unlinked. Each request leaves one entry in the
-  Case's history.
+  already on the Case is left as it is unless staff are confirming a nearby
+  chat or album link as above. Repeating a request after staff have unlinked a
+  message leaves it unlinked. A request that links or confirms messages
+  leaves one entry in the Case's history.
 - A revoked message cannot be newly linked to a Case or marked by staff or
   Automation. A standing link made before revocation can still be unlinked.
   If a Link or Mark selection includes deleted messages, the other messages
@@ -369,6 +385,12 @@ is never taken: its message is kept without it.
 What a page shows of the retained messages is read, never changed, by Staff
 and the Automation actor.
 
+- On the WhatsApp page and in the Case's WhatsApp tab a picture held
+  in Vehicle images or Unidentified shows its record's reference as a
+  link. A closed Vehicle images record keeps the link. A file left out
+  of that record because it could not be read links to its own Unidentified
+  item when it has one. Once the pictures go to a Case, the Case link and
+  **Filed in Images** show where they are.
 - A **Case's** WhatsApp messages are the ones that stand linked to it, newest
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said

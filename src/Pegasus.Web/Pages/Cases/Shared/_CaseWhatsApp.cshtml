@@ -259,6 +259,10 @@
                                         {
                                             <span class="status status--green status--plain">@Wa.OnCase(Model.CaseReference)</span>
                                         }
+                                        @if (msg.IntakeRecord is { } holder)
+                                        {
+                                            <partial name="Shared/_WhatsAppIntakeChip" model="holder" />
+                                        }
                                         @if (msg.Reactions.Count > 0)
                                         {
                                             <span class="wa-reactions">

@@ -1,0 +1,5 @@
+@model Pegasus.Core.Intake.AttachmentOutcomeRecord
+@using Pegasus.Core.Intake
+<span class="wa-case-chip" data-wa-intake-chip="@Model.Id">
+    <a asp-page="@(Model.Kind == AttachmentOutcomeRecordKind.ImageIntake ? "/ImageIntake/Details" : "/Unidentified/Details")" asp-route-id="@Model.Id">@Model.Reference</a>
+</span>

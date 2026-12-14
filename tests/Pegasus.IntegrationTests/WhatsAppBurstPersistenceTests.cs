@@ -17,7 +17,7 @@ namespace Pegasus.IntegrationTests;
 /// one burst, and what a settled message keeps, against a real database.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class WhatsAppBurstPersistenceTests
+public sealed partial class WhatsAppBurstPersistenceTests
 {
     private const string ChatJid = "447700900300@s.whatsapp.net";
     private const string Author = "447700900300@s.whatsapp.net";

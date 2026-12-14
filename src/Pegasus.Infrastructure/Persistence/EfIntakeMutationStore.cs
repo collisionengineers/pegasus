@@ -805,7 +805,7 @@ internal sealed class EfIntakeMutationStore(
                     await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, request.CaseId,
                         candidates, occurredAtUtc, token, existingOnly: true);
                 }
-                await ApplyLinkAsync(context, receipt, @case, request, reason, occurredAtUtc, token);
+                await ApplyLinkAsync(context, dashboardReaderGate, receipt, @case, request, reason, occurredAtUtc, token);
             },
             occurredAtUtc,
             cancellationToken);
@@ -844,6 +844,20 @@ internal sealed class EfIntakeMutationStore(
 
         var allMembersLinked = await EfIntakeSubmissionGroupStore.RequireAttachmentRosterAsync(
             context, request.GroupId, ids, cancellationToken);
+        await ApplyGroupLinksAsync(context, dashboardReaderGate, authority, request, allMembersLinked,
+            reason: null, occurredAtUtc, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    // Both an upload decision and a WhatsApp declaration commit the whole
+    // roster with its history and the group's Unidentified resolution.
+    internal static async Task ApplyGroupLinksAsync(
+        PegasusDbContext context, DashboardReaderGate? dashboardReaderGate, CaseMutationGuard authority,
+        LinkIntakeGroupRequest request, bool allMembersLinked, string? reason,
+        DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
+    {
+        var ids = request.Members.Select(member => member.ReceiptId).ToArray();
         var receipts = await Receipts(context).Where(item => ids.Contains(item.Id))
             .ToDictionaryAsync(item => item.Id, cancellationToken);
         if (await context.CaseIntakeLinks.AnyAsync(link => ids.Contains(link.IntakeReceiptId), cancellationToken))
@@ -868,30 +882,30 @@ internal sealed class EfIntakeMutationStore(
         {
             var member = request.Members[index];
             if (!receipts.TryGetValue(member.ReceiptId, out var receipt)
-                || receipt.Version != member.ExpectedIntakeVersion)
+                || receipt.Version != member.ExpectedIntakeVersion
+                || (request.Actor.Kind == ActorKind.SystemWorker && receipt.ManualAssociation is not null))
             {
                 throw new IntakeVersionConflictException();
             }
             RequireLinkable(receipt, null, authority, request.Actor);
             var link = new LinkIntakeRequest(receipt.Id, request.CaseId, receipt.Version, authority.Version,
-                request.EditLeaseToken, request.Actor, member.OperationKey, Reason: null);
+                request.EditLeaseToken, request.Actor, member.OperationKey, reason);
             var beforeJson = Snapshot(receipt);
-            await ApplyLinkAsync(context, receipt, authority.Case, link, null, occurredAtUtc, cancellationToken);
+            await ApplyLinkAsync(context, dashboardReaderGate, receipt, authority.Case, link, reason, occurredAtUtc, cancellationToken);
             await RecordMutationAsync(context, receipt, authority, link.ExpectedIntakeVersion, link.ExpectedCaseVersion,
-                link.Actor, link.OperationKey.Trim(), null, "intake_case_linked", RequestHash("intake_case_linked", link),
+                link.Actor, link.OperationKey.Trim(), reason, "intake_case_linked", RequestHash("intake_case_linked", link),
                 occurredAtUtc, beforeJson, endsCommand: index == request.Members.Count - 1, cancellationToken);
         }
 
         // Every linked work item is already completed. There is no pending
         // work to bring forward. Core requests completed-work replay after commit.
         await EfUnidentifiedStore.ResolveLinkedGroupAsync(
-            context, request.GroupId, allMembersLinked, authority, occurredAtUtc, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+            context, request.GroupId, allMembersLinked, authority, reason, occurredAtUtc, cancellationToken);
     }
 
-    private async Task ApplyLinkAsync(
+    private static async Task ApplyLinkAsync(
         PegasusDbContext context,
+        DashboardReaderGate? dashboardReaderGate,
         IntakeReceiptEntity receipt,
         CaseEntity? @case,
         LinkIntakeRequest request,
@@ -1414,7 +1428,7 @@ internal sealed class EfIntakeMutationStore(
     {
         var source = EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
         IntakeChannelPolicy.RequireSortableBy(actor, source.SourceIdentity);
-        if (!IntakeAssociationDestinationPolicy.CanOffer(source)
+        if (!IntakeAssociationDestinationPolicy.CanLink(source, actor)
             || (authority.Workflow is { } workflow
                 && !IntakeAssociationDestinationPolicy.IsViable(workflow.ArchivedAtUtc is not null)))
         {
@@ -1460,7 +1474,11 @@ internal sealed class EfIntakeMutationStore(
                     context, receipt, caseWorkflow, actor.Kind, actor.SubjectId, occurredAtUtc, cancellationToken);
             }
         }
-        if (endsCommand)
+        if (actor.Kind == ActorKind.SystemWorker)
+        {
+            caseAuthority?.CompleteSystemMutation();
+        }
+        else if (endsCommand)
         {
             caseAuthority?.CompleteStaffMutation(context);
         }

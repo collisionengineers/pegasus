@@ -605,6 +605,7 @@ public sealed partial class StagedArtifactReconciliationFunction(
     SuggestWhatsAppContactLinks suggestWhatsAppContactLinks,
     WhatsAppLinkSuggestionSchedule whatsAppLinkSuggestionSchedule,
     AssociateRetainedWhatsAppWithCase associateRetainedWhatsAppWithCase,
+    ReconcileLinkedWhatsAppBursts reconcileLinkedWhatsAppBursts,
     SettleWhatsAppMediaBursts settleWhatsAppMediaBursts,
     FillCasePartiesFromWhatsApp fillCasePartiesFromWhatsApp,
     PrepareDocumentThumbnails prepareDocumentThumbnails,
@@ -631,6 +632,9 @@ public sealed partial class StagedArtifactReconciliationFunction(
 
     /// <summary>How many quiet WhatsApp image bursts one run files.</summary>
     private const int WhatsAppBurstsPerRun = 5;
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not link WhatsApp image group {GroupId} to its Case.")]
+    private static partial void LogBurstLinkFailure(ILogger logger, Exception error, Guid groupId);
 
     /// <summary>How many Cases one run reads for a party a WhatsApp chat's contact can fill.</summary>
     private const int WhatsAppPartyCasesPerRun = 50;
@@ -793,6 +797,12 @@ public sealed partial class StagedArtifactReconciliationFunction(
                     groupedImageResult.Failures);
             }
         }, failures, cancellationToken);
+
+        // Separate budget, before receipt replay and automatic plate pairing.
+        await RunStepAsync("linked WhatsApp bursts", () =>
+            reconcileLinkedWhatsAppBursts.ExecuteAsync(WhatsAppBurstsPerRun,
+                (group, error) => LogBurstLinkFailure(logger, error, group), cancellationToken),
+            failures, cancellationToken);
 
         // Links a No Case Found e-mail whose own mailbox conversation has come
         // to hold a Case since it was processed, within two hours (#1831). It runs before the Case filings so what it links files in

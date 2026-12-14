@@ -63,6 +63,10 @@
                                 </span>
                             }
                         }
+                        @if (Model.Case is not null && msg.IntakeRecord is { } holder)
+                        {
+                            <partial name="Shared/_WhatsAppIntakeChip" model="holder" />
+                        }
                         @if (caseChip?.CaseManualChaseId is not null)
                         {
                             <span class="wa-tag-pill wa-tag-pill--navy">@Wa.ChaseRecorded</span>

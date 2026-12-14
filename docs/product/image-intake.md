@@ -281,12 +281,38 @@ filed by the Worker's minute step as one submission per burst, channel
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- A burst whose messages all stand linked to a Case, with exactly one Case
-  common to every message's links, files its images on that Case, as a
-  member of staff's choice would, and reads no plate. A message linked to no
-  Case, or no single Case in common, and the burst is read like any other.
-  The Intake log's reason is "Destination: the Case the WhatsApp message is
-  linked to."
+- When every message in the burst has a standing link and exactly one
+  Case is common to all of them, the pictures go to that Case as they
+  would for a staff choice. Staff and system links both count. Pegasus
+  ignores revoked messages. At settlement this choice needs no plate
+  read. The Intake log's reason is "Destination: the Case the WhatsApp
+  message is linked to."
+- After settlement, staff and Automation links count. A system link
+  counts when the message itself points to the Case, for example by a
+  quoted reply or a registration. A merge's own links and links made
+  solely because a neighbour or album member is linked cannot send a
+  record to the Case. Staff can confirm a nearby chat or album link
+  by linking that message to the same Case.
+- Each minute the Worker checks up to five qualifying submissions, oldest
+  first, separately from ordinary pairing. It checks the original set of
+  messages again before linking the receipts.
+- An Awaiting instruction Vehicle images record merges into the Case
+  even if its registration differs. The Case keeps a registration it
+  already has. Every message still counts in the choice apart from revoked
+  messages, even if a file could not be read. The merge takes the
+  photographs registered on that record. An open Unidentified group
+  resolves to the Case and its retained files follow, including files
+  the reader could not read, as they would at settlement. The usual
+  [staff link and merge rules](#image-intake-records) apply.
+- A partial or ambiguous choice leaves the record alone. So does any
+  earlier link or unlink of a receipt the record holds, a discarded
+  submission, a closed or merged record or a resolved item. A decision
+  about a separate file outside the Vehicle images record stays in place
+  and leaves that record free to move. An archived Case cannot take the
+  record. Archived Cases and live edits take no place in the five.
+  A failed or interrupted attempt waits at least 15 minutes and gives
+  untried records their turn. Ending a message link after filing leaves
+  the pictures on the Case.
 - Any other burst is identified from its photographs as a staff upload's
   batch is: one registration registers Vehicle images (which pair with the one
   eligible Case that carries it); none, or conflicting readings, make one

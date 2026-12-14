@@ -274,6 +274,7 @@ public sealed class EfUnidentifiedStore(
         Guid groupId,
         bool allMembersLinked,
         CaseMutationGuard authority,
+        string? reason,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
     {
@@ -285,6 +286,10 @@ public sealed class EfUnidentifiedStore(
                 Map(item), allMembersLinked, authority.Case.Id, authority.Case.Reference,
                 authority.Triage is not null, occurredAtUtc) is { } request)
         {
+            if (reason is not null)
+            {
+                request = request with { Reason = reason };
+            }
             UnidentifiedValidation.ValidateResolve(request);
             ApplyResolution(context, item, request);
         }
