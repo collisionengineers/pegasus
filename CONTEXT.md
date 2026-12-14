@@ -23,9 +23,9 @@ _Avoid_: Client, Provider, Work Provider, sender
 
 **Case/PO**:
 Collision Engineers' immutable internal reference for a Case, allocated from
-its Principal's sequence: no prefix for an Inspection or Inspection + Audit
+its Principal's sequence: no prefix for an Inspection
 Case (`QDOS26001`), `a.` for a standalone Audit (`a.QDOS26002`) and `t.` for
-a Triage (`t.QDOS26003`). The Audit reference of an Inspection + Audit Case
+a Triage (`t.QDOS26003`). The Audit reference on an Inspection
 (`a.QDOS26001`), or of a second Audit created on a standalone Audit Case
 (`ap.PCH26012-p`, replacing the leading `a.` with `ap.` whatever the
 outcome), names its Audit report; it is not a Case/PO and consumes no
@@ -114,29 +114,22 @@ export's images.
 _Avoid_: Wrong image, unrelated evidence
 
 **Audit**:
-An Audit Case is instructed work to review another engineering firm's
-original report. A standalone Audit Case's Case/PO is `a.` plus its own
-number from the Principal's sequence (`a.QDOS26002`). It is created with or
-without that report; until a filed document is recorded as the original
-report it shows **Original report missing**. Its assessment outcome is
-recorded on the Case, not in its identity. On an Original engineer report
-standalone Audit, **Create audit** may add a second Audit work to the same
-Case reviewing Collision Engineers' first Audit, with its own report under
-`ap.` (`ap.PCH26012-p`), its own fee note and an `ap.` Box subfolder. A
-Principal's standalone Audits may instead follow the **Garage authorisation &
-invoice** workflow: the Audit of a garage's repair, which waits for no
-original report and takes no second Audit. The Audit of an Inspection + Audit Case is
-part of that Case, not an Audit Case.
+A standalone Audit reviews another engineering firm's report or a garage's
+repair. Its Case/PO is `a.` plus the Principal's next number (`a.QDOS26002`).
+The **Original engineer report** workflow shows **Original report missing**
+until staff record a filed report as the original. The **Garage authorisation &
+invoice** workflow needs no original report. It requires the final report to
+be sent before **Create audit**. A second Audit reviews Collision Engineers'
+first Audit on that same Case, with its own report under `ap.` (`ap.PCH26012-p`),
+its own fee note and an `ap.` Box subfolder.
 _Avoid_: Triage, sorting
 
-**Inspection + Audit**:
-One Case holding an Inspection and, where one is needed, its Audit.
-Collision Engineers completes its standard Inspection on the Case
-(`QDOS26001`); **Create audit** adds the Audit to the same Case as a separate
-copy of the Case's values that only the Audit edits, with its own report
-under the Audit reference (`a.QDOS26001`), its own fee note and an `a.` Box
-subfolder. The Case keeps one state, one Files and one Notes; no second Case
-and no second number is created.
+**Inspection**:
+Collision Engineers assesses the vehicle and produces its own report
+(`QDOS26001`). A request to audit that work later starts as an Inspection.
+**Create audit** adds the Audit on the same Case, with its own copy of the
+values, report under the Audit reference (`a.QDOS26001`), fee note and `a.`
+Box subfolder. The Case keeps one reference, one state, Files and Notes.
 _Avoid_: Combined report, two-spec Inspection, linked Audit Case
 
 **Triage**:
@@ -162,8 +155,7 @@ _Avoid_: Triage, Blocked, Blocked intake
 
 **Mail category**:
 The one category a retained received message may have, from four: New
-instruction (with a Case type of Inspection, Audit, or Inspection and
-Audit), Triage request, Cancellation, and Pre-Pegasus case (mail about a
+instruction (Inspection or Audit), Triage request, Cancellation, and Pre-Pegasus case (mail about a
 case still run in the old system, with no Case in Pegasus). Every other
 message has no category: linked to a Case it is Case correspondence;
 unlinked it waits in No Case Found. A classification may also set Opens
@@ -199,10 +191,9 @@ remain permanent.
 _Avoid_: Merged, delete, erase
 
 **Report sent**:
-The Case's last stage, entered when the report's Sent evidence is linked
-(for an Inspection + Audit Case with no Audit included, the Inspection
-report's). The Case stays editable; Report sent is never a closure, and
-there is no Completed state.
+The Case's last stage, entered when staff mark its report sent or the
+report's Sent evidence is linked. An Inspection without a further Audit
+reaches this stage on the Inspection report's send. The Case stays editable.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
@@ -275,8 +266,8 @@ _Avoid_: In today, Due today, received today
 **Reports sent**:
 The count of reports first sent, on the Work Centre and in Management
 Reports alike: each report once, at the first Pegasus report e-mail that
-carried it. Both reports of an Inspection + Audit Case or a paired
-standalone Audit Case are two reports, even when one e-mail carried both.
+carried it. When a Case has two reports each counts once, even when one
+e-mail carried both.
 Generating a report is never counted, and an Initial report's send is not
 counted at all.
 _Avoid_: Reports produced, Cases sent, report e-mails, Report sent (the Case

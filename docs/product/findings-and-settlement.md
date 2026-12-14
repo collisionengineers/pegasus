@@ -42,8 +42,7 @@ valuations from providers) is in
 - A linked Triage's finding fills Roadworthiness or Assessment once, only
   where the Case holds nothing, and has no other effect on the Case
   ([cases](cases.md)).
-- On an Inspection + Audit Case or a standalone Audit Case with a second
-  Audit work, findings, damage, valuation and settlement are recorded on the
+- On a Case with a further Audit, findings, damage, valuation and settlement are recorded on the
   Audit work's values; what a created Audit starts with after its primary
   work is in [cases](cases.md). A third party's original-report values are
   kept with their report, on neither work's findings

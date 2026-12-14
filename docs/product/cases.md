@@ -10,7 +10,7 @@ Automation Actor takes the same acts through Core
 
 ## In short
 
-- Four Case types share one sequence per Principal per year. A Case/PO is
+- Three Case types share one sequence per Principal per year. A Case/PO is
   never reused and a Case is never deleted.
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
@@ -25,16 +25,17 @@ Automation Actor takes the same acts through Core
 | Type | The work | Case/PO |
 | --- | --- | --- |
 | Inspection | Collision Engineers assesses the vehicle and can add an Audit of its work. | `QDOS26001`, Audit report `a.QDOS26001` |
-| Audit (standalone) | Another firm inspected the vehicle. Collision Engineers audits that work and may add a second Audit reviewing its own. | `a.QDOS26002`, second Audit `ap.QDOS26002` |
-| Inspection + Audit | An Inspection that may also be audited on the same Case, after Create audit. Not every one needs an Audit. | `QDOS26001`; Audit report `a.QDOS26001` |
+| Audit (standalone) | Collision Engineers audits another firm's report or a garage's repair and may add a second Audit reviewing its own work. | `a.QDOS26002`, second Audit `ap.QDOS26002` |
 | Triage | An assessment asked for without a definitive instruction. | `t.QDOS26003` |
 
-- There is no other Case type and no generic one. A type never changes, and
-  the assessment outcome never changes a type or a reference.
+- A request for our own report and a later Audit starts as an Inspection.
+  Create audit adds work to that Case. A profile can suggest the action.
+  Only work that exists has a report row or reference. The assessment
+  outcome never changes a type or a reference.
 - A Triage Case needs an established Principal and a known registration.
   Its workflow is [intake](intake.md)'s; it has no Case state or Case data
   and never becomes an instructed Case. The rest of this doc is about the
-  other three types.
+  two instructed types.
 
 **Works.** A Case's working values (Case data, assessment, damage,
 estimates, valuations, decisions, report wording) belong to a work: its
@@ -77,7 +78,7 @@ type holds Original engineer report.
   next number of that Principal's sequence for the year, starting at `001`.
   A number never wraps and is never reused. One transactional allocator
   locks the sequence, so concurrent creators never share a number.
-- **Prefix**: none for Inspection and Inspection + Audit, `a.` for a
+- **Prefix**: none for Inspection, `a.` for a
   standalone Audit, `t.` for Triage.
 - **Audit reference.** An Inspection's further Audit report is
   `a.{Case/PO}`, and the second Audit created on a standalone Audit Case
@@ -115,7 +116,7 @@ keep what they recorded.
   administered in Contacts like any Principal
   ([contacts-and-access](contacts-and-access.md)), holds every one-off Case
   for a private individual with no instructing organisation.
-- A one-off is an Inspection, Inspection + Audit or standalone Audit, never
+- A one-off is an Inspection or standalone Audit, never
   a Triage, and starts only from New case or `pegasus_case_create`. Receipt
   acceptance and Correct principal refuse `PRIVATE` with "A one-off case is
   created from New case."
@@ -170,7 +171,7 @@ creation when staff create it directly.
 
 The date the report says the damage was assessed, held per work.
 
-- A new Inspection or Inspection + Audit Case's Inspection date is the date it
+- A new Inspection Case's Inspection date is the date it
   was received (its Received date, Europe/London), for every Principal and by
   every route, in place of any date its instruction gives.
 - A standalone Audit's is the date of its first marked original report, as
@@ -192,7 +193,7 @@ The date the report says the damage was assessed, held per work.
 New case (Create case) and `pegasus_case_create` create a Case with no
 received item; creation from a received item is [intake](intake.md)'s.
 
-- Types offered: Inspection, Audit, Inspection + Audit and Triage. A Triage
+- Types offered: Inspection, Audit and Triage. A Triage
   asks only for the Principal and the registration.
 - The registration is required, and for a one-off the claimant's name. A
   missing claimant name or claim number refuses nothing: the instruction
@@ -497,8 +498,8 @@ classification correction neither opens nor withdraws one.
 ## Create audit
 
 **Actions** lists Create audit for every instructed Case, including an
-Inspection and a standalone Audit of either workflow. An Inspection + Audit
-Case follows the Inspection rules. Triage has no work. Staff with authority
+Inspection and a standalone Audit of either workflow. Triage has no work.
+Staff with authority
 to change the Case can act in Not ready, Review, With Engineer or Report
 sent. No reason is needed. The command checks the lease and version, the
 assigned Engineer's enabled account, and that no further Audit stands.

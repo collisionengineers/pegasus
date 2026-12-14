@@ -43,7 +43,7 @@ There is no working-set strip above the ribbon, and no strip of view tabs replac
 
 ## Inspection and Audit views
 
-An Inspection + Audit or standalone Audit Case whose Audit has been created has two views of
+A Case with a further Audit has two views of
 one record ([case-workspace](../../../../docs/product/case-workspace.md)). The primary view is the
 first report's: the Inspection, or a standalone Audit Case's first Audit.
 
@@ -68,12 +68,11 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
   (hidden `view`), whose handler writes the view's work (`WorkOf(view)`) and returns to that view.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
-  is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
-  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case on the
-  Original engineer report workflow where `AuditPolicy.TakesAuditStep` holds (primary original
-  report or Collision Engineers' outcome is Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
-  or the `.menu-gated` span with its reason) and Send report beside it; never decide the rule
-  in Razor, and never draw Create audit beside another step or before the report is stored.
+  is accepted; the Audit view states the Audit's. Once the primary report is stored
+  and unsent, follow [Create audit](../../../../docs/product/cases.md#create-audit)
+  for the prompt, Claim Source and garage rules. Use the Actions menu's own
+  control (`data-dialog-open` or the `.menu-gated` span with its reason) beside
+  Send report only where Core offers that step.
   Any other standalone Audit's step stays Send report. Send report ends at the accepted send
   (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
@@ -211,7 +210,7 @@ offered while a colleague holds it. Typical entries include:
   opens and acting through its own posts, which return with `?dialog=alerts`; no lease, no reason;
 - Place on Hold / Release Hold;
 - Correct principal;
-- Create audit, the one item always listed (on an Inspection + Audit or Audit Case, in every state): when
+- Create audit, the one item always listed (on every instructed Case, in every state): when
   Core refuses it, or a colleague holds the lease, it renders disabled inside a `.menu-gated`
   span whose `title` states the reason on hover. Do not extend this
   treatment to other items, beyond Archive above, without the same explicit instruction.

@@ -178,10 +178,17 @@ Staff can choose Audit on the Create case page. The Principal API keeps the
 declared type. A [recognised report](documents.md#type-at-filing) sent with
 a PCH instruction is kept for reference. It never holds up an Inspection.
 
-The same operation key covers the work asked for. A pending attempt finishes
-with the work it recorded. Redelivery of a settled attempt returns its result.
-A fresh retry uses the rule for the route that first chose the work, however
-many retries have failed or whoever retries it now.
+The same operation key covers the work asked for, before a Principal rule
+is applied. A pending attempt finishes with the work it recorded. A valid
+redelivery of a settled attempt returns its result. A fresh retry uses the
+rule for the route that first chose the work, however many retries have
+failed or whoever retries it now. A retry specifies no work type. The
+recorded key, reason and actor identify that retry on its receipt.
+
+When converting earlier instructions to Inspection, keep the original
+allocation hashes, acceptance commands, Principal declarations and staff
+correction history. A correction still controls the active choice on
+re-evaluation. An uncorrected message takes the current classification.
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
@@ -213,7 +220,7 @@ match, and several are Ambiguous, recorded with the candidates.
 - A `Created in error` survivor is replaced by its replacement Case, judged
   on its own keys.
 - Keys use each Case's current value: Confirmed, else Suggestion, else Fact.
-  An Inspection + Audit Case is matched on its Inspection values. A Triage
+  An Inspection with a further Audit is matched on its Inspection values. A Triage
   Case is never a match target.
 - The route chain and profiles are [principals](principals.md)'s: sender and
   selected profile must agree, and document identity alone never allocates.

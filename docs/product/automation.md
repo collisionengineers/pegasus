@@ -1007,7 +1007,16 @@ plate read of its photographs.
    initial work in the [Principal's instruction](principals.md#work-type).
    `Inspection` is our own report, including desktop or image work.
    `Audit` covers review of another firm's original report and ULA's garage
-   repair Audit. Other Principals can request both with `InspectionAndAudit`.
+   repair Audit. A request for our own report and a later Audit of it starts
+   with `Inspection`.
+   - The two names apply to a mail correction, whether in
+     `new-instruction:Inspection` or `new-instruction:Audit` or separately
+     as `workType`. Other mail categories take no work type.
+   - For `pegasus_intake_action` accept, omitting `caseType` takes the
+     classification's type, then `Inspection` if there is none.
+     `pegasus_case_create` also accepts `Triage` except on a one-off.
+     Both tools check the type even on a repeated key. A valid repeat of
+     the same request returns the existing Case.
    - PCH always starts with `Inspection`, including a Connexus Audit Report.
      This applies on `pegasus_intake_action` accept and `pegasus_case_create`
      even when a staff member uses the connector. A staff member choosing

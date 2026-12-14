@@ -220,8 +220,8 @@ once its answer is written into the doc that owns it.
   ([contacts and access](product/contacts-and-access.md)).
 - **Decision needed**: the setting's three choices and the line "Audit not
   produced — {Claim Source} rule (…)"; and that Total loss means the
-  recorded outcome Total loss only. (Claim Source limits apply to
-  Inspection + Audit Cases only.)
+  recorded outcome Total loss only. The setting applies to every instructed
+  Case as described in [Create audit](product/cases.md#create-audit).
 
 ## Intake: the Principals given a route from their own instructions
 

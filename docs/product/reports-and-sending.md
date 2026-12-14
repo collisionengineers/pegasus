@@ -462,9 +462,10 @@ numbered rules, each "If … Then …". Send from,
   Yes, No or Not told).
   A Case where staff have not set In hire is Not told, so a condition "In
   hire is Not told" holds for it and "is not Yes" does too.
-- Case type Inspection or Audit follows the report being sent. A
-  further Audit on an Inspection uses Audit. On a Case still recorded as
-  Inspection + Audit the combined condition matches either report.
+- Case type follows the report that starts the send, even when both reports
+  are attached. An Inspection's primary report uses Inspection. Any further
+  Audit and both reports on a paired standalone Audit use Audit. Without
+  a known Case type and initiating work neither choice matches.
 - Rules read only what the Case holds; the dialogue asks nothing. An unset
   fact fails "is" and meets "is not" (In hire is never unset: it reads Not
   told). There is no "Instruction mentions": the
