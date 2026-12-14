@@ -79,6 +79,12 @@ public static class InstructionEvidenceImages
     public static IReadOnlyList<IntakeAssetRecord> Select(
         IEnumerable<IntakeAssetRecord> assets)
     {
+        return Ordered(assets).DistinctBy(asset => asset.ContentHash, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>Filing needs the same order with each repeated arrival still identifiable.</summary>
+    public static IEnumerable<IntakeAssetRecord> Ordered(IEnumerable<IntakeAssetRecord> assets)
+    {
         ArgumentNullException.ThrowIfNull(assets);
         return assets
             .Where(asset => IsImage(asset.MediaType))
@@ -89,9 +95,7 @@ public static class InstructionEvidenceImages
                 _ => 2
             })
             .ThenBy(asset => asset.FileName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(asset => asset.Id)
-            .DistinctBy(asset => asset.ContentHash, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+            .ThenBy(asset => asset.Id);
     }
 
     /// <summary>

@@ -111,7 +111,8 @@ internal sealed record MailToolDetail(
     bool CanLinkCase,
     bool CanChangeLinkedCase,
     long? LinkedCaseVersion,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 /// <summary>One attachment's extracted text, as pegasus_mail_attachment_text returns it.</summary>
 internal sealed record MailToolAttachmentText(
@@ -215,6 +216,7 @@ internal enum MailLinkAction
 /// </summary>
 [McpServerToolType]
 internal sealed class MailMcpTools(
+    IUploadImageReview imageFilings,
     ListRetainedMail listRetainedMail,
     ListRetainedMailByCursor listRetainedMailByCursor,
     GetRetainedMail getRetainedMail,
@@ -893,7 +895,10 @@ internal sealed class MailMcpTools(
             receipt is not null && IntakeAssociationDestinationPolicy.CanOffer(receipt),
             receipt is not null && IntakeAssociationDestinationPolicy.CanOfferToChange(receipt),
             linked?.Version,
-            context.TraceIdentifier);
+            context.TraceIdentifier,
+            receipt?.CurrentCaseId is { } caseId
+                ? await imageFilings.FilesAlreadyHeldAsync([receipt.Id], caseId, cancellationToken)
+                : []);
     }
 
     /// <summary>

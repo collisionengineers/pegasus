@@ -206,7 +206,10 @@ public sealed record DeclaredCaseUploadStatus(
 {
     public static readonly DeclaredCaseUploadStatus None = new(0, 0, 0);
 
-    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0;
+    public IReadOnlyList<Guid> DuplicateUploadIds { get; init; } = [];
+
+    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0
+        || DuplicateUploadIds.Count > 0;
 }
 
 /// <summary>

@@ -1704,6 +1704,44 @@ public sealed class ProductionBoxCustodyTests
     }
 
     [Fact]
+    public async Task PartialFoldResumesByFileIdAndNeverMovesOrDeletesTheSkippedPictureOrBinding()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("retained image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var imageRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        for (var ordinal = 1; ordinal <= 3; ordinal++)
+        {
+            await custody.RetainImageCaseAssetAsync(
+                imageRoot, ImagePhoto(bytes, $"photo {ordinal}.jpg"), ordinal, $"retain-{ordinal}", default);
+        }
+        var caseRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var held = box.IdAt("AB12CDE-01/001 photo 1.jpg");
+        var second = box.IdAt("AB12CDE-01/002 photo 2.jpg");
+        var third = box.IdAt("AB12CDE-01/003 photo 3.jpg");
+        box.SeedBinding(imageRoot.RemoteId);
+        var plan = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { second, third },
+            new HashSet<string>(StringComparer.Ordinal) { held });
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        Task FoldAsync() => custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", plan, lease, default);
+
+        box.MakeFileMetadataOutside("AB12CDE-01/003 photo 3.jpg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(FoldAsync);
+        Assert.Equal(second, box.IdAt("QDOS31001/002 photo 2.jpg"));
+        box.RestoreFileMetadata("AB12CDE-01/003 photo 3.jpg");
+        await FoldAsync();
+        var before = box.MutationCount;
+        await FoldAsync();
+        Assert.Equal(before, box.MutationCount);
+        Assert.True(box.PathExists("AB12CDE-01/pegasus-case-binding.json"));
+        Assert.Equal(held, box.IdAt("AB12CDE-01/001 photo 1.jpg"));
+        Assert.False(box.PathExists("QDOS31001/001 photo 1.jpg"));
+        Assert.Equal(third, box.IdAt("QDOS31001/003 photo 3.jpg"));
+    }
+
+    [Fact]
     public async Task MergeFoldsImageFilesIntoTheCaseEvidenceAndRemovesTheEmptiedFolder()
     {
         var box = new StatefulBox { AllowDeletes = true };
@@ -2285,6 +2323,9 @@ public sealed class ProductionBoxCustodyTests
 
         public void SeedEmptyCase(string name) => Add("folder", Root, name, null, countMutation: false);
         public void SeedFileAtRoot(string name, byte[] bytes) => Add("file", Root, name, bytes, countMutation: false);
+        public void SeedBinding(string folderId) =>
+            Add("file", folderId, "pegasus-case-binding.json", "{}"u8.ToArray(), countMutation: false);
+
         public void SeedBoundCase(string name, byte[] binding)
         {
             var root = Add("folder", Root, name, null, countMutation: false);

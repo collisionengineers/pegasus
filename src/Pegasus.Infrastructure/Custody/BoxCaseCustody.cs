@@ -2633,12 +2633,18 @@ internal sealed partial class BoxCaseCustody(
         => await MergeImageCaseContentsCoreAsync(
             imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken);
 
+    public Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken) =>
+        MergeImageCaseContentsCoreAsync(imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken, files);
+
     private async Task MergeImageCaseContentsCoreAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
         string operationKey,
         CustodyEffectLeaseGuard? leaseGuard,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ImageCaseFold? files = null)
     {
         ArgumentNullException.ThrowIfNull(imageRoot);
         ArgumentNullException.ThrowIfNull(caseRoot);
@@ -2653,6 +2659,15 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
         if (imageFolder is null)
         {
+            if (files is not null)
+            {
+                var destinationFiles = await client.ListChildrenAsync(
+                    (await ProveRootAsync(caseRoot, cancellationToken)).Id, cancellationToken);
+                if (files.Keep.Count != 0 || !files.Move.IsSubsetOf(destinationFiles.Select(file => file.Id)))
+                {
+                    throw new InvalidDataException("The image fold could not account for its retained files.");
+                }
+            }
             return;
         }
         ValidateCase(imageRoot.CaseId, imageRoot.Reference);
@@ -2673,9 +2688,20 @@ internal sealed partial class BoxCaseCustody(
         var destination = caseRoot.RemoteId;
 
         var children = await client.ListChildrenAsync(imageRoot.RemoteId, cancellationToken);
+        var destinationFilesNow = await client.ListChildrenAsync(destination, cancellationToken);
+        if (files is not null)
+        {
+            var present = children.Where(child => child.Name != CaseBindingFileName)
+                .Select(child => child.Id).ToHashSet(StringComparer.Ordinal);
+            if (!files.Keep.IsSubsetOf(present)
+                || !files.Move.IsSubsetOf(present.Concat(destinationFilesNow.Select(child => child.Id)))
+                || present.Any(id => !files.Keep.Contains(id) && !files.Move.Contains(id)))
+            {
+                throw new InvalidDataException("The image fold could not account for its retained files.");
+            }
+        }
         var destinationNames = new HashSet<string>(
-            (await client.ListChildrenAsync(destination, cancellationToken))
-                .Select(item => item.Name),
+            destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
         try
         {
@@ -2686,7 +2712,8 @@ internal sealed partial class BoxCaseCustody(
                     throw new InvalidDataException(
                         "The image-case custody folder holds an unexpected non-file child; the fold fails closed.");
                 }
-                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal))
+                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal)
+                    || files?.Keep.Contains(child.Id) == true)
                 {
                     continue;
                 }
@@ -2717,6 +2744,10 @@ internal sealed partial class BoxCaseCustody(
             throw;
         }
 
+        if (files?.Keep.Count > 0)
+        {
+            return;
+        }
         var binding = BoxContentClient.SelectChild(children, CaseBindingFileName, "file");
         if (binding is not null)
         {

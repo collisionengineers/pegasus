@@ -642,6 +642,10 @@ public static class PhotoCaptureFiling
             return PhotoCaptureFilingState.Evaluated;
         }
 
+        if (filing.AlreadyHeld)
+        {
+            return PhotoCaptureFilingState.AlreadyHeld;
+        }
         if (filing.Filed)
         {
             return PhotoCaptureFilingState.Filed;

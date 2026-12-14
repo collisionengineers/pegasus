@@ -258,6 +258,21 @@ internal sealed class EfCaseFilingReplayStore(
         var operationKey = entry.OperationKey;
         var intakeVersion = entry.Candidate.IntakeVersion;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = entry.Kind == CaseFilingReplayEvent.Exhausted
+            ? await context.Database.BeginReadCommittedAsync(cancellationToken)
+            : null;
+        if (transaction is not null)
+        {
+            var candidate = entry.Candidate;
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, candidate.CaseId, cancellationToken);
+            if (await context.IntakeManualAssociations.AnyAsync(link =>
+                link.CaseId == candidate.CaseId && link.IntakeReceiptId == candidate.ReceiptId
+                && link.IsActive && link.Version == candidate.AssociationVersion, cancellationToken))
+            {
+                await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                    context, candidate.CaseId, candidate.ReceiptId, entry.OccurredAtUtc, cancellationToken);
+            }
+        }
         context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
         {
             Id = Guid.NewGuid(),
@@ -280,6 +295,10 @@ internal sealed class EfCaseFilingReplayStore(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
         catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
         {

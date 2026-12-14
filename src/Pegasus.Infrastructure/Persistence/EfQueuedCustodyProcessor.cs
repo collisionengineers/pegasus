@@ -13,7 +13,7 @@ using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-internal sealed class EfQueuedCustodyProcessor(
+internal sealed partial class EfQueuedCustodyProcessor(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
     IExternalWorkStore workStore,
     ICaseCustody caseCustody,
@@ -151,6 +151,9 @@ internal sealed class EfQueuedCustodyProcessor(
                 casePayload.WorkKind,
                 ExternalWorkKinds.CreateAuditReferenceCustody,
                 StringComparison.Ordinal);
+            var (assets, omitted, waiting) = isAuditCustody || casePayload.IntakeReceiptId is null
+                ? (Array.Empty<IntakeAssetEntity>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase), false)
+                : await ReserveInstructionImagesAsync(casePayload, cancellationToken);
             // The Audit's a. folder is created inside the Case's existing folder.
             var root = isAuditCustody
                 ? await ExistingCaseRootAsync(
@@ -200,22 +203,25 @@ internal sealed class EfQueuedCustodyProcessor(
                     return;
                 }
 
-                var version = await caseCustody.RetainAcceptedIntakeSourceAsync(
-                    root,
-                    new(
-                        casePayload.IntakeReceiptId.Value,
-                        casePayload.SourceFileName!,
-                        casePayload.MediaType!,
-                        casePayload.SourceHash!,
-                        casePayload.SourceObjectKey!,
-                        casePayload.SourceLength!.Value),
-                    $"{casePayload.OperationKey}:source",
-                    leaseGuard,
-                    cancellationToken);
+                var version = omitted.Contains($"{casePayload.OperationKey}:source")
+                    ? null
+                    : await caseCustody.RetainAcceptedIntakeSourceAsync(
+                        root,
+                        new(
+                            casePayload.IntakeReceiptId.Value,
+                            casePayload.SourceFileName!,
+                            casePayload.MediaType!,
+                            casePayload.SourceHash!,
+                            casePayload.SourceObjectKey!,
+                            casePayload.SourceLength!.Value),
+                        $"{casePayload.OperationKey}:source",
+                        leaseGuard,
+                        cancellationToken);
                 await leaseGuard.RequireCurrentAsync(cancellationToken);
-                var retainedFiles = new List<RetainedCaseFile>
+                var retainedFiles = new List<RetainedCaseFile>();
+                if (version is not null)
                 {
-                    new(
+                    retainedFiles.Add(new(
                         1,
                         casePayload.SourceFileName!,
                         casePayload.MediaType!,
@@ -225,10 +231,17 @@ internal sealed class EfQueuedCustodyProcessor(
                         $"{casePayload.OperationKey}:source",
                         version.RemoteId,
                         version.BoxVersionId,
-                        casePayload.SourceAssetId)
-                };
+                        casePayload.SourceAssetId));
+                }
                 retainedFiles.AddRange(await RetainInstructionAttachmentsAsync(
-                    root, casePayload, leaseGuard, cancellationToken));
+                    root, casePayload, assets, omitted, leaseGuard, cancellationToken));
+                if (waiting)
+                {
+                    // Uncontested files are already retained under their stable
+                    // keys. Reprove those and finish the rest on redelivery.
+                    await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
+                    return;
+                }
                 // An audit's files live in its own case folder, so
                 // there is no separate audit folder to create for one. A later
                 // Audit reference on a non-audit case still gets its folder.
@@ -250,8 +263,13 @@ internal sealed class EfQueuedCustodyProcessor(
                     auditFolderRemoteId,
                     casePayload.IntakeReceiptId.Value,
                     retainedFiles,
+                    omitted.Count > 0,
                     cancellationToken);
             }
+        }
+        catch (CaseImagePendingException)
+        {
+            await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -316,6 +334,8 @@ internal sealed class EfQueuedCustodyProcessor(
     private async Task<IReadOnlyList<RetainedCaseFile>> RetainInstructionAttachmentsAsync(
         CaseCustodyRoot root,
         WorkPayload casePayload,
+        IntakeAssetEntity[] candidates,
+        HashSet<string> omitted,
         CustodyEffectLeaseGuard leaseGuard,
         CancellationToken cancellationToken)
     {
@@ -323,11 +343,6 @@ internal sealed class EfQueuedCustodyProcessor(
             "Receipt-backed custody has no receipt identity.");
         var retained = new List<RetainedCaseFile>();
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        var candidates = await context.Set<IntakeAssetEntity>()
-            .AsNoTracking()
-            .Where(asset => asset.IntakeReceiptId == receiptId
-                && asset.Kind != "source")
-            .ToListAsync(cancellationToken);
         var attachments = candidates
             .Where(asset => asset.Kind == "attachment" && !InstructionEvidenceImages.IsImage(asset.MediaType))
             .OrderBy(asset => asset.FileName)
@@ -401,14 +416,17 @@ internal sealed class EfQueuedCustodyProcessor(
         // through the one evidence-image selection, so one photograph carried
         // twice is filed once.
         var photographs = InstructionEvidenceImages
-            .Select(candidates.Select(EfIntakeReceiptStore.MapAsset))
+            .Ordered(candidates.Select(EfIntakeReceiptStore.MapAsset))
+            .Select((photo, index) => (Photo: photo, Ordinal: attachments.Count + index + 2))
+            .Where(item => !omitted.Contains(PhotographKey(casePayload, item.Photo)))
             .ToArray();
         retained.AddRange(await RetainTogetherAsync(
             photographs,
             leaseGuard,
-            async (photograph, index, token) =>
+            async (item, _, token) =>
             {
-                var operationKey = $"{casePayload.OperationKey}:{PhotographOperation(photograph.Kind)}:{photograph.Id:N}";
+                var (photograph, ordinal) = item;
+                var operationKey = PhotographKey(casePayload, photograph);
                 var version = await caseCustody.RetainAcceptedIntakeAttachmentAsync(
                     root,
                     new(
@@ -418,12 +436,12 @@ internal sealed class EfQueuedCustodyProcessor(
                         photograph.ContentHash,
                         photograph.StorageKey,
                         photograph.ContentLength),
-                    attachments.Count + index + 2,
+                    ordinal,
                     operationKey,
                     leaseGuard,
                     token);
                 return new RetainedCaseFile(
-                    attachments.Count + index + 2,
+                    ordinal,
                     photograph.FileName,
                     photograph.MediaType,
                     photograph.ContentLength,
@@ -540,6 +558,13 @@ internal sealed class EfQueuedCustodyProcessor(
             .Select(occurrence => occurrence.OperationKey)
             .ToListAsync(cancellationToken);
         var recordedKeys = alreadyRecorded.ToHashSet(StringComparer.Ordinal);
+        var imageKeys = retainedFiles.Where(file => CaseImageFiling.IsCaseImage(file.SemanticRole)
+            && !recordedKeys.Contains(file.OperationKey)).Select(file => file.OperationKey).ToArray();
+        var owners = imageKeys.Length == 0 ? new Dictionary<string, CaseImageFilingEntity>(StringComparer.Ordinal)
+            : await context.Set<CaseImageFilingEntity>()
+                .Where(row => row.CaseId == caseId && imageKeys.Contains(row.OperationKey)
+                    && row.OwnsHash && row.VersionId == null)
+                .ToDictionaryAsync(row => row.OperationKey, StringComparer.Ordinal, cancellationToken);
         var added = false;
 
         // The intake assets, preparations, tags and photo link arrivals of the
@@ -591,6 +616,15 @@ internal sealed class EfQueuedCustodyProcessor(
                 CreatedBy = "system:custody",
                 IsCurrent = true
             };
+            if (CaseImageFiling.IsCaseImage(file.SemanticRole))
+            {
+                if (!owners.TryGetValue(file.OperationKey, out var owner)
+                    || owner.Sha256 != version.Sha256 || owner.IntakeAssetId != file.IntakeAssetId)
+                {
+                    throw new InvalidDataException("The retained image does not match its custody reservation.");
+                }
+                owner.VersionId = version.Id;
+            }
             context.Add(document);
             context.Add(version);
             added = true;
@@ -895,10 +929,11 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid workId,
         string leaseToken,
         CaseCustodyRoot root,
-        CustodyDocumentVersion version,
+        CustodyDocumentVersion? version,
         string? auditFolderRemoteId,
         Guid receiptId,
         IReadOnlyList<RetainedCaseFile> retainedFiles,
+        bool alreadyHeld,
         CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -910,6 +945,7 @@ internal sealed class EfQueuedCustodyProcessor(
             return;
         }
 
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, root.CaseId, cancellationToken);
         // A Triage Case has no workflow: its Triage is the authority, and
         // custody completing neither moves its state nor its version.
         var authority = await CaseMutationGuard.LoadAsync(
@@ -922,9 +958,9 @@ internal sealed class EfQueuedCustodyProcessor(
 
         var beforeVersion = authority.Version;
         caseEntity.CustodyRootRemoteId = root.RemoteId;
-        caseEntity.CustodySourceRemoteId = version.RemoteId;
-        caseEntity.CustodySourceContentHash = version.ContentHash;
-        caseEntity.CustodySourceETag = version.ETag;
+        caseEntity.CustodySourceRemoteId = version?.RemoteId;
+        caseEntity.CustodySourceContentHash = version?.ContentHash;
+        caseEntity.CustodySourceETag = version?.ETag;
         caseEntity.CustodyConfirmedAtUtc = now;
         caseEntity.CustodyState = "confirmed";
         if (auditFolderRemoteId is not null)
@@ -952,7 +988,7 @@ internal sealed class EfQueuedCustodyProcessor(
         await RecordRetainedCaseFilesAsync(
             context, caseEntity.Id, root.RemoteId, retainedFiles, now, cancellationToken, recorded);
         authority.CompleteSystemMutation();
-        CompleteWork(work, now, version.RemoteId);
+        CompleteWork(work, now, version?.RemoteId ?? root.RemoteId);
         context.Set<CaseHistoryEntity>().Add(new()
         {
             Id = Guid.NewGuid(),
@@ -965,6 +1001,11 @@ internal sealed class EfQueuedCustodyProcessor(
             BeforeVersion = beforeVersion,
             AfterVersion = authority.Version
         });
+        if (alreadyHeld)
+        {
+            var receipt = await context.IntakeReceipts.AsNoTracking().SingleAsync(row => row.Id == receiptId, cancellationToken);
+            await EfIntakeMutationStore.RecordImageSkipAsync(context, caseEntity.Id, receipt, now, cancellationToken);
+        }
         // The files the reader passed over are named on the Case now that the
         // rest of the message's are filed on it.
         if (authority.Workflow is { } filedWorkflow)
@@ -1541,15 +1582,22 @@ internal sealed class EfQueuedCustodyProcessor(
             payload.CaseRootReference,
             payload.CaseCustodyRootRemoteId,
             cancellationToken);
+        var (files, waiting) = await ReserveFoldAsync(payload, cancellationToken);
         await caseCustody.MergeImageCaseContentsAsync(
             imageRoot,
             caseRoot,
             $"{payload.OperationKey}:fold",
+            files,
             leaseGuard,
             cancellationToken);
         await leaseGuard.RequireCurrentAsync(cancellationToken);
+        if (waiting)
+        {
+            await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
+            return;
+        }
         await CompleteImageMergeAsync(
-            workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken);
+            workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken, files);
     }
 
     /// <summary>
@@ -1731,13 +1779,14 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid caseId,
         string imageReference,
         bool folded,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ImageCaseFold? files = null)
     {
         List<FiledRetainedContent> recorded;
         try
         {
             recorded = await StoreConcurrencyRetry.ExecuteAsync(
-                token => RecordImageMergeAsync(workId, leaseToken, caseId, imageReference, folded, token),
+                token => RecordImageMergeAsync(workId, leaseToken, caseId, imageReference, folded, files, token),
                 cancellationToken);
         }
         catch (DbUpdateConcurrencyException exception)
@@ -1759,6 +1808,7 @@ internal sealed class EfQueuedCustodyProcessor(
         Guid caseId,
         string imageReference,
         bool folded,
+        ImageCaseFold? files,
         CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -1795,7 +1845,7 @@ internal sealed class EfQueuedCustodyProcessor(
             authority.RequireMutable(anyLifecycleState: staffDecision);
         }
         var moved = new List<IntakeAssetEntity>();
-        if (folded && intake.CustodyRootRemoteId is { } imageRoot)
+        if (folded && !alreadyMerged && files is not null && intake.CustodyRootRemoteId is { } imageRoot)
         {
             // The fold moved the image folder's files into the Case folder;
             // Box keeps their file and version identities, only the parent changes.
@@ -1810,6 +1860,12 @@ internal sealed class EfQueuedCustodyProcessor(
                 moved = await context.IntakeAssets
                     .Where(value => value.BoxParentFolderId == imageRoot)
                     .ToListAsync(cancellationToken);
+                moved.RemoveAll(asset => asset.BoxFileId is { } id && files.Keep.Contains(id));
+                if (moved.Count != files.Move.Count || moved.Any(asset =>
+                    asset.BoxFileId is null || !files.Move.Contains(asset.BoxFileId)))
+                {
+                    throw new InvalidDataException("The image fold changed during custody.");
+                }
                 foreach (var asset in moved)
                 {
                     asset.BoxParentFolderId = caseRoot;
@@ -1861,6 +1917,12 @@ internal sealed class EfQueuedCustodyProcessor(
                 BeforeVersion = beforeVersion,
                 AfterVersion = authority.Version
             });
+            if (files?.Keep.Count > 0 && !await context.IntakeReceipts.AnyAsync(
+                receipt => receipt.Id == intake.OriginReceiptId && receipt.SourceChannel == "whatsapp", cancellationToken))
+            {
+                await EfDocumentCustodyStore.RecordDuplicateAsync(
+                    context, caseId, work.OperationKey, now, cancellationToken);
+            }
             // The record's photographs and files are the Case's now: the files
             // the reader passed over on each member's message are named on it.
             if (authority.Workflow is { } mergedInto)

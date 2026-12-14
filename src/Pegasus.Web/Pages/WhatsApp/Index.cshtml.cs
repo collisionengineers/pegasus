@@ -585,6 +585,10 @@ public sealed class IndexModel(
                             new WhatsAppFileToCase(actor, caseId, messageId, target, fileKey, claim.Version, claim.Token),
                             cancellationToken),
                         cancellationToken);
+                    if (filing.DocumentOccurrenceId is null)
+                    {
+                        continue;
+                    }
                     outcomes.Add(filing.AlreadyFiled
                         ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, linked.FileName)
                         : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, linked.FileName));
@@ -611,6 +615,10 @@ public sealed class IndexModel(
             return Forbid();
         }
 
+        if (outcomes.Count == 0)
+        {
+            return RedirectToCurrent();
+        }
         if (outcomes.All(item => item.State == WhatsAppReadyFileState.NotOnCase))
         {
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound);

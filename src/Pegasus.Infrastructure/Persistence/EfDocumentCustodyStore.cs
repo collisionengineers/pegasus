@@ -60,24 +60,51 @@ internal sealed partial class EfDocumentCustodyStore(
     {
         ValidateAddCommand(command);
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        return await ReadAddReplayAsync(context, command, cancellationToken);
+        return await ReadAddReplayAsync(context, command with { OperationKey = command.OperationKey.Trim() }, cancellationToken);
     }
+
+    private static string AddFingerprint(AddCaseDocumentCommand command) =>
+        CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+        {
+            command.SemanticRole,
+            command.Source,
+            command.SourceOccurrenceIdentity,
+            FileName = GetSafeFileName(command.FileName),
+            MediaType = command.MediaType.Trim().ToUpperInvariant(),
+            command.FromWhatsApp
+        }));
 
     private static async Task<AddCaseDocumentResult?> ReadAddReplayAsync(
         PegasusDbContext context,
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken)
     {
-        var replay = await (
-            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
-                on occurrence.VersionId equals version.Id
-            where occurrence.CaseId == command.CaseId && occurrence.OperationKey == command.OperationKey
-            select new { Occurrence = occurrence, Version = version })
+        var recorded = await context.Cases.AsNoTracking()
+            .Where(row => row.Id == command.CaseId)
+            .Select(row => new
+            {
+                Filed = (
+                    from occurrence in context.Set<DocumentOccurrenceEntity>()
+                    join version in context.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                    where occurrence.CaseId == row.Id && occurrence.OperationKey == command.OperationKey
+                    select new { Occurrence = occurrence, Version = version }).FirstOrDefault(),
+                Skipped = context.Set<CaseImageFilingEntity>().FirstOrDefault(item =>
+                    item.CaseId == row.Id && item.OperationKey == command.OperationKey
+                    && !item.OwnsHash && item.RequestFingerprint != null)
+            })
             .SingleOrDefaultAsync(cancellationToken);
-        if (replay is null)
+        if (recorded?.Filed is not { } replay)
         {
-            return null;
+            if (recorded?.Skipped is not { } skipped)
+            {
+                return null;
+            }
+            if (skipped.RequestFingerprint != AddFingerprint(command)
+                || skipped.Sha256 != ComputeSha256(command.Content.Span))
+            {
+                throw new InvalidOperationException("The document operation key was reused with different content or metadata.");
+            }
+            return new(null, null, true);
         }
 
         // A type changed since the add is compared as the add filed it.
@@ -86,12 +113,18 @@ internal sealed partial class EfDocumentCustodyStore(
         return new(ToOccurrence(replay.Occurrence), ToVersion(replay.Version), true);
     }
 
-    public async Task<AddCaseDocumentResult> ExecuteAsync(
+    public Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
+        var normalized = command with { OperationKey = command.OperationKey.Trim() };
+        return AwaitImageClaimAsync(token => AddOnceAsync(normalized, token), cancellationToken);
+    }
 
+    private async Task<AddCaseDocumentResult> AddOnceAsync(
+        AddCaseDocumentCommand command, CancellationToken cancellationToken)
+    {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
@@ -109,9 +142,28 @@ internal sealed partial class EfDocumentCustodyStore(
             command.EditLeaseToken,
             timeProvider.GetUtcNow());
         var now = timeProvider.GetUtcNow();
+        var hash = ComputeSha256(command.Content.Span);
+        var decisions = await ReserveCaseImagesAsync(context, command.CaseId,
+            [new(command.OperationKey, command.SemanticRole, command.MediaType, hash)], now, cancellationToken);
+        var filing = decisions.ForImage(command.OperationKey);
+        if (filing is { OwnsHash: false })
+        {
+            filing.RequestFingerprint = AddFingerprint(command);
+            if (!command.FromWhatsApp)
+            {
+                await RecordDuplicateAsync(context, command.CaseId, command.OperationKey, now, cancellationToken);
+            }
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new(null, null, false);
+        }
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, command, ComputeSha256(command.Content.Span), now,
+            context, contentStore, workflow, command, hash, now,
             cancellationToken, quarantineArtifactStore);
+        if (filing is not null)
+        {
+            filing.VersionId = pending.Version.Id;
+        }
         var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {

@@ -46,7 +46,8 @@ internal sealed record UnidentifiedToolDetail(
     bool CanRegisterImages,
     string? SuggestedRegistration,
     string CorrelationId,
-    ImageIntakeSourceToolItem? ImageSource = null);
+    ImageIntakeSourceToolItem? ImageSource = null,
+    IReadOnlyList<string>? FilesAlreadyHeld = null);
 
 /// <summary>
 /// One registration reading of retained image material: what the plate
@@ -130,6 +131,7 @@ internal sealed record UnidentifiedSourceToolItem(
 
 [McpServerToolType]
 internal sealed class UnidentifiedMcpTools(
+    IUploadImageReview imageFilings,
     IUnidentifiedStore store,
     ListUnidentifiedQueueByCursor listQueue,
     IResolveUnidentified resolve,
@@ -247,7 +249,11 @@ internal sealed class UnidentifiedMcpTools(
                     itemContext.CanRegisterImages,
                     itemContext.SuggestedRegistrationWithChat(rawSource?.ChatRegistrations),
                     context.TraceIdentifier,
-                    source);
+                    source,
+                    await imageFilings.FilesAlreadyHeldAsync(
+                        itemContext.Receipt is { } receipt ? [receipt.Id]
+                            : itemContext.MemberReceipts.Select(member => member.Id).ToArray(),
+                        null, cancellationToken));
             },
             cancellationToken);
     }

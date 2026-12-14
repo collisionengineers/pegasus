@@ -37,6 +37,7 @@ internal sealed class CaseImageFilingEntity
     public string Sha256 { get; set; } = string.Empty;
     public Guid? IntakeAssetId { get; set; }
     public Guid? StagedReceiptId { get; set; }
+    public string? RequestFingerprint { get; set; }
     public bool OwnsHash { get; set; }
     public DateTimeOffset RecordedAtUtc { get; set; }
     public Guid? VersionId { get; set; }

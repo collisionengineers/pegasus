@@ -1,5 +1,3 @@
-using Pegasus.Core.Intake;
-
 namespace Pegasus.Core.Documents;
 
 /// <summary>One arrival, identified independently of the bytes it carries.</summary>
@@ -21,12 +19,12 @@ public sealed record CaseImageFiling(
     string Sha256,
     Guid? IntakeAssetId,
     Guid? StagedReceiptId,
-    bool FirstForHash)
+    int Ordinal)
 {
+    public const string DuplicateEvent = "case_image_already_held";
     public const int MaximumOperationKeyLength = 256;
 
-    public static bool IsCaseImage(DocumentSemanticRole role, string? mediaType) =>
-        role == DocumentSemanticRole.Image && InstructionEvidenceImages.IsImage(mediaType?.Trim());
+    public static bool IsCaseImage(DocumentSemanticRole role) => role == DocumentSemanticRole.Image;
 
     /// <summary>
     /// A declared upload can first reserve by staged receipt alone. Its
@@ -47,18 +45,18 @@ public sealed record CaseImageFiling(
     {
         ArgumentNullException.ThrowIfNull(candidates);
         var operations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var hashes = new HashSet<string>(StringComparer.Ordinal);
         var images = new List<CaseImageFiling>();
         foreach (var candidate in candidates)
         {
-            if (!IsCaseImage(candidate.SemanticRole, candidate.MediaType))
+            if (!IsCaseImage(candidate.SemanticRole))
             {
                 continue;
             }
 
             ArgumentException.ThrowIfNullOrWhiteSpace(candidate.OperationKey, nameof(candidates));
-            if (candidate.OperationKey.Length > MaximumOperationKeyLength
-                || !operations.Add(candidate.OperationKey))
+            var key = candidate.OperationKey.Trim();
+            if (key.Length > MaximumOperationKeyLength
+                || !operations.Add(key))
             {
                 throw new ArgumentException("Each image needs a distinct custody operation key within the storage limit.", nameof(candidates));
             }
@@ -68,7 +66,7 @@ public sealed record CaseImageFiling(
             }
 
             var hash = candidate.Sha256.ToLowerInvariant();
-            images.Add(new(candidate.OperationKey, hash, candidate.IntakeAssetId, candidate.StagedReceiptId, hashes.Add(hash)));
+            images.Add(new(key, hash, candidate.IntakeAssetId, candidate.StagedReceiptId, images.Count));
         }
         return images;
     }

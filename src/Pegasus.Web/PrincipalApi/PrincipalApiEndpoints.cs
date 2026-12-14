@@ -21,7 +21,8 @@ internal sealed record PrincipalSubmissionResultResponse(
     IntakeDecision? Decision,
     IntakeAllocationFailureKind? AllocationFailure,
     string? FailureCode,
-    string? CaseReference);
+    string? CaseReference,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 /// <summary>
 /// Composition for the configuration-gated Principal API. Nothing here is
@@ -226,7 +227,8 @@ public static class PrincipalApiEndpoints
                 result.Decision,
                 result.AllocationFailure,
                 result.FailureCode,
-                result.CaseReference),
+                result.CaseReference,
+                result.FilesAlreadyHeld),
             PrincipalInstructionJson.Options);
     }
 

@@ -33,6 +33,62 @@ public sealed class ImageCaseCustodyIntegrationTests
 {
     private static readonly byte[] PngBytes = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
 
+    private static byte[] Photograph(int index) => index == 0 ? PngBytes : [.. PngBytes, (byte)index];
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task FoldKeepsTheHeldFilesAtTheirSourceAndMovesOnlyNewPictures(int held)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+        await processor.ExecuteAsync(
+            await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), CancellationToken.None);
+        var ids = await PhotographIdsAsync(services, receipts);
+        var (caseId, root) = await SeedCaseWithFolderAsync(services, receipts[0], "IMG26017", imagesComplete: false);
+        var custody = services.GetRequiredService<ICaseArtifactCustody>();
+        for (var index = 0; index < held; index++)
+        {
+            var bytes = Photograph(index);
+            await using var stream = new MemoryStream(bytes);
+            var result = await custody.RetainAsync(new(StaffActor(), caseId, null, $"prior-{index}",
+                $"prior-{index}", "existing.png", "image/png", bytes.Length,
+                Convert.ToHexStringLower(SHA256.HashData(bytes)), stream, DocumentSemanticRole.Image,
+                DocumentSource.StaffUpload), CancellationToken.None);
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
+        }
+
+        var merge = await LinkAndMergeAsync(services, record, receipts, caseId);
+        await processor.ExecuteAsync(merge, CancellationToken.None);
+        await processor.ExecuteAsync(merge, CancellationToken.None);
+
+        await using var db = await contexts.CreateDbContextAsync();
+        var source = await db.ImageIntakes.SingleAsync(item => item.Id == record.Id);
+        Assert.Equal("merged", source.CustodyState);
+        Assert.Equal($"cases/{record.Id:N}", source.CustodyRootRemoteId);
+        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>()
+            .CountAsync(item => item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.Image));
+        Assert.Single(await db.CaseWorkflowEvents.Where(item =>
+            item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+        Assert.Equal(held == 1, (await db.Cases.SingleAsync(item => item.Id == caseId)).ImagesComplete);
+        var files = await db.IntakeAssets.Where(item => ids.Contains(item.Id)).ToDictionaryAsync(item => item.Id);
+        for (var index = 0; index < ids.Length; index++)
+        {
+            var file = files[ids[index]];
+            Assert.Equal(index < held ? source.CustodyRootRemoteId : root, file.BoxParentFolderId);
+            var name = $"{index + 1:000}-{file.Id:N}";
+            var path = Path.Combine(factory.ArtifactDirectory, "custody", "cases");
+            Assert.Equal(index < held, File.Exists(Path.Combine(path, record.Id.ToString("N"), "images", name, "content")));
+            Assert.Equal(index >= held, File.Exists(Path.Combine(path, caseId.ToString("N"), "images", name, "content")));
+        }
+    }
+
     private static ActionActor StaffActor() => ActionActor.Staff(
         DevelopmentOfflineIdentity.AdministratorId,
         [StaffRole.Administrator]);
@@ -348,7 +404,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         var secondImagePath = Path.Combine(
             custodyRootDirectory, "images", $"002-{sourceAssetIds[1]:N}", "content");
         Assert.Equal(pngBytes, await File.ReadAllBytesAsync(firstImagePath));
-        Assert.Equal(pngBytes, await File.ReadAllBytesAsync(secondImagePath));
+        Assert.Equal(Photograph(1), await File.ReadAllBytesAsync(secondImagePath));
 
         // Staff crop and tag the first photograph on the record, before any
         // Case has it.
@@ -444,7 +500,7 @@ public sealed class ImageCaseCustodyIntegrationTests
             await File.ReadAllBytesAsync(Path.Combine(
                 caseImagesDirectory, $"001-{sourceAssetIds[0]:N}", "content")));
         Assert.Equal(
-            pngBytes,
+            Photograph(1),
             await File.ReadAllBytesAsync(Path.Combine(
                 caseImagesDirectory, $"002-{sourceAssetIds[1]:N}", "content")));
 
@@ -522,7 +578,7 @@ public sealed class ImageCaseCustodyIntegrationTests
                     CancellationToken.None));
             using var buffer = new MemoryStream();
             await download.Content.CopyToAsync(buffer);
-            Assert.Equal(pngBytes, buffer.ToArray());
+            Assert.Equal(Photograph(index), buffer.ToArray());
         }
 
         // The Overview came from the record, and it is the one image the
@@ -617,7 +673,7 @@ public sealed class ImageCaseCustodyIntegrationTests
                         CancellationToken.None));
                 using var buffer = new MemoryStream();
                 await download.Content.CopyToAsync(buffer);
-                Assert.Equal(PngBytes, buffer.ToArray());
+                Assert.Equal(Photograph(image.Ordinal - 2), buffer.ToArray());
             }
         }
 
@@ -1196,7 +1252,7 @@ public sealed class ImageCaseCustodyIntegrationTests
             .GetAsync(caseId, StaffActor(), CaseWorkSelector.Current);
         var photograph = Assert.Single(preview!.Photos);
         Assert.Equal(inReportOccurrenceId, photograph.OccurrenceId);
-        Assert.Equal(PngBytes, await photograph.OpenAsync());
+        Assert.Equal(Photograph(1), await photograph.OpenAsync());
     }
 
     /// <summary>
@@ -1998,7 +2054,7 @@ public sealed class ImageCaseCustodyIntegrationTests
             client,
             form.AntiforgeryToken,
             form.ExternalReceiptToken,
-            [.. fileNames.Select(name => (name, "image/png", PngBytes))]);
+            [.. fileNames.Select((name, index) => (name, "image/png", Photograph(index)))]);
         var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
         var group = await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId);
         var memberReceiptIds = new List<Guid>();

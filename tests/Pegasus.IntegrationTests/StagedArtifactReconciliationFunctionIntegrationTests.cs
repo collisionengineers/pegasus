@@ -1025,6 +1025,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             CancellationToken cancellationToken) =>
             throw UnexpectedCall();
 
+        public Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+            Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
         public Task<Guid?> GetCasePrincipalIdAsync(
             Guid caseId,
             CancellationToken cancellationToken) =>

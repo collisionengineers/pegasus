@@ -15,6 +15,18 @@ public sealed class PhotoCaptureFilingTests
     private static readonly DateTimeOffset Cutoff = Now.AddHours(-3);
 
     [Fact]
+    public void APhotographAlreadyHeldSettlesWithoutCountingAsANewFiling()
+    {
+        var picture = Filing(PhotoCaptureItemKind.Overview, intakeReceipt: true, LinkedHere(bySystem: true)) with
+        {
+            FilingStarted = true,
+            AlreadyHeld = true
+        };
+        Assert.Equal(PhotoCaptureFilingState.AlreadyHeld, PhotoCaptureFiling.StateOf(picture, CaseId, Cutoff));
+        Assert.False(picture.Filed);
+    }
+
+    [Fact]
     public void AKeptFileWithNoReceiptHoldsTheReach()
     {
         var paperwork = Filing(PhotoCaptureItemKind.Paperwork, intakeReceipt: false, link: null);

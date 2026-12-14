@@ -1144,7 +1144,9 @@ public static class CaseWorkspaceLabels
         /// The words on a History entry or note, without its actor and time.
         /// </summary>
         public static string? EntryWords(string eventType, string? reason) =>
-            eventType == "report_sent_mark_removed"
+            eventType == Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent
+                ? OperatorLabels.DuplicateImageHistory
+                : eventType == "report_sent_mark_removed"
                 ? "Report sent mark removed."
                 : eventType == $"state_{CaseLifecycleState.ReportPreparation}"
                 && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)

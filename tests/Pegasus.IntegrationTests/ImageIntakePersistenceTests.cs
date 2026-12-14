@@ -1909,8 +1909,10 @@ public sealed class ImageIntakePersistenceTests
     /// photographs, crop and tags included, onto that Case, completing its
     /// images (operator, 26 October 2026).
     /// </summary>
-    [Fact]
-    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase(bool held)
     {
         var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
         using var factory = new IntakeWebApplicationFactory(
@@ -2015,6 +2017,16 @@ public sealed class ImageIntakePersistenceTests
                 .SingleAsync();
         }
 
+        if (held)
+        {
+            var picture = Convert.FromBase64String(TinyPngBase64);
+            await using var bytes = new MemoryStream(picture);
+            var result = await services.GetRequiredService<ICaseArtifactCustody>().RetainAsync(
+                new(StaffActor(), instruction.CaseId, null, "earlier", "earlier", "earlier.png", "image/png",
+                    picture.Length, EfDocumentCustodyStore.ComputeSha256(picture), bytes,
+                    DocumentSemanticRole.Image, DocumentSource.StaffUpload), CancellationToken.None);
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
+        }
         var copy = services.GetRequiredService<Pegasus.Core.Triage.IProcessQueuedTriageCaseFiles>();
         await copy.ExecuteAsync(copyWorkId, CancellationToken.None);
         // A replay of completed work copies nothing again.
@@ -2029,6 +2041,17 @@ public sealed class ImageIntakePersistenceTests
                     && occurrence.SemanticRole == DocumentSemanticRole.Image
                 select new { Occurrence = occurrence, version.FileName, version.CustodyStatus })
             .ToListAsync());
+        if (held)
+        {
+            Assert.Equal("earlier.png", copied.FileName);
+            Assert.Single(await context.CaseWorkflowEvents.Where(item =>
+                item.CaseId == instruction.CaseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+            Assert.False(await context.Cases.Where(item => item.Id == instruction.CaseId)
+                .Select(item => item.ImagesComplete).SingleAsync());
+            Assert.Equal("completed", await context.ExternalWorkItems.Where(item => item.Id == copyWorkId)
+                .Select(item => item.State).SingleAsync());
+            return;
+        }
         Assert.Equal("vehicle.png", copied.FileName);
         Assert.Equal(DocumentCustodyStatus.Confirmed, copied.CustodyStatus);
         Assert.Equal(ImageTagVocabulary.OverviewId, Assert.Single(await context.Set<DocumentOccurrenceTagEntity>()

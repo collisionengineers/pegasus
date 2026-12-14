@@ -60,7 +60,8 @@ internal sealed record IntakeToolDetail(
     string? InspectionAddressResolvedByKind,
     string? InspectionAddressResolvedBy,
     IReadOnlyList<IntakeToolFile> Files,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 internal sealed record IntakeActionToolResult(
     Guid ReceiptId,
@@ -76,7 +77,8 @@ internal sealed record IntakeActionToolResult(
     string? InspectionAddressResolvedValue,
     string OperationKey,
     Guid? ImageIntakeId = null,
-    string? ImageIntakeReference = null);
+    string? ImageIntakeReference = null,
+    IReadOnlyList<string>? FilesAlreadyHeld = null);
 
 internal sealed record CaseCreateToolResult(
     Guid CaseId,
@@ -134,6 +136,7 @@ internal sealed record IntakeSubmitToolResult(
 /// </summary>
 [McpServerToolType]
 internal sealed class IntakeMcpTools(
+    IUploadImageReview imageFilings,
     ListIntakeByCursor listIntake,
     IIntakeSubmission intakeSubmission,
     IGetIntake getIntake,
@@ -375,7 +378,8 @@ internal sealed class IntakeMcpTools(
                             asset.ContentLength,
                             asset.CustodyState.ToString()))
                         .ToArray(),
-                    context.TraceIdentifier);
+                    context.TraceIdentifier,
+                    await imageFilings.FilesAlreadyHeldAsync([receipt.Id], receipt.CurrentCaseId, cancellationToken));
             },
             cancellationToken);
     }
@@ -583,7 +587,10 @@ internal sealed class IntakeMcpTools(
                     ReceiptVersion: null,
                     InspectionAddressState: null,
                     InspectionAddressResolvedValue: null,
-                    key);
+                    key,
+                    FilesAlreadyHeld: result.State.CaseId is { } caseId
+                        ? await imageFilings.FilesAlreadyHeldAsync([receiptId], caseId, cancellationToken)
+                        : []);
             })),
             cancellationToken);
     }

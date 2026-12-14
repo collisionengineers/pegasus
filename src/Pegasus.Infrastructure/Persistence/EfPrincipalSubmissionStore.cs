@@ -55,6 +55,20 @@ internal sealed class EfPrincipalSubmissionStore(
         return await ReadAsync(context, id, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+        Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await (
+            from file in context.IntakeAssets
+            join decision in context.Set<CaseImageFilingEntity>() on file.Id equals decision.IntakeAssetId
+            join destination in context.Cases on decision.CaseId equals destination.Id
+            where file.IntakeReceiptId == receiptId && destination.PrincipalId == principalId
+                && destination.Reference == caseReference && !decision.OwnsHash && decision.ReleasedAtUtc == null
+            orderby file.FileName, file.Id
+            select file.FileName).ToArrayAsync(cancellationToken);
+    }
+
     public async Task<Guid?> GetCasePrincipalIdAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

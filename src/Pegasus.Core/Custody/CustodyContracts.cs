@@ -12,6 +12,9 @@ public sealed record CaseCustodyRoot(
     string RemoteId,
     string Reference);
 
+/// <summary>The exact stored file identities to move and to leave in the source folder.</summary>
+public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<string> Keep);
+
 public sealed record IntakeSourceCustodyReference(
     Guid IntakeReceiptId,
     string SourceFileName,
@@ -238,6 +241,18 @@ public interface ICaseCustody
     {
         await leaseGuard.RequireCurrentAsync(cancellationToken);
         await MergeImageCaseContentsAsync(imageRoot, caseRoot, operationKey, cancellationToken);
+    }
+
+    Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        if (files.Keep.Count != 0)
+        {
+            throw new NotSupportedException("The adapter cannot leave selected files in the source folder.");
+        }
+        return MergeImageCaseContentsAsync(imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken);
     }
 }
 
@@ -695,7 +710,7 @@ public interface IProcessQueuedCustody
     Task ExecuteAsync(Guid workId, CancellationToken cancellationToken);
 }
 
-public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown }
+public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown, AlreadyHeld }
 
 /// <summary>
 /// Which of a Case's Box folders a retained artifact is filed in: the Case
@@ -729,7 +744,10 @@ public sealed record CaseArtifactCustodyRequest(
     string? RetainedStorageKey = null,
     string? SeriesIdentity = null,
     long? ExpectedAssociationVersion = null,
-    IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null);
+    IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null,
+    Guid? ImageReservationId = null,
+    UploadImageOverride? Override = null,
+    string? DuplicateArrival = null);
 
 public sealed record CaseArtifactFilingProof(
     Guid AssetId, Guid VersionId, string? BoxFileId, string? BoxVersionId, string? CaseRootRemoteId);
@@ -750,7 +768,8 @@ public sealed record CaseArtifactCustodyResult(
 /// </summary>
 public sealed record CaseArtifactVersionRequest(
     ActionActor Actor, Guid CaseId, Guid OccurrenceId, string FileName, string MediaType,
-    long ContentLength, string Sha256, Stream Content);
+    long ContentLength, string Sha256, Stream Content,
+    string? ArrivalKey = null);
 
 /// <summary>
 /// Box definitively said that the configured holding folder does not exist.

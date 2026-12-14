@@ -26,7 +26,8 @@ public sealed class UploadGroupStatusModel(
     DiscardIntakeSubmissionGroup discardSubmission,
     IDeclineImageMatch declineImageMatch,
     GetUnidentifiedItemContext unidentifiedContexts,
-    TimeProvider timeProvider) : UploadReviewPageModel(caseDecision, unidentifiedContexts)
+    TimeProvider timeProvider,
+    IUploadImageReview images) : UploadReviewPageModel(caseDecision, unidentifiedContexts, images, group: true)
 {
     private readonly IUploadCaseDecision _caseDecision = caseDecision;
 
@@ -77,7 +78,7 @@ public sealed class UploadGroupStatusModel(
             // An uploaded image, or a photograph pulled out of a document, is
             // drawn once custody has confirmed it, so the page looks again
             // until it has.
-            if (Receipts.Values.Any(UploadReviewFile.AwaitsCustody))
+            if (Group.Discard is null && Receipts.Values.Any(AwaitsCustody))
             {
                 return UploadStatusRefresh.MinimumMilliseconds;
             }
@@ -455,6 +456,10 @@ public sealed class UploadGroupStatusModel(
             return NotFound();
         }
 
+        if (actor is not null && state.Group.Channel == IntakeSourceChannel.ManualUpload)
+        {
+            await LoadPicturesAsync(id, actor, cancellationToken);
+        }
         _state = state;
         Group = state.Group;
         Statuses = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Status);
@@ -584,6 +589,7 @@ public sealed class UploadGroupStatusModel(
             UploadCaseConfirmation?.Input.OperationId ?? UploadCaseDraft?.OperationId ?? Guid.NewGuid(),
             receiptVersions)
         {
+            Pictures = Pictures,
             NowUtc = timeProvider.GetUtcNow(),
             AutoRefreshMilliseconds = autoRefreshMilliseconds,
             StatusUrl = $"/Upload/Group/{id:D}?handler=Status",
@@ -652,6 +658,7 @@ public sealed class UploadGroupStatusModel(
         var (label, tone) = (Group.Discard, status?.Status, outcome?.Kind) switch
         {
             (not null, _, _) => (Labels.StateDiscarded, string.Empty),
+            _ when PictureOmitted(member.StagedReceiptId) => (OperatorLabels.DuplicateImageNotice, string.Empty),
             _ when retrying => (Labels.StateRetrying, "is-running"),
             (_, null or QueuedIntakeStatusKind.Received, _) => (Labels.StateReceived, "is-running"),
             (_, QueuedIntakeStatusKind.Processing, _) => (Labels.StateProcessing, "is-running"),

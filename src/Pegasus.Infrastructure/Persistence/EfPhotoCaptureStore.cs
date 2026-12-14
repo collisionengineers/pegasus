@@ -931,6 +931,9 @@ public sealed class EfPhotoCaptureStore(
                     history.IntakeReceiptId == item.IntakeReceiptId
                     && history.CaseId == caseId
                     && history.EventType == started),
+                AlreadyHeld = caseId != null && context.Set<CaseImageFilingEntity>().Any(filing =>
+                    filing.CaseId == caseId && filing.IntakeAssetId == item.IntakeAssetId && item.IntakeAssetId != null
+                    && !filing.OwnsHash && filing.ReleasedAtUtc == null),
                 Filed = caseId != null && context.IntakeMutationHistory.Any(history =>
                     history.IntakeReceiptId == item.IntakeReceiptId
                     && history.CaseId == caseId
@@ -959,8 +962,9 @@ public sealed class EfPhotoCaptureStore(
                             && !PhotoCaptureIntakeRules.FollowsRecordMerge(row.Link.ActorKind, row.Link.ActorSubjectId),
                         row.Link.LinkedAtUtc),
                 row.FilingStarted,
-                row.Filed,
-                row.ExhaustedAtUtc))
+                row.Filed && !row.AlreadyHeld,
+                row.ExhaustedAtUtc,
+                row.AlreadyHeld && row.Filed))
             .ToArray();
     }
 

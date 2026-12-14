@@ -9,9 +9,9 @@ public sealed class CaseImageFilingTests
     [Theory]
     [InlineData(DocumentSemanticRole.Image, "image/jpeg", true)]
     [InlineData(DocumentSemanticRole.Image, " IMAGE/PNG ", true)]
-    [InlineData(DocumentSemanticRole.Image, "image/webp", false)]
-    [InlineData(DocumentSemanticRole.Image, "image/svg+xml", false)]
-    [InlineData(DocumentSemanticRole.Image, "application/pdf", false)]
+    [InlineData(DocumentSemanticRole.Image, "image/webp", true)]
+    [InlineData(DocumentSemanticRole.Image, "image/svg+xml", true)]
+    [InlineData(DocumentSemanticRole.Image, "application/pdf", true)]
     [InlineData(DocumentSemanticRole.Other, "image/jpeg", false)]
     [InlineData(DocumentSemanticRole.ValuationEvidence, "image/png", false)]
     [InlineData(DocumentSemanticRole.Instruction, "application/pdf", false)]
@@ -24,23 +24,23 @@ public sealed class CaseImageFilingTests
     }
 
     [Fact]
-    public void IdenticalBytesHaveOneCandidateOwnerAndEachArrivalKeepsItsUploadIdentity()
+    public void IdenticalBytesKeepTheirFilingOrderAndEachArrivalKeepsItsUploadIdentity()
     {
         var asset = Guid.NewGuid();
         var staged = Guid.NewGuid();
         var images = CaseImageFiling.Prepare(
         [
             new("paperwork", DocumentSemanticRole.Other, "image/jpeg", Hash),
-            new("z", DocumentSemanticRole.Image, "image/jpeg", Hash.ToUpperInvariant(), IntakeAssetId: asset),
+            new(" z ", DocumentSemanticRole.Image, "image/jpeg", Hash.ToUpperInvariant(), IntakeAssetId: asset),
             new("a", DocumentSemanticRole.Image, "image/png", Hash, StagedReceiptId: staged),
             new("b", DocumentSemanticRole.Image, "image/jpeg", Hash)
         ]);
 
         Assert.Equal(
             [
-                new CaseImageFiling("z", Hash, asset, null, FirstForHash: true),
-                new CaseImageFiling("a", Hash, null, staged, FirstForHash: false),
-                new CaseImageFiling("b", Hash, null, null, FirstForHash: false)
+                new CaseImageFiling("z", Hash, asset, null, Ordinal: 0),
+                new CaseImageFiling("a", Hash, null, staged, Ordinal: 1),
+                new CaseImageFiling("b", Hash, null, null, Ordinal: 2)
             ],
             images);
     }
@@ -54,9 +54,8 @@ public sealed class CaseImageFilingTests
             new("full-size", DocumentSemanticRole.Image, "image/jpeg", new string('b', 64))
         ]);
 
-        Assert.Collection(images,
-            compressed => Assert.True(compressed.FirstForHash),
-            original => Assert.True(original.FirstForHash));
+        Assert.Equal(2, images.Count);
+        Assert.NotEqual(images[0].Sha256, images[1].Sha256);
     }
 
     [Fact]
@@ -64,7 +63,7 @@ public sealed class CaseImageFilingTests
     {
         var staged = Guid.NewGuid();
         var asset = Guid.NewGuid();
-        var incoming = new CaseImageFiling("upload", Hash, null, staged, FirstForHash: true);
+        var incoming = new CaseImageFiling("upload", Hash, null, staged, Ordinal: 0);
         var processed = incoming with { IntakeAssetId = asset };
 
         Assert.True(processed.Matches(Hash, null, staged));
@@ -79,7 +78,7 @@ public sealed class CaseImageFilingTests
     public void WithoutAStagedReceiptTheAssetMustMatchExactly()
     {
         var asset = Guid.NewGuid();
-        var image = new CaseImageFiling("linked", Hash, asset, null, FirstForHash: true);
+        var image = new CaseImageFiling("linked", Hash, asset, null, Ordinal: 0);
 
         Assert.True(image.Matches(Hash, asset, null));
         Assert.False(image.Matches(Hash, null, null));

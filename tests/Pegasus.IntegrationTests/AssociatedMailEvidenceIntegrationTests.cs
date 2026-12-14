@@ -428,6 +428,32 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// over file is named once on the Case's history, in the reader's words.
     /// </summary>
     [Fact]
+    public async Task ASecondMailWithFourHeldPhotosFilesItsCarrierAndOnlyOneDuplicateHistoryLine()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services,
+            FollowUp() with { FileName = "second.eml" });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider
+            .GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, default));
+        Assert.Equal(caseId, receipt.CurrentCaseId);
+        await scope.ServiceProvider.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>().ExecuteAsync(receipt);
+
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var filed = db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == caseId);
+        Assert.Equal(4, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.Image));
+        Assert.Equal(2, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.OriginalSource));
+        Assert.Equal(2, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.Correspondence));
+        Assert.Equal(4, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId && !row.OwnsHash));
+        Assert.Single(await db.CaseWorkflowEvents.Where(row =>
+            row.CaseId == caseId && row.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+        Assert.Single(await db.IntakeMutationHistory.Where(row => row.IntakeReceiptId == receiptId
+            && row.EventType == "intake_case_evidence_promotion_completed").ToListAsync());
+    }
+
+    [Fact]
     public async Task AMatchedFollowUpNamesItsPassedOverFileOnTheCaseHistory()
     {
         using var factory = new IntakeWebApplicationFactory();

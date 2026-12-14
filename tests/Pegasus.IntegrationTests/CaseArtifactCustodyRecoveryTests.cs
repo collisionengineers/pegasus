@@ -32,6 +32,137 @@ namespace Pegasus.IntegrationTests;
 
 public sealed class CaseArtifactCustodyRecoveryTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MovingPendingMailReleasesItsHashAndDependentSkipsIncludingPreReservationVersions(bool tracked)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var elsewhere = await SeedCaseAsync(database, sequence: 2);
+        var request = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, "picture"u8.ToArray());
+        await using var content = request.Content;
+        var receipt = request.IntakeReceiptId!.Value;
+        var asset = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        var now = DateTimeOffset.UtcNow;
+        await using var db = await database.CreateContextAsync();
+        var owner = new CaseImageCandidate(request.OperationKey, DocumentSemanticRole.Image,
+            "image/jpeg", request.Sha256, asset);
+        var repeat = new CaseImageCandidate("second", DocumentSemanticRole.Image, "image/jpeg", request.Sha256);
+        var versionId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(CancellationToken.None))
+        {
+            if (tracked)
+            {
+                var decisions = await EfDocumentCustodyStore.ReserveCaseImagesAsync(
+                    db, caseId, [owner], now, CancellationToken.None);
+                decisions[owner.OperationKey].VersionId = versionId;
+            }
+            db.AddRange(
+                new CaseDocumentEntity
+                {
+                    Id = documentId, CaseId = caseId, Ordinal = 2, SourceOccurrenceIdentity = request.OccurrenceIdentity
+                },
+                new DocumentVersionEntity
+                {
+                    Id = versionId, DocumentId = documentId, Version = 1, FileName = "picture.jpg",
+                    MediaType = "image/jpeg", ContentLength = request.ContentLength, Sha256 = request.Sha256,
+                    CustodyStatus = DocumentCustodyStatus.Pending, PendingContentStorageKey = "retained",
+                    IsCurrent = true, CreatedAtUtc = now, CreatedBy = "test"
+                },
+                new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = caseId, DocumentId = documentId, VersionId = versionId,
+                    Ordinal = 2, SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.Intake,
+                    OperationKey = request.OperationKey, SourceOccurrenceIdentity = request.OccurrenceIdentity,
+                    RecordedAtUtc = now
+                });
+            await db.SaveChangesAsync();
+            var held = await EfDocumentCustodyStore.ReserveCaseImagesAsync(
+                db, caseId, [repeat], now, CancellationToken.None);
+            Assert.False(held[repeat.OperationKey].OwnsHash);
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, now, CancellationToken.None);
+            Assert.Null(held[repeat.OperationKey].ReleasedAtUtc);
+            var association = await db.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receipt);
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, now, CancellationToken.None,
+                withdrawing: true);
+            association.CaseId = elsewhere;
+            association.Version++;
+            await db.SaveChangesAsync();
+            Assert.NotNull(held[repeat.OperationKey].ReleasedAtUtc);
+            await transaction.CommitAsync();
+        }
+        await using var next = await db.Database.BeginReadCommittedAsync(CancellationToken.None);
+        var retry = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId, [repeat], now, CancellationToken.None);
+        Assert.True(retry[repeat.OperationKey].OwnsHash);
+        await next.CommitAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcurrentDirectAndRetainedFilingWriteOnceAndWhatsAppOmitsSilently(bool directFirst)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var remote = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var content = new SuccessfulContentStore(async () =>
+        {
+            remote.TrySetResult();
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        });
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var documents = new EfDocumentCustodyStore(contexts, content, TimeProvider.System, cache);
+        var custody = new EfCaseArtifactCustody(contexts, content, new MemoryArtifactStore(), TimeProvider.System);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await services.GetRequiredService<ILeaseCaseForEdit>()
+            .ClaimAsync(new(caseId, 0, staff, "whatsapp-lease"), CancellationToken.None);
+        var photo = "synthetic picture"u8.ToArray();
+        var direct = new AddCaseDocumentCommand(caseId, "chat.jpg", "image/jpeg", photo, DocumentSemanticRole.Image,
+            DocumentSource.StaffUpload, "whatsapp:picture", staff, "hand-file", lease.Version, lease.Token, FromWhatsApp: true);
+        async Task<CaseArtifactCustodyResult> RetainAsync()
+        {
+            await using var stream = new MemoryStream(photo);
+            return await custody.RetainAsync(new(ActionActor.SystemWorker("intake-processing"), caseId, null,
+                "received", "burst", "received.jpg", "image/jpeg", photo.Length,
+                EfDocumentCustodyStore.ComputeSha256(photo), stream, DocumentSemanticRole.Image, DocumentSource.Intake),
+                CancellationToken.None);
+        }
+
+        if (directFirst)
+        {
+            Assert.False((await documents.ExecuteAsync(direct)).AlreadyHeld);
+            Assert.Equal(CaseArtifactCustodyDisposition.AlreadyHeld, (await RetainAsync()).Disposition);
+        }
+        else
+        {
+            var receiving = RetainAsync();
+            await remote.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            try
+            {
+                // Pending with verified retained bytes is already held.
+                Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
+            }
+            finally
+            {
+                resume.TrySetResult();
+            }
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await receiving).Disposition);
+            Assert.True((await documents.ExecuteAsync(direct)).AlreadyHeld);
+            Assert.True((await documents.ExecuteAsync(direct)).IsReplay);
+        }
+
+        Assert.Equal(1, content.WriteCount);
+        await using var db = await database.CreateContextAsync();
+        Assert.Single(await db.Set<DocumentOccurrenceEntity>().ToListAsync());
+        Assert.False(await db.CaseWorkflowEvents.AnyAsync(row => row.EventType == CaseImageFiling.DuplicateEvent));
+    }
+
     [Fact]
     public async Task HoldingCustodyResolvesTheIntakeAssetByItsNFormatGuidAndConfirmsOneBoxFile()
     {

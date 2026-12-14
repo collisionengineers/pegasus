@@ -24,7 +24,8 @@ public sealed class UploadStatusModel(
     IIntakeSubmissionGroupStore submissionGroups,
     IDeclineImageMatch declineImageMatch,
     GetUnidentifiedItemContext unidentifiedContexts,
-    TimeProvider timeProvider) : UploadReviewPageModel(caseDecision, unidentifiedContexts)
+    TimeProvider timeProvider,
+    IUploadImageReview images) : UploadReviewPageModel(caseDecision, unidentifiedContexts, images, group: false)
 {
     public QueuedIntakeStatus Status { get; private set; } = null!;
 
@@ -49,7 +50,7 @@ public sealed class UploadStatusModel(
             ? null
             : Status.Status is QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing
                 ? UploadStatusRefresh.DelayMilliseconds(Status, timeProvider.GetUtcNow())
-                : UploadReviewFile.AwaitsCustody(Receipt)
+                : AwaitsCustody(Receipt)
                     ? UploadStatusRefresh.MinimumMilliseconds
                     : null;
 
@@ -113,6 +114,7 @@ public sealed class UploadStatusModel(
             }
 
             _isDiscarded = group?.Discard is not null;
+            await LoadPicturesAsync(id, actor, cancellationToken);
             if (!_isDiscarded && status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed)
             {
                 Outcome = await outcomeQueries.BuildAsync(
@@ -147,6 +149,7 @@ public sealed class UploadStatusModel(
         if (status.Status is not (QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing)
             && TryGetActor(out var actor))
         {
+            await LoadPicturesAsync(id, actor, cancellationToken);
             Receipt = await getIntake.ExecuteAsync(
                 new(status.ProcessedReceiptId ?? status.StagedReceiptId, actor), cancellationToken);
         }
@@ -288,6 +291,7 @@ public sealed class UploadStatusModel(
             UploadCaseConfirmation?.Input.OperationId ?? UploadCaseDraft?.OperationId ?? Guid.NewGuid(),
             new Dictionary<Guid, long> { [attachReceiptId] = receiptVersion })
         {
+            Pictures = Pictures,
             NowUtc = timeProvider.GetUtcNow(),
             AutoRefreshMilliseconds = AutomaticRefreshMilliseconds,
             StatusUrl = $"/Upload/Status/{id:D}?handler=Status",
@@ -336,6 +340,10 @@ public sealed class UploadStatusModel(
             return (Labels.StateDiscarded, string.Empty);
         }
 
+        if (PictureOmitted(Status.StagedReceiptId))
+        {
+            return (OperatorLabels.DuplicateImageNotice, string.Empty);
+        }
         if (IsRetrying(Status))
         {
             return (Labels.StateRetrying, "is-running");

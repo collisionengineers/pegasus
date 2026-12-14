@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -328,6 +329,93 @@ public sealed class GroupedImageIntakeConcurrencyTests
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADeclaredImageAbandonedBeforeProcessingReleasesItsClaim(bool poisoned)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "DUP-ABANDONED-01");
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadAsync(client, form.AntiforgeryToken, "waiting.png", "image/png",
+            TinyPngBytes, form.ExternalReceiptToken, declaredCaseId: caseId);
+        Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var stage = await db.IntakeStagedReceipts.SingleAsync(row => row.ExternalReceiptToken == form.ExternalReceiptToken);
+        var original = await db.Set<CaseImageFilingEntity>().AsNoTracking().SingleAsync(row =>
+            row.StagedReceiptId == stage.Id && row.OwnsHash);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        var now = DateTimeOffset.UtcNow;
+        if (poisoned)
+        {
+            await store.MarkPoisonedAsync(stage.Id, now, CancellationToken.None);
+        }
+        else
+        {
+            var work = await db.IntakeWorkItems.SingleAsync(row => row.StagedReceiptId == stage.Id);
+            work.State = "processing";
+            work.LeaseToken = Guid.NewGuid().ToString("N");
+            work.AttemptCount = 5;
+            work.LeaseExpiresAtUtc = now.AddMinutes(-1);
+            await db.SaveChangesAsync();
+            await store.RecoverInterruptedWorkAsync(now, now.AddMinutes(-5), 10, CancellationToken.None);
+        }
+
+        var ended = await db.Set<CaseImageFilingEntity>().AsNoTracking().SingleAsync(row => row.Id == original.Id);
+        Assert.False(ended.OwnsHash);
+        Assert.NotNull(ended.ReleasedAtUtc);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(CancellationToken.None);
+        var retry = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId,
+            [new(original.OperationKey, DocumentSemanticRole.Image, stage.MediaType, stage.SourceHash,
+                StagedReceiptId: stage.Id)], now, CancellationToken.None);
+        Assert.True(retry[original.OperationKey].OwnsHash);
+        await transaction.CommitAsync();
+    }
+
+    [Fact]
+    public async Task ADeclaredUploadAfterStaffRemovalOffersAnOverrideAndNeverRestoresTheOldVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "DUP-REMOVED-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
+        async Task<Guid> SubmitAsync(string name)
+        {
+            var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+            var upload = await IntakeWebDriver.PostUploadAsync(client, form.AntiforgeryToken, name, "image/png",
+                TinyPngBytes, form.ExternalReceiptToken, declaredCaseId: caseId);
+            await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+            await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+            return await db.IntakeStagedReceipts.Where(row => row.ExternalReceiptToken == form.ExternalReceiptToken)
+                .Select(row => row.Id).SingleAsync();
+        }
+
+        await SubmitAsync("first.png");
+        await using var check = await (await factory.DatabaseAsync).CreateContextAsync();
+        var old = await check.Set<CaseImageFilingEntity>()
+            .SingleAsync(row => row.CaseId == caseId && row.OwnsHash);
+        var removed = await check.Set<DocumentVersionEntity>().SingleAsync(row => row.Id == old.VersionId);
+        removed.IsLogicallyRemoved = true;
+        removed.IsCurrent = false;
+        await check.SaveChangesAsync();
+
+        var repeated = await SubmitAsync("renamed.png");
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Status/{repeated:D}");
+        Assert.Contains("data-upload-override", html, StringComparison.Ordinal);
+        Assert.Contains("renamed.png", html, StringComparison.Ordinal);
+        Assert.Contains("A duplicate image was found.", html, StringComparison.Ordinal);
+        Assert.True((await check.Set<DocumentVersionEntity>().AsNoTracking()
+            .SingleAsync(item => item.Id == removed.Id)).IsLogicallyRemoved);
+        Assert.Single(await check.Set<DocumentOccurrenceEntity>().Where(item =>
+            item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.Image).ToListAsync());
+    }
+
     [Fact]
     public async Task ADuplicateManualUploadWhoseFilesAreAllOnOneCaseClosesAsDiscardedWithZeroImageRecordsUnidentifiedOrHolding()
     {
@@ -338,6 +426,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
             factory, client, "AB12 CDE", "DUP-CLOSE-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
 
         byte[] photoOne = [.. TinyPngBytes, 1];
         byte[] photoTwo = [.. TinyPngBytes, 2];
@@ -407,6 +496,55 @@ public sealed class GroupedImageIntakeConcurrencyTests
         Assert.Contains("Upload discarded", groupHtml, StringComparison.Ordinal);
         var singleHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Status/{singleStagedId:D}");
         Assert.Contains("Upload discarded", singleHtml, StringComparison.Ordinal);
+
+        Assert.Contains("A duplicate image was found.", singleHtml, StringComparison.Ordinal);
+        Assert.Contains("data-upload-override", singleHtml, StringComparison.Ordinal);
+        Assert.Equal(2, groupHtml.Split("data-upload-override", StringSplitOptions.None).Length - 1);
+
+        await using (var review = factory.Services.CreateAsyncScope())
+        {
+            var staff = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var pictures = await review.ServiceProvider.GetRequiredService<IUploadImageReview>()
+                .ListAsync(groupId, true, staff, CancellationToken.None);
+            Assert.Equal(2, pictures.Count);
+            var choice = pictures[0];
+            var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            async Task OverrideAsync(Guid surface, Guid destination, long version)
+            {
+                using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = antiforgery,
+                    ["filingId"] = choice.FilingId.ToString("D"),
+                    ["caseVersion"] = version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["confirmedCaseId"] = destination.ToString("D")
+                });
+                using var response = await client.PostAsync($"/Upload/Group/{surface:D}?handler=Override", body);
+                Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            }
+
+            await OverrideAsync(groupId, Guid.Empty, choice.CaseVersion);
+            await OverrideAsync(groupId, Guid.NewGuid(), choice.CaseVersion);
+            await OverrideAsync(Guid.NewGuid(), caseId, choice.CaseVersion);
+            await OverrideAsync(groupId, caseId, choice.CaseVersion - 1);
+            await using var check = await (await factory.DatabaseAsync).CreateContextAsync();
+            var decisions = check.Set<CaseImageFilingEntity>().AsNoTracking().Where(item => item.CaseId == caseId);
+            Assert.False(await decisions.AnyAsync(item => item.OverriddenAtUtc != null));
+            await OverrideAsync(groupId, caseId, choice.CaseVersion);
+            await OverrideAsync(groupId, caseId, choice.CaseVersion);
+            var overridden = await decisions.SingleAsync(item => item.OverriddenAtUtc != null);
+            Assert.Equal(choice.FilingId, overridden.Id);
+            Assert.False(overridden.OwnsHash);
+            Assert.NotNull(overridden.VersionId);
+            Assert.Equal(staff.SubjectId, overridden.OverriddenBy);
+            Assert.Equal(2, await decisions.CountAsync(item => item.OwnsHash));
+            Assert.Equal(3, await check.Set<DocumentOccurrenceEntity>().CountAsync(item =>
+                item.CaseId == caseId && item.SemanticRole == DocumentSemanticRole.Image));
+            Assert.False(await check.CaseWorkflowEvents.AnyAsync(item =>
+                item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent));
+            var reviewed = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
+            Assert.Contains("Upload discarded", reviewed, StringComparison.Ordinal);
+            Assert.Equal(1, reviewed.Split("data-upload-override", StringSplitOptions.None).Length - 1);
+        }
 
         // Even if the Case copy is later unlinked, replay and sweep still never register the discarded uploads.
         await using (var unlinkScope = factory.Services.CreateAsyncScope())

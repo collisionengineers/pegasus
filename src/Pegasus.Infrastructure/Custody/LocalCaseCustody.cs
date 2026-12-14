@@ -161,11 +161,21 @@ internal sealed class LocalCaseCustody(
         return new(root.CaseId, relativeId, expectedHash, expectedHash, expectedHash);
     }
 
-    public async Task MergeImageCaseContentsAsync(
+    public Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
         string operationKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        MergeAsync(imageRoot, caseRoot, operationKey, null, null, cancellationToken);
+
+    public Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken) =>
+        MergeAsync(imageRoot, caseRoot, operationKey, files, leaseGuard, cancellationToken);
+
+    private async Task MergeAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold? files, CustodyEffectLeaseGuard? leaseGuard, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(imageRoot);
         ArgumentNullException.ThrowIfNull(caseRoot);
@@ -173,6 +183,10 @@ internal sealed class LocalCaseCustody(
         var imageDirectory = Resolve(imageRoot.RemoteId);
         if (!Directory.Exists(imageDirectory))
         {
+            if (files?.Keep.Count > 0)
+            {
+                throw new InvalidDataException("The source of the retained images is unavailable.");
+            }
             // A previous fold already emptied and removed the image-case
             // location but could not persist its completion; replay-safe.
             return;
@@ -181,6 +195,10 @@ internal sealed class LocalCaseCustody(
         await ValidateRootAsync(caseRoot, cancellationToken);
 
         var imagesDirectory = Path.Combine(imageDirectory, "images");
+        if (files is not null && files.Keep.Any(id => !Directory.Exists(Resolve(id))))
+        {
+            throw new InvalidDataException("A retained image is missing from the source folder.");
+        }
         if (Directory.Exists(imagesDirectory))
         {
             var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
@@ -188,12 +206,29 @@ internal sealed class LocalCaseCustody(
             foreach (var entry in Directory.EnumerateDirectories(imagesDirectory))
             {
                 var name = Path.GetFileName(entry);
+                var id = $"{imageRoot.RemoteId}/images/{name}";
+                if (files?.Keep.Contains(id) == true)
+                {
+                    continue;
+                }
+                if (files is not null && !files.Move.Contains(id))
+                {
+                    throw new InvalidDataException("The image folder contains an unexpected file.");
+                }
+                if (leaseGuard is not null)
+                {
+                    await leaseGuard.RequireCurrentAsync(cancellationToken);
+                }
                 var target = Path.Combine(destination, name);
                 if (Directory.Exists(target))
                 {
                     target = Path.Combine(destination, $"{imageRoot.Reference} {name}");
                 }
                 Directory.Move(entry, target);
+            }
+            if (files?.Keep.Count > 0)
+            {
+                return;
             }
             // Non-recursive: anything unexpectedly left fails the fold closed.
             Directory.Delete(imagesDirectory);

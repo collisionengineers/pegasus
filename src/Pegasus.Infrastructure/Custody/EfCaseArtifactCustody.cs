@@ -170,10 +170,11 @@ internal sealed partial class EfCaseArtifactCustody(
             throw new InvalidDataException("The retained artifact does not match the verified content.");
         }
         await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
-        var recorded = await StoreConcurrencyRetry.ExecuteAsync(
-            token => RecordPendingNextVersionAsync(request, retained.StorageKey, token),
-            cancellationToken,
-            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+        var recorded = await EfDocumentCustodyStore.AwaitImageClaimAsync(
+            ct => StoreConcurrencyRetry.ExecuteAsync(
+                token => RecordPendingNextVersionAsync(request, retained.StorageKey, token),
+                ct, StoreConcurrencyRetry.IsDeadlockOrKeyCollision),
+            cancellationToken);
         if (recorded.ImmediateResult is { } immediateResult)
         {
             return immediateResult;
@@ -265,6 +266,9 @@ internal sealed partial class EfCaseArtifactCustody(
             _ => throw new InvalidDataException("The artifact custody status is invalid.")
         };
 
+    private static readonly CaseArtifactCustodyResult AlreadyHeld = new(
+        CaseArtifactCustodyDisposition.AlreadyHeld, null, null, null, null, null, null, null, null, null, null);
+
     private sealed record RecordedCaseVersion(
         CaseEntity? Case,
         CaseDocumentEntity? Document,
@@ -283,10 +287,11 @@ internal sealed partial class EfCaseArtifactCustody(
         var proof = request.ExpectedAssociationVersion is null
             ? null
             : await VerifyExistingCaseVersionAsync(caseId, request, staged.Content, cancellationToken);
-        var recorded = await StoreConcurrencyRetry.ExecuteAsync(
-            token => RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token),
-            cancellationToken,
-            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+        var recorded = await EfDocumentCustodyStore.AwaitImageClaimAsync(
+            ct => StoreConcurrencyRetry.ExecuteAsync(
+                token => RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token),
+                ct, StoreConcurrencyRetry.IsDeadlockOrKeyCollision),
+            cancellationToken);
         if (recorded.ImmediateResult is { } immediateResult)
         {
             return immediateResult;
@@ -515,7 +520,8 @@ internal sealed partial class EfCaseArtifactCustody(
         // association, the Case's workflow and the Case's documents; no one
         // row covers them. Any other write is one SaveChanges, and a lost
         // ordinal race is the unique index's collision, retried above.
-        await using var initialWriteTransaction = request.IsAutomaticIntakeEvidencePromotion
+        var image = CaseImageFiling.IsCaseImage(request.SemanticRole);
+        await using var initialWriteTransaction = request.IsAutomaticIntakeEvidencePromotion || image
             ? await db.Database.BeginSerializableAsync(cancellationToken)
             : null;
         if (initialWriteTransaction is not null)
@@ -524,16 +530,25 @@ internal sealed partial class EfCaseArtifactCustody(
             // automatic filings serialize on it before taking any document
             // range lock.
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
-            await RequireAutomaticPromotionTargetAsync(db, caseId, request, cancellationToken);
+            if (request.IsAutomaticIntakeEvidencePromotion)
+            {
+                await RequireAutomaticPromotionTargetAsync(db, caseId, request, cancellationToken);
+            }
         }
-        var existing = await (
-            from persistedOccurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            join persistedVersion in db.Set<DocumentVersionEntity>().AsNoTracking()
-                on persistedOccurrence.VersionId equals persistedVersion.Id
-            where persistedOccurrence.CaseId == caseId
-                && persistedOccurrence.OperationKey == request.OperationKey
-            select new { Occurrence = persistedOccurrence, Version = persistedVersion })
-            .SingleOrDefaultAsync(cancellationToken);
+        var reservationId = request.ImageReservationId ?? request.Override?.FilingId;
+        var replay = await db.Cases.Where(row => row.Id == caseId)
+            .Select(row => new
+            {
+                Existing = (
+                    from persistedOccurrence in db.Set<DocumentOccurrenceEntity>()
+                    join persistedVersion in db.Set<DocumentVersionEntity>()
+                        on persistedOccurrence.VersionId equals persistedVersion.Id
+                    where persistedOccurrence.CaseId == row.Id && persistedOccurrence.OperationKey == request.OperationKey
+                    select new { Occurrence = persistedOccurrence, Version = persistedVersion }).FirstOrDefault(),
+                Reservation = db.Set<CaseImageFilingEntity>()
+                    .FirstOrDefault(item => item.Id == reservationId && item.CaseId == row.Id)
+            }).AsTracking().SingleAsync(cancellationToken);
+        var existing = replay.Existing;
         if (existing is not null)
         {
             if (existing.Version.IsLogicallyRemoved)
@@ -603,6 +618,49 @@ internal sealed partial class EfCaseArtifactCustody(
         var authority = await CaseMutationGuard.LoadAsync(db, caseId, cancellationToken)
             ?? throw new InvalidOperationException("The artifact Case is unavailable.");
         var caseEntity = authority.Case;
+        var reservation = replay.Reservation;
+        if (image && existing is null)
+        {
+            if (reservationId.HasValue)
+            {
+                if (reservation is null || reservation.VersionId.HasValue || reservation.ReleasedAtUtc.HasValue
+                    || reservation.Sha256 != NormalizeHash(request.Sha256))
+                {
+                    throw new InvalidOperationException("The Case image reservation is no longer current.");
+                }
+                if (request.Override is not null)
+                {
+                    await EfUploadImageReview.ConfirmOverrideAsync(
+                        db, authority, reservation, request, timeProvider.GetUtcNow(), cancellationToken);
+                }
+                else if (!reservation.OwnsHash || (!string.Equals(reservation.OperationKey, request.OperationKey.Trim(), StringComparison.OrdinalIgnoreCase)
+                    && (reservation.StagedReceiptId is null || !request.IsAutomaticIntakeEvidencePromotion
+                        || reservation.IntakeAssetId?.ToString("N") != request.OccurrenceIdentity)))
+                {
+                    throw new InvalidOperationException("The reservation belongs to another filing.");
+                }
+            }
+            else
+            {
+                var now = timeProvider.GetUtcNow();
+                var decisions = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId,
+                    [new(request.OperationKey, request.SemanticRole, request.MediaType, request.Sha256,
+                        request.IsAutomaticIntakeEvidencePromotion
+                            && Guid.TryParseExact(request.OccurrenceIdentity, "N", out var assetId) ? assetId : null)],
+                    now, cancellationToken);
+                reservation = decisions[request.OperationKey];
+                if (!reservation.OwnsHash)
+                {
+                    if (request.DuplicateArrival is { } arrival)
+                    {
+                        await EfDocumentCustodyStore.RecordDuplicateAsync(db, caseId, arrival, now, cancellationToken);
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                    await CommitAsync(initialWriteTransaction, cancellationToken);
+                    return new(null, null, null, null, AlreadyHeld);
+                }
+            }
+        }
         var document = existing is null ? new CaseDocumentEntity
         {
             Id = Guid.NewGuid(),
@@ -645,6 +703,10 @@ internal sealed partial class EfCaseArtifactCustody(
         };
         if (existing is null)
         {
+            if (reservation is not null)
+            {
+                reservation.VersionId = version.Id;
+            }
             db.AddRange(document, version, occurrence);
             if (request.IsAutomaticIntakeEvidencePromotion
                 && request.SemanticRole == DocumentSemanticRole.Image
@@ -689,6 +751,7 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, request.CaseId, cancellationToken);
         var occurrence = await db.Set<DocumentOccurrenceEntity>()
             .SingleOrDefaultAsync(
                 value => value.Id == request.OccurrenceId && value.CaseId == request.CaseId,
@@ -733,6 +796,19 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         var authority = await CaseMutationGuard.LoadAsync(db, request.CaseId, cancellationToken)
             ?? throw new InvalidOperationException("The artifact Case is unavailable.");
+        var operation = $"case-image-original:{request.OccurrenceId:N}:{hash}";
+        var decisions = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, request.CaseId,
+            [new(operation, occurrence.SemanticRole, request.MediaType, hash)],
+            timeProvider.GetUtcNow(), cancellationToken);
+        var reservation = decisions.ForImage(operation);
+        if (reservation is { OwnsHash: false })
+        {
+            await EfDocumentCustodyStore.RecordDuplicateAsync(db, request.CaseId, request.ArrivalKey ?? operation,
+                timeProvider.GetUtcNow(), cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new(null, null, null, null, AlreadyHeld);
+        }
         var version = new DocumentVersionEntity
         {
             Id = Guid.NewGuid(),
@@ -753,6 +829,10 @@ internal sealed partial class EfCaseArtifactCustody(
             earlier.IsCurrent = false;
         }
         occurrence.VersionId = version.Id;
+        if (reservation is not null)
+        {
+            reservation.VersionId = version.Id;
+        }
         db.Add(version);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1186,12 +1266,15 @@ internal sealed partial class EfCaseArtifactCustody(
                 AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, (long?)null)
             }
             : [];
-        var history = await db.IntakeMutationHistory.AsNoTracking()
+        var records = await db.IntakeMutationHistory.AsNoTracking()
             .Where(item => item.OperationKey == versionedPlanKey
                 || item.OperationKey == versionedCompletionKey
                 || ordinaryKeys.Contains(item.OperationKey)
                 || ordinaryCompletionKeys.Contains(item.OperationKey))
+            .Select(item => new { History = item, ReceiptVersion = item.IntakeReceipt.Version })
             .ToArrayAsync(cancellationToken);
+        var history = records.Select(item => item.History).ToArray();
+        var receiptVersion = records.FirstOrDefault()?.ReceiptVersion;
         string completionKey;
         IntakeMutationHistoryEntity? plan;
         if (versionedPlanKey is not null)
@@ -1219,9 +1302,28 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         var promotionPlan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson);
         var assetIds = promotionPlan?.AssetIds?.ToArray() ?? [];
-        if (assetIds.Length == 0 || assetIds.Distinct().Count() != assetIds.Length)
+        if ((assetIds.Length == 0 && promotionPlan?.SkippedAssetIds is not { Count: > 0 })
+            || assetIds.Distinct().Count() != assetIds.Length)
         {
             throw new InvalidDataException("The automatic Case evidence plan is invalid.");
+        }
+        // A plan is immutable. Its original list may predate the reservation
+        // or a later relink. Use today's decisions for the remaining proofs.
+        if (assetIds.Length != 0 && (promotionPlan!.SkippedAssetIds is null || promotionPlan.WaitingForImages
+            || plan.ExpectedIntakeVersion != receiptVersion))
+        {
+            var skips = await db.Set<CaseImageFilingEntity>()
+                .Where(row => row.CaseId == caseId && !row.OwnsHash && row.ReleasedAtUtc == null
+                    && row.IntakeAssetId.HasValue && assetIds.Contains(row.IntakeAssetId.Value)
+                    && (row.OperationKey.StartsWith("case-intake:") || row.OperationKey.StartsWith("upload:")))
+                .Select(row => row.IntakeAssetId!.Value).ToArrayAsync(cancellationToken);
+            if (skips.Length != 0)
+            {
+                assetIds = [.. assetIds.Except(skips)];
+                var types = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
+                    .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
+                promotionPlan = promotionPlan with { HasSelectedPhotographs = types.Any(InstructionEvidenceImages.IsImage) };
+            }
         }
         var keys = assetIds.Select(assetId =>
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId)).ToArray();
@@ -1303,7 +1405,9 @@ internal sealed partial class EfCaseArtifactCustody(
                 ActorKind = nameof(ActorKind.SystemWorker),
                 ActorSubjectId = "intake-processing",
                 ActorRolesJson = "[]",
-                Reason = workflow is null
+                Reason = assetIds.Length == 0
+                    ? CaseImageFiling.DuplicateEvent
+                    : workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
                     : associationVersion is not null && workflow.Case.ImagesComplete
                         ? "All planned retained receipt evidence has confirmed Case custody."
@@ -2258,8 +2362,20 @@ public sealed partial class ReconcilePendingArtifactCustody
         // The ordinary plans are this Case's own and, from a build before
         // #2656, the receipt's single plan when it was made on this Case.
         var ordinaryPlanKeys = IntakePromotionTarget.OrdinaryPlanKeys(receiptId, caseId);
+        // Returning mail can have an old pending occurrence on a Case
+        // which acquired another copy while the receipt was away. Never
+        // resume that pending write through the old plan.
         var plans = await db.IntakeMutationHistory.AsNoTracking()
             .Where(item => item.OperationKey == currentPlanKey || ordinaryPlanKeys.Contains(item.OperationKey))
+            .Where(_ => !db.Set<CaseImageFilingEntity>().Any(filing =>
+                filing.CaseId == caseId && filing.OperationKey == operationKey && !filing.OwnsHash)
+                && !(from occurrence in db.Set<DocumentOccurrenceEntity>()
+                     join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                     join owner in db.Set<CaseImageFilingEntity>() on version.Sha256 equals owner.Sha256
+                     where occurrence.CaseId == caseId && occurrence.OperationKey == operationKey
+                         && occurrence.SemanticRole == DocumentSemanticRole.Image && owner.CaseId == caseId
+                         && owner.OwnsHash && owner.VersionId != version.Id
+                     select owner.Id).Any())
             .ToArrayAsync(cancellationToken);
         var plan = plans.SingleOrDefault(item => item.OperationKey == currentPlanKey && item.CaseId == caseId);
         if (plan is null)

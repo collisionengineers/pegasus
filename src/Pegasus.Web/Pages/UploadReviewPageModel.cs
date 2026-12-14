@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Web.Intake;
 using Pegasus.Web.Presentation;
@@ -14,8 +15,64 @@ namespace Pegasus.Web.Pages;
 /// </summary>
 public abstract partial class UploadReviewPageModel(
     IUploadCaseDecision caseDecision,
-    GetUnidentifiedItemContext unidentifiedContexts) : UploadConfirmationPageModel(caseDecision)
+    GetUnidentifiedItemContext unidentifiedContexts,
+    IUploadImageReview images,
+    bool group) : UploadConfirmationPageModel(caseDecision)
 {
+    protected IReadOnlyList<UploadImageOffer> Pictures { get; private set; } = [];
+
+    protected async Task LoadPicturesAsync(Guid id, ActionActor actor, CancellationToken cancellationToken) =>
+        Pictures = await images.ListAsync(id, group, actor, cancellationToken);
+
+    protected bool PictureOmitted(Guid stagedReceiptId) =>
+        Pictures.Any(item => item.StagedReceiptId == stagedReceiptId && !item.Overridden);
+
+    protected bool AwaitsCustody(IntakeReceipt? receipt) =>
+        UploadReviewFile.AwaitsCustody(receipt, Pictures);
+
+    public async Task<IActionResult> OnPostOverrideAsync(
+        Guid id, Guid filingId, Guid confirmedCaseId, long? caseVersion,
+        [FromServices] OneCommandEdit edit, [FromServices] ILogger<UploadReviewPageModel> logger,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+        try
+        {
+            await LoadPicturesAsync(id, actor, cancellationToken);
+            var picture = Pictures.SingleOrDefault(item =>
+                item.FilingId == filingId && item.CaseId == confirmedCaseId);
+            if (picture is { Overridden: true })
+            {
+                return RedirectToSurface(id);
+            }
+            if (picture is null || picture.CaseVersion != caseVersion)
+            {
+                TempData["UploadConfirmationError"] = OperatorLabels.ActionNotApplied;
+                return RedirectToSurface(id);
+            }
+            await edit.RunAsync(picture.CaseId, picture.IsTriage, picture.CaseVersion, actor,
+                $"override-claim:{Guid.NewGuid():N}",
+                claim => images.OverrideAsync(new(id, group, filingId, claim.Token),
+                    picture.CaseId, claim.Version, actor, cancellationToken), cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogOverrideFailed(logger, id, exception);
+            TempData["UploadConfirmationError"] = OperatorLabels.ActionNotApplied;
+        }
+        return RedirectToSurface(id);
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Image override failed on Upload {SurfaceId}.")]
+    private static partial void LogOverrideFailed(ILogger logger, Guid surfaceId, Exception exception);
+
     /// <summary>
     /// The one Unidentified item this surface's upload left its files in, read
     /// from the surface itself; null when there is none or more than one. A

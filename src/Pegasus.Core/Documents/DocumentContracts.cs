@@ -273,12 +273,20 @@ public sealed record AddCaseDocumentCommand(
     ActionActor Actor,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken,
+    bool FromWhatsApp = false);
 
 public sealed record AddCaseDocumentResult(
-    DocumentOccurrence Occurrence,
-    DocumentVersion Version,
-    bool IsReplay);
+    DocumentOccurrence? FiledOccurrence,
+    DocumentVersion? FiledVersion,
+    bool IsReplay)
+{
+    public bool AlreadyHeld => FiledOccurrence is null;
+    public DocumentOccurrence Occurrence => FiledOccurrence
+        ?? throw new InvalidOperationException("No occurrence was added for an already held image.");
+    public DocumentVersion Version => FiledVersion
+        ?? throw new InvalidOperationException("No version was added for an already held image.");
+}
 
 public sealed record DownloadCaseDocumentQuery(
     Guid CaseId,

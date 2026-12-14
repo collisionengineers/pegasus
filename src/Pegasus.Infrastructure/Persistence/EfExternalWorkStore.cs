@@ -602,6 +602,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -770,6 +771,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }

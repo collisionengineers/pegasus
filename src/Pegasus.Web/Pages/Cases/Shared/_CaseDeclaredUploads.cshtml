@@ -15,6 +15,13 @@
          data-declared-uploads
          data-declared-uploads-pending="@status.PendingCount"
          data-declared-uploads-url="@Url.Page("/Cases/Details", "DeclaredUploads", new { id = Model.CaseId })">
+        @foreach (var upload in status.DuplicateUploadIds)
+        {
+            <div class="notice notice--warning mb-2" role="status">
+                <span>@Pegasus.Web.Presentation.OperatorLabels.DuplicateImageNotice</span>
+                <a asp-page="/UploadStatus" asp-route-id="@upload">@Labels.Title</a>
+            </div>
+        }
         @if (status.PendingCount > 0)
         {
             <div class="notice mb-2" role="status" data-declared-uploads-processing>

@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -664,6 +665,17 @@ public sealed class EfImageIntakeStore(
                     || (memberReceiptIds.Length > 0 && memberReceiptIds.Contains(item.OriginReceiptId)),
                 cancellationToken))
         {
+            // The group remains discarded. Its candidate destination is only
+            // an offer for a staff decision on an individual retained picture.
+            var stagedIds = group.Members.Select(member => member.StagedReceiptId).ToArray();
+            var stagedPhotos = await context.IntakeStagedReceipts.AsNoTracking()
+                .Where(staged => stagedIds.Contains(staged.Id)).ToArrayAsync(cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, coverage.CaseId, cancellationToken);
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, coverage.CaseId,
+                stagedPhotos.Select(file => new CaseImageCandidate($"discard:{file.Id:N}",
+                    IntakeCaseEvidenceRoles.For(IntakeAssetKind.Source, file.MediaType),
+                    file.MediaType, file.SourceHash, StagedReceiptId: file.Id)),
+                now, cancellationToken, existingOnly: true);
             var discardOperationKey = $"upload-superseded:{group.Id:N}";
             var discardFingerprint = Hash(string.Join(
                 '|',

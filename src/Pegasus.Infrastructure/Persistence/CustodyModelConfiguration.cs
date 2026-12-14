@@ -43,13 +43,14 @@ internal static class CustodyModelConfiguration
                 table.HasCheckConstraint("CK_CaseImageFilings_Override",
                     "([OverriddenAtUtc] IS NULL AND [OverriddenBy] IS NULL) OR "
                     + "([OverriddenAtUtc] IS NOT NULL AND [OverriddenBy] IS NOT NULL "
-                    + "AND [OwnsHash] = 0 AND [ReleasedAtUtc] IS NULL AND [IntakeAssetId] IS NOT NULL)");
+                    + "AND [OwnsHash] = 0 AND [ReleasedAtUtc] IS NULL AND ([IntakeAssetId] IS NOT NULL OR [StagedReceiptId] IS NOT NULL))");
                 table.HasCheckConstraint("CK_CaseImageFilings_Version",
                     "[VersionId] IS NULL OR [OwnsHash] = 1 OR [OverriddenAtUtc] IS NOT NULL OR [ReleasedAtUtc] IS NOT NULL");
             });
             entity.HasKey(value => value.Id);
             entity.Property(value => value.OperationKey).HasMaxLength(CaseImageFiling.MaximumOperationKeyLength).IsRequired();
             entity.Property(value => value.Sha256).HasMaxLength(64).IsFixedLength().IsRequired();
+            entity.Property(value => value.RequestFingerprint).HasMaxLength(64).IsFixedLength();
             entity.Property(value => value.OverriddenBy).HasMaxLength(256);
             // A worker returning from Box must still hold the same reservation.
             entity.Property(value => value.ReleasedAtUtc).IsConcurrencyToken();
@@ -89,10 +90,6 @@ internal static class CustodyModelConfiguration
             entity.Property(value => value.RecognisedEstimateProvider)
                 .HasMaxLength(Pegasus.Core.Assessment.EstimatePolicy.MaximumNameLength);
             entity.HasIndex(value => new { value.DocumentId, value.Version }).IsUnique();
-            // Case image custody also checks versions filed before reservations
-            // existed, including removed and superseded pictures.
-            entity.HasIndex(value => new { value.Sha256, value.DocumentId })
-                .IncludeProperties(value => new { value.MediaType, value.CustodyStatus });
             // The thumbnail sweep scans only recent, live image versions.
             // Seek its rolling age bound without walking older document history.
             entity.HasIndex(value => new { value.CreatedAtUtc, value.Id })

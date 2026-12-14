@@ -45,6 +45,7 @@ public sealed class EfFilePhotoCaptureOriginal(
             image = await FiledImageAsync(context, item, assetId, cancellationToken);
         }
 
+        var arrival = FormattableString.Invariant($"capture:{item.CaptureId:N}:{item.Batch}");
         if (image is null)
         {
             return false;
@@ -53,24 +54,26 @@ public sealed class EfFilePhotoCaptureOriginal(
         CaseArtifactCustodyResult result;
         await using (var content = await openContentAsync(cancellationToken))
         {
-            result = await custody.RetainNextVersionAsync(
-                new CaseArtifactVersionRequest(
-                    ActionActor.SystemWorker(ActorId),
-                    image.CaseId,
-                    image.OccurrenceId,
-                    PhotoCaptureStory.OriginalFileName(image.FileName, mediaType),
-                    mediaType,
-                    contentLength,
-                    sha256,
-                    content),
-                cancellationToken);
+            var name = PhotoCaptureStory.OriginalFileName(image.FileName, mediaType);
+            // A compressed duplicate created no tile. Its different original
+            // is still an arrival and must never replace the older owner's file.
+            result = image.OccurrenceId is { } occurrenceId
+                ? await custody.RetainNextVersionAsync(
+                    new CaseArtifactVersionRequest(ActionActor.SystemWorker(ActorId), image.CaseId,
+                        occurrenceId, name, mediaType, contentLength, sha256, content, arrival),
+                    cancellationToken)
+                : await custody.RetainAsync(new(ActionActor.SystemWorker(ActorId), image.CaseId, null,
+                    assetId.ToString("N"), $"capture-original:{item.Id:N}", name, mediaType,
+                    contentLength, sha256, content, DocumentSemanticRole.Image, DocumentSource.Intake,
+                    DuplicateArrival: arrival), cancellationToken);
         }
 
-        return result.Disposition is CaseArtifactCustodyDisposition.Confirmed or CaseArtifactCustodyDisposition.Pending;
+        return result.Disposition is CaseArtifactCustodyDisposition.Confirmed or CaseArtifactCustodyDisposition.Pending
+            or CaseArtifactCustodyDisposition.AlreadyHeld;
     }
 
     /// <summary>The Case image the item's compressed picture stands as: on the capture's own Case, or the Case its receipt was filed on.</summary>
-    private sealed record FiledImage(Guid CaseId, Guid OccurrenceId, string FileName);
+    private sealed record FiledImage(Guid CaseId, Guid? OccurrenceId, string FileName);
 
     /// <summary>
     /// The confirmed, current Case image filed from the item's intake asset,
@@ -101,20 +104,27 @@ public sealed class EfFilePhotoCaptureOriginal(
         }
 
         var identity = assetId.ToString("N");
-        return await (
+        var foldedSuffix = ":photograph:" + identity;
+        var held = await (
             from document in context.Set<CaseDocumentEntity>().AsNoTracking()
             join occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
                 on document.Id equals occurrence.DocumentId
             join version in context.Set<DocumentVersionEntity>().AsNoTracking()
                 on occurrence.VersionId equals version.Id
             where EF.Parameter(caseIds).Contains(document.CaseId)
-                && document.SourceOccurrenceIdentity == identity
+                && (document.SourceOccurrenceIdentity == identity
+                    || document.SourceOccurrenceIdentity.EndsWith(foldedSuffix))
                 && occurrence.CaseId == document.CaseId
                 && occurrence.SemanticRole == DocumentSemanticRole.Image
                 && version.IsCurrent
                 && !version.IsLogicallyRemoved
                 && version.CustodyStatus == DocumentCustodyStatus.Confirmed
             select new FiledImage(document.CaseId, occurrence.Id, version.FileName))
+            .FirstOrDefaultAsync(cancellationToken);
+        return held ?? await context.Set<CaseImageFilingEntity>().AsNoTracking()
+            .Where(row => caseIds.Contains(row.CaseId) && row.IntakeAssetId == assetId
+                && !row.OwnsHash && row.ReleasedAtUtc == null)
+            .Select(row => new FiledImage(row.CaseId, null, item.FileName))
             .FirstOrDefaultAsync(cancellationToken);
     }
 }

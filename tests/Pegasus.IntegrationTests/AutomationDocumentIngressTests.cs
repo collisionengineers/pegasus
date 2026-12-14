@@ -685,8 +685,9 @@ public sealed class AutomationDocumentIngressTests
                     && block.GetProperty("text").GetString()!.Contains("Estimate total 1234.56", StringComparison.Ordinal));
         }
 
+        byte[] rearPhotograph = [.. photograph, 1];
         var (secondImageOccurrence, secondImageVersion) = await AddWithoutLeaseAsync(
-            client, token, caseId, 2, "photo-rear.jpg", "image/jpeg", photograph, "Image", "mcp:add-photo-rear");
+            client, token, caseId, 2, "photo-rear.jpg", "image/jpeg", rearPhotograph, "Image", "mcp:add-photo-rear");
         var (noteOccurrence, noteVersion) = await AddWithoutLeaseAsync(
             client, token, caseId, 3, "note.txt", "text/plain", "batch note text"u8.ToArray(), "Other", "mcp:add-note");
 
@@ -747,7 +748,7 @@ public sealed class AutomationDocumentIngressTests
                 CancellationToken.None);
             Assert.Equal(first.Image!.Content, ImageBytes(content[1]));
             var rear = await renderer.RenderAsync(
-                photograph,
+                rearPhotograph,
                 AutomationFileContent.LongestEdge,
                 ImageBound(AutomationFileContent.DefaultInlineBytes - InlineContentBytes(content[..4]), content[4]),
                 CancellationToken.None);
@@ -1563,6 +1564,35 @@ public sealed class AutomationDocumentIngressTests
             "Review",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
                 $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+    }
+
+    [Fact]
+    public async Task DuplicateImageReturnsTheOmittedNameAndOneHistoryLineEvenOnReplay()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, AutomationMcpTestSupport.AllScopes);
+        var picture = GreyPixelPng();
+        await AddWithoutLeaseAsync(client, token, caseId, 0, "first.png", "image/png", picture, "Image", "mcp:first");
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+                AutomationMcpTestSupport.ToolCallPayload(101 + attempt, "pegasus_document_add", new
+                {
+                    caseId, fileName = "again.png", mediaType = "image/png", semanticRole = "Image",
+                    contentBase64 = Convert.ToBase64String(picture), expectedCaseVersion = 1, operationKey = "mcp:again"
+                }));
+            var result = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.Equal("again.png", Assert.Single(result.GetProperty("filesAlreadyHeld").EnumerateArray()).GetString());
+            Assert.Equal("AlreadyHeld", result.GetProperty("custodyState").GetString());
+            Assert.Equal(attempt > 0, result.GetProperty("isReplay").GetBoolean());
+        }
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Single(await db.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId).ToListAsync());
+        Assert.Single(await db.CaseWorkflowEvents.Where(item =>
+            item.CaseId == caseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
     }
 
     private static async Task<(Guid OccurrenceId, Guid VersionId)> AddWithoutLeaseAsync(

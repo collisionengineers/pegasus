@@ -16,6 +16,21 @@ public sealed class WhatsAppCaseActionsTests
     private static readonly byte[] Bytes = [1, 2, 3];
 
     [Fact]
+    public async Task AlreadyHeldImageIsSilentAndDoesNotInventAnOccurrenceForTheLink()
+    {
+        var links = new FakeLinks(Linked(mime: "image/jpeg"));
+        var documents = new FakeAdd { AlreadyHeld = true };
+        var filing = Filing(links, documents, new FakeStaging(Bytes));
+
+        var result = await filing.ExecuteAsync(Request(WhatsAppFileTarget.Image), CancellationToken.None);
+
+        Assert.True(Assert.Single(documents.Commands).FromWhatsApp);
+        Assert.True(result.AlreadyFiled);
+        Assert.Null(result.DocumentOccurrenceId);
+        Assert.Null(links.Filed);
+    }
+
+    [Fact]
     public async Task AnImageIsFiledOnceThroughTheCasesDocumentAddAndTheOccurrenceIsKeptOnTheLink()
     {
         var links = new FakeLinks(Linked(mime: "image/jpeg"));
@@ -294,6 +309,8 @@ public sealed class WhatsAppCaseActionsTests
         public Guid OccurrenceId { get; } = Guid.NewGuid();
         public List<AddCaseDocumentCommand> Commands { get; } = [];
 
+        public bool AlreadyHeld { get; init; }
+
         Task<AddCaseDocumentResult?> IAddCaseDocument.FindReplayAsync(
             AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
             Task.FromResult<AddCaseDocumentResult?>(null);
@@ -301,6 +318,10 @@ public sealed class WhatsAppCaseActionsTests
         public Task<AddCaseDocumentResult> ExecuteAsync(AddCaseDocumentCommand command, CancellationToken cancellationToken = default)
         {
             Commands.Add(command);
+            if (AlreadyHeld)
+            {
+                return Task.FromResult(new AddCaseDocumentResult(null, null, false));
+            }
             var version = new DocumentVersion(
                 Guid.NewGuid(), Guid.NewGuid(), 1, command.FileName, command.MediaType, command.Content.Length,
                 new string('A', 64), DocumentCustodyStatus.Confirmed, At, "staff", true, false, null);
