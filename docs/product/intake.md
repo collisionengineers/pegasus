@@ -347,8 +347,8 @@ At Case creation, on every route:
    mail through an intermediary, the one active Claim Source linked to the
    route's Principal that the sender matches; else the one active Claim
    Source linked to the Principal that the instruction's subject, body or
-   attachment text names, by name key
-   ([contacts-and-access](contacts-and-access.md)).
+   attachment text names, by name key, an e-mail or web address naming
+   nothing ([contacts-and-access](contacts-and-access.md)).
 2. **Repairer**: the repairer the instruction names, else the Introducer
    when it is a garage held as a Repairer, else the instruction's text;
    there is no sender step.

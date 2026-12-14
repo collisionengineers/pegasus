@@ -170,7 +170,9 @@ When a Case is made from a received item, by any route, its Claim Source is:
    made it an intermediary; otherwise
 3. the one active Claim Source linked to the Case's Principal that the
    instruction's text (subject, body and attachment text) names, by name key
-   ("Car Claims" names "CarClaims").
+   ("Car Claims" names "CarClaims"). An e-mail or web address in the text
+   names nothing: a signature's "jo@car-claims.co.uk" does not name Car
+   Claims.
 
 A name key is a name's letters and digits in capitals, with "&" read as
 "and" and the words Ltd and Limited left out, so "M.a Bodyshop Ltd", "M A
@@ -185,7 +187,8 @@ Its Repairer is, in order:
    Introducer (SBL's and OAK's), when the introducer is a garage held as a
    Repairer; it need not be linked to the Principal;
 3. the one active Repairer linked to the Case's Principal that the
-   instruction's text names, ignoring capitals and spaces.
+   instruction's text names, ignoring capitals and spaces; an e-mail or web
+   address in the text names nothing here either.
 
 - Two or more matches, or none, fill nothing. A name that is not a contact
   never creates one.
