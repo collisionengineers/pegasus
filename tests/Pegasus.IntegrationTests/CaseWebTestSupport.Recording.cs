@@ -315,6 +315,9 @@ internal static partial class CaseWebTestSupport
             IReadOnlyList<SignOffEngineerProfile>? signOffProfiles) =>
             ((ISaveCaseWorkspace)this).ExecuteAsync(request, cancellationToken);
 
+        Task<long?> ICaseWorkspaceStore.FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken) =>
+            Task.FromResult<long?>(null);
+
         /// <summary>The Engineer's Value the Case holds, for a test that needs one saved.</summary>
         public string? EngineerValue { get; set; }
 

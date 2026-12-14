@@ -63,6 +63,17 @@ function fixture() {
     <script>
     var params = new URLSearchParams(location.search);
     var editing = params.get('editing') === '1';
+    var leaseFixture = params.get('heartbeat') === '1';
+    if (leaseFixture) {
+        // Stay on the fixture server. A visible tab asks for a beat immediately.
+        window.beacons = [];
+        Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: function (url, body) {
+            beacons.push({ url: url, lease: body.get('editLeaseToken'), reference: body.get('reference') });
+            return true;
+        } });
+        document.write('<a id="leave-case" href="/list">Cases</a>');
+    }
+    function beatNow() { document.dispatchEvent(new Event('visibilitychange')); }
     var addressed = (params.get('section') || '').toLowerCase();
     var shortOnes = (params.get('short') || '').split(',');
     // ?check=1 draws Generate report, both Send report openers and the dialogs they use. The alerts the
@@ -78,10 +89,11 @@ function fixture() {
     var lazy = editing ? { files: 1, notes: 1 } : { vehicle: 1, valuation: 1, files: 1, notes: 1 };
     window.trace = []; window.holding = {}; window.held = {}; window.failing = {};
     window.state = { version: 1, lease: editing ? 'lease-1' : '', reference: 'CL-1', wording: 'Composed.', heading: 'Nature of Incident',
-        // The wording blocks in the order the Case holds them; the Repair Spec's lines, which every save
-        // writes afresh with new ids; the image's preparation; the Other rows the calculation records.
+        // The wording blocks in the order the Case holds them; the Repair Spec's lines, which a changed
+        // spec writes afresh with new ids; the image's preparation; the Other rows the calculation records.
         order: ['nature', 'settlement'], lines: [{ id: 'L1', text: 'Bumper' }, { id: 'L2', text: 'Wing' }, { id: 'L3', text: 'Door' }],
-        lineSeq: 3, identities: '', prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
+        lineSeq: 3, identities: '', estimateName: 'Engineer', labourRate: '45',
+        prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
         // The Cazana card's figures and the calculation the Case records (selection.Opening).
         cazana: { retail: '', trade: '' }, opening: 'calc-1' };
     var manyImages = params.get('images') === 'many';
@@ -295,6 +307,8 @@ function fixture() {
             + '<a class="estimate-tab" role="tab" id="spec-e1" href="/case?section=estimate&estimate=E1" aria-selected="true" data-estimate-tab="E1">Repairer</a>'
             + '<a class="estimate-tab" role="tab" id="spec-e2" href="/case?section=estimate&estimate=E2" aria-selected="false" data-estimate-tab="E2">Engineer</a></div>'
             + '<div class="stack" data-estimate-form data-line-removed-label="Line removed" data-lines-removed-label="lines removed">'
+            + (params.get('lost-estimate') === '1' ? '<input name="estimateName" value="' + state.estimateName + '" form="case-edit-form">'
+                + '<input type="hidden" name="estimateLabourRate" value="' + state.labourRate + '" form="case-edit-form">' : '')
             + '<input type="hidden" name="estimateId" value="E1" form="case-edit-form">'
             + '<template data-estimate-line-template>' + lineRow(null, 0) + '</template>'
             + '<table><tbody data-estimate-grid-body>' + state.lines.map(lineRow).join('') + '</tbody></table>'
@@ -303,7 +317,8 @@ function fixture() {
     function lineRow(line, index) {
         return '<tr' + (line ? ' data-estimate-line' : ' class="phantom" data-estimate-phantom') + '><td>'
             + '<input type="hidden" name="lineId" value="' + (line ? line.id : '') + '" form="case-edit-form">'
-            + '<select name="lineOperation" form="case-edit-form"><option value="Replace"' + (line ? ' selected' : '') + '>Replace</option><option value="Repair">Repair</option></select></td>'
+            + '<select name="lineOperation" form="case-edit-form"><option value="Replace"' + (line && line.operation !== 'Repair' ? ' selected' : '') + '>Replace</option>'
+            + '<option value="Repair"' + (line && line.operation === 'Repair' ? ' selected' : '') + '>Repair</option></select></td>'
             + '<td><input name="lineDescription" form="case-edit-form" value="' + (line ? line.text : '') + '"></td>'
             + '<td><button type="submit" class="del" name="removeLine" value="' + (line ? index : '') + '" form="case-edit-form" aria-label="Remove this line">×</button></td></tr>';
     }
@@ -366,7 +381,11 @@ function fixture() {
         return '<div data-case-ribbon-facts></div>'
             + '<div data-case-ribbon-actions><span data-lease-line hidden data-lease-saving-text="Saving" data-lease-saved-text="Saved"></span>'
             + (editing ? '<form method="post" action="/case?handler=ReleaseLease" id="case-finish-editing-form" data-case-done-form hidden></form>'
-                + '<button type="submit" form="case-finish-editing-form" data-case-done>Done</button>' : '')
+                + '<button type="submit" form="case-finish-editing-form" data-case-done>Done</button>' : '<form method="post" action="/case?handler=BeginEdit"><button type="submit" data-case-edit> Edit </button></form>')
+            + (editing && leaseFixture ? '<form method="post" action="/case?handler=HeartbeatLease" data-case-heartbeat data-heartbeat-seconds="60" hidden>'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"></form>'
+                + '<form method="post" action="/case?handler=ReleaseLeaseBeacon" data-case-release-beacon data-case-id="case" hidden>'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"></form>' : '')
             + '<details class="menu" data-menu data-case-actions><summary>Actions</summary><div class="menu-body">'
             + '<form method="post" action="/case?handler=Hold"><button type="submit" data-hold>Place on Hold</button></form>'
             + (urgency && urgencyAvailable ? urgencyForm() : '')
@@ -414,6 +433,11 @@ function fixture() {
         var entry = { type: 'fetch', url: url }; trace.push(entry);
         var key = 'page', status = 200, text, answered = location.href;
         var section = /\\/Section\\?section=([a-z-]+)/.exec(url);
+        // The layout polls on load and visibility changes. Counting that poll as a Case read
+        // gave saves a fictitious extra GET and consumed failures and holds meant for the Case.
+        if (url === '/maintenance/shutdown-status') {
+            return Promise.resolve(new Response(null, { status: 204 }));
+        }
         if (section) {
             key = section[1]; entry.section = key; entry.lease = (options.headers || {})['X-Pegasus-Edit-Lease'] || '';
             if (failing[key]) { status = 500; text = ''; } else { text = key === 'alert-check' ? checkFragment() : body(key); }
@@ -434,10 +458,30 @@ function fixture() {
             answered = location.origin + '/case?handler=PinCaseNote';
         } else if (url.indexOf('handler=RecordManualChase') >= 0) {
             key = 'chase'; entry.chase = options.body.get('recipient'); text = page();
+        } else if (url.indexOf('handler=HeartbeatLease') >= 0) {
+            key = 'heartbeat'; entry.beatLease = options.body.get('editLeaseToken');
+            status = editing && entry.beatLease === state.lease ? 200 : 409;
+            entry.beatStatus = status;
+            text = JSON.stringify({ version: state.version });
         } else if (url.indexOf('handler=ReleaseLease') >= 0) {
             key = 'release'; editing = false; text = page();
+        } else if (url.indexOf('handler=BeginEdit') >= 0) {
+            key = 'edit'; editing = true; state.lease = 'lease-' + state.version; text = page();
+        } else if (url.indexOf('handler=SaveReceipt') >= 0) {
+            key = 'receipt'; entry.receipt = true;
+            text = JSON.stringify({ operationKey: options.body.get('operationKey'),
+                version: window.receiptVersion || null, nextOperationKey: 'fresh-after-miss' });
+            if (failing.receipt) { status = 503; text = ''; }
+            if (window.receiptStatus) { status = window.receiptStatus; }
+            if (window.signIn) { answered = location.origin + '/sign-in'; }
         } else if (url.indexOf('handler=Save') >= 0) {
-            key = 'save'; entry.save = true;
+            key = 'save'; entry.save = true; entry.operationKey = options.body.get('operationKey'); entry.estimatePosted = options.body.has('estimateName'); entry.queuedDamage = options.body.get('queuedDamage');
+            entry.expected = options.body.get('expectedVersion');
+            entry.saveLease = options.body.get('editLeaseToken');
+            if (window.saveNeverArrived) {
+                window.saveNeverArrived = false; entry.notSent = true;
+                return Promise.reject(new Error('offline'));
+            }
             if (options.body.has('vehicleMileage')) {
                 entry.mileage = { typed: options.body.get('mileageTyped'), source: options.body.get('mileageSourceId'),
                     value: options.body.get('vehicleMileage'), unit: options.body.get('vehicleMileageUnit') };
@@ -457,8 +501,10 @@ function fixture() {
             });
             // The Repair Spec's lines as posted, a rotation staged on the image, the Other rows.
             var lineIds = posted.getAll('lineId'), lineTexts = posted.getAll('lineDescription');
-            entry.postedLines = lineTexts.map(function (lineText, i) { return { text: lineText, id: lineIds[i] || '' }; })
-                .filter(function (row) { return row.text.trim(); });
+            var operations = posted.getAll('lineOperation');
+            entry.postedLines = lineTexts.map(function (lineText, i) {
+                return { text: lineText, id: lineIds[i] || '', operation: operations[i] };
+            }).filter(function (row) { return row.text.trim(); });
             var known = state.lines.map(function (line) { return line.id; });
             var rotation = posted.get('preparationEdits[0].Rotation');
             if (rotation !== null) { entry.rotation = Number(rotation); }
@@ -497,17 +543,26 @@ function fixture() {
                         return Number(posted.get('wordingEdits[' + slots[a] + '].Order')) - Number(posted.get('wordingEdits[' + slots[b] + '].Order'));
                     });
                 }
-                // Every save writes the lines afresh with new ids, and answers each line's id by the row
-                // it was posted from. A blank line is dropped.
+                // EstimatePolicy.IsUnchanged keeps an untouched spec's ids. Replacing them on every
+                // Case save made a lost answer retire lines that the server would still accept.
                 var writtenEstimate = '';
                 if (posted.has('estimateId')) {
                     writtenEstimate = posted.get('estimateId') || 'E1';
+                    var changed = entry.postedLines.length !== state.lines.length || entry.postedLines.some(function (line, i) {
+                        return line.id !== state.lines[i].id || line.text !== state.lines[i].text
+                            || line.operation !== (state.lines[i].operation || 'Replace');
+                    });
+                    if (posted.has('estimateName')) {
+                        changed = changed || posted.get('estimateName') !== state.estimateName || posted.get('estimateLabourRate') !== state.labourRate;
+                        state.estimateName = posted.get('estimateName');
+                        state.labourRate = posted.get('estimateLabourRate');
+                    }
                     var identities = [];
                     state.lines = [];
                     lineTexts.forEach(function (lineText, row) {
                         if (!lineText.trim()) { return; }
-                        var id = 'L' + ++state.lineSeq;
-                        state.lines.push({ id: id, text: lineText });
+                        var id = changed ? 'L' + ++state.lineSeq : lineIds[row];
+                        state.lines.push({ id: id, text: lineText, operation: operations[row] });
                         identities.push(row + ':' + id);
                     });
                     state.identities = identities.join(' ');
@@ -533,6 +588,17 @@ function fixture() {
                     state.cazana = { retail: posted.get('guideEntries[1].RetailValue'), trade: posted.get('guideEntries[1].TradeValue') };
                 }
                 text = answer(commit, null, rotation !== null, writtenEstimate);
+                if (window.separateAck) {
+                    window.separateAck = false; entry.separateAck = true;
+                    text = JSON.stringify({ editor: commit.editor, operationKey: commit.operationKey, expectedVersion: commit.expectedVersion,
+                        version: commit.version, leaseToken: state.lease, nextOperationKey: 'ack-next', editing: true,
+                        estimateLineIdentities: state.identities, writtenEstimateId: writtenEstimate, bankError: window.bankError });
+                }
+                if (window.loseSaveAnswer) {
+                    window.loseSaveAnswer = false; window.receiptVersion = commit.version;
+                    entry.answerLost = true;
+                    return Promise.reject(new Error('offline'));
+                }
             }
             answered = location.origin + '/case?handler=Save';
         } else if (url.indexOf('handler=SetImageInReport') >= 0) {
@@ -570,9 +636,32 @@ function fixture() {
             if (previewFails) { status = 500; text = ''; }
             else if (!calculable) { text = '<div class="notice notice--danger" role="alert" data-valuation-error>The deductions exceed the value.</div>'; }
             else { text = '<span hidden data-valuation-proposal="9100.00" data-valuation-vat-amount="" data-valuation-ptl-amount=""></span>'; }
-        } else { text = page(); }
+        } else {
+            entry.page = true;
+            if (window.pageStatus) { status = window.pageStatus; }
+            else if (failing.page || window.failPageReads > 0) {
+                if (window.failPageReads > 0) { window.failPageReads--; }
+                status = 500; text = '';
+            } else {
+                var beforeAddress = addressed;
+                var pageSection = new URL(url, location.href).searchParams.get('section');
+                if (pageSection) { addressed = pageSection; }
+                text = page(); addressed = beforeAddress;
+            }
+        }
         var response = { ok: status === 200, status: status, redirected: false, url: answered,
-            headers: { get: function () { return 'text/html'; } }, text: function () {
+            headers: { get: function (name) {
+                if (name === 'X-Pegasus-Save-Conflict') { return entry.refused && window.saveConflict ? 'true' : null; }
+                return entry.separateAck ? 'application/json' : 'text/html';
+            } }, text: function () {
+                if (entry.page && window.stallPageBody) {
+                    return new Promise(function (_, reject) {
+                        options.signal.addEventListener('abort', function () {
+                            entry.aborted = true;
+                            reject(new DOMException('Aborted', 'AbortError'));
+                        });
+                    });
+                }
                 if (key === 'save' && urgency) {
                     var parsed = new DOMParser().parseFromString(text, 'text/html');
                     parsed.querySelector('#case-urgency-form').outerHTML = urgencyForm();
@@ -585,7 +674,7 @@ function fixture() {
             return new Promise(function (resolve, reject) {
                 (held[key] = held[key] || []).push(function () { resolve(response); });
                 // As a real fetch does, an abandoned read of the alerts rejects.
-                if (key === 'alert-check' && options.signal) {
+                if (options.signal) {
                     options.signal.addEventListener('abort', function () { reject(new DOMException('Aborted', 'AbortError')); });
                 }
             });
@@ -1965,6 +2054,395 @@ try {
         assert.deepEqual(seen.removed, { lines: ['Wing', 'Door'], toast: 'Line removed', button: 'Undo' });
         assert.deepEqual(seen.undone, { lines: ['Bumper', 'Wing', 'Door'], toasts: 0 });
         return seen;
+    });
+
+    const saveTrace = () => evaluate("trace.filter(function (entry) { return entry.save || entry.receipt || entry.page; }).map(function (entry) { return entry.save ? 'save' : entry.receipt ? 'receipt' : 'page'; })");
+    const saveIdle = () => waitFor("!document.querySelector('[data-inplace-submitting]') && at().status !== 'Saving'");
+
+    await scenario('A link away while Done is posting follows Done once it lands', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("holding.release = true; press('[data-case-done]'); press('#leave-case');");
+        assert.equal(await evaluate("(held.release || []).length"), 1);
+        assert.equal(await evaluate("location.pathname"), '/case');
+        await evaluate("release('release')");
+        await waitFor("location.pathname === '/list' && window.fixtureReady === true");
+    });
+
+    await scenario('Cause B: the heartbeat renews the acknowledged lease after the redraw fails', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; holding.save = true; edit('landed'); beatNow();");
+        assert.equal(await evaluate("trace.some(function (e) { return e.beatStatus; })"), false);
+        await evaluate("release('save')");
+        await saveIdle();
+        await evaluate("beatNow()");
+        assert.deepEqual(await evaluate("trace.filter(function (e) { return e.beatStatus; }).map(function (e) { return [e.beatLease, e.beatStatus]; })"), [['lease-2', 200]]);
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        assert.match(await evaluate('at().status'), /^Saved/);
+    });
+
+    await scenario('Cause C: a takeover found by the heartbeat after giving up needs one read and ends editing', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; edit('landed')");
+        await saveIdle();
+        await evaluate("editing = false; holding.page = true; beatNow()");
+        await waitFor("(held.page || []).length === 1");
+        assert.equal(await evaluate("trace.filter(function (e) { return e.beatStatus === 409; }).length"), 1);
+        await evaluate("edit('keep to copy'); press('[data-case-done]'); release('page')");
+        await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
+        assert.equal(await evaluate('at().status'), null);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep to copy');
+        await evaluate("beatNow(); edit('no lease')");
+        assert.equal(await evaluate("trace.filter(function (e) { return e.beatStatus || e.url && e.url.includes('handler=ReleaseLease'); }).length"), 1);
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+    });
+
+    await scenario('Cause C: a failed takeover read leaves the next heartbeat able to end editing', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 2; edit('landed')");
+        await saveIdle();
+        await evaluate("editing = false; beatNow()");
+        await waitFor("trace.filter(function (e) { return e.page; }).length === 2");
+        assert.equal(await evaluate("document.querySelector('[data-case-record]').getAttribute('data-case-editing')"), 'true');
+        await evaluate("beatNow()");
+        await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
+        assert.equal(await evaluate("at().status"), null);
+        assert.deepEqual(await evaluate("trace.filter(function (e) { return e.beatStatus; }).map(function (e) { return e.beatStatus; })"), [409, 409]);
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'page']);
+    });
+
+    await scenario('Cause B: a failed redraw and a later heartbeat read keep the acknowledgement time', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.minute = 32; Date.prototype.getHours = function () { return 10; }; Date.prototype.getMinutes = function () { return window.minute; };"
+            + " window.separateAck = true; window.failPageReads = 1; holding.page = true; edit('landed')");
+        await waitFor("(held.page || []).length === 1");
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        await evaluate("window.minute = 40; release('page')");
+        await saveIdle();
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        await evaluate("window.minute = 45; state.version = 3; beatNow()");
+        await waitFor("at().version === '3'");
+        assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        await evaluate("window.minute = 46; edit('later')");
+        await waitFor("at().version === '4'");
+        assert.equal(await evaluate('at().status'), 'Saved 10:46');
+    });
+
+    await scenario('A slow ordinary redraw still draws Settlement beyond the recovery deadline', async () => {
+        await open('editing=1');
+        await evaluate("mark('#section-settlement'); holding.page = true; edit('landed')");
+        await waitFor("(held.page || []).length === 1");
+        await delay(3200);
+        await evaluate("release('page')");
+        await waitFor("drawn('#section-settlement')");
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        assert.match(await evaluate('at().status'), /^Saved/);
+    });
+
+    await scenario('Leaving after a failed read releases the lease unless the tab-close save needs it', async () => {
+        for (const queued of [false, true]) {
+            await open('editing=1&heartbeat=1');
+            await evaluate("window.separateAck = true; failing.page = true; edit('first')");
+            await saveIdle();
+            await evaluate(queued ? "edit('queued')" : "press('[data-case-done]')");
+            await waitFor("trace.filter(function (e) { return e.page; }).length === 2 && at().status !== 'Saving'");
+            // Allow the document handler to run, then keep this page to inspect both beacons.
+            await evaluate("window.addEventListener('click', function (event) { event.preventDefault(); }, { once: true });"
+                + " press('#leave-case'); window.dispatchEvent(new Event('pagehide'));");
+            assert.deepEqual(await evaluate("beacons.map(function (e) { return [new URL(e.url, location.href).searchParams.get('handler'), e.lease, e.reference]; })"),
+                queued ? [['Save', 'lease-2', 'queued']] : [['ReleaseLeaseBeacon', 'lease-2', null]]);
+        }
+    });
+
+    await scenario('An ordinary acknowledgement redraws once and a second cell is never a refusal', async () => {
+        await open('editing=1');
+        await evaluate("holding.save = true; edit('first'); edit('second'); release('save'); holding.save = true;");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("at().status"), 'Saving');
+        assert.equal(await evaluate("document.querySelector('[data-lease-line]').classList.contains('is-refused')"), false);
+        await evaluate("release('save')");
+        await waitFor("at().version === '3' && /^Saved/.test(at().status)");
+        assert.deepEqual(await saveTrace(), ['save', 'save', 'page']);
+        assert.equal(await evaluate("state.reference"), 'second');
+    });
+
+    await scenario('Typing while a save lands keeps the field and never invents a refusal', async () => {
+        await open('editing=1');
+        await evaluate("holding.save = true; edit('sent'); var field = document.querySelector('#reference'); field.focus(); field.value = 'typing'; release('save');");
+        await waitFor("at().version === '2' && /^Saved/.test(at().status)");
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'typing');
+        assert.equal(await evaluate('focused()'), 'reference');
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+    });
+
+    await scenario('A conflict shows its refusal without asking about the old key', async () => {
+        await open('editing=1');
+        await evaluate("window.saveConflict = true; window.refuseNextSave = true; edit('keep this');");
+        await waitFor("at().status === 'A field could not be saved.'");
+        assert.equal((await saveTrace()).includes('receipt'), false);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep this');
+    });
+
+    await scenario('Cause B: confirmation and the bank notice survive a failed page read', async () => {
+        await open('editing=1');
+        await evaluate("window.separateAck = true; window.bankError = 'A field could not be saved.'; failing.page = true; edit('landed');");
+        await saveIdle();
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        assert.match(await evaluate('at().status'), /^Saved/);
+        assert.equal(await evaluate("document.querySelector('[data-bank-notice]').textContent"), 'A field could not be saved.');
+        await evaluate("failing.page = false; edit('later')");
+        await waitFor("at().version === '3'");
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'save', 'page']);
+        assert.equal(await evaluate("trace.filter(function (e) { return e.save; })[1].saveLease"), 'lease-2');
+        assert.equal(await evaluate("document.querySelector('[data-bank-notice]').textContent"), 'A field could not be saved.');
+    });
+
+    await scenario('Cause B: a failed read before Done or an action reports the press and keeps the earlier save confirmed', async () => {
+        for (const selector of ['[data-case-done]', '[data-hold]']) {
+            await open('editing=1');
+            await evaluate("window.separateAck = true; failing.page = true; edit('landed')");
+            await saveIdle();
+            const saved = await evaluate('at().status');
+            assert.match(saved, /^Saved/);
+            assert.equal(await evaluate("!!document.querySelector('[data-inplace-error]')"), false);
+            await evaluate(`press('${selector}')`);
+            await waitFor("document.querySelector('[data-case-notices] [data-inplace-error]')");
+            assert.equal(await evaluate("document.querySelector('[data-inplace-error]').textContent"), 'The server could not confirm the action.');
+            assert.equal(await evaluate('at().status'), saved);
+            assert.equal(await evaluate("trace.some(function (e) { return e.url && /handler=(ReleaseLease|Hold)/.test(e.url); })"), false);
+            assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        }
+    });
+
+    await scenario('Cause B: a failed read before sending keeps the edit without looping', async () => {
+        await open('editing=1');
+        await evaluate("window.separateAck = true; failing.page = true; edit('saved')");
+        await saveIdle();
+        await evaluate("edit('deferred')");
+        await waitFor("at().status === 'The server could not confirm the action.'");
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'deferred');
+        await evaluate("failing.page = false; edit('latest')");
+        await waitFor("at().version === '3' && /^Saved/.test(at().status)");
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'page', 'save', 'page']);
+        assert.equal(await evaluate("state.reference"), 'latest');
+        assert.equal(await evaluate("trace.filter(function (e) { return e.save; })[1].saveLease"), 'lease-2');
+    });
+
+    await scenario('Cause B: a stalled page body is aborted without downgrading the acknowledgement', async () => {
+        await open('editing=1');
+        await evaluate("window.separateAck = true; window.stallPageBody = true; edit('confirmed')");
+        await waitFor("trace.some(function (e) { return e.page && e.aborted; })");
+        await saveIdle();
+        assert.match(await evaluate('at().status'), /^Saved/);
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+    });
+
+    await scenario('Cause C: a takeover before the next send ends editing and drops waiting actions', async () => {
+        await open('editing=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; edit('landed');");
+        await saveIdle();
+        await evaluate("editing = false; holding.page = true; edit('keep for copying'); press('[data-case-done]'); release('page');");
+        await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
+        assert.equal(await evaluate("at().status"), null);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep for copying');
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        assert.equal(await evaluate("trace.some(function (e) { return e.url && e.url.includes('handler=ReleaseLease'); })"), false);
+        await evaluate("press('[data-case-edit]')");
+        await waitFor("document.querySelector('[data-case-done]')");
+        await evaluate("edit('new session')");
+        await waitFor("at().version === '3'");
+    });
+
+    await scenario('Cause E: sign-in and denied receipts stop once without a page read or further save', async () => {
+        for (const refusal of ['window.signIn = true', 'window.receiptStatus = 401', 'window.receiptStatus = 403', 'window.receiptStatus = 404']) {
+            await open('editing=1');
+            await evaluate(refusal + "; window.loseSaveAnswer = true; edit('landed')");
+            await waitFor("at().status === 'The action is unavailable or no longer permitted.'");
+            await evaluate("edit('later'); press('[data-case-done]')");
+            assert.deepEqual(await saveTrace(), ['save', 'receipt']);
+            assert.equal(await evaluate("at().status"), 'The action is unavailable or no longer permitted.');
+        }
+    });
+
+    await scenario('Cause E: a denied pre-send read cannot be followed by another read or write', async () => {
+        await open('editing=1');
+        await evaluate("window.saveNeverArrived = true; edit('first')");
+        await waitFor("document.querySelector('[data-inplace-error]')");
+        await evaluate("window.pageStatus = 403; edit('second')");
+        await waitFor("at().status === 'The action is unavailable or no longer permitted.'");
+        await evaluate("edit('third')");
+        assert.deepEqual(await saveTrace(), ['save', 'receipt', 'receipt', 'receipt', 'receipt', 'page']);
+    });
+
+    await scenario('Cause E: a newer Case version wins while the receipt is in flight', async () => {
+        // Include the editor header so both posts exercise the unchanged spec, including its blank row.
+        await open('editing=1&lost-estimate=1');
+        await evaluate("holding.receipt = true; window.loseSaveAnswer = true; edit('first');");
+        await waitFor("(held.receipt || []).length === 1");
+        await evaluate("state.version = 5; state.lease = 'lease-5'; edit('second'); release('receipt');");
+        await waitFor("at().version === '6'");
+        assert.deepEqual(await evaluate("trace.filter(function (e) { return e.save; }).map(function (e) { return [e.expected, e.saveLease]; })"),
+            [['1', 'lease-1'], ['5', 'lease-5']]);
+        assert.deepEqual(await evaluate("saved().map(function (e) { return e.postedLines.map(function (line) { return line.id; }); })"),
+            [['L1', 'L2', 'L3'], ['L1', 'L2', 'L3']]);
+        assert.deepEqual(await saveTrace(), ['save', 'receipt', 'page', 'save', 'page']);
+    });
+
+    await scenario('Cause E: a save that never arrived is not resent and the page remains usable', async () => {
+        await open('editing=1');
+        await evaluate("window.saveNeverArrived = true; var box = document.querySelector('#reference'); box.value = 'kept'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('#case-edit-form [name=operationKey]').value === 'fresh-after-miss'");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'kept');
+        assert.equal(await evaluate("document.querySelector('#case-edit-form [name=operationKey]').value"), 'fresh-after-miss');
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'next'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        var keys = await evaluate("trace.filter(function (entry) { return entry.save; }).map(function (entry) { return entry.operationKey; })");
+        assert.notEqual(keys[0], keys[1]);
+    });
+
+    await scenario('Cause E: a lost answer is checked without applying its save twice', async () => {
+        await open('editing=1');
+        await evaluate("window.loseSaveAnswer = true; var box = document.querySelector('#reference'); box.value = 'landed'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.some(function (entry) { return entry.receipt; }) && at().version === '2'");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'landed');
+    });
+
+    // The server routes an address without regard to case, so a Case opened at /CASE answers from /case.
+    await scenario('Cause E: a Case opened at an address in another letter case saves and stays in editing', async () => {
+        const marker = 'fixture=' + ++navigation;
+        await send('Page.navigate', { url: origin + '/CASE?' + marker + '&editing=1' });
+        await waitFor(`location.search.indexOf('${marker}') >= 0 && window.fixtureReady === true`);
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'first'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 1 && at().version === '2'");
+        assert.equal(await evaluate("document.querySelector('[data-lease-line]').classList.contains('is-refused')"), false);
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'second'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2 && at().version === '3'");
+        assert.equal(await evaluate("location.pathname"), '/CASE');
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.receipt; }).length"), 0);
+        assert.match(await evaluate("document.querySelector('[data-lease-line]').textContent"), /Saved/);
+    });
+
+    await scenario('Cause E: receipt failures stop after bounded retries', async () => {
+        await open('editing=1');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; var box = document.querySelector('#reference'); box.value = 'kept'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-inplace-error]')");
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'later'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'later');
+    });
+
+    await scenario('Cause E: later estimate edits stay while other sections save', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("window.loseSaveAnswer = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); var box = document.querySelector('#reference'); box.value = 'first'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.some(function (entry) { return entry.receipt; }) && document.querySelector('[data-estimate-unconfirmed]')");
+        var kept = await evaluate('lines()');
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'second'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.some(function (entry) { return entry.save && !entry.estimatePosted; })");
+        assert.deepEqual(await evaluate('lines()'), kept);
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save && !entry.estimatePosted; }).every(function (entry) { return entry.postedLines.length === 0; })"), true);
+    });
+
+    await scenario('Cause E: a leaving beacon keeps the Case edit and omits a blocked estimate', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("window.loseSaveAnswer = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); edit('first');");
+        await waitFor("document.querySelector('[data-estimate-unconfirmed]')");
+        await saveIdle();
+        await evaluate("Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: function (url, body) { window.leaving = body; return true; } });"
+            + " holding.save = true; edit('queued'); window.dispatchEvent(new Event('pagehide'));");
+        assert.equal(await evaluate("leaving.get('reference')"), 'queued');
+        assert.equal(await evaluate("leaving.has('estimateName') || leaving.has('estimateId') || leaving.has('lineId')"), false);
+        assert.equal(await evaluate("!!leaving.get('operationKey') && trace.filter(function (e) { return e.save; }).every(function (e) { return e.operationKey !== leaving.get('operationKey'); })"), true);
+        await evaluate("release('save')");
+        await saveIdle();
+    });
+
+    await scenario('Cause E: a blocked estimate abandons a queued Done', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("holding.receipt = true; window.loseSaveAnswer = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); edit('first');");
+        await waitFor("trace.some(function (entry) { return entry.receipt; })");
+        await evaluate("press('[data-case-done]'); release('receipt');");
+        await waitFor("document.querySelector('[data-estimate-unconfirmed]')");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        assert.equal(await evaluate("trace.some(function (entry) { return entry.url && entry.url.indexOf('handler=ReleaseLease') >= 0; })"), false);
+    });
+
+    await scenario('Cause E: a blocked estimate keeps its warning while a queued Case edit saves', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("holding.receipt = true; window.loseSaveAnswer = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); edit('first');");
+        await waitFor("trace.some(function (entry) { return entry.receipt; })");
+        await evaluate("edit('queued'); release('receipt');");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2 && document.querySelector('[data-estimate-unconfirmed]')");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].estimatePosted"), false);
+        assert.doesNotMatch(await evaluate("document.querySelector('[data-lease-line]').textContent"), /Saved/);
+        assert.equal(await evaluate("state.reference"), 'queued');
+    });
+
+    await scenario('Cause E: an unchanged estimate is not blocked when the receipt is unavailable', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; edit('kept');");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-inplace-error]')");
+        assert.equal(await evaluate("!!document.querySelector('[data-estimate-unconfirmed]')"), false);
+        await evaluate("var box = document.querySelector('[name=estimateName]'); box.value = 'Changed'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].estimatePosted"), true);
+    });
+
+    await scenario('Cause E: a lost estimate mapping stays visible through later saves', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); edit('first');");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-estimate-unconfirmed]')");
+        await evaluate("edit('second');");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("!!document.querySelector('[data-estimate-unconfirmed]')"), true);
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].estimatePosted"), false);
+    });
+
+    await scenario('Cause B: after failed reads a queued hidden edit is sent on fresh authority', async () => {
+        await open('editing=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; holding.save = true; edit('first');");
+        await waitFor("trace.some(function (entry) { return entry.save; })");
+        await evaluate("var hidden = document.createElement('input'); hidden.type = 'hidden'; hidden.name = 'queuedDamage'; hidden.value = 'mark'; document.querySelector('#case-edit-form').appendChild(hidden); hidden.dispatchEvent(new Event('input', { bubbles: true })); release('save');");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        var saves = await evaluate("trace.filter(function (entry) { return entry.save; }).map(function (entry) { return { key: entry.operationKey, damage: entry.queuedDamage }; })");
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'save', 'page']);
+        assert.equal(saves[1].damage, 'mark');
+        assert.notEqual(saves[0].key, saves[1].key);
+    });
+
+    await scenario('Cause B: the fresh read settles a committed photo before the queued edit', async () => {
+        await open('editing=1&section=files');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; holding.save = true; press('[data-preparation-rotate]');");
+        await waitFor("(held.save || []).length === 1");
+        await evaluate("edit('queued'); release('save');");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].refused"), false);
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].edits"), '');
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'save', 'page']);
+    });
+
+    await scenario('Cause E: a changed hidden labour rate blocks the estimate', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; var rate = document.querySelector('[name=estimateLabourRate]'); rate.value = '50'; rate.dispatchEvent(new Event('input', { bubbles: true })); edit('first');");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-estimate-unconfirmed]')");
+        assert.doesNotMatch(await evaluate("document.querySelector('[data-lease-line]').textContent"), /Saved/);
+    });
+
+    await scenario('Cause E: Done then Edit draws the estimate afresh and unblocks it', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]'); edit('first');");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-estimate-unconfirmed]')");
+        await evaluate("press('[data-case-done]')");
+        await waitFor("document.querySelector('[data-case-edit]')");
+        await evaluate("press('[data-case-edit]')");
+        await waitFor("document.querySelector('[name=estimateName]')");
+        await evaluate("var box = document.querySelector('[name=estimateName]'); box.value = 'Changed'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; })[1].estimatePosted"), true);
+        assert.equal(await evaluate("!!document.querySelector('[data-estimate-unconfirmed]')"), false);
     });
 
     await scenario('No browser runtime exception', async () => { assert.deepEqual(errors, []); });

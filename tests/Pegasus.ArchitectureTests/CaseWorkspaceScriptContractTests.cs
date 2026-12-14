@@ -11,6 +11,166 @@ namespace Pegasus.ArchitectureTests;
 /// </summary>
 public sealed class CaseWorkspaceScriptContractTests
 {
+    private static string WorkspaceScript() => File.ReadAllText(Path.Combine(
+        RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+    [Fact]
+    public void EditingStartsIdleAndOnlyASaveOrRecoveryHoldsTheQueueAndHeartbeat()
+    {
+        var script = WorkspaceScript();
+        Assert.Contains("phase: record.getAttribute('data-case-editing') === 'true' ? 'idle' : 'read'", script, StringComparison.Ordinal);
+        Assert.Contains("saveState = { phase: 'saving', command: command", script, StringComparison.Ordinal);
+        Assert.Contains("saveState.phase === 'saving' || saveState.phase === 'recovering'", script, StringComparison.Ordinal);
+        Assert.Contains("if (submitting || saving() || saveState.phase === 'stopped') { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("generation !== heartbeatGeneration || saving()", FunctionBody(script, "function beat() {"), StringComparison.Ordinal);
+        Assert.DoesNotContain("pendingSave", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("recoveryCatchUp", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AQueuedEditShowsSavingAndTypingIsNotARefusal()
+    {
+        var status = FunctionBody(WorkspaceScript(), "function setCommitStatus(kind, text) {", "    ");
+        Assert.Contains("kind === 'saved' && (commitPending || commitTimer !== null)", status, StringComparison.Ordinal);
+        Assert.Contains("kind = 'saving';", status, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsentControl", status, StringComparison.Ordinal);
+        Assert.Contains("kind === 'saved' && blockedEstimate", status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryCaseSaveAndLeavingBeaconGetANewKeyForTheirBody()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var submit = FunctionBody(script, "function submitInPlace(form, submitter) {", "    ");
+        Assert.True(submit.IndexOf("var body = new FormData(form", StringComparison.Ordinal)
+            < submit.IndexOf("var saveKey = freshSaveKey();", StringComparison.Ordinal));
+        Assert.True(submit.IndexOf("body.set('operationKey', saveKey);", StringComparison.Ordinal)
+            < submit.IndexOf("operationKey: body.get('operationKey')", StringComparison.Ordinal));
+        Assert.Contains("body.set('operationKey', beaconKey);", script, StringComparison.Ordinal);
+        Assert.Contains("window.crypto.getRandomValues(bytes);", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecoveryOnlyReadsTheOriginalReceiptAndANullVersionIsInconclusive()
+    {
+        var script = WorkspaceScript();
+        var receipt = FunctionBody(script, "async function readReceipt(pending) {", "    ");
+        Assert.Contains("SAVE_RECOVERY_WAITS_MS = [250, 750, 1500]", script, StringComparison.Ordinal);
+        Assert.Contains("receiptUrl.searchParams.set('handler', 'SaveReceipt');", receipt, StringComparison.Ordinal);
+        Assert.Contains("receipt.set('operationKey', pending.command.operationKey);", receipt, StringComparison.Ordinal);
+        Assert.Contains("answer.operationKey !== pending.command.operationKey", receipt, StringComparison.Ordinal);
+        Assert.Contains("throw new Error('receipt pending');", receipt, StringComparison.Ordinal);
+        Assert.Contains("!Number.isInteger(answer.version)", receipt, StringComparison.Ordinal);
+        Assert.Contains("attempt >= SAVE_RECOVERY_WAITS_MS.length", receipt, StringComparison.Ordinal);
+        Assert.DoesNotContain("pending.body", receipt, StringComparison.Ordinal);
+        var recover = FunctionBody(script, "async function recoverSave(pending, beforeSend) {", "    ");
+        Assert.Contains("pending.phase = 'recovering';", recover, StringComparison.Ordinal);
+        Assert.Contains("acknowledgeFields(pending.command);", recover, StringComparison.Ordinal);
+        Assert.Contains("setCommitStatus('saved', clockNow());", recover, StringComparison.Ordinal);
+        Assert.Contains("await readSavePage(pending);", recover, StringComparison.Ordinal);
+        Assert.DoesNotContain("submitInPlace", recover, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GivingUpRetainsTheAcknowledgementAndWaitsForASendOrLeaseNews()
+    {
+        var script = WorkspaceScript();
+        var stop = FunctionBody(script, "function giveUpSave(pending, beforeSend) {", "    ");
+        Assert.Contains("phase: 'gave-up', ack: pending.ack && { version: pending.ack.version }", stop, StringComparison.Ordinal);
+        Assert.Contains("deferred: beforeSend && commitPending", stop, StringComparison.Ordinal);
+        Assert.Contains("if (pending.ack && !saveState.deferred)", stop, StringComparison.Ordinal);
+        Assert.Contains("if (!heartbeat) { bindHeartbeat(); }", stop, StringComparison.Ordinal);
+        Assert.DoesNotContain("clockNow()", stop, StringComparison.Ordinal);
+        Assert.Contains("if (beforeSend) { commitPending = false; }", stop, StringComparison.Ordinal);
+        Assert.Contains("var actionWaiting = commitWaiters.length > 0;", stop, StringComparison.Ordinal);
+        Assert.Contains("if (!actionWaiting) { return; }", stop, StringComparison.Ordinal);
+        Assert.Contains("showActionError('The server could not confirm the action.');", stop, StringComparison.Ordinal);
+        Assert.Contains("abandonWaiters();", stop, StringComparison.Ordinal);
+        Assert.DoesNotContain("settleQueue()", stop, StringComparison.Ordinal);
+        Assert.DoesNotContain("catchUpWanted = true", stop, StringComparison.Ordinal);
+        Assert.Contains("if (commitPending || catchUpWanted) { resumeSave(); }", script, StringComparison.Ordinal);
+        Assert.Contains("recoverSave(saveState, true)", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DeniedReadsAndLostLeasesAbandonWaitersButDoneKeepsThem()
+    {
+        var script = WorkspaceScript();
+        var end = FunctionBody(script, "function endSaveSession(phase, lostLease) {", "    ");
+        Assert.Contains("response.status === 401 || response.status === 403 || response.status === 404", script, StringComparison.Ordinal);
+        Assert.Contains("if (error.unavailable) { endSaveSession('stopped'); }", script, StringComparison.Ordinal);
+        Assert.Contains("endSaveSession('read', lostLease);", script, StringComparison.Ordinal);
+        Assert.Contains("saveState = { phase: phase };", end, StringComparison.Ordinal);
+        Assert.Contains("clearCommitTimer();", end, StringComparison.Ordinal);
+        Assert.Contains("commitPending = false;", end, StringComparison.Ordinal);
+        Assert.Contains("if (phase === 'stopped' || lostLease) { abandonWaiters(); }", end, StringComparison.Ordinal);
+        Assert.Contains("var lostLease = editingEnded && record.getAttribute('data-case-editing') === 'true';", script, StringComparison.Ordinal);
+        Assert.Contains("catchUpWanted = false;", end, StringComparison.Ordinal);
+        Assert.DoesNotContain("requestCatchUp", end, StringComparison.Ordinal);
+        Assert.DoesNotContain("throw new Error('editing ended')", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheRequestLimitIncludesReadingTheBody()
+    {
+        var script = WorkspaceScript();
+        var fetch = FunctionBody(script, "async function boundedFetch(url, options, limit, read) {", "    ");
+        Assert.Contains("controller.abort()", fetch, StringComparison.Ordinal);
+        Assert.Contains("options.signal = controller.signal;", fetch, StringComparison.Ordinal);
+        Assert.Contains("return await read(response);", fetch, StringComparison.Ordinal);
+        Assert.Contains("finally {", fetch, StringComparison.Ordinal);
+        Assert.Contains("window.clearTimeout(timeout);", fetch, StringComparison.Ordinal);
+        Assert.Contains("boundedFetch(action, request, CASE_REQUEST_TIMEOUT_MS, readAnswer)", script, StringComparison.Ordinal);
+        Assert.Contains("CASE_REQUEST_TIMEOUT_MS = 30000", script, StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS = 3000", script, StringComparison.Ordinal);
+        Assert.Contains("CASE_REQUEST_TIMEOUT_MS", FunctionBody(script, "function catchUp(options) {", "    "), StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS", FunctionBody(script, "async function readSavePage(pending) {", "    "), StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS", FunctionBody(script, "async function readReceipt(pending) {", "    "), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LostEstimateMappingBlocksOnlyTheEstimateAndAbandonsCurrentWaitersOnce()
+    {
+        var script = WorkspaceScript();
+        var block = FunctionBody(script, "function showBlockedEstimate(pending) {", "    ");
+        Assert.Contains("if (blockedEstimate || !pending.command.estimateMappingOwed) { return; }", block, StringComparison.Ordinal);
+        Assert.Contains("data-estimate-unconfirmed", block, StringComparison.Ordinal);
+        Assert.Contains("abandonWaiters();", block, StringComparison.Ordinal);
+        Assert.Contains("if (!pending.queuedOther)", block, StringComparison.Ordinal);
+        Assert.Contains("control.form === form && control.name) { body.delete(control.name);", script, StringComparison.Ordinal);
+        Assert.Contains("return [name, body.getAll(name)];", script, StringComparison.Ordinal);
+        Assert.Contains("JSON.stringify(estimateSnapshot(body)) !== JSON.stringify(acknowledgedEstimate)", script, StringComparison.Ordinal);
+        Assert.Contains("ack.estimateLineIdentities", script, StringComparison.Ordinal);
+        Assert.Contains("if (selector === '#case-main') {\n                blockedEstimate = false;", script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("section.replaceWith.apply(section, incoming);\n            blockedEstimate = false;", script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARecoveryReadTakesOnlyNewerAuthorityAndPreservesQueuedEdits()
+    {
+        var script = WorkspaceScript();
+        var read = FunctionBody(script, "async function readSavePage(pending) {", "    ");
+        Assert.Contains("if (pending.preparation) { address.searchParams.set('section', 'files'); }", read, StringComparison.Ordinal);
+        Assert.Contains("incomingVersion < Number(record.getAttribute('data-case-version'))", read, StringComparison.Ordinal);
+        Assert.Contains("pending.ack && incomingVersion < pending.ack.version", read, StringComparison.Ordinal);
+        Assert.Contains("pending.ack ? pending.preparation.snapshot : null", script, StringComparison.Ordinal);
+        Assert.Contains("preserveSections: !pending.ack || commitPending || commitTimer !== null", read, StringComparison.Ordinal);
+        Assert.Contains("refocus(focused);", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("clockNow()", read, StringComparison.Ordinal);
+        Assert.Contains("saveState = { phase: 'idle' };", read, StringComparison.Ordinal);
+        Assert.Contains("next.appendChild(bank);", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnAcknowledgedSaveUsesTheExistingPartialAndAConflictIsNotProbed()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("!saveConflict && !confirmsSave(html, command)", script, StringComparison.Ordinal);
+        Assert.Contains("X-Pegasus-Save-Conflict", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ARetainedSectionsFormsAdvanceEitherNameOfTheCaseVersion()
     {
@@ -85,13 +245,10 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("pricedAt.value = '';", forget, StringComparison.Ordinal);
         Assert.Contains("document.addEventListener('input', forgetPricedAtOnEdit);", script, StringComparison.Ordinal);
         Assert.Contains("document.addEventListener('change', forgetPricedAtOnEdit);", script, StringComparison.Ordinal);
-        var landed = script.IndexOf("if (commitLanded) {", StringComparison.Ordinal);
-        var cleared = script.IndexOf(
-            "box.matches('[data-valuation-priced-at]') && box.value === state.value",
-            StringComparison.Ordinal);
-        Assert.True(
-            landed > 0 && cleared > landed,
-            "A landed commit clears only the priced-at values it sent, not one a later fill set.");
+        var landed = FunctionBody(script, "function acknowledgeFields(command) {", "    ");
+        Assert.Contains("box.matches('[data-valuation-priced-at]') && box.value === state.value", landed, StringComparison.Ordinal);
+        Assert.Contains("acknowledgeFields(command);", FunctionBody(script, "function swap(html, command, preferred, options) {", "    "), StringComparison.Ordinal);
+        Assert.Contains("acknowledgeFields(pending.command);", script, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -109,7 +266,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("fetch(fragmentPath + '?section=tasks'", script, StringComparison.Ordinal);
         var catchUp = FunctionBody(script, "function catchUp(options) {", "    ");
         Assert.Contains("current.searchParams.delete('dialog');", catchUp, StringComparison.Ordinal);
-        Assert.Contains("fetch(current.toString(), {", catchUp, StringComparison.Ordinal);
+        Assert.Contains("boundedFetch(current.toString(), {", catchUp, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -235,6 +392,10 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("redirect: 'manual'", beat, StringComparison.Ordinal);
         Assert.Contains("response.status === 403 || response.status === 404", beat, StringComparison.Ordinal);
         Assert.Equal(2, beat.Split("requestCatchUp();", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("'gave-up'", beat, StringComparison.Ordinal);
+        var request = FunctionBody(script, "function requestCatchUp() {", "    ");
+        Assert.Contains("if (!queueBusy() || saveState.phase === 'gave-up') { settleQueue(); }", request, StringComparison.Ordinal);
+        Assert.Contains("if (commitPending || catchUpWanted) { resumeSave(); }", script, StringComparison.Ordinal);
         Assert.DoesNotContain("document.hidden", beat, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-renew", script, StringComparison.Ordinal);
         Assert.DoesNotContain("is-expiring", script, StringComparison.Ordinal);
@@ -461,7 +622,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("var wordingSent = withoutUnchangedWording(form, body);", submit, StringComparison.Ordinal);
         Assert.Contains("wording: wordingSent", submit, StringComparison.Ordinal);
         Assert.Matches(
-            @"var body = new FormData\(form\);\r?\n\s*withoutUnchangedWording\(form, body\);\r?\n\s*navigator\.sendBeacon\(form\.getAttribute\('action'\) \|\| window\.location\.href, body\);",
+            @"var body = new FormData\(form\);[\s\S]*?body\.set\('operationKey', beaconKey\);\s*omitBlockedEstimate\(form, body\);\s*withoutUnchangedWording\(form, body\);\s*navigator\.sendBeacon\(form\.getAttribute\('action'\) \|\| window\.location\.href, body\);",
             script);
 
         Assert.Contains("command.wording.panel.pegasusWording.landed(command.wording.state);", script, StringComparison.Ordinal);
