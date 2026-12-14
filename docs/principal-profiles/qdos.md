@@ -9,7 +9,7 @@ deployment claim. [Principals](../product/principals.md) owns accepted behavior;
 ## 1. Route identification — "this is QDOS mail"
 
 Owner: `src/Pegasus.Core/Intake/PrincipalMailRoutePolicy.cs`
-(`principal_mail_route`, Version 2).
+(`principal_mail_route`, Version 1).
 
 - Intake only reads **approved mailboxes** (mailbox estate:
   `docs/runbook.md#approved-mailbox-estate`); route identity is then proved

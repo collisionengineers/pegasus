@@ -183,8 +183,9 @@ API."
   ([intake](intake.md)). A forwarded thread with several outside senders
   routes when exactly one sender matches a direct Principal route; two matching
   senders, even on the same Principal, remain for staff to sort. A thread
-  with several senders and only an intermediary route remains for staff to
-  sort. A malformed
+  with several senders and any other sender matching an intermediary route
+  remains for staff to sort. An intermediary-only match also remains for
+  staff to sort. A malformed
   sender or an unproved forward also fails closed.
 - An accepted sender on its own classifies and allocates nothing.
 - Branding never makes a Principal: HD UK Network letters on the YML mailbox

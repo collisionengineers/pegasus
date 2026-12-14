@@ -88,8 +88,8 @@ sender matching both a direct identity and an intermediary, needs sorting
 senders, each is checked against the direct Principal routes. Exactly one
 matching sender supplies the route, reply and current message; none or more
 than one matching sender needs sorting, including two senders of the same
-Principal. A thread with several senders and only an intermediary route
-also needs sorting.
+Principal. A thread with several senders and an intermediary match also
+needs sorting, including one that also has a direct match.
 
 ## What material becomes
 

@@ -190,7 +190,7 @@ public sealed class PrincipalMailRoutePolicyTests
     public void GeneralizedPolicyHasItsOwnVersionedIdentity()
     {
         Assert.Equal("principal_mail_route", PrincipalMailRoutePolicy.Key);
-        Assert.Equal(2, PrincipalMailRoutePolicy.Version);
+        Assert.Equal(1, PrincipalMailRoutePolicy.Version);
     }
 
     [Fact]
@@ -522,6 +522,7 @@ public sealed class PrincipalMailRoutePolicyTests
         Assert.Equal(accepted ? MailRouteDisposition.Accepted : MailRouteDisposition.NeedsSorting, route.Disposition);
         Assert.Equal(expectedSender, route.EffectiveSender?.Address);
         Assert.Equal(2, route.OriginalIdentities.Count);
+        Assert.Contains(route.Predicates, item => item.Key == "forward.original-single-direct-match" && item.Matched == accepted);
     }
 
     [Fact]
@@ -536,6 +537,39 @@ public sealed class PrincipalMailRoutePolicyTests
             InstructionPolicySelection.Selected(new PchInstructionExtractionPolicy()), PchIntermediaries);
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
         Assert.Null(route.EffectiveSender);
+    }
+
+    [Theory]
+    [InlineData("desk@connexus.co.uk")]
+    [InlineData("malformed")]
+    [InlineData(" ")]
+    public void ASecondIntermediaryOrMalformedSenderRefusesTheDirectMatch(string other)
+    {
+        var read = Readable([
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, other, IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+        ]);
+        var route = new PrincipalMailRoutePolicy().Evaluate(read, null, PchIntermediaries);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
+        Assert.Null(route.EffectiveSender);
+    }
+
+    [Theory]
+    [InlineData("unknown@example.invalid")]
+    [InlineData("handler@pch-ltd.com")]
+    public void AnAttachedOriginalStillOwnsTheRouteWhenInlineThreadHasMultipleSenders(string first)
+    {
+        var read = Readable([
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+            new(IntakeEvidenceSource.Sender, first, IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "other@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.AttachedOriginal, "attached")
+        ]);
+        var route = new PrincipalMailRoutePolicy().Evaluate(read);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal("handler@qdosassist.co.uk", route.EffectiveSender?.Address);
+        Assert.Equal("QDOS", route.SelectedRoute?.PrincipalCode);
     }
 
     private static IntakeSourceReadResult Readable(
