@@ -211,6 +211,43 @@ public sealed partial class PhotoCaptureWebTests
         Assert.Equal(TextMobileE164, after.RootElement.GetProperty("to").GetString());
     }
 
+    /// <summary>
+    /// Razor writes a <c>data-</c> attribute even for a false bool value, so only
+    /// the active channel radio may carry <c>data-dialog-initial-focus</c>; the
+    /// inactive channel radios omit it so <c>site.js</c> focuses the active channel (#2479).
+    /// </summary>
+    [Theory]
+    [InlineData(Pegasus.Web.Pages.PhotoCapture.PhotoLinkComposerPageModel.ByEmail)]
+    [InlineData(Pegasus.Web.Pages.PhotoCapture.PhotoLinkComposerPageModel.ByText)]
+    [InlineData(Pegasus.Web.Pages.PhotoCapture.PhotoLinkComposerPageModel.ToCopy)]
+    public async Task TheComposerPutsInitialFocusOnlyOnTheActiveChannelRadio(string activeChannel)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(baseFactory);
+        await SeedCaseRegistrationAsync(baseFactory, caseId, "AB12 CDE");
+        await SeedSendableMailboxAsync(baseFactory);
+        using var factory = WithTexts(baseFactory, new RecordingPhotoLinkTextSend());
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/PhotoCapture/Send/{caseId:D}?channel={activeChannel}");
+        var radios = Regex.Matches(html, "<input\\s+type=\"radio\"\\s+name=\"Channel\"[^>]*>");
+        Assert.Equal(3, radios.Count);
+
+        foreach (Match radio in radios)
+        {
+            var tag = radio.Value;
+            if (tag.Contains($"value=\"{activeChannel}\"", StringComparison.Ordinal))
+            {
+                Assert.Contains("data-dialog-initial-focus", tag, StringComparison.Ordinal);
+                Assert.Contains("checked=\"checked\"", tag, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.DoesNotContain("data-dialog-initial-focus", tag, StringComparison.Ordinal);
+            }
+        }
+    }
+
     /// <summary>The composed host with the recording text provider in place of the unavailable one.</summary>
     private static Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> WithTexts(
         IntakeWebApplicationFactory factory,

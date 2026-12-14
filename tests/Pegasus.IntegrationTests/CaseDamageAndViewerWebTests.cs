@@ -357,6 +357,26 @@ public sealed class CaseDamageAndViewerWebTests
     }
 
     /// <summary>
+    /// Outside edit mode, Files image tiles cannot be cropped so they must omit
+    /// <c>data-evidence-preparation-occurrence</c> instead of writing an empty
+    /// attribute (#2479).
+    /// </summary>
+    [Fact]
+    public async Task ReadOnlyFilesTilesOmitPreparationOccurrence()
+    {
+        var fixture = new PreparedImages();
+        var store = fixture.Store(CaseLifecycleState.ReportPreparation);
+        using var workspace = await OpenEngineerWorkspaceAsync(
+            store,
+            services => Substitute<ICaseAssetPreparationQueries>(services, store));
+
+        var files = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}/Section?section=files");
+        var tile = Tile(files, fixture.OverviewOccurrenceId);
+        Assert.Contains($"data-evidence-occurrence=\"{fixture.OverviewOccurrenceId:D}\"", tile, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-evidence-preparation-occurrence", files, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// While editing, a saved Skip impacts is ticked and greys out Add impact
     /// (v47, round 2); a row hides the tick, which the page still carries so
     /// clearing the last row can offer it again.

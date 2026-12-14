@@ -64,12 +64,20 @@
     var recordedDeduction = recorded is { Calculation.ConditionDeduction: > 0m }
         ? recorded.Calculation.ConditionDeduction.ToString("0.00", CultureInfo.InvariantCulture)
         : null;
+    var previewUrl = editable
+        ? Url.Page("/Cases/Details", "PreviewValuation", new { id = caseId, view = Model.ViewRoute })
+        : null;
+    var ptlPreselected = editable && recorded is null && Model.OpeningPriorTotalLossPercentage is not null;
 }
+@* Razor writes a data- attribute even for a null value, so read mode would
+   still carry data-valuation-form="" and the workspace script would never
+   clear kept/said on Done or skip edit bindings (#2479). Write the edit-only
+   data-* attributes only while editing. *@
 <div class="valuation-calc" data-valuation-calc
-     data-valuation-form="@(editable ? "true" : null)"
-     data-valuation-ptl-preselected="@(editable && recorded is null && Model.OpeningPriorTotalLossPercentage is not null ? "true" : null)"
-     data-preview-url="@(editable ? Url.Page("/Cases/Details", "PreviewValuation", new { id = caseId, view = Model.ViewRoute }) : null)"
-     data-text-preview-failed="@(editable ? ValuationLabels.PreviewFailed : null)">
+     @(editable ? Html.Raw("data-valuation-form=\"true\"") : null)
+     @(ptlPreselected ? Html.Raw("data-valuation-ptl-preselected=\"true\"") : null)
+     @(previewUrl is not null ? Html.Raw($"data-preview-url=\"{System.Net.WebUtility.HtmlEncode(previewUrl)}\"") : null)
+     @(editable ? Html.Raw($"data-text-preview-failed=\"{System.Net.WebUtility.HtmlEncode(ValuationLabels.PreviewFailed)}\"") : null)>
     @if (editable)
     {
         @* The calculation the last commit recorded: a commit records one
