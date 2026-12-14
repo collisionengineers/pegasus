@@ -30,6 +30,7 @@ using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Operations;
 using Pegasus.Infrastructure.Vehicle;
 using Pegasus.Infrastructure.Vision;
 using Pegasus.Infrastructure.Reports;
@@ -77,6 +78,10 @@ public static class DependencyInjection
         services.AddScoped<IClassifierRunStore, EfClassifierRunStore>();
         services.AddScoped<RecordClassifierRun>();
         services.AddScoped<ListClassifierRuns>();
+        services.AddScoped<StartClassifierSweep>();
+        services.AddScoped<IClassifierMarkerBlob, ClassifierMarkerBlob>();
+        services.AddScoped<IClassifierSweepStarter, BlobClassifierSweepStarter>();
+        services.AddScoped<IClassifierSweepLog, ClassifierSweepLog>();
         services.AddScoped<IV1ActivityReportQueries, EfV1ActivityReportQueries>();
         services.AddScoped<GetV1ActivityReport>();
         services.AddScoped<IMonthlyReportActivityQueries, EfMonthlyReportActivityQueries>();
