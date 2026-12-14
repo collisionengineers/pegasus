@@ -76,7 +76,7 @@ public sealed class MarkAsOriginalReportTests
 
     [Theory]
     [InlineData(CaseType.Inspection)]
-    [InlineData(CaseType.InspectionAndAudit)]
+    [InlineData(CaseType.Triage)]
     public void OnlyAStandaloneAuditKeepsAReportsDetailsOnTheCase(CaseType caseType)
     {
         Assert.False(OriginalReportPolicy.KeepsFirstReportsDetails(caseType));

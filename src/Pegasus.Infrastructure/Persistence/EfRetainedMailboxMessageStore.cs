@@ -1603,7 +1603,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             Reason,
             PolicyKey,
             PolicyVersion,
-            CaseType,
+            // Only a correction's immutable before/after JSON can still
+            // name ordinal 2. Display its initial work, keeping the JSON.
+            (int?)CaseType == 2 ? Pegasus.Core.Cases.CaseType.Inspection : CaseType,
             StandaloneAuditReport,
             IsReplyContext,
             OpensQuery);

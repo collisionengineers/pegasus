@@ -539,9 +539,9 @@ public sealed class CorrectRetainedMailClassification(
         }
         return request.CaseType switch
         {
-            CaseType.Inspection or CaseType.Audit or CaseType.InspectionAndAudit => request.CaseType,
+            CaseType.Inspection or CaseType.Audit => request.CaseType,
             null => throw new ArgumentException(
-                "A New instruction classification requires a case type: Inspection, Audit or Inspection and Audit.",
+                "A New instruction classification requires a case type: Inspection or Audit.",
                 nameof(request)),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(request), "A Triage is not a case type a New instruction can carry.")

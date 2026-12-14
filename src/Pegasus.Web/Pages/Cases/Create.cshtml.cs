@@ -796,7 +796,7 @@ public sealed partial class CreateModel(
                 OperatorLabels.TooLong(OperatorLabels.PrincipalAdministration.CodeField, CasePrincipalCode.MaximumLength));
         }
 
-        if (!Enum.IsDefined(CaseType) || CaseType == CaseType.Audit && !CanChooseAudit)
+        if (CaseType is not (CaseType.Inspection or CaseType.Audit) || CaseType == CaseType.Audit && !CanChooseAudit)
         {
             ModelState.AddModelError(nameof(CaseType), OperatorLabels.Inbox.ChooseCaseType);
         }

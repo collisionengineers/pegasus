@@ -559,19 +559,15 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(1, await AllocationTestData.AllocationEventCountAsync(factory.Services));
     }
 
-    [Theory]
-    [InlineData(CaseType.Inspection, "inspection")]
-    [InlineData(CaseType.InspectionAndAudit, "inspection_and_audit")]
-    public async Task DefinitiveTypedInstructionAllocatesOneExistingCaseAggregate(
-        CaseType caseType,
-        string persistedType)
+    [Fact]
+    public async Task DefinitiveTypedInstructionAllocatesOneExistingCaseAggregate()
     {
         using var factory = new IntakeWebApplicationFactory();
         var principal = $"T{Guid.NewGuid():N}"[..12].ToUpperInvariant();
         await AllocationTestData.SeedPrincipalAsync(factory.Services, principal);
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            caseType,
+            CaseType.Inspection,
             principal);
 
         IntakeAllocationResult? result;
@@ -582,7 +578,7 @@ public sealed class QdosAllocationRecoveryTests
         }
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
-        Assert.Equal(persistedType, await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal("inspection", await AllocationTestData.CaseTypeAsync(factory.Services));
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "CaseIntakeLinks"));
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "CaseSequences"));
@@ -1401,7 +1397,7 @@ public sealed class QdosAllocationRecoveryTests
         await AllocationTestData.ChangePersistedClassificationCaseTypeAsync(
             factory.Services,
             receipt.Id,
-            "inspection_and_audit");
+            "audit");
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var completedReplay = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
@@ -2907,7 +2903,7 @@ public sealed class QdosAllocationRecoveryTests
         {
             var inspection = await AllocationTestData.StoreDefinitiveReceiptAsync(
                 factory.Services,
-                CaseType.InspectionAndAudit,
+                CaseType.Inspection,
                 "PAIRED");
             var audit = await AllocationTestData.StoreDefinitiveReceiptAsync(
                 factory.Services,
@@ -3108,7 +3104,7 @@ public sealed class IntakeAllocationConsumerTests
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             "ABSENT");
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -3129,7 +3125,7 @@ public sealed class IntakeAllocationConsumerTests
         Assert.Equal(
             IntakeAllocationProjectionStatus.FailedRecoverable,
             row.AllocationState?.Status);
-        Assert.Equal(CaseType.InspectionAndAudit, row.AllocationState?.AttemptedCaseType);
+        Assert.Equal(CaseType.Inspection, row.AllocationState?.AttemptedCaseType);
         Assert.Equal("failed_recoverable", IntakeMcpTools.AllocationCode(row));
 
         await AllocationTestData.SeedRetainedMessageForReceiptAsync(factory.Services, receipt);

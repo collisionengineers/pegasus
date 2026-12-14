@@ -15,11 +15,9 @@ namespace Pegasus.Core.Reports;
 /// asked nothing, and a condition
 /// on a fact the Case has not set is not met, while its "is not" is.
 /// "Instruction mentions" is retired.
-/// <see cref="CaseType"/> compares the Case's type (<see cref="Cases.CaseType"/>:
-/// Inspection, Audit or InspectionAndAudit; operator, 13 October 2026).
-/// Inspection and Audit name the report being sent, so on an Inspection +
-/// Audit Case they match its Inspection and its Audit report; InspectionAndAudit
-/// matches either (<see cref="ReportDispatchFacts.ReportWork"/>).
+/// <see cref="CaseType"/> compares the initiating report, Inspection or
+/// Audit, even when both reports are attached (<see cref="ReportDispatchFacts.ReportWork"/>).
+/// Both reports from a paired standalone Audit count as Audit.
 /// <see cref="RefPrefix"/> holds when the report's reference starts with one
 /// of its values and a dot (<c>a.PCH26118</c> has the prefix <c>a</c>).
 /// <see cref="PreviousJob"/> takes no value and holds when another Case of the

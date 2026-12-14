@@ -630,9 +630,9 @@ public static class CaseLifecycleRules
 
     /// <summary>
     /// The Case's report is sent, for queries and the AI Query response: the
-    /// Case is Report sent. Every report's send ends the Case's work, an
-    /// Inspection + Audit Case's Inspection report with no Audit included; its
-    /// Create audit stays live and returns it to With Engineer (operator,
+    /// Case is Report sent. This includes sending an Inspection report
+    /// without a further Audit. Create audit remains available and returns
+    /// the Case to With Engineer (operator,
     /// 5 November 2026, replacing 13 October 2026).
     /// </summary>
     public static bool ReportIsSent(CaseWorkflowRecord workflow)

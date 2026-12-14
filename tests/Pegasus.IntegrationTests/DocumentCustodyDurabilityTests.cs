@@ -2118,9 +2118,6 @@ public sealed class DocumentCustodyDurabilityTests
     [InlineData("audit", "mark")]
     [InlineData("audit", "type")]
     [InlineData("audit", "add")]
-    [InlineData("inspection_and_audit", "mark")]
-    [InlineData("inspection_and_audit", "type")]
-    [InlineData("inspection_and_audit", "add")]
     public Task MarkingGivesOneResultOnEveryCaseTypeAndRoute(string caseType, string route) =>
         WithDatabaseAsync(async database =>
         {
@@ -2583,7 +2580,7 @@ public sealed class DocumentCustodyDurabilityTests
     [Fact]
     public Task AScanIsReadWheneverItsOcrFinishes() => WithDatabaseAsync(async database =>
     {
-        var caseId = await SeedCaseAsync(database, "inspection_and_audit");
+        var caseId = await SeedCaseAsync(database, "inspection");
         var report = await SeedCurrentDocumentAsync(database, caseId, 0, "scanned-report.pdf");
         await MarkReportAsync(database, caseId, report, new(OriginalReportReadState.AwaitingOcr));
         var reports = UnreadReports(database);

@@ -40,7 +40,7 @@ public sealed class CaseListPersistenceTests
             var principal = await SeededPrincipals.QdosAsync(context);
             inspection = AddCase(context, principal, 1, "inspection", Received.AddDays(-30), engineer);
             audit = AddCase(context, principal, 2, "audit", Received);
-            inspectionAndAudit = AddCase(context, principal, 3, "inspection_and_audit", Received, auditReference: true);
+            inspectionAndAudit = AddCase(context, principal, 3, "inspection", Received, auditReference: true);
             triage = AddCase(context, principal, 4, "triage", Received);
             outside = AddCase(context, principal, 5, "inspection", Received.AddDays(-60));
             auditWork = AddAuditWork(context, inspectionAndAudit, Received.AddDays(2));
@@ -145,7 +145,7 @@ public sealed class CaseListPersistenceTests
     }
 
     /// <summary>
-    /// The list is one row per report. An Inspection + Audit Case is two
+    /// The list is one row per report. An Inspection with an Audit is two
     /// rows, its Inspection's then its Audit's, each with its own first send,
     /// sender, fee and case data; one e-mail carrying both reports is the
     /// first send of each. The Audit has a row only once created.
@@ -162,8 +162,8 @@ public sealed class CaseListPersistenceTests
             var first = await AddStaffAsync(context, "first.sender");
             var second = await AddStaffAsync(context, "second.sender");
             apart = AddCase(context, principal, 1, "inspection", Received, auditReference: true);
-            together = AddCase(context, principal, 2, "inspection_and_audit", Received, auditReference: true);
-            awaiting = AddCase(context, principal, 3, "inspection_and_audit", Received);
+            together = AddCase(context, principal, 2, "inspection", Received, auditReference: true);
+            awaiting = AddCase(context, principal, 3, "inspection", Received);
             triage = AddCase(context, principal, 4, "triage", Received);
             var apartAuditWork = AddAuditWork(context, apart, Received.AddDays(2));
             var togetherAuditWork = AddAuditWork(context, together, Received.AddDays(1));
@@ -540,7 +540,7 @@ public sealed class CaseListPersistenceTests
         return id;
     }
 
-    /// <summary>An Inspection + Audit Case's Audit work, as Create audit adds it.</summary>
+    /// <summary>An Inspection Case's Audit work, as Create audit adds it.</summary>
     private static Guid AddAuditWork(PegasusDbContext context, Guid caseId, DateTimeOffset createdAtUtc)
     {
         var id = Guid.NewGuid();

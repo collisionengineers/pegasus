@@ -101,10 +101,8 @@ public sealed record ReportDispatchFacts(
     public PrincipalReportNames ReportNames { get; init; } = PrincipalReportNames.None;
 
     /// <summary>
-    /// The work whose report is being sent: the primary work's is the
-    /// Inspection report and the Audit work's the Audit report. On an
-    /// Inspection + Audit Case "Case type" conditions compare the report
-    /// being sent; a send carrying both reports is the work it is sent from.
+    /// The work initiating this send, even when both reports are attached.
+    /// A standalone Audit and every further Audit send an Audit report.
     /// </summary>
     public CaseWorkKind? ReportWork { get; init; }
 
@@ -524,10 +522,6 @@ public static class ReportDispatchPolicy
         return (new(to, copies), removed);
     }
 
-    /// <summary>A Case type value as staff read it, as the Cases list names it: "Inspection and audit".</summary>
-    public static string CaseTypeWords(string value) =>
-        value == nameof(Cases.CaseType.InspectionAndAudit) ? "Inspection and audit" : value;
-
     /// <summary>The outcome code as staff read it: "total_loss" is "Total loss".</summary>
     public static string? OutcomeWords(string? outcome)
     {
@@ -571,33 +565,13 @@ public static class ReportDispatchPolicy
             _ => false
         };
 
-    /// <summary>
-    /// Inspection and Audit name the report being sent. The stored combined
-    /// type still names either report on a Case of that type.
-    /// </summary>
-    private static bool CaseTypeHolds(IReadOnlyList<string> values, ReportDispatchFacts facts)
-    {
-        if (facts.CaseType is not { } caseType)
-        {
-            return false;
-        }
-        if (caseType == CaseType.InspectionAndAudit)
-        {
-            if (Contains(values, nameof(CaseType.InspectionAndAudit)))
-            {
-                return true;
-            }
-            if (facts.ReportWork is null)
-            {
-                return false;
-            }
-        }
-
-        return caseType != CaseType.Triage
-            && Contains(values, CaseWorkPolicy.IsAuditReport(caseType, facts.ReportWork ?? CaseWorkKind.Primary)
-                ? nameof(CaseType.Audit)
-                : nameof(CaseType.Inspection));
-    }
+    // The initiating report decides, including when both are attached.
+    private static bool CaseTypeHolds(IReadOnlyList<string> values, ReportDispatchFacts facts) =>
+        facts.CaseType is { } type && type is CaseType.Inspection or CaseType.Audit
+        && facts.ReportWork is { } work && work is CaseWorkKind.Primary or CaseWorkKind.Audit
+        && Contains(values, CaseWorkPolicy.IsAuditReport(type, work)
+            ? nameof(CaseType.Audit)
+            : nameof(CaseType.Inspection));
 
     private static bool Contains(IReadOnlyList<string> values, string value) =>
         values.Contains(value, StringComparer.OrdinalIgnoreCase);
@@ -624,7 +598,7 @@ public static class ReportDispatchPolicy
                     : $"Repairer {facts.RepairerName}".Trim(),
                 ReportSendingFact.Outcome => $"Outcome{not} {string.Join(" or ", condition.Values.Select(value => OutcomeWords(value)))}",
                 ReportSendingFact.Sender => $"Sender{not} {string.Join(" or ", condition.Values)}",
-                ReportSendingFact.CaseType => $"Case type{not} {string.Join(" or ", condition.Values.Select(CaseTypeWords))}",
+                ReportSendingFact.CaseType => $"Case type{not} {string.Join(" or ", condition.Values)}",
                 ReportSendingFact.RefPrefix => $"Reference prefix{not} {string.Join(" or ", condition.Values)}",
                 _ => condition.Not ? "No previous job" : "Previous job"
             };

@@ -7,7 +7,6 @@ public sealed class CaseReferenceFormatTests
 {
     [Theory]
     [InlineData(CaseType.Inspection, "QDOS26001")]
-    [InlineData(CaseType.InspectionAndAudit, "QDOS26001")]
     [InlineData(CaseType.Audit, "a.QDOS26001")]
     [InlineData(CaseType.Triage, "t.QDOS26001")]
     public void EachCaseTypeTakesItsOwnPrefix(CaseType caseType, string expected)
@@ -42,7 +41,7 @@ public sealed class CaseReferenceFormatTests
     }
 
     [Fact]
-    public void TheAuditReportOfAnInspectionAndAuditPrefixesItsCasePo()
+    public void TheFurtherAuditOfAnInspectionPrefixesItsCasePo()
     {
         Assert.Equal("a.QDOS26001", CaseReferenceFormat.AuditReport("QDOS26001"));
     }
@@ -65,7 +64,7 @@ public sealed class CaseReferenceFormatTests
     }
 
     [Fact]
-    public void ReportReferenceResolvesEachWorkForInspectionAndAuditAndStandaloneAudit()
+    public void ReportReferenceResolvesEachWorkForInspectionAndStandaloneAudit()
     {
         var inspectionAndAudit = new CaseIdentity(Guid.NewGuid(), "QDOS", 2026, 1, "QDOS26001");
         Assert.Equal("QDOS26001", CaseReferenceFormat.ReportReference(inspectionAndAudit, CaseWorkKind.Primary));
@@ -149,12 +148,10 @@ public sealed class CaseReferenceFormatTests
 
     /// <summary>
     /// While the temporary switch is on every finished Case/PO ends in
-    /// <c>-p</c>, prefix and all, and the Audit report of an Inspection +
-    /// Audit Case follows its Case/PO.
+    /// <c>-p</c>, prefix and all. An Inspection's further Audit follows its Case/PO.
     /// </summary>
     [Theory]
     [InlineData(CaseType.Inspection, true, "QDOS26158-p")]
-    [InlineData(CaseType.InspectionAndAudit, true, "QDOS26158-p")]
     [InlineData(CaseType.Audit, true, "a.QDOS26158-p")]
     [InlineData(CaseType.Triage, true, "t.QDOS26158-p")]
     [InlineData(CaseType.Audit, false, "a.QDOS26158")]

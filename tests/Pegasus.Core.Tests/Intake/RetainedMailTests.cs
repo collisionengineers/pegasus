@@ -655,16 +655,17 @@ public sealed class RetainedMailTests
         var result = await sut.ExecuteAsync(
             Caseworker(),
             new(Guid.NewGuid(), 1, MailCategory.NewInstruction,
-                "Instruction read from the retained message.", CaseType.InspectionAndAudit));
+                "Instruction read from the retained message.", CaseType.Inspection));
 
-        Assert.Equal(CaseType.InspectionAndAudit, result!.Current.CaseType);
+        Assert.Equal(CaseType.Inspection, result!.Current.CaseType);
         Assert.Null(result.Current.StandaloneAuditReport);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData(CaseType.Triage)]
-    public async Task CorrectionToANewInstructionRequiresOneOfTheThreeWorkTypes(CaseType? caseType)
+    [InlineData((CaseType)2)]
+    public async Task CorrectionToANewInstructionRequiresOneOfTheTwoWorkTypes(CaseType? caseType)
     {
         var original = MailClassificationResult.Unclassified([], "No match.", "policy", 1);
         var store = new ClassificationStore(new(1, original, "system-worker:poll", NowUtc.AddMinutes(-1), []));

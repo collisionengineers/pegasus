@@ -873,7 +873,7 @@ public sealed class ImageIntakePersistenceTests
         {
             await context.Cases.Where(item => item.Id == caseId)
                 .ExecuteUpdateAsync(update => update.SetProperty(
-                    item => item.Type, CaseTypeCodes.InspectionAndAudit));
+                    item => item.AuditReference, "a.IMG26132"));
             context.CaseWorks.Add(new CaseWorkEntity
             {
                 Id = Guid.NewGuid(),

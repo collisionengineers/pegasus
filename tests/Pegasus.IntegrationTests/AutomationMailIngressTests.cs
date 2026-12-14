@@ -434,6 +434,23 @@ public sealed class AutomationMailIngressTests
             Assert.Equal("Inspection", structured.GetProperty("current").GetProperty("caseType").GetString());
         }
 
+        // Both forms validate the work before looking up a correction key.
+        foreach (var combined in new[] { false, true })
+        {
+            using var retired = await PostMcpAsync(
+                client, token, ToolCallPayload(25, "pegasus_mail_correct_classification", new
+                {
+                    messageId = ids[0],
+                    expectedClassificationVersion = 2,
+                    classificationKey = combined ? "new-instruction:InspectionAndAudit" : "new-instruction",
+                    workType = combined ? null : "InspectionAndAudit",
+                    reason = "The attached instruction is an Inspection.",
+                    operationKey = "mcp:mail-correct-combined"
+                }));
+            using var document = await ReadJsonRpcAsync(retired);
+            Assert.Contains(MailClassificationSelection.UnknownSelectionMessage, document.RootElement.ToString(), StringComparison.Ordinal);
+        }
+
         // A New instruction without its case type is refused and writes nothing.
         using (var noWorkType = await PostMcpAsync(
             client,

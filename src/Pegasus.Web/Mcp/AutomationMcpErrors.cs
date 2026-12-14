@@ -252,7 +252,7 @@ internal static class AutomationMcpErrors
         where TEnum : struct, Enum =>
         Enum.TryParse<TEnum>(value?.Trim(), ignoreCase: true, out parsed)
             && Enum.IsDefined(parsed)
-            && !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+            && string.Equals(value?.Trim(), parsed.ToString(), StringComparison.OrdinalIgnoreCase);
 
     public static byte[] DecodeContent(string contentBase64, int maximumBytes, string description)
     {

@@ -29,8 +29,8 @@ public interface IReportSendReadiness
 /// <summary>
 /// One report send as staff submit it (operator, 6 October 2026): the
 /// generation, the reviewed recipients, the documents to attach and the
-/// covering message, under the Case's edit lease. On an Inspection + Audit
-/// Case with its Audit, the same email may carry the other work's report too
+/// covering message, under the Case's edit lease. On a Case with a
+/// further Audit, the same email may carry the other work's report too
 /// (operator, 12 October 2026). With them go what the Principal's report
 /// sending rules asked of staff on the same form: the holds they ticked as
 /// done and a reason for overriding a Stop.

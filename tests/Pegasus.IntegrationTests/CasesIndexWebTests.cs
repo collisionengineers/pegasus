@@ -781,7 +781,7 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
-    /// Decision 8 and W: an Inspection + Audit Case with its Audit lists as
+    /// Decision 8 and W: an Inspection Case with its Audit lists as
     /// two entries of the same Case, <c>{Case/PO}</c> opening the Inspection
     /// view and <c>a.{Case/PO}</c> the Audit view, each with its own preview
     /// heading, while paging still counts Cases; a Triage Case lists with its
@@ -1350,7 +1350,7 @@ public sealed class CasesIndexWebTests
         var workflow = await context.CaseWorkflows
             .Include(item => item.Case)
             .SingleAsync(item => item.CaseId == caseId);
-        // An Inspection Case: an Inspection + Audit Case without its Audit
+        // An Inspection Case: an Inspection Case without its Audit
         // would answer Create audit after its stored report, not its tasks.
         workflow.Case.Type = CaseTypeCodes.Inspection;
         workflow.State = nameof(CaseLifecycleState.ReportPreparation);
@@ -2051,7 +2051,7 @@ public sealed class CasesIndexWebTests
         /// <summary>A second result in a D3 terminal state, with the search projection fields.</summary>
         public Guid ClosedCaseId { get; } = Guid.NewGuid();
 
-        /// <summary>An Inspection + Audit Case with its Audit: two Search entries of one Case.</summary>
+        /// <summary>An Inspection Case with its Audit: two Search entries of one Case.</summary>
         public Guid AuditCaseId { get; } = Guid.NewGuid();
 
         /// <summary>A Triage Case, listed with its own Triage state.</summary>
@@ -2130,7 +2130,7 @@ public sealed class CasesIndexWebTests
                         AuditCaseId,
                         "QDOS3100044",
                         "a.QDOS3100044",
-                        CaseType.InspectionAndAudit,
+                        CaseType.Inspection,
                         "QDOS",
                         CaseLifecycleState.ReportPreparation,
                         null,

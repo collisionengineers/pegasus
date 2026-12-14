@@ -361,7 +361,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
         var primary = record.Type switch
         {
             CaseType.Triage => CaseListSide.Case,
-            CaseType.Inspection or CaseType.InspectionAndAudit => CaseListSide.Inspection,
+            CaseType.Inspection => CaseListSide.Inspection,
             CaseType.Audit => CaseListSide.Audit,
             _ => throw new ArgumentOutOfRangeException(nameof(record), record.Type, null)
         };

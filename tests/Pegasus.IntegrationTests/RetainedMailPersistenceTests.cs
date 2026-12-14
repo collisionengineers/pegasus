@@ -2915,6 +2915,51 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     }
 
     [Fact]
+    public async Task AConvertedCorrectionSurvivesReevaluationAndKeepsItsOriginalSnapshot()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var message = Message("message-converted-correction");
+        await RetainAsync(database, message);
+        await StoreClassifiedReceiptAsync(
+            database, message, MailClassificationResult.Unclassified([], "No match.", "shared-mail-policy", 4));
+
+        Guid retainedId;
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+            retainedId = Assert.Single((await queries.ListAsync(
+                new(null, MailFolderScope.Inbox, NoCaseFound: true), 1, 25, CancellationToken.None)).Items).Id;
+            await scope.ServiceProvider.GetRequiredService<CorrectRetainedMailClassification>().ExecuteAsync(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                new(retainedId, 1, MailCategory.NewInstruction, "Reviewed.", CaseType.Inspection));
+        }
+
+        // Arrange the state after conversion. Only the evidence still uses ordinal 2.
+        await database.ExecuteAsync("""
+            UPDATE IntakeMailClassificationHistory SET AfterJson = JSON_MODIFY(AfterJson, 'strict $.caseType', 2);
+            """);
+        const string snapshot = "SELECT AfterJson FROM IntakeMailClassificationHistory";
+        var evidence = await database.ScalarAsync<string>(snapshot);
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var fresh = MailClassificationResult.Classified(
+                MailCategory.NewInstruction, [], "Automated re-evaluation.", "shared-mail-policy", 5, CaseType.Audit);
+            await scope.ServiceProvider.GetRequiredService<IIntakeReceiptStore>()
+                .ReplaceEvaluationAsync(ReceiptDraft(message, fresh), CancellationToken.None);
+        }
+
+        await using var finalScope = database.CreateAsyncScope();
+        var detail = Assert.IsType<RetainedMailDetail>(await finalScope.ServiceProvider
+            .GetRequiredService<IRetainedMailQueries>()
+            .GetAsync(retainedId, CancellationToken.None));
+        Assert.Equal(2, detail.Classification!.Version);
+        Assert.Equal(CaseType.Inspection, detail.Classification.Current.CaseType);
+        Assert.Equal(CaseType.Inspection, Assert.Single(detail.Classification.History).After.CaseType);
+        Assert.Equal(evidence, await database.ScalarAsync<string>(snapshot));
+    }
+
+    [Fact]
     public async Task ReevaluationNeverRemovesOrOverwritesACorrectedClassification()
     {
         var database = await shared.FreshAsync();

@@ -399,7 +399,6 @@ public sealed class CaseDataOperationsTests
 
     [Theory]
     [InlineData(CaseType.Inspection, true)]
-    [InlineData(CaseType.InspectionAndAudit, true)]
     [InlineData(CaseType.Audit, false)]
     public void OnlyAStandaloneAuditDoesNotTakeTheReceivedDate(CaseType caseType, bool takes) =>
         Assert.Equal(takes, CaseDataPolicy.TakesReceivedInspectionDate(caseType));

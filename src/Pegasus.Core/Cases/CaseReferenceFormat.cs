@@ -5,8 +5,8 @@ namespace Pegasus.Core.Cases;
 /// <summary>
 /// The one owner of Case referencing. A Case's Case/PO is its Principal code,
 /// two-digit year and annual sequence, prefixed by its type: <c>a.</c> for a
-/// standalone Audit, <c>t.</c> for a Triage, nothing for an Inspection or an
-/// Inspection + Audit. The Audit report of an Inspection + Audit Case is
+/// standalone Audit, <c>t.</c> for a Triage, nothing for an Inspection.
+/// The Audit report made on an Inspection is
 /// referenced <c>a.{Case/PO}</c>; the second Audit created on a standalone
 /// Audit Case replaces the Case/PO's leading <c>a.</c> with <c>ap.</c>
 /// (<c>ap.{base}</c>). A one-off Case for a private customer is
@@ -126,7 +126,7 @@ public static class CaseReferenceFormat
         ArgumentException.ThrowIfNullOrWhiteSpace(baseReference);
         return caseType switch
         {
-            CaseType.Inspection or CaseType.InspectionAndAudit => baseReference,
+            CaseType.Inspection => baseReference,
             CaseType.Audit => AuditPrefix + baseReference,
             CaseType.Triage => TriagePrefix + baseReference,
             _ => throw new ArgumentOutOfRangeException(nameof(caseType), caseType, null)
@@ -135,7 +135,7 @@ public static class CaseReferenceFormat
 
     /// <summary>
     /// The Audit report reference created for a Case: <c>a.{Case/PO}</c> for an
-    /// Inspection + Audit Case, or <c>ap.{base}</c> (replacing the leading
+    /// Inspection, or <c>ap.{base}</c> (replacing the leading
     /// <c>a.</c>) for the second Audit created on a standalone Audit Case.
     /// </summary>
     public static string AuditReport(string casePo)
@@ -157,7 +157,7 @@ public static class CaseReferenceFormat
     /// <summary>
     /// The reference a report prints as Our Ref, names its file and email
     /// subject with: the Audit work's report is <c>a.{Case/PO}</c> on an
-    /// Inspection + Audit Case and <c>ap.{base}</c> on a standalone Audit Case;
+    /// Inspection and <c>ap.{base}</c> on a standalone Audit Case;
     /// every other report is the Case/PO itself (a standalone Audit's primary
     /// report already carries its <c>a.</c>).
     /// </summary>

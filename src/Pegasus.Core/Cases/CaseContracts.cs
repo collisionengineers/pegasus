@@ -61,10 +61,10 @@ public sealed record Principal(
 
 public enum CaseType
 {
-    Inspection,
-    Audit,
-    InspectionAndAudit,
-    Triage
+    Inspection = 0,
+    Audit = 1,
+    // 2 belongs to historical classification snapshots and is never reused.
+    Triage = 3
 }
 
 public enum AuditAssessment

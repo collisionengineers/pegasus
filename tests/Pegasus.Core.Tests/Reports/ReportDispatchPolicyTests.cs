@@ -300,7 +300,7 @@ public sealed class ReportDispatchPolicyTests
             ClaimSource(CarId),
             Repairer(EasdonsId),
             new(ReportSendingFact.Outcome, ["repairable", "total_loss"]),
-            new(ReportSendingFact.CaseType, ["Inspection", "Audit", "InspectionAndAudit"]),
+            new(ReportSendingFact.CaseType, ["Inspection", "Audit"]),
             new(ReportSendingFact.Sender, ["boss@insurer.example"]),
             new(ReportSendingFact.RefPrefix, ["a"]),
             new(ReportSendingFact.PreviousJob, [])
@@ -422,8 +422,8 @@ public sealed class ReportDispatchPolicyTests
                 break;
             case "CaseType":
                 values = ["Audit"];
-                matching = plain with { CaseType = CaseType.Audit };
-                other = plain with { CaseType = CaseType.Inspection };
+                matching = plain with { CaseType = CaseType.Audit, ReportWork = CaseWorkKind.Primary };
+                other = plain with { CaseType = CaseType.Inspection, ReportWork = CaseWorkKind.Primary };
                 break;
             case "Sender":
                 values = ["boss@insurer.example"];
@@ -501,71 +501,32 @@ public sealed class ReportDispatchPolicyTests
         Assert.False(ReportDispatchPolicy.Evaluate(rule, Facts(rules)));
     }
 
-    /// <summary>
-    /// A Case type rule reads the Case's type: it holds for a named type and
-    /// not for another, nor when the Case's type is not known.
-    /// </summary>
-    [Fact]
-    public void ACaseTypeRuleReadsTheCasesType()
+    [Theory]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, true, false)]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, false, true)]
+    [InlineData(CaseType.Audit, CaseWorkKind.Primary, false, true)]
+    [InlineData(CaseType.Audit, CaseWorkKind.Audit, false, true)]
+    [InlineData(CaseType.Triage, CaseWorkKind.Primary, false, false)]
+    [InlineData(CaseType.Inspection, null, false, false)]
+    [InlineData(CaseType.Audit, null, false, false)]
+    [InlineData(null, CaseWorkKind.Primary, false, false)]
+    [InlineData(null, CaseWorkKind.Audit, false, false)]
+    public void ACaseTypeRuleReadsTheReportBeingSent(
+        CaseType? caseType, CaseWorkKind? work, bool inspection, bool audit)
     {
-        var rule = Rule(new ReportSendingCondition(ReportSendingFact.CaseType, ["Audit", "InspectionAndAudit"]), [Cc(["x@rule.example"])]);
-        var rules = Every([], [rule]);
-
-        Assert.True(ReportDispatchPolicy.Evaluate(rule, Facts(rules) with { CaseType = CaseType.Audit }));
-        Assert.True(ReportDispatchPolicy.Evaluate(rule, Facts(rules) with { CaseType = CaseType.InspectionAndAudit }));
-        Assert.False(ReportDispatchPolicy.Evaluate(rule, Facts(rules) with { CaseType = CaseType.Inspection }));
-        Assert.False(ReportDispatchPolicy.Evaluate(rule, Facts(rules)));
-    }
-
-    /// <summary>
-    /// Inspection and Audit name the report being sent, so an Inspection +
-    /// Audit Case matches Inspection for its Inspection report and Audit for
-    /// its Audit report, while InspectionAndAudit matches either (operator,
-    /// 13 October 2026).
-    /// </summary>
-    [Fact]
-    public void ACaseTypeRuleNamesTheReportBeingSentOnAnInspectionAndAuditCase()
-    {
-        static bool Holds(string value, CaseType? caseType, CaseWorkKind? reportWork)
+        bool Holds(string[] values, bool negate)
         {
-            var rule = Rule(new ReportSendingCondition(ReportSendingFact.CaseType, [value]), [Cc(["x@rule.example"])]);
+            var rule = Rule(new ReportSendingCondition(ReportSendingFact.CaseType, values, Not: negate), [Cc(["x@rule.example"])]);
             return ReportDispatchPolicy.Evaluate(
-                rule, Facts(Every([], [rule])) with { CaseType = caseType, ReportWork = reportWork });
+                rule, Facts(Every([], [rule])) with { CaseType = caseType, ReportWork = work });
         }
 
-        // The Inspection report of an Inspection + Audit Case.
-        Assert.True(Holds("Inspection", CaseType.InspectionAndAudit, CaseWorkKind.Primary));
-        Assert.True(Holds("InspectionAndAudit", CaseType.InspectionAndAudit, CaseWorkKind.Primary));
-        Assert.False(Holds("Audit", CaseType.InspectionAndAudit, CaseWorkKind.Primary));
-
-        // Its Audit report.
-        Assert.True(Holds("Audit", CaseType.InspectionAndAudit, CaseWorkKind.Audit));
-        Assert.True(Holds("InspectionAndAudit", CaseType.InspectionAndAudit, CaseWorkKind.Audit));
-        Assert.False(Holds("Inspection", CaseType.InspectionAndAudit, CaseWorkKind.Audit));
-
-        // Create audit leaves the Case an Inspection and gives its
-        // further report the Audit rules.
-        Assert.True(Holds("Audit", CaseType.Inspection, CaseWorkKind.Audit));
-        Assert.False(Holds("Inspection", CaseType.Inspection, CaseWorkKind.Audit));
-        Assert.False(Holds("InspectionAndAudit", CaseType.Inspection, CaseWorkKind.Audit));
-        Assert.True(Holds("Audit", CaseType.Audit, CaseWorkKind.Audit));
-        Assert.True(Holds("Inspection", CaseType.Inspection, CaseWorkKind.Primary));
-        Assert.False(Holds("Audit", CaseType.Inspection, CaseWorkKind.Primary));
-        Assert.False(Holds("InspectionAndAudit", CaseType.Inspection, CaseWorkKind.Primary));
-        Assert.True(Holds("Audit", CaseType.Audit, CaseWorkKind.Primary));
-        Assert.False(Holds("Inspection", CaseType.Audit, CaseWorkKind.Primary));
-
-        // Triage sends no report, so no type a rule can name holds for it.
-        Assert.False(Holds("Inspection", CaseType.Triage, CaseWorkKind.Primary));
-        Assert.False(Holds("InspectionAndAudit", CaseType.Triage, CaseWorkKind.Primary));
-
-        // Without the report's work an Inspection + Audit Case matches only
-        // its own type; Inspection and Audit do not hold, nor does any type
-        // when the Case's type is not known.
-        Assert.True(Holds("InspectionAndAudit", CaseType.InspectionAndAudit, null));
-        Assert.False(Holds("Inspection", CaseType.InspectionAndAudit, null));
-        Assert.False(Holds("Audit", CaseType.InspectionAndAudit, null));
-        Assert.False(Holds("Inspection", null, CaseWorkKind.Primary));
+        Assert.Equal(inspection, Holds(["Inspection"], false));
+        Assert.Equal(audit, Holds(["Audit"], false));
+        Assert.Equal(inspection || audit, Holds(["Inspection", "Audit"], false));
+        Assert.Equal(!inspection, Holds(["Inspection"], true));
+        Assert.Equal(!audit, Holds(["Audit"], true));
+        Assert.Equal(!(inspection || audit), Holds(["Inspection", "Audit"], true));
     }
 
     /// <summary>
@@ -762,7 +723,7 @@ public sealed class ReportDispatchPolicyTests
                             new ReportSendingCondition(ReportSendingFact.Repairer, [EasdonsId.ToString("D")], Not: true),
                             new ReportSendingCondition(ReportSendingFact.Outcome, ["total_loss"], Not: true),
                             new ReportSendingCondition(ReportSendingFact.Sender, ["boss@insurer.example"], Not: true),
-                            new ReportSendingCondition(ReportSendingFact.CaseType, ["InspectionAndAudit"], Not: true),
+                            new ReportSendingCondition(ReportSendingFact.CaseType, ["Audit"], Not: true),
                             new ReportSendingCondition(ReportSendingFact.RefPrefix, ["a"], Not: true)
                         ]
                     ],
@@ -777,7 +738,7 @@ public sealed class ReportDispatchPolicyTests
 
         Assert.Equal(
             $"Rule 1: Claim Source not SMC or {unknownId} or Repairer not Easdons, Outcome not Total loss, "
-                + "Sender not boss@insurer.example, Case type not Inspection and audit, Reference prefix not a",
+                + "Sender not boss@insurer.example, Case type not Audit, Reference prefix not a",
             Assert.Single(plan.Cc, copy => copy.Address == "x@rule.example").Source);
     }
 

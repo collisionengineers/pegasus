@@ -32,7 +32,11 @@ public static class PrincipalInstructionJson
     /// </summary>
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        Converters = { new JsonStringEnumConverter() }
+        Converters =
+        {
+            new JsonStringEnumConverter<CaseType>(allowIntegerValues: false),
+            new JsonStringEnumConverter()
+        }
     };
 
     /// <summary>
@@ -56,6 +60,25 @@ public static class PrincipalInstructionJson
         string.IsNullOrWhiteSpace(json)
             ? null
             : JsonSerializer.Deserialize<PrincipalInstruction>(json, Options);
+
+    // A status read needs only the claim number. A declaration kept under a
+    // retired vocabulary remains evidence without becoming an input again.
+    public static string? StoredClaimNumber(string json)
+    {
+        using var declaration = JsonDocument.Parse(json);
+        return declaration.RootElement.GetProperty("draft").TryGetProperty("claimNumber", out var claim)
+            ? claim.GetString()
+            : null;
+    }
+
+    public static bool MatchesDeclaration(string json, PrincipalInstruction instruction)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        using var declaration = JsonDocument.Parse(json);
+        var type = declaration.RootElement.GetProperty("caseType").GetString();
+        return string.Equals(type, PrincipalInstructionVocabulary.WireName(instruction.CaseType), StringComparison.OrdinalIgnoreCase)
+            && Deserialize(json) == instruction;
+    }
 
     /// <summary>
     /// The declared instruction and its files, or a

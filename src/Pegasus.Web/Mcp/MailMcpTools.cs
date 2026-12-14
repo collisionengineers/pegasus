@@ -455,14 +455,14 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Corrects one retained message's type as the staff workspace does. Accepts correspondence, new-instruction, triage-request, cancellation, pre-pegasus-case, or the combined new-instruction:Inspection form (and Audit, InspectionAndAudit). A split new-instruction also needs workType. Requires a reason, the expected classification version, and a mcp:-prefixed operation key.")]
+    [Description("Corrects one retained message's type as the staff workspace does. Accepts correspondence, new-instruction, triage-request, cancellation, pre-pegasus-case, or the combined new-instruction:Inspection or new-instruction:Audit form. A split new-instruction also needs workType. Requires a reason, the expected classification version, and a mcp:-prefixed operation key.")]
     public async Task<MailToolClassification> CorrectClassificationAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description("The classification version last read, for optimistic concurrency.")] int expectedClassificationVersion,
         [Description("correspondence, a category code, or new-instruction:Inspection.")] string classificationKey,
         [Description("Why this classification is being corrected (1 to 500 characters).")] string reason,
         [Description("Caller idempotency key, prefixed mcp:.")] string operationKey,
-        [Description("The case type a New instruction names: Inspection (Collision Engineers' own report; desktop or from images does not make it an Audit), Audit (auditing another engineering firm's original report, attached or not, or auditing a garage's repair for a Principal on the garage authorisation & invoice workflow) or InspectionAndAudit (both). Use Inspection for every PCH instruction and each QDOS ENGINEER NOTIFICATION. Required only with the new-instruction key.")] string? workType = null,
+        [Description("The case type a New instruction names: Inspection (Collision Engineers' own report; desktop or from images does not make it an Audit) or Audit (auditing another engineering firm's original report, attached or not, or auditing a garage's repair for a Principal on the garage authorisation & invoice workflow). Use Inspection for every PCH instruction and each QDOS ENGINEER NOTIFICATION. Required only with the new-instruction key.")] string? workType = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(

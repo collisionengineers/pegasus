@@ -104,7 +104,7 @@ public sealed class MonthlyReportActivityPersistenceTests
     }
 
     /// <summary>
-    /// MI-02 per report: an Inspection + Audit Case's two reports each count
+    /// MI-02 per report: an Inspection Case's two reports each count
     /// in the month of the e-mail that first sent it, with the fee frozen in
     /// it, and the Audit report is the Audit share of each total. The e-mail
     /// that first sent the Audit report, after Create audit, carried the
@@ -128,7 +128,7 @@ public sealed class MonthlyReportActivityPersistenceTests
             var inspectionGenerationId = Guid.NewGuid();
             var auditGenerationId = Guid.NewGuid();
 
-            context.Add(Case(principal, caseId, "inspection_and_audit"));
+            context.Add(Case(principal, caseId, "inspection", hasAudit: true));
             context.CaseWorks.Add(AuditWork(auditWorkId, caseId, new DateTimeOffset(2031, 6, 25, 12, 0, 0, TimeSpan.Zero)));
             context.Set<CaseReportGenerationEntity>().AddRange(
                 Generation(inspectionGenerationId, caseId, inspectionSentAt.AddDays(-1), "{\"agreedFee\":100.00}"),
@@ -161,7 +161,7 @@ public sealed class MonthlyReportActivityPersistenceTests
     }
 
     /// <summary>
-    /// One e-mail that carried both of an Inspection + Audit Case's
+    /// One e-mail that carried both of an Inspection Case's
     /// reports is a send of each: two reports sent, one of them the Audit's,
     /// and no re-send. The e-mail that later carried both again is two
     /// re-sends, one of them the Audit's, and adds no fee.
@@ -183,7 +183,7 @@ public sealed class MonthlyReportActivityPersistenceTests
             var inspectionGenerationId = Guid.NewGuid();
             var auditGenerationId = Guid.NewGuid();
 
-            context.Add(Case(principal, caseId, "inspection_and_audit"));
+            context.Add(Case(principal, caseId, "inspection", hasAudit: true));
             context.CaseWorks.Add(AuditWork(auditWorkId, caseId, sentAt.AddDays(-10)));
             context.Set<CaseReportGenerationEntity>().AddRange(
                 Generation(inspectionGenerationId, caseId, sentAt.AddDays(-12), "{\"agreedFee\":100.00}"),
@@ -241,7 +241,7 @@ public sealed class MonthlyReportActivityPersistenceTests
             var auditGenerationId = Guid.NewGuid();
             var resentInspectionGenerationId = Guid.NewGuid();
 
-            context.Add(Case(principal, caseId, "inspection_and_audit"));
+            context.Add(Case(principal, caseId, "inspection", hasAudit: true));
             context.CaseWorks.Add(AuditWork(auditWorkId, caseId, sentAt.AddDays(-5)));
             // The Inspection's recorded outcome is the report the Audit reviews.
             context.CaseAssessmentFields.Add(new CaseAssessmentFieldEntity
@@ -542,7 +542,7 @@ public sealed class MonthlyReportActivityPersistenceTests
             (afterTheFirstInstantPrincipal.Sent, afterTheFirstInstantPrincipal.Resends, afterTheFirstInstantPrincipal.AgreedFeeTotal));
     }
 
-    private static CaseEntity Case(SeededPrincipalTestData principal, Guid id, string type) => new()
+    private static CaseEntity Case(SeededPrincipalTestData principal, Guid id, string type, bool hasAudit = false) => new()
     {
         Id = id,
         PrincipalId = principal.Id,
@@ -550,7 +550,7 @@ public sealed class MonthlyReportActivityPersistenceTests
         Year = 2031,
         Sequence = 1,
         Reference = "QDOS31001",
-        AuditReference = type == "inspection_and_audit" ? "a.QDOS31001" : null,
+        AuditReference = hasAudit ? "a.QDOS31001" : null,
         Type = type,
         InitialState = "Review",
         CustodyState = "Confirmed",

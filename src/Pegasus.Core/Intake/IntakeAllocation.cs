@@ -419,6 +419,10 @@ public sealed class AllocateIntake(
     {
         ArgumentNullException.ThrowIfNull(request);
         RequireCaseworkActor(request.Actor);
+        if (request.CaseType is not (CaseType.Inspection or CaseType.Audit))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request));
+        }
         var receipt = await receiptQueries.GetAsync(request.ReceiptId, cancellationToken);
         if (receipt is not null)
         {
@@ -458,13 +462,15 @@ public sealed class AllocateIntake(
             ?? throw new IntakeAllocationConcurrencyException();
         if (string.Equals(current.OperationKey, normalizedOperationKey, StringComparison.Ordinal))
         {
-            var replayHash = CommandHash(
-                IntakeAllocationAttemptKind.StaffRetry,
-                current.Command,
-                request.Actor,
-                normalizedOperationKey,
-                normalizedReason);
-            if (!string.Equals(current.CommandHash, replayHash, StringComparison.Ordinal))
+            // Retry never supplies a type or edits the allocation command.
+            // Compare its whole caller intent directly. Re-hashing a converted
+            // work type would compare today's projection to yesterday's bytes.
+            // Begin still fingerprints the original command once, under v1.
+            if (current.Kind != IntakeAllocationAttemptKind.StaffRetry
+                || current.Actor.Kind != request.Actor.Kind
+                || !string.Equals(current.Actor.SubjectId, request.Actor.SubjectId, StringComparison.Ordinal)
+                || !current.Actor.Roles.SetEquals(request.Actor.Roles)
+                || !string.Equals(current.Reason, normalizedReason, StringComparison.Ordinal))
             {
                 throw new IntakeAllocationOperationConflictException();
             }

@@ -13,10 +13,9 @@ namespace Pegasus.Core.Reports;
 /// (<see cref="CaseReportDeliveryNaming"/>).
 /// </summary>
 /// <remarks>
-/// The Inspection names apply to an Inspection Case's report and to the
-/// Inspection report of an Inspection + Audit Case; the Audit names to a
-/// standalone Audit's report and to the Audit report of an Inspection + Audit
-/// Case (<see cref="CaseWorkPolicy.IsAuditReport"/>), except a standalone
+/// The Inspection names apply to the Inspection report. Audit names apply
+/// to a standalone Audit's report and to an Audit created on an Inspection
+/// (<see cref="CaseWorkPolicy.IsAuditReport"/>), except a standalone
 /// Audit's second Audit report (its <c>ap.</c> report,
 /// <see cref="CaseWorkPolicy.IsSecondAuditReport"/>), which takes only the
 /// Second Audit names (operator, 8 December 2026). A report generated after

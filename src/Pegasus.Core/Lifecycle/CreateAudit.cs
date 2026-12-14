@@ -161,7 +161,7 @@ public static class AuditPolicy
         $"Audit {auditReference} undone by {actorName}";
 
     public static bool OffersCreate(CaseType type) =>
-        type is CaseType.Inspection or CaseType.InspectionAndAudit or CaseType.Audit;
+        type is CaseType.Inspection or CaseType.Audit;
 
     public static AuditRefusal? Refusal(
         CaseType caseType,
@@ -244,7 +244,7 @@ public static class AuditPolicy
     public static CreateAuditPrompt EffectivePrompt(
         CaseType type, AuditWorkflowKind workflow, string? principalCode, CreateAuditPrompt profile) => type switch
     {
-        CaseType.Inspection or CaseType.InspectionAndAudit => profile,
+        CaseType.Inspection => profile,
         CaseType.Audit when workflow == AuditWorkflowKind.OriginalEngineerReport
             && string.Equals(principalCode, AuditStepPrincipalCode, StringComparison.OrdinalIgnoreCase)
             => CreateAuditPrompt.OnTotalLoss,

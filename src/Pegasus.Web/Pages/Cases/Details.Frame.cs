@@ -336,7 +336,6 @@ public sealed partial class DetailsModel
     public string? CaseTypeChip => Case?.Summary.CaseType switch
     {
         CaseType.Audit => "Audit",
-        CaseType.InspectionAndAudit => "Inspection + Audit",
         _ => null
     };
 

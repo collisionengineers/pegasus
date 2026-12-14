@@ -170,7 +170,7 @@ public sealed class ManualCaseCreationTests
             Staff,
             "manual-private-1",
             null,
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             new(ClaimantName: " Pat  Private ", VehicleRegistration: " ab 12 cde ", ClaimantAddress: "1 Private Lane\nExampleton")),
             CancellationToken.None);
 

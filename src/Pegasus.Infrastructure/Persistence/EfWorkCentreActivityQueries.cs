@@ -54,8 +54,8 @@ internal sealed class EfWorkCentreActivityQueries(IDbContextFactory<PegasusDbCon
             .Select(group => group.Min(item => item.OccurredAtUtc));
     }
 
-    // Reports sent counts reports, each once, on its first send: an
-    // Inspection + Audit Case's two reports count two, even when one e-mail
+    // Reports sent counts each report once on its first send. A
+    // Case's two reports count twice, even when one e-mail
     // carried both, and a re-send is not another report. The first send across
     // all history is read; a report with an earlier send was first sent before
     // the week began.

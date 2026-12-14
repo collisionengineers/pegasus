@@ -4,8 +4,8 @@ namespace Pegasus.Core.Reports;
 
 /// <summary>
 /// What counts as a report sent (see docs/product/work-centre.md). A report is one work's report, the Inspection report or the Audit
-/// report (<see cref="CaseWorkPolicy.IsAuditReport"/>), so an Inspection +
-/// Audit Case has two. A send of a report is an observed Pegasus report
+/// report (<see cref="CaseWorkPolicy.IsAuditReport"/>), so a Case with a
+/// further Audit has two. A send of a report is an observed Pegasus report
 /// e-mail that carried it, and one e-mail that carried both reports is a send
 /// of each. A report's first send is its earliest, by when its Sent item was
 /// observed, the lower send id first at the same instant: Reports sent counts
@@ -41,7 +41,7 @@ public static class ReportSendPolicy
 
     /// <summary>
     /// When the turnaround to a report's send starts: the instruction's
-    /// receipt, or for the Audit of an Inspection + Audit Case, Create audit,
+    /// receipt, or for the Audit of an Inspection, Create audit,
     /// when its work began. Null when the Case has no receipt.
     /// </summary>
     public static DateTimeOffset? TurnaroundStart(

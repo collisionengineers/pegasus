@@ -139,6 +139,7 @@ internal sealed class IntakeMcpTools(
     IGetIntake getIntake,
     ResolveIntake resolveIntake,
     IAllocateIntake allocateIntake,
+    IIntakeAllocationStore allocations,
     IntakeCaseCreation caseCreation,
     IInspectionAddressResolutionStore addressResolutions,
     IPrincipalInspectionModeStore principalInspectionModes,
@@ -395,7 +396,7 @@ internal sealed class IntakeMcpTools(
         [Description("The item version from pegasus_intake_get; a stale value fails closed.")] long expectedReceiptVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key resumes the same act rather than starting another.")] string operationKey,
         [Description("accept only: the Principal code the Case is allocated for, at most 20 characters; omit to use the Principal the item established. For an item that established none whose sender the directory ties to several Principals, one of senderDirectoryPrincipalChoices only; Pegasus refuses any other, and Accident Specialists' own Principal unless the e-mail asks for a \"private report\", and Claim Specialists' always.")] string? principalCode = null,
-        [Description("accept only: Inspection, Audit or InspectionAndAudit; omit to use the classified case type, or Inspection when there is none.")] string? caseType = null,
+        [Description("accept only: Inspection or Audit; omit to use the classified case type, or Inspection when there is none.")] string? caseType = null,
         [Description("accept only: claimant name.")] string? claimantName = null,
         [Description("accept only: claim number.")] string? claimNumber = null,
         [Description("accept, open_triage and register_images: vehicle registration; open_triage and register_images require it and take no other draft field.")] string? vehicleRegistration = null,
@@ -609,9 +610,9 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Creates a Case directly from entered facts, as the staff New case does, with no received item or source document. A PCH instruction starts with Inspection regardless of caseType. An Inspection, Audit or Inspection and Audit Case needs the vehicle registration; a missing claimant name or claim number does not refuse it, and the Case starts Not ready with them among its missing instruction items. A Triage Case takes only its Principal and the vehicle registration. A one-off Case for a private customer (privateCustomer true, no principalCode) is an Inspection, Audit or Inspection and Audit Case: it needs the claimant's name and the registration, takes claimantAddress and no claim number, and its Case/PO is the registration (a.-prefixed for an Audit). An Audit created here starts with its original report missing until a filed document is recorded as the report. A Case reference is allocated once and never reused. Requires a mcp:-prefixed operation key; replaying the same key with the same facts returns the same Case.")]
+    [Description("Creates a Case directly from entered facts, as the staff New case does, with no received item or source document. A PCH instruction starts with Inspection regardless of caseType. An Inspection or Audit Case needs the vehicle registration; a missing claimant name or claim number does not refuse it, and the Case starts Not ready with them among its missing instruction items. A Triage Case takes only its Principal and the vehicle registration. A one-off Case for a private customer (privateCustomer true, no principalCode) is an Inspection or Audit Case: it needs the claimant's name and the registration, takes claimantAddress and no claim number, and its Case/PO is the registration (a.-prefixed for an Audit). An Audit created here starts with its original report missing until a filed document is recorded as the report. A Case reference is allocated once and never reused. Requires a mcp:-prefixed operation key; replaying the same key with the same facts returns the same Case.")]
     public async Task<CaseCreateToolResult> CreateCaseAsync(
-        [Description("Inspection, Audit, InspectionAndAudit or Triage.")] string caseType,
+        [Description("Inspection, Audit or Triage.")] string caseType,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The Principal code, at most 20 characters; omitted for a one-off Case for a private customer.")] string? principalCode = null,
         [Description("True for a one-off Case for a private customer, which names no principalCode and is not a Triage.")] bool privateCustomer = false,
@@ -638,7 +639,7 @@ internal sealed class IntakeMcpTools(
             {
                 var type = AutomationMcpErrors.ParseName<CaseType>(
                     caseType,
-                    "caseType must be Inspection, Audit, InspectionAndAudit or Triage.");
+                    "caseType must be Inspection, Audit or Triage.");
                 // A one-off for a private customer names no Principal and is
                 // never a Triage; every other Case names one.
                 if (privateCustomer == !string.IsNullOrWhiteSpace(principalCode))
@@ -647,7 +648,7 @@ internal sealed class IntakeMcpTools(
                 }
                 if (privateCustomer && type == CaseType.Triage)
                 {
-                    throw new McpException("A one-off Case for a private customer is Inspection, Audit or InspectionAndAudit.");
+                    throw new McpException("A one-off Case for a private customer is Inspection or Audit.");
                 }
                 if (!privateCustomer && claimantAddress is not null)
                 {
@@ -774,10 +775,26 @@ internal sealed class IntakeMcpTools(
         DraftChanges changes,
         CancellationToken cancellationToken)
     {
+        // Parse even on a settled receipt. A key cannot make an invalid type valid.
+        CaseType? requested = caseType is null
+            ? null
+            : AutomationMcpErrors.TryParseName<CaseType>(caseType, out var parsedType)
+                && parsedType != CaseType.Triage
+                    ? parsedType
+                    : throw new McpException("caseType must be Inspection or Audit.");
         var receipt = await RequireReceiptAsync(receiptId, actor, cancellationToken);
         if ((receipt.AcceptedCaseId ?? receipt.CurrentCaseId) is not null)
         {
-            throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
+            // Only the original acceptance can replay. The draft and allocation
+            // still have to match their recorded actor and request fingerprints.
+            if (receipt.AcceptedCaseId is not { } accepted
+                || await allocations.GetOriginalAsync(receipt.Id, cancellationToken) is not
+                    { Kind: IntakeAllocationAttemptKind.StaffCreate, Status: IntakeAllocationAttemptStatus.Succeeded } original
+                || original.CaseId != accepted
+                || !string.Equals(original.OperationKey, key, StringComparison.Ordinal))
+            {
+                throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
+            }
         }
         if (!IntakeCaseCreation.AcceptsByHand(receipt.Decision))
         {
@@ -785,12 +802,7 @@ internal sealed class IntakeMcpTools(
         }
 
         var classifiedType = receipt.MailClassificationDecision?.CaseType;
-        var type = caseType is null
-            ? classifiedType ?? CaseType.Inspection
-            : AutomationMcpErrors.TryParseName<CaseType>(caseType, out var parsedType)
-                && parsedType != CaseType.Triage
-                    ? parsedType
-                    : throw new McpException("caseType must be Inspection, Audit or InspectionAndAudit.");
+        var type = requested ?? classifiedType ?? CaseType.Inspection;
         var current = receipt.InstructionDraft
             ?? new InstructionDraft(null, null, null, null, null, null, null, null, null, null);
         // Omitted, the Principal is the one the item established: the draft's

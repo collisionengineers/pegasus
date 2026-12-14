@@ -27,7 +27,6 @@ public sealed class GarageAuthorisationTests
     [InlineData(CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, true)]
     [InlineData(CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, false)]
     [InlineData(CaseType.Inspection, AuditWorkflowKind.GarageAuthorisationAndInvoice, false)]
-    [InlineData(CaseType.InspectionAndAudit, AuditWorkflowKind.GarageAuthorisationAndInvoice, false)]
     public void TheMilestoneBelongsToAStandaloneAuditOnTheGarageWorkflowAlone(
         CaseType caseType, AuditWorkflowKind workflow, bool applies) =>
         Assert.Equal(applies, GarageAuthorisationPolicy.Applies(caseType, workflow));

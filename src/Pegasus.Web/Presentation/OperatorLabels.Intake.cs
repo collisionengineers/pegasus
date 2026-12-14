@@ -396,7 +396,6 @@ public static partial class OperatorLabels
         public const string Correspondence = "Correspondence";
         public const string NewInstructionInspection = "New instruction · Inspection";
         public const string NewInstructionAudit = "New instruction · Audit";
-        public const string NewInstructionInspectionAndAudit = "New instruction · Inspection and Audit";
         public const string ChangeCase = "Change case";
 
         /// <summary>The message record's cog menu (v42 G) and the foot line naming who decided its type and when.</summary>

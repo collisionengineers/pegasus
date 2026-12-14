@@ -10,7 +10,7 @@ public sealed class AllocateDefinitiveIntakeTests
     [Fact]
     public async Task AutomaticAllocationUsesPersistedTypedCaseType()
     {
-        var receipt = Receipt(CaseType.InspectionAndAudit, "QDOS");
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
         var store = new RecordingAllocationStore();
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
@@ -18,7 +18,7 @@ public sealed class AllocateDefinitiveIntakeTests
         var result = await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
-        Assert.Equal(CaseType.InspectionAndAudit, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(CaseType.Inspection, Assert.Single(accept.Requests).CaseType);
         Assert.Equal(IntakeAllocationAttemptKind.Automatic, store.Current?.Kind);
     }
 
@@ -531,6 +531,48 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
         Assert.Equal(created, retried.State.AttemptedCaseType);
         Assert.True(replayed.IsReplay);
+    }
+
+    [Fact]
+    public async Task ARecordedRetryKeepsItsIdentityAfterItsWorkTypeIsConverted()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var staff = Chooser(ActorKind.Staff);
+        var attempt = store.SeedFailed(
+            IntakeAllocationAttemptKind.StaffRetry, PlainInspection(receipt), staff, "retry:converted");
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+        var request = new RetryIntakeAllocationRequest(
+            receipt.Id, receipt.Version, failed.Id, staff, attempt.OperationKey, attempt.Reason);
+
+        var replayed = await sut.RetryAsync(request);
+
+        Assert.True(replayed.IsReplay);
+        Assert.Equal(attempt.Id, replayed.State.AttemptId);
+        Assert.Equal(attempt.CommandHash, store.Current?.CommandHash);
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(
+            () => sut.RetryAsync(request with { Reason = "Changed." }));
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(
+            () => sut.RetryAsync(request with { Actor = Chooser(ActorKind.Staff) }));
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(() =>
+            sut.RetryAsync(request with { Actor = ActionActor.Staff(Guid.Parse(staff.SubjectId), [StaffRole.Administrator]) }));
+        Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task ARemovedTypeCannotStartOrReplayAStaffAllocation()
+    {
+        var receipt = Receipt(CaseType.Inspection, "PCH");
+        var store = new RecordingAllocationStore();
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sut.AttemptStaffCreateAsync(
+            new(receipt.Id, receipt.Version, Chooser(ActorKind.Automation), "mcp:accept", (CaseType)2, "PCH", new(true, false))));
+
+        Assert.Null(store.Current);
+        Assert.Empty(accept.Requests);
     }
 
     [Fact]

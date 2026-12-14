@@ -22,9 +22,8 @@ namespace Pegasus.Web.Presentation;
 /// </summary>
 /// <remarks>
 /// Raw <c>enum.ToString()</c>, snake_case event codes and PascalCase compounds
-/// never reach markup: "NotReady", "ReportSent", "case_created" and
-/// "InspectionAndAudit" are all things the codebase calls itself, not things
-/// the business calls anything.
+/// never reach markup. Staff see the business terms for "NotReady",
+/// "ReportSent" and "case_created".
 ///
 /// Two of these maps are settled business vocabulary and must not drift:
 /// <see cref="CaseStage"/> carries the case lifecycle stage names, and the
@@ -545,7 +544,6 @@ public static partial class OperatorLabels
     {
         CaseType.Inspection => "Inspection",
         CaseType.Audit => "Audit",
-        CaseType.InspectionAndAudit => "Inspection and audit",
         CaseType.Triage => "Triage",
         _ => Humanise(type.ToString())
     };

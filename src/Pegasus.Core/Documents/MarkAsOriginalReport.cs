@@ -75,7 +75,7 @@ public static class OriginalReportPolicy
         AuditWorkflowKind auditWorkflow,
         string? instructionPrincipal) =>
         caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport
-        || caseType is (CaseType.Inspection or CaseType.InspectionAndAudit) && IntakeCaseCreation.IsPch(instructionPrincipal);
+        || caseType == CaseType.Inspection && IntakeCaseCreation.IsPch(instructionPrincipal);
 
     /// <summary>
     /// The instruction's Principal is supplied only for the receipt the Case

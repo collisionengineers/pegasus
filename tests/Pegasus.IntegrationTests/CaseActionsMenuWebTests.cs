@@ -382,14 +382,13 @@ public sealed class CaseActionsMenuWebTests
     /// post are covered by <see cref="CaseViewsWebTests"/>.
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, true, false, null)]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, null)]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.Review, false, false, null)]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.Held, true, false, "A held case cannot have an audit created from it.")]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, true, true, "This case already has its audit.")]
+    [InlineData(CaseType.Inspection, CaseLifecycleState.ReportSent, true, false, null)]
+    [InlineData(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, null)]
+    [InlineData(CaseType.Inspection, CaseLifecycleState.Review, false, false, null)]
+    [InlineData(CaseType.Inspection, CaseLifecycleState.Held, true, false, "A held case cannot have an audit created from it.")]
+    [InlineData(CaseType.Inspection, CaseLifecycleState.ReportSent, true, true, "This case already has its audit.")]
     [InlineData(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, null)]
     [InlineData(CaseType.Audit, CaseLifecycleState.ReportSent, true, true, "This case already has its audit.")]
-    [InlineData(CaseType.Inspection, CaseLifecycleState.ReportSent, true, false, null)]
     public async Task CreateAuditIsListedOnInstructedCasesAndLiveWhereTheAuditPolicyAccepts(
         CaseType caseType, CaseLifecycleState state, bool sent, bool auditExists, string? condition)
     {
@@ -432,8 +431,8 @@ public sealed class CaseActionsMenuWebTests
                 "Create audit stays after Correct principal.");
         }
         Assert.Equal(
-            caseType == CaseType.InspectionAndAudit,
-            WebUtility.HtmlDecode(html).Contains("data-case-type-chip>Inspection + Audit<", StringComparison.Ordinal));
+            caseType == CaseType.Audit,
+            WebUtility.HtmlDecode(html).Contains("data-case-type-chip>Audit<", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -475,7 +474,7 @@ public sealed class CaseActionsMenuWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             LeaseHolder = Guid.NewGuid().ToString("D")
         };

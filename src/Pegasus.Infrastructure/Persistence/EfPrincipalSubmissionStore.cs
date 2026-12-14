@@ -32,7 +32,7 @@ internal sealed class EfPrincipalSubmissionStore(
             Id = record.Id,
             PrincipalId = record.PrincipalId,
             ReceivedAtUtc = record.ReceivedAtUtc,
-            DeclaredInstructionJson = PrincipalInstructionJson.Serialize(record.Instruction)
+            DeclaredInstructionJson = record.DeclaredInstructionJson
         });
         try
         {
@@ -75,7 +75,7 @@ internal sealed class EfPrincipalSubmissionStore(
             .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
         return entity is null
             ? null
-            : new(entity.Id, entity.PrincipalId, entity.ReceivedAtUtc, ReadDeclaration(entity.Id, entity.DeclaredInstructionJson));
+            : new(entity.Id, entity.PrincipalId, entity.ReceivedAtUtc, entity.DeclaredInstructionJson);
     }
 
     public async Task<IReadOnlyList<PrincipalSubmissionAcceptCandidate>> ListAcceptRecoveryCandidatesAsync(

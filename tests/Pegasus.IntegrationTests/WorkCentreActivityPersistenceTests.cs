@@ -103,13 +103,13 @@ public sealed class WorkCentreActivityPersistenceTests
             // whoever sent it: one first sent today, whose re-send later
             // today is not a second report; one first sent earlier this week,
             // re-sent today; one first sent last week, whose re-send today
-            // counts for nothing; and an Inspection + Audit Case, created last
+            // counts for nothing; and an Inspection Case, created last
             // week, whose two reports went in one e-mail today and are two. A
             // report e-mail not yet seen in Sent Items is not a send, a
             // reply on a Case is not a report, and an initial report's send,
             // seen in Sent Items today, is counted nowhere.
             var inspectionAndAudit = Case(Guid.NewGuid(), principal, 6, WeekStart.AddDays(-3));
-            inspectionAndAudit.Type = "inspection_and_audit";
+            inspectionAndAudit.AuditReference = "a." + inspectionAndAudit.Reference;
             var auditWork = new CaseWorkEntity
             {
                 Id = Guid.NewGuid(),

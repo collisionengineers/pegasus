@@ -66,7 +66,7 @@ public static class StaffMailCorrelationHeaders
 /// Sent item is observed. It is left out of the payload hash while false so a
 /// plain send's replay key is unchanged.
 /// <paramref name="SecondReport"/> is the other work's report a Case report
-/// send also carries on an Inspection + Audit Case (operator, 12 October
+/// send also carries on a Case with a further Audit (operator, 12 October
 /// 2026); it is left out of the payload hash while absent, for the same
 /// reason. <paramref name="AiJobId"/> is the Draft ready Query response job
 /// whose draft the reply was composed on: a send that the provider
@@ -120,7 +120,7 @@ public sealed record StaffMailSendCommand(
 
 /// <summary>
 /// The second report generation one Case report send carries, at the version
-/// the send froze: the other work's report of an Inspection + Audit Case.
+/// the send froze: the other work's report of a Case with a further Audit.
 /// </summary>
 public sealed record StaffMailSecondReport(Guid ContextId, long ExpectedContextVersion);
 

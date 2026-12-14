@@ -16,7 +16,7 @@ using Pegasus.Infrastructure.Persistence;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// Create audit (Stage 2 slice 6): an Inspection + Audit Case in work gains
+/// Create audit (Stage 2 slice 6): an Inspection Case in work gains
 /// its Audit work under the same Case — one Cases row, one Case/PO — with a
 /// full copy of the Inspection's data, and goes back to its Engineer, whether
 /// or not its Inspection report was sent (operator, 1 October 2026).
@@ -894,7 +894,6 @@ public sealed class CreateAuditPersistenceTests
             caseEntity.PrincipalId = pch.Id;
             caseEntity.SequenceLineageId = pch.SequenceLineageId;
             caseEntity.Reference = "PCH31010-p";
-            caseEntity.Type = CaseTypeCodes.InspectionAndAudit;
             await context.SaveChangesAsync();
         }
 
@@ -1483,8 +1482,8 @@ public sealed class CreateAuditPersistenceTests
     }
 
     /// <summary>
-    /// Operator, 5 November 2026 (replacing 13 October 2026): an Inspection +
-    /// Audit Case need not have an Audit, so the Inspection report's Sent item
+    /// Operator, 5 November 2026 (replacing 13 October 2026): an Inspection
+    /// need not have an Audit, so the Inspection report's Sent item
     /// with no Audit moves it to Report sent, where it takes a query. Create
     /// audit stays live there: it moves that evidence to the Inspection and
     /// returns the Case to With Engineer, and the Audit report's send reaches
@@ -1504,7 +1503,7 @@ public sealed class CreateAuditPersistenceTests
 
         Assert.Equal(CaseLifecycleState.ReportSent, linked.State);
         Assert.Equal(inspection.EvidenceId, linked.ReportSentEvidence?.EvidenceId);
-        Assert.Equal(CaseType.InspectionAndAudit, linked.CaseType);
+        Assert.Equal(CaseType.Inspection, linked.CaseType);
         Assert.True(CaseQueryRules.CanOpen(linked));
 
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-audit-after-inspection-send"), default);
@@ -2331,7 +2330,7 @@ public sealed class CreateAuditPersistenceTests
                     Year = 2031,
                     Sequence = 7,
                     Reference = Reference,
-                    Type = "inspection_and_audit",
+                    Type = "inspection",
                     InitialState = "review",
                     CustodyState = "confirmed",
                     CustodyRootRemoteId = "case-root",

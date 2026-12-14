@@ -702,7 +702,7 @@ public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown
 
 /// <summary>
 /// Which of a Case's Box folders a retained artifact is filed in: the Case
-/// folder, or the <c>a.</c> folder of an Inspection + Audit Case's Audit.
+/// folder, or the <c>a.</c> folder of an Inspection's Audit.
 /// </summary>
 public enum CaseCustodyFolder { Case, Audit }
 

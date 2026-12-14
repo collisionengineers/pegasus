@@ -35,7 +35,7 @@ public sealed class IntakeCaseCreation(
     /// by the Principal and a choice by staff stand on their own.
     /// </summary>
     public static CaseType AutomatedType(string? principalCode, CaseType requested) =>
-        requested is (CaseType.Audit or CaseType.InspectionAndAudit) && IsPch(principalCode)
+        requested == CaseType.Audit && IsPch(principalCode)
             ? CaseType.Inspection
             : requested;
 

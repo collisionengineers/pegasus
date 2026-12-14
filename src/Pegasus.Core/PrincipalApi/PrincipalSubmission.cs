@@ -62,7 +62,7 @@ public sealed record PrincipalSubmissionRecord(
     Guid Id,
     Guid PrincipalId,
     DateTimeOffset ReceivedAtUtc,
-    PrincipalInstruction Instruction);
+    string DeclaredInstructionJson);
 
 /// <summary>
 /// A retained submission whose first <c>Accepted</c> history row was never
@@ -270,7 +270,7 @@ public sealed class SubmitPrincipalInstruction(
 
         var submissionId = PrincipalSubmissionPolicy.SubmissionId(request.Credential.PrincipalId, idempotencyKey);
         var submission = await store.GetOrCreateAsync(
-            new(submissionId, request.Credential.PrincipalId, timeProvider.GetUtcNow(), instruction),
+            new(submissionId, request.Credential.PrincipalId, timeProvider.GetUtcNow(), PrincipalInstructionJson.Serialize(instruction)),
             cancellationToken);
 
         // A reused key with a different body is refused. Once the source is
@@ -278,7 +278,7 @@ public sealed class SubmitPrincipalInstruction(
         // retention that failed -- only the stored declaration can say what the
         // key was first used for, and a different one must not be retained
         // under it.
-        if (submission.Instruction != instruction)
+        if (!PrincipalInstructionJson.MatchesDeclaration(submission.DeclaredInstructionJson, instruction))
         {
             await RefuseReusedKeyAsync(actor, submissionId, request.CorrelationId, cancellationToken);
         }
@@ -335,7 +335,7 @@ public sealed class SubmitPrincipalInstruction(
         return new(
             submissionId,
             submission.ReceivedAtUtc,
-            submission.Instruction.Draft.ClaimNumber,
+            instruction.Draft.ClaimNumber,
             received.IsDuplicate);
     }
 
@@ -413,7 +413,7 @@ public sealed class GetPrincipalSubmissionResult(
         return new(
             record.Id,
             record.ReceivedAtUtc,
-            record.Instruction.Draft.ClaimNumber,
+            PrincipalInstructionJson.StoredClaimNumber(record.DeclaredInstructionJson),
             status?.Status ?? QueuedIntakeStatusKind.Received,
             decision,
             receipt?.AllocationState?.FailureKind,

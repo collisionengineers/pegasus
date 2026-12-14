@@ -5773,10 +5773,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         string secondaryReference;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            // Only an Inspection + Audit Case carries an Audit report
-            // reference, and it is always a. + its Case/PO.
+            // An Inspection's further Audit is referenced by a. + its Case/PO.
             var auditCase = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
-            auditCase.Type = "inspection_and_audit";
             auditCase.AuditReference = "a." + auditCase.Reference;
             secondaryReference = auditCase.AuditReference;
             await context.SaveChangesAsync();

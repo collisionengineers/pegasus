@@ -1922,13 +1922,13 @@ public sealed partial class CaseCreateWebTests
         _ = AssertCaseRedirect(first);
 
         var changed = KeyedFields();
-        changed["CaseType"] = CaseType.InspectionAndAudit.ToString();
+        changed["ClaimNumber"] = "HK-2031-002";
         using var replay = await PostCreateAsync(client, form, changed);
         var html = await replay.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Contains(
-            "This item was already turned into a case using different details. Reload the page.",
+            "This item changed while you were working. Reload and try again.",
             html,
             StringComparison.Ordinal);
         Assert.Equal(1, await CountAsync(factory.Services, "Cases"));

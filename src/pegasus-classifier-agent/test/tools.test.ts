@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { FixturePegasus, type Fixture } from "../src/fixture-pegasus.js";
 import type { IntakeDetail, MailClassification } from "../src/pegasus.js";
-import { SystemPrompt } from "../src/prompt.js";
+import { SystemPrompt, WorkTypes } from "../src/prompt.js";
 import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes } from "../src/tools.js";
 import { candidate, harness, mail, timedOut, type Harness } from "./support.js";
 
@@ -758,7 +758,9 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.match(SystemPrompt, /only the fallback/i);
     assert.match(SystemPrompt, /Case: a permanent record of Collision Engineers work/);
     assert.match(SystemPrompt, /NotReady .* Review .* ReportPreparation .* ReportSent .* Held .* Closed/);
-    assert.match(SystemPrompt, /InspectionAndAudit: it asks for both: one Case holding Collision Engineers' Inspection and/);
+    assert.deepEqual(WorkTypes, ["Inspection", "Audit"]);
+    assert.doesNotMatch(SystemPrompt, /InspectionAndAudit/);
+    assert.match(SystemPrompt, /Use Inspection when the instruction asks for the firm's own report and a later Audit/);
     assert.match(SystemPrompt, /Triage Case/i);
     assert.match(SystemPrompt, /Query: a record on a Case opened once the report is sent.*dispute.*amendment request.*neither a mail category nor a Case state/s);
     assert.match(SystemPrompt, /Reply context \(isReplyContext\)/);

@@ -126,10 +126,13 @@ public sealed partial class CaseAcceptanceReplayTests
         Assert.Equal("[\"Administrator\"]", persisted.ActorRolesJson);
         Assert.Equal("Case created from received item.", persisted.Reason);
 
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => acceptIntake.ExecuteAsync(request with { CaseType = (CaseType)2 }, CancellationToken.None));
+
         AcceptIntakeRequest[] changedRequests =
         [
             request with { OperationKey = "acceptance:different-key" },
-            request with { CaseType = CaseType.InspectionAndAudit },
+            request with { CaseType = CaseType.Audit },
             request with
             {
                 Completeness = request.Completeness with { ImagesComplete = false }

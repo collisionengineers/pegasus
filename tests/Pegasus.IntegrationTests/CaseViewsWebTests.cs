@@ -20,7 +20,7 @@ using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The two views of an Inspection + Audit Case once it has its Audit (v29
+/// The two views of an Inspection Case once it has its Audit (v29
 /// option 4, Stage 2 slice 7): the Views card heading the aside, the Audit
 /// view by default, the Inspection view that reads and edits the primary work
 /// (operator, 2 October 2026), the Report of each view, the Audit folder chip
@@ -35,23 +35,23 @@ public sealed class CaseViewsWebTests
 
     private static readonly DateTimeOffset InspectionSentAtUtc = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
-    /// <summary>An Inspection + Audit Case after Create audit: With Engineer on its Audit.</summary>
+    /// <summary>An Inspection Case after Create audit: With Engineer on its Audit.</summary>
     private static RecordingCaseDetailsStore AuditedCase()
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc);
         return store;
     }
 
-    /// <summary>An Inspection + Audit Case whose Inspection report is sent, with its Engineer.</summary>
+    /// <summary>An Inspection Case whose Inspection report is sent, with its Engineer.</summary>
     private static RecordingCaseDetailsStore SentCase(Guid engineerId) => new()
     {
         State = CaseLifecycleState.ReportSent,
-        SummaryCaseType = CaseType.InspectionAndAudit,
+        SummaryCaseType = CaseType.Inspection,
         AssignedEngineerId = engineerId,
         ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
     };
@@ -70,7 +70,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task ACaseWithoutAnAuditHasNoViewsCardAndIgnoresTheView()
     {
-        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using var host = new ReadingHost(store);
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
@@ -93,7 +93,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task LinkedTriageCasesAreListedInTheirOwnAsideCard()
     {
-        var unlinked = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var unlinked = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using (var unlinkedHost = new ReadingHost(unlinked))
         {
             Assert.DoesNotContain(
@@ -192,7 +192,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         using var host = new ReadingHost(store);
@@ -270,7 +270,7 @@ public sealed class CaseViewsWebTests
     /// Case with one report names no view.
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, "inspection")]
+    [InlineData(CaseType.Inspection, "inspection")]
     [InlineData(CaseType.Audit, "primary")]
     public async Task AMissingFieldOpensTheFirstReportFromTheSecond(CaseType caseType, string view)
     {
@@ -322,7 +322,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AcceptWorkspaceSaves = true
         };
         store.GiveAudit(InspectionSentAtUtc);
@@ -467,7 +467,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task FilesHasNoAuditFolderChipWithoutAnAudit()
     {
-        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using var host = new ReadingHost(store);
 
         var files = Section(await host.ReadAsync($"/Cases/{store.CaseId:D}?section=files"), "section-files-title");
@@ -654,7 +654,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         var reports = new ReportsPerWork(store.CaseId);
@@ -701,7 +701,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -768,7 +768,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             AcceptWorkspaceSaves = true
         };
@@ -831,7 +831,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.Held,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             HoldReason = "Awaiting the claimant"
         };
@@ -869,7 +869,7 @@ public sealed class CaseViewsWebTests
 
     /// <summary>
     /// Once the Inspection report is stored and until it is sent, the Next
-    /// action of an Inspection + Audit Case that has no Audit yet is Create
+    /// action of an Inspection Case that has no Audit yet is Create
     /// audit with the Actions menu's own control (operator, 2 and 12 October
     /// 2026), and Send report beside it for a Case that needs no Audit
     /// (operator, 5 November 2026); without an Engineer the Case is handed on
@@ -878,13 +878,10 @@ public sealed class CaseViewsWebTests
     /// 11 October and 5 November 2026).
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, true, true, CreateAuditPrompt.Always)]
-    [InlineData(CaseType.InspectionAndAudit, false, true, CreateAuditPrompt.Always)]
-    [InlineData(CaseType.InspectionAndAudit, false, true, CreateAuditPrompt.Never)]
-    [InlineData(CaseType.InspectionAndAudit, false, false, CreateAuditPrompt.Always)]
     [InlineData(CaseType.Inspection, true, true, CreateAuditPrompt.Always)]
-    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Never)]
     [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Never)]
+    [InlineData(CaseType.Inspection, false, false, CreateAuditPrompt.Always)]
     public async Task CreateAuditBesideSendReportIsTheNextActionUntilTheInspectionReportIsSent(
         CaseType caseType, bool sent, bool engineerAssigned, CreateAuditPrompt prompt)
     {
@@ -962,7 +959,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             CreateAuditPrompt = CreateAuditPrompt.Always,
             AuditLimit = limit
@@ -1005,7 +1002,7 @@ public sealed class CaseViewsWebTests
     [Theory]
     [InlineData(CaseQuerySource.Mail, true, CaseType.Inspection)]
     [InlineData(CaseQuerySource.Mail, false, CaseType.Inspection)]
-    [InlineData(CaseQuerySource.Staff, true, CaseType.InspectionAndAudit)]
+    [InlineData(CaseQuerySource.Staff, true, CaseType.Inspection)]
     public async Task ResolveQueryIsTheNextActionOfAReportSentCaseWithAnOpenQuery(
         CaseQuerySource source, bool staffMail, CaseType caseType)
     {
@@ -1221,7 +1218,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -1278,7 +1275,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -1368,7 +1365,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         using var workspace = await EnterEditModeAsync(store, services =>
@@ -1443,7 +1440,7 @@ public sealed class CaseViewsWebTests
 
     [Theory]
     [InlineData(CaseType.Audit, "inspection")]
-    [InlineData(CaseType.InspectionAndAudit, "primary")]
+    [InlineData(CaseType.Inspection, "primary")]
     public async Task AReadNamingTheOtherTypesViewOpensTheDefaultView(CaseType caseType, string view)
     {
         var store = new RecordingCaseDetailsStore { SummaryCaseType = caseType };
@@ -1496,7 +1493,7 @@ public sealed class CaseViewsWebTests
     /// <summary>
     /// A PCH total-loss standalone Audit takes the exact Create audit Next
     /// action step with Send report beside it once its first report is stored
-    /// and unsent (operator, 7 December 2026), just like Inspection + Audit
+    /// and unsent (operator, 7 December 2026), just like Inspection
     /// (QDOS or PCH), and Claim Source rules do not withhold it. A non-total-loss
     /// or non-PCH standalone Audit sends its report alone. Once a send is
     /// accepted (whether Sent evidence is linked or only a Submitted send
@@ -1508,8 +1505,8 @@ public sealed class CaseViewsWebTests
     [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, false)]
     [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", null, false, false)]
     [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false, false)]
-    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false, false)]
-    [InlineData("pch-ia-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false, true)]
+    [InlineData("pch-inspection-repairable", CaseType.Inspection, "PCH", null, "repairable", false, false)]
+    [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false, true)]
     public async Task TheNextActionOffersCreateAuditBesideSendReportWhenPchStandaloneAuditTakesTheAuditStep(
         string scenario,
         CaseType caseType,
@@ -2146,7 +2143,7 @@ public sealed class CaseViewsWebTests
             Assert.Null(OriginalReportFigure(absent, OriginalReportFields.SalvageValue));
         }
 
-        var single = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var single = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         var singleValuations = new ValuationLists(single.CaseId, Guid.NewGuid(), Guid.NewGuid(), Pegasus.Core.Assessment.ValuationSource.Glasses);
         using var singleHost = new ReadingHost(single, services =>
         {

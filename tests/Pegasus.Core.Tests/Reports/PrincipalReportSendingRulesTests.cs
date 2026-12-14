@@ -245,13 +245,13 @@ public sealed class PrincipalReportSendingRulesTests
     [Fact]
     public void CaseTypeConditionsTakeTheReportingCaseTypesOnly()
     {
-        foreach (var type in new[] { "Inspection", "Audit", "InspectionAndAudit" })
+        foreach (var type in new[] { "Inspection", "Audit" })
         {
             var normalized = PrincipalReportSendingRules.Normalize(With([Rule(Is(ReportSendingFact.CaseType, [type]))]));
             Assert.Equal(type, Assert.Single(Assert.Single(Assert.Single(Assert.Single(normalized.Rules).If)).Values));
         }
 
-        foreach (var unknown in new[] { "Triage", "audit", "Desktop" })
+        foreach (var unknown in new[] { "Triage", "InspectionAndAudit", "audit", "Desktop" })
         {
             var error = Refused(With([Rule(Is(ReportSendingFact.CaseType, [unknown]))]));
             Assert.Equal(ReportSendingRulesRule.UnknownCaseType, error.Rule);
