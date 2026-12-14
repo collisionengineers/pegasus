@@ -632,6 +632,33 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task ManualCreationRefusesTheRetiredNameAndNumberEvenWithAnAcceptedKey()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        Assert.DoesNotContain("InspectionAndAudit", form.Html, StringComparison.Ordinal);
+        var fields = KeyedFields();
+        fields["VehicleMileageUnit"] = "miles";
+        using var first = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(first);
+
+        foreach (var retired in new[] { "InspectionAndAudit", "2" })
+        {
+            fields["CaseType"] = retired;
+            using var refused = await PostCreateAsync(client, form, fields);
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        }
+
+        fields["CaseType"] = nameof(CaseType.Inspection);
+        using var replay = await PostCreateAsync(client, form, fields);
+        Assert.Equal(caseId, AssertCaseRedirect(replay));
+        Assert.Equal(1, await CountAsync(factory.Services, "Cases"));
+    }
+
+    [Fact]
     public async Task ManualCreateMakesAReceiptlessCaseWithStaffConfirmedFacts()
     {
         using var factory = new IntakeWebApplicationFactory();

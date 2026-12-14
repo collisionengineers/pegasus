@@ -1011,7 +1011,10 @@ plate read of its photographs.
    with `Inspection`.
    - The two names apply to a mail correction, whether in
      `new-instruction:Inspection` or `new-instruction:Audit` or separately
-     as `workType`. Other mail categories take no work type.
+     as `workType`. Other mail categories take no work type. A repeat of
+     `pegasus_mail_correct_classification` returns the decision and history
+     at that correction, even after a later edit. The same actor's key
+     cannot change the message, expected version, choice or reason.
    - For `pegasus_intake_action` accept, omitting `caseType` takes the
      classification's type, then `Inspection` if there is none.
      `pegasus_case_create` also accepts `Triage` except on a one-off.

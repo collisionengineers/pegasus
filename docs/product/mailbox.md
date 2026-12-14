@@ -306,6 +306,8 @@ type in the same choice, which Create case preselects and allocation reads. A
 removed code is refused. A correction to or from Triage request writes or
 removes the receipt's accepted Triage match. A later re-evaluation reads the
 corrected classification in place of the policy and never overwrites it.
+A repeated [connector correction](automation.md) reads the original history
+entry. It creates no further version or notification.
 
 **History.** Every decision keeps the source identity, policy key and
 version, outcome, evidence references, ambiguity facts, actor and time. A

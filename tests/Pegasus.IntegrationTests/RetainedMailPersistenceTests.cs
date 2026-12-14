@@ -894,6 +894,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                     ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
                     "Pre-Pegasus case.",
                     ReceivedAtUtc.AddMinutes(20),
+                    Guid.NewGuid(),
                     CancellationToken.None);
         }
 
@@ -919,6 +920,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                     ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
                     "Correspondence after all.",
                     ReceivedAtUtc.AddMinutes(30),
+                    Guid.NewGuid(),
                     CancellationToken.None);
         }
 
@@ -1848,6 +1850,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                     actor,
                     "Decided outside the pipeline.",
                     ReceivedAtUtc.AddMinutes(10),
+                    Guid.NewGuid(),
                     CancellationToken.None);
         }
 
@@ -2085,6 +2088,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                     ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
                     "Corrected fixture.",
                     ReceivedAtUtc.AddMinutes(20),
+                    Guid.NewGuid(),
                     CancellationToken.None);
         }
 

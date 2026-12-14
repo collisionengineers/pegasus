@@ -469,7 +469,7 @@ internal sealed class MailMcpTools(
             "pegasus_mail_correct_classification",
             messageId.ToString("D"),
             operationKey,
-            async (context, key) =>
+            (context, key) => AutomationMcpErrors.IntakeRefusalsAsync("pegasus_mail_get", async () =>
             {
                 if (!MailClassificationSelection.TryParseSelection(
                         classificationKey, workType, out var category, out var caseType))
@@ -484,12 +484,13 @@ internal sealed class MailMcpTools(
                         expectedClassificationVersion,
                         category,
                         reason,
-                        caseType),
+                        caseType,
+                        AutomationMcpErrors.DeriveOperationGuid("mail-correction", context.Actor, key)),
                     cancellationToken)
                     ?? throw new McpException(
                         "The retained message was not found or has no classification decision to correct.");
                 return Map(dossier);
-            },
+            }),
             cancellationToken);
     }
 

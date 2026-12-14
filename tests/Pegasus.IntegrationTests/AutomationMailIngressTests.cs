@@ -371,6 +371,7 @@ public sealed class AutomationMailIngressTests
         using var mcpFactory = WithAutomationMcp(factory);
         var ids = await SeedRetainedAsync(mcpFactory, count: 2);
         await SeedClassificationAsync(mcpFactory, $"{MailboxId}-1");
+        await SeedClassificationAsync(mcpFactory, $"{MailboxId}-0", sourceHash: 'F');
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
 
@@ -392,25 +393,23 @@ public sealed class AutomationMailIngressTests
 
         // A New instruction correction carries the case type the Worker's
         // allocation reads.
+        var original = new
+        {
+            messageId = ids[0],
+            expectedClassificationVersion = 1,
+            classificationKey = "new-instruction",
+            workType = "Audit",
+            reason = "The attached instruction is an Audit.",
+            operationKey = "mcp:mail-correct-work-type"
+        };
+        string firstAnswer;
         using (var response = await PostMcpAsync(
-            client,
-            token,
-            ToolCallPayload(
-                21,
-                "pegasus_mail_correct_classification",
-                new
-                {
-                    messageId = ids[0],
-                    expectedClassificationVersion = 1,
-                    classificationKey = "new-instruction",
-                    workType = "Audit",
-                    reason = "The attached instruction is an Audit.",
-                    operationKey = "mcp:mail-correct-work-type"
-                })))
+            client, token, ToolCallPayload(21, "pegasus_mail_correct_classification", original)))
         {
             var structured = await ReadStructuredContentAsync(response);
             Assert.Equal(2, structured.GetProperty("version").GetInt32());
             Assert.Equal("Audit", structured.GetProperty("current").GetProperty("caseType").GetString());
+            firstAnswer = structured.GetRawText();
         }
 
         using (var combined = await PostMcpAsync(
@@ -432,6 +431,27 @@ public sealed class AutomationMailIngressTests
             var structured = await ReadStructuredContentAsync(combined);
             Assert.Equal(3, structured.GetProperty("version").GetInt32());
             Assert.Equal("Inspection", structured.GetProperty("current").GetProperty("caseType").GetString());
+        }
+
+        // A later correction did not change what the first call returned.
+        using (var replay = await PostMcpAsync(
+            client, token, ToolCallPayload(26, "pegasus_mail_correct_classification", original)))
+        {
+            Assert.Equal(firstAnswer, (await ReadStructuredContentAsync(replay)).GetRawText());
+        }
+
+        foreach (var change in new[]
+        {
+            original with { workType = "Inspection" },
+            original with { reason = "Different reason." },
+            original with { expectedClassificationVersion = 3 },
+            original with { messageId = ids[1] }
+        })
+        {
+            using var conflict = await PostMcpAsync(
+                client, token, ToolCallPayload(27, "pegasus_mail_correct_classification", change));
+            using var document = await ReadJsonRpcAsync(conflict);
+            Assert.Contains("already used with different details", document.RootElement.ToString(), StringComparison.Ordinal);
         }
 
         // Both forms validate the work before looking up a correction key.
@@ -480,7 +500,17 @@ public sealed class AutomationMailIngressTests
             ToolCallPayload(24, "pegasus_mail_get", new { messageId = ids[0] })))
         {
             var structured = await ReadStructuredContentAsync(final);
-            Assert.Equal(3, structured.GetProperty("classification").GetProperty("version").GetInt32());
+            var classification = structured.GetProperty("classification");
+            Assert.Equal(3, classification.GetProperty("version").GetInt32());
+            Assert.Equal(2, classification.GetProperty("history").GetArrayLength());
+        }
+
+        using (var other = await PostMcpAsync(
+            client, token, ToolCallPayload(28, "pegasus_mail_get", new { messageId = ids[1] })))
+        {
+            var classification = (await ReadStructuredContentAsync(other)).GetProperty("classification");
+            Assert.Equal(1, classification.GetProperty("version").GetInt32());
+            Assert.Empty(classification.GetProperty("history").EnumerateArray());
         }
     }
 

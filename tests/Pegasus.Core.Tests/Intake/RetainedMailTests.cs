@@ -741,9 +741,12 @@ public sealed class RetainedMailTests
         var notifier = new RecordingCaseNotifier();
         var sut = new CorrectRetainedMailClassification(store, new FixedTimeProvider(NowUtc), notifier);
 
-        await sut.ExecuteAsync(
-            Caseworker(),
-            new(Guid.NewGuid(), 1, MailCategory.Cancellation, "The Principal cancelled."));
+        var actor = Caseworker();
+        var correction = new CorrectMailClassificationRequest(
+            Guid.NewGuid(), 1, MailCategory.Cancellation, "The Principal cancelled.", OperationId: Guid.NewGuid());
+        await sut.ExecuteAsync(actor, correction);
+        await sut.ExecuteAsync(actor, correction);
+        Assert.Equal(1, store.AppendCount);
         // Correcting a cancellation to a cancellation again raises nothing new.
         var cancelled = MailClassificationResult.Classified(
             MailCategory.Cancellation, [], "Read.", "policy", 1);
@@ -1095,18 +1098,15 @@ public sealed class RetainedMailTests
             ActionActor actor,
             string reason,
             DateTimeOffset correctedAtUtc,
+            Guid correctionId,
             CancellationToken cancellationToken)
         {
             AppendCount++;
             var packed = MailClassificationActor.Format(actor);
-            return Task.FromResult(new MailClassificationCorrectionResult(
-                new MailClassificationDossier(
-                    expectedVersion + 1,
-                    after,
-                    packed,
-                    correctedAtUtc,
-                    [.. dossier.History, new(expectedVersion + 1, before, after, packed, reason, correctedAtUtc)]),
-                LinkedCaseId));
+            var entry = new MailClassificationHistoryEntry(
+                expectedVersion + 1, before, after, packed, reason, correctedAtUtc) { Id = correctionId };
+            dossier = new(entry.Version, after, packed, correctedAtUtc, [.. dossier.History, entry]);
+            return Task.FromResult(new MailClassificationCorrectionResult(dossier, LinkedCaseId));
         }
     }
 

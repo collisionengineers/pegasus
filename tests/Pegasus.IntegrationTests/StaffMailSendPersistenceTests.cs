@@ -1375,7 +1375,7 @@ public sealed class StaffMailSendPersistenceTests
         var result = await store.AppendCorrectionAsync(
             retainedMessageId, current.Version, current.Current, after,
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "Corrected by staff.",
-            DateTimeOffset.UtcNow, CancellationToken.None);
+            DateTimeOffset.UtcNow, Guid.NewGuid(), CancellationToken.None);
 
         Assert.Equal(fixture.CaseId, result.LinkedCaseId);
         await using var verify = await factory.CreateDbContextAsync();
