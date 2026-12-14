@@ -163,6 +163,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var logger = new CapturingLogger();
         var harness = Harness.Create(logger: logger);
         ScriptCandidateMismatch(harness.Mva);
+        ScriptTree(harness.Mva);
         harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
         var waiting = await harness.LaunchAsync(answerPickerBlank: false);
         Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
@@ -385,7 +386,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var harness = Harness.Create();
         ScriptCandidateMismatch(harness.Mva);
         ScriptMotorcycleTree(harness.Mva);
-        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = "scooter" };
+        harness.CaseAuthority.VehicleFacts = new(Registration, "scooter", "2024", "WILLOW", "Fern 125",
+            "Petrol", "Scooter", "Automatic stepless", new DateOnly(2024, 3, 11), null);
         var waiting = await harness.LaunchAsync(answerPickerBlank: false);
         Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
         Assert.Equal("30", QueryText(Assert.Single(harness.Mva.Requests,
