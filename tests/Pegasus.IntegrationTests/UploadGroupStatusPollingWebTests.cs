@@ -333,6 +333,10 @@ public sealed class UploadGroupStatusPollingWebTests
             groupId = group.Id;
             duplicateStagedId = group.Members.Single(member => member.SourceFileName == "photo-1.png").StagedReceiptId;
             secondStagedId = group.Members.Single(member => member.SourceFileName == "photo-2.png").StagedReceiptId;
+            // The host discards queue publications. Dispatch by id so the
+            // second member stays pending until after the first poll.
+            await scope.ServiceProvider.GetRequiredService<DispatchPendingIntakeWork>()
+                .ExecuteCommittedAsync(duplicateStagedId, CancellationToken.None);
             var processor = IntakeWebDriver.CreateProcessor(scope.ServiceProvider);
             Assert.Equal(
                 QueuedIntakeProcessingOutcome.Completed,
@@ -372,6 +376,8 @@ public sealed class UploadGroupStatusPollingWebTests
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
+            await scope.ServiceProvider.GetRequiredService<DispatchPendingIntakeWork>()
+                .ExecuteCommittedAsync(secondStagedId, CancellationToken.None);
             var processor = IntakeWebDriver.CreateProcessor(scope.ServiceProvider);
             Assert.Equal(
                 QueuedIntakeProcessingOutcome.Completed,
