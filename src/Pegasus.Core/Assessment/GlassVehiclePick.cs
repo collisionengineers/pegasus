@@ -94,7 +94,7 @@ public sealed record GlassTreeFilterView(
     IReadOnlyList<GlassTreeOption> Options, string? Value, GlassPresetSource Source);
 
 /// <summary>
-/// The picker as the window shows it: the registration Glass's does not know,
+/// The picker as the window shows it: the registration and reason for picking,
 /// the filters as Glass's was asked with them (a value Glass's no longer
 /// offers is dropped), each filter's options, the answer, the rows when it is
 /// a list, and the row already chosen.
@@ -103,6 +103,7 @@ public sealed record GlassVehiclePicker(
     Guid SessionId,
     long SessionVersion,
     string Registration,
+    bool CandidateMismatch,
     GlassTreeQuery Query,
     GlassTreeFilterView VehicleType,
     GlassTreeFilterView PlateYear,
@@ -131,27 +132,24 @@ public sealed record GlassVehiclePickRequest(
 }
 
 /// <summary>
-/// The rules of the vehicle picker a plate Glass's does not know opens on
-/// (round v65, operator, 10 December 2026): when it shows, what it starts
-/// from, which row it has already chosen, and what it says when the tree lists
-/// nothing or too much.
+/// When a plate search needs a choice, the picker takes its tree and
+/// initial filters from the Case. Only a previous choice can mark a row.
 /// </summary>
 public static class GlassVehiclePick
 {
     /// <summary>Above this count, narrow the list while another choice is available.</summary>
     public const int TreeListLimit = 200;
 
-    /// <summary>Glass's Passenger Car and Light Commercial Vehicle search trees.</summary>
+    /// <summary>Glass's Passenger Car, Light Commercial Vehicle and Motorcycle search trees.</summary>
     public const string CarVehicleType = "10";
     public const string VanVehicleType = "20";
+    public const string MotorcycleVehicleType = "30";
 
     public const string CaseCarCode = "car";
     public const string CaseVanCode = "van";
 
     /// <summary>
-    /// Whether a launch that met "not found" shows the picker: only a member of
-    /// staff's launch of a new estimate. A connector's launch starts on a blank
-    /// vehicle, and a reopen or a continued session never searches the plate.
+    /// Only a member of staff starting a new estimate can answer the picker.
     /// </summary>
     public static bool MayPick(ActionActor actor, bool reopensEstimate)
     {
@@ -176,28 +174,33 @@ public static class GlassVehiclePick
     /// registration it was chosen for (operator, 10 December 2026).
     /// The kept filters and row belong to one vehicle tree only.
     /// </summary>
-    public static GlassVehicleChoice? KeptFor(GlassVehicleFacts facts)
+    public static GlassVehicleChoice? KeptFor(GlassVehicleFacts facts, bool candidateMismatch = false)
     {
         ArgumentNullException.ThrowIfNull(facts);
         return facts.Kept is { } kept
             && kept.Query.VehicleType is { } type
-            && type == VehicleTypeFor(facts.VehicleType)
+            && type == VehicleTypeFor(facts.VehicleType, candidateMismatch)
             && GlassRepairEstimateSessionPolicy.SameRegistration(kept.Registration, facts.Registration)
                 ? kept
                 : null;
     }
 
     /// <summary>
-    /// The search tree for the Case's recorded vehicle type. An unrecorded
-    /// type still opens the car tree. Other recorded types start blank.
+    /// The Case chooses the tree. Motorcycles and scooters get a picker only
+    /// when the sole candidate disagrees with the lookup (operator, #2669).
+    /// A plate Glass's does not know still starts blank for them.
     /// </summary>
-    public static string? VehicleTypeFor(string? caseVehicleType) =>
+    public static string? VehicleTypeFor(string? caseVehicleType, bool candidateMismatch = false) =>
         caseVehicleType?.Trim().ToLowerInvariant() switch
         {
             null or "" or CaseCarCode => CarVehicleType,
             CaseVanCode => VanVehicleType,
+            "motorcycle" or "scooter" when candidateMismatch => MotorcycleVehicleType,
             _ => null
         };
+
+    /// <summary>The motorcycle tree lists body and doors but has no filters for them in the picker.</summary>
+    public static bool OffersBodyAndDoors(string? vehicleType) => vehicleType != MotorcycleVehicleType;
 
     /// <summary>
     /// The plate's year and month. With a first-use date both come from it,

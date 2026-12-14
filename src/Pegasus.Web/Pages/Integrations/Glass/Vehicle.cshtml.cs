@@ -13,7 +13,7 @@ namespace Pegasus.Web.Pages.Integrations.Glass;
 
 /// <summary>
 /// The vehicle picker in the Glass's window (round v65, operator, 10 December
-/// 2026): a member of staff's new estimate on a plate Glass's does not know
+/// 2026): a new estimate whose plate search needs an Engineer's choice
 /// waits here, holding the account, until the Engineer chooses the vehicle
 /// from Glass's search tree or opens on a blank vehicle.
 /// </summary>
@@ -201,18 +201,22 @@ public sealed class VehicleModel(
     {
         ArgumentNullException.ThrowIfNull(query);
         var culture = System.Globalization.CultureInfo.InvariantCulture;
-        return new(StringComparer.Ordinal)
+        var route = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [Field.Year] = query.PlateYear?.ToString(culture) ?? string.Empty,
             [Field.Month] = query.PlateMonth?.ToString(culture) ?? string.Empty,
             [Field.Make] = query.Make ?? string.Empty,
             [Field.Model] = query.Model ?? string.Empty,
-            [Field.Body] = query.BodyType ?? string.Empty,
-            [Field.Doors] = query.Doors ?? string.Empty,
             [Field.Fuel] = query.Fuel ?? string.Empty,
             [Field.Transmission] = query.Transmission ?? string.Empty,
             [Field.Engine] = query.EngineSize ?? string.Empty,
         };
+        if (GlassVehiclePick.OffersBodyAndDoors(query.VehicleType))
+        {
+            route[Field.Body] = query.BodyType ?? string.Empty;
+            route[Field.Doors] = query.Doors ?? string.Empty;
+        }
+        return route;
     }
 
     private RedirectToPageResult Picking(Guid sessionId, GlassTreeQuery? query = null)

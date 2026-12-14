@@ -1705,11 +1705,13 @@ public static class CaseWorkspaceLabels
         public const string KeepOpen = "Keep this window open.";
 
         /// <summary>
-        /// The vehicle picker a plate Glass's does not know opens on (round
-        /// v65, operator, 10 December 2026: J and B approved as drawn).
+        /// A plate with a conflicting candidate is known. Only an unknown
+        /// plate gets the full introduction (round v65, 10 December 2026).
         /// </summary>
-        public static string PickerLead(string registration) =>
-            $"Glass's does not know {registration}. Choose the vehicle.";
+        public const string ChooseVehicle = "Choose the vehicle.";
+
+        public static string PickerLead(string registration, bool candidateMismatch) =>
+            candidateMismatch ? ChooseVehicle : $"Glass's does not know {registration}. {ChooseVehicle}";
 
         public const string PlateYear = "Plate year";
         public const string PlateMonth = "Plate month";

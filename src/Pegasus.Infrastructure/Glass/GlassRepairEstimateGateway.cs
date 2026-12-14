@@ -780,25 +780,37 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 try
                 {
-                    var lookup = await StageAsync(session, "Lookup", () => client.LookupAsync(provider.Registration, provider.MileageMiles, cancellationToken));
-                    provider.NatCode = lookup.NatCode;
+                    var vehicle = await StageAsync(session, "Lookup", () => client.LookupAsync(
+                        provider.Registration, provider.MileageMiles, cancellationToken));
+                    provider.NatCode = vehicle.NatCode;
                 }
-                catch (GlassMvaStageException notFound) when (notFound.FailureCode == GlassFailure.LookupNotFound)
+                catch (GlassMvaStageException lookup) when (lookup.FailureCode == GlassFailure.LookupNotFound
+                    || (provider.MayPick && lookup.SingleCandidateMismatch))
                 {
                     var facts = provider.MayPick
                         ? await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken)
                         : null;
-                    if (facts is not null && GlassVehiclePick.VehicleTypeFor(facts.VehicleType) is { } vehicleType)
+                    if (facts is not null
+                        && GlassVehiclePick.VehicleTypeFor(facts.VehicleType, lookup.SingleCandidateMismatch) is { } vehicleType)
                     {
                         // Read the Case's tree before anything is made. A failed
                         // read fails the launch. Otherwise the session waits,
                         // Active and holding the account, for the Engineer.
+                        provider.CandidateMismatch = lookup.SingleCandidateMismatch;
                         await StageAsync(session, "Tree", () => PickerAsync(
                             client, session, provider, facts, vehicleType, null, cancellationToken));
                         provider.AwaitingPick = true;
-                        LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
+                        LogVehiclePickAwaited(logger, session.Id, session.CaseId,
+                            lookup.SingleCandidateMismatch && lookup.Detail is { } detail
+                                ? $"{lookup.FailureCode} {detail}"
+                                : lookup.Detail ?? lookup.FailureCode);
                         return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
                             null, provider, digest, null, CancellationToken.None);
+                    }
+                    if (lookup.SingleCandidateMismatch)
+                    {
+                        // With no tree to choose from the original refusal stands.
+                        throw;
                     }
 
                     // The portal's own "vehicle details have not been found".
@@ -806,7 +818,7 @@ public sealed partial class GlassRepairEstimateGateway(
                     // Engineer identifies the real one inside the estimator
                     // (operator, 2 October 2026).
                     provider.Placeholder = true;
-                    LogPlaceholderLaunch(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
+                    LogPlaceholderLaunch(logger, session.Id, session.CaseId, lookup.Detail ?? string.Empty);
                 }
             }
             if (provider.MvaVehicleId is null)
@@ -3351,10 +3363,8 @@ public sealed partial class GlassRepairEstimateGateway(
         public string? ReturnedTypeNumber { get; set; }
 
         /// <summary>
-        /// A member of staff's launch of a new estimate: a plate Glass's does
-        /// not know opens the vehicle picker rather than a blank vehicle
-        /// (<see cref="GlassVehiclePick.MayPick"/>, round v65). Absent from
-        /// state protected before it existed, which reads as false.
+        /// Only a member of staff starting a new estimate may choose a
+        /// vehicle when the plate search cannot identify it.
         /// </summary>
         public bool MayPick { get; set; }
 
@@ -3363,6 +3373,9 @@ public sealed partial class GlassRepairEstimateGateway(
         /// Engineer to choose the vehicle; nothing has been made at Glass's.
         /// </summary>
         public bool AwaitingPick { get; set; }
+
+        /// <summary>Why the picker opened. Each read and Use must choose the Case's tree on the same basis.</summary>
+        public bool CandidateMismatch { get; set; }
 
         /// <summary>
         /// The tree row the Engineer chose, by Glass's type id, which the

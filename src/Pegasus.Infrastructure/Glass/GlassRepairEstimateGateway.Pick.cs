@@ -5,8 +5,8 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Infrastructure.Glass;
 
 /// <summary>
-/// The vehicle picker a plate Glass's does not know opens on (round v65,
-/// operator, 10 December 2026). The launch stops before anything is made at
+/// The vehicle picker for an unknown plate or a sole candidate whose type
+/// number differs from the lookup. The launch stops before anything is made at
 /// Glass's and the session waits, Active and holding the account
 /// (<see cref="GlassVehiclePick.AwaitsVehiclePick"/>); the window reads
 /// Glass's search tree for the Engineer's filters, and the pick, or a blank
@@ -150,7 +150,7 @@ public sealed partial class GlassRepairEstimateGateway
         // The current Case selects the tree, never a posted filter. If the
         // type changed to one without a picker, no old row may create a vehicle.
         var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
-        var vehicleType = GlassVehiclePick.VehicleTypeFor(facts.VehicleType)
+        var vehicleType = GlassVehiclePick.VehicleTypeFor(facts.VehicleType, provider.CandidateMismatch)
             ?? throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: "vehicle_type=unsupported");
         var cookies = new Dictionary<string, string>(provider.Cookies, StringComparer.Ordinal);
         var client = NewClient(cookies);
@@ -202,7 +202,7 @@ public sealed partial class GlassRepairEstimateGateway
         GlassMvaClient client, GlassRepairEstimateSession session, ProviderState provider,
         GlassVehicleFacts facts, string vehicleType, GlassTreeQuery? asked, CancellationToken cancellationToken)
     {
-        var kept = GlassVehiclePick.KeptFor(facts);
+        var kept = GlassVehiclePick.KeptFor(facts, provider.CandidateMismatch);
         var plate = GlassVehiclePick.PlateDate(facts.Year, facts.FirstUsedOn);
         var preset = asked ?? kept?.Query;
         var query = (preset ?? new GlassTreeQuery(
@@ -234,8 +234,11 @@ public sealed partial class GlassRepairEstimateGateway
         if (query.Make is not null)
         {
             var model = bare with { Make = query.Make, Model = query.Model };
-            bodies = await client.TreeOptionsAsync(GlassMvaClient.TreeField.BodyType, model, cancellationToken);
-            doors = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Doors, model, cancellationToken);
+            if (GlassVehiclePick.OffersBodyAndDoors(vehicleType))
+            {
+                bodies = await client.TreeOptionsAsync(GlassMvaClient.TreeField.BodyType, model, cancellationToken);
+                doors = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Doors, model, cancellationToken);
+            }
             fuels = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Fuel, model, cancellationToken);
             transmissions = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Transmission, model, cancellationToken);
             engines = await client.TreeOptionsAsync(GlassMvaClient.TreeField.EngineSize, model, cancellationToken);
@@ -280,8 +283,9 @@ public sealed partial class GlassRepairEstimateGateway
             session.Id,
             session.Version,
             provider.Registration,
+            provider.CandidateMismatch,
             query,
-            new([new(vehicleType, vehicleType)], vehicleType,
+            new([new(vehicleType, facts.VehicleType?.Trim() ?? string.Empty)], vehicleType,
                 string.IsNullOrWhiteSpace(facts.VehicleType) ? GlassPresetSource.None : GlassPresetSource.Case),
             new(years, Key(query.PlateYear),
                 plate.Year is not null && plate.Year == query.PlateYear ? plate.YearSource : GlassPresetSource.None),

@@ -9,12 +9,9 @@
     var here = Url.Page("/Integrations/Glass/Vehicle", new { sessionId });
     var listed = Model.Answer == GlassTreeAnswer.List && Model.Rows.Count > 0;
     var query = VehicleModel.RouteOf(Model.Query);
-    static string VehicleTypeName(string key) => key switch
-    {
-        GlassVehiclePick.CarVehicleType => GlassLabels.Car,
-        GlassVehiclePick.VanVehicleType => VehicleLabels.AssessmentValue(AssessmentVocabulary.VehicleType, GlassVehiclePick.CaseVanCode),
-        _ => key
-    };
+    static string VehicleTypeName(string code) => string.IsNullOrEmpty(code)
+        ? GlassLabels.Car
+        : VehicleLabels.AssessmentValue(AssessmentVocabulary.VehicleType, code);
     string MonthName(string key) =>
         int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var month) && month is >= 1 and <= 12
             ? GlassLabels.MonthNames[month - 1]
@@ -30,15 +27,18 @@
 @* data-glass-picker marks the picker for the Case page's editor watch, which
    waits while the Engineer chooses (case-workspace.js watchGlassEditor). *@
 <div class="glass-picker" data-glass-picker>
-    <p class="glass-picker-lead">@GlassLabels.PickerLead(Model.Registration)</p>
+    <p class="glass-picker-lead">@GlassLabels.PickerLead(Model.Registration, Model.CandidateMismatch)</p>
     <form method="get" action="@here" class="filter-bar glass-picker-filters" data-auto-submit>
         @Filter("type", VehicleLabels.VehicleType, null, Model.VehicleType, any: null, VehicleTypeName)
-        @Filter("year", GlassLabels.PlateYear, VehicleModel.Field.Year, Model.PlateYear, any: Model.PlateYear.Value is null ? "—" : null, key => key)
+        @Filter("year", GlassLabels.PlateYear, VehicleModel.Field.Year, Model.PlateYear, any: Model.PlateYear.Value is null ? "—" : null, null)
         @Filter("month", GlassLabels.PlateMonth, VehicleModel.Field.Month, Model.PlateMonth, any: Model.PlateMonth.Value is null ? "—" : null, MonthName)
         @Filter("make", VehicleLabels.Make, VehicleModel.Field.Make, Model.Make, GlassLabels.Any, null)
         @Filter("model", VehicleLabels.Model, VehicleModel.Field.Model, Model.Model, GlassLabels.Any, null)
-        @Filter("body", VehicleLabels.BodyType, VehicleModel.Field.Body, Model.BodyType, GlassLabels.Any, null)
-        @Filter("doors", GlassLabels.Doors, VehicleModel.Field.Doors, Model.Doors, GlassLabels.Any, null)
+        @if (GlassVehiclePick.OffersBodyAndDoors(Model.Query.VehicleType))
+        {
+            @Filter("body", VehicleLabels.BodyType, VehicleModel.Field.Body, Model.BodyType, GlassLabels.Any, null)
+            @Filter("doors", GlassLabels.Doors, VehicleModel.Field.Doors, Model.Doors, GlassLabels.Any, null)
+        }
         @Filter("fuel", VehicleLabels.Fuel, VehicleModel.Field.Fuel, Model.Fuel, GlassLabels.Any, null)
         @Filter("transmission", VehicleLabels.Transmission, VehicleModel.Field.Transmission, Model.Transmission, GlassLabels.Any, null)
         @Filter("engine", VehicleLabels.EngineCc, VehicleModel.Field.Engine, Model.EngineSize, GlassLabels.Any, null)
@@ -172,7 +172,7 @@
             {
                 tag.Attributes["selected"] = "selected";
             }
-            tag.InnerHtml.Append(text is null ? option.Label : text(option.Key));
+            tag.InnerHtml.Append(text is null ? option.Label : text(option.Label));
             select.InnerHtml.AppendHtml(tag);
         }
         field.InnerHtml.AppendHtml(select);

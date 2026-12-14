@@ -43,6 +43,9 @@ internal sealed class GlassMvaStageException(
     /// a start: the vehicle may already hold an estimate.
     /// </summary>
     public bool ProfileLocked { get; init; }
+
+    /// <summary>The lookup and the sole candidate each gave a type number, and the two differ.</summary>
+    public bool SingleCandidateMismatch { get; init; }
 }
 
 /// <summary>
@@ -1189,10 +1192,8 @@ internal sealed partial class GlassMvaClient(
     }
 
     /// <summary>
-    /// Which candidate the lookup's type number names. The provider answers a
-    /// rendered list, each entry carrying its own type number; nothing is
-    /// guessed, so no candidate and more than one candidate are separate
-    /// refusals and neither continues.
+    /// Match the lookup's type number as before. Only after no match, a sole
+    /// readable, different N/C can be offered for a staff pick.
     /// </summary>
     private static int CandidateOrdinal(JsonElement candidates, string natCode)
     {
@@ -1211,13 +1212,29 @@ internal sealed partial class GlassMvaClient(
                 ordinal = position;
             }
         }
+        if (matched == 1) return ordinal;
+        if (matched > 1) throw new GlassMvaStageException(GlassFailure.CandidatesAmbiguous);
 
-        return matched switch
+        // The strict N/C read is evidence for the mismatch route only; it
+        // never changes the match that cars, vans and valuation already use.
+        if (blocks.Length == 1 && natCode.Length > 0 && natCode.All(char.IsAsciiDigit))
         {
-            1 => ordinal,
-            0 => throw new GlassMvaStageException(GlassFailure.CandidatesNone),
-            _ => throw new GlassMvaStageException(GlassFailure.CandidatesAmbiguous),
-        };
+            var visible = Matched(() => InertHtml().Replace(html, string.Empty), GlassFailure.CandidatesRequest);
+            var visibleBlocks = Matched(() => CandidateBlock().Matches(visible).ToArray(), GlassFailure.CandidatesRequest);
+            if (visibleBlocks.Length == 1)
+            {
+                var block = visibleBlocks[0];
+                var number = Matched(() => CandidateNumber().Match(visible, block.Index, visible.Length - block.Index), GlassFailure.CandidatesRequest);
+                if (number.Success && !Matched(() => number.NextMatch().Success, GlassFailure.CandidatesRequest)
+                    && number.Groups[1].Value != natCode)
+                {
+                    throw new GlassMvaStageException(GlassFailure.CandidatesNone,
+                        detail: $"lookup-type={natCode} candidate-type={number.Groups[1].Value}")
+                    { SingleCandidateMismatch = true };
+                }
+            }
+        }
+        throw new GlassMvaStageException(GlassFailure.CandidatesNone);
     }
 
     /// <summary>
@@ -1517,6 +1534,9 @@ internal sealed partial class GlassMvaClient(
         RegexOptions.CultureInvariant,
         MatchTimeoutMilliseconds)]
     private static partial Regex CandidateBlock();
+
+    [GeneratedRegex(@"\bN/C:\s*([0-9]+)\s*(?=<|$)", RegexOptions.CultureInvariant, MatchTimeoutMilliseconds)]
+    private static partial Regex CandidateNumber();
 
     [GeneratedRegex(
         @"href=""([^""]{0,400}?/ndp_download/[^""]{0,200}?\.xml)""",
