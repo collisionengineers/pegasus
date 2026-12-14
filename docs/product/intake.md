@@ -701,7 +701,7 @@ disagree on a field.
 | Claim number | The Principal's external reference |
 | Vehicle registration | One set of UK registration shapes for extraction and lookup |
 | Source vehicle description | Kept whole with its locator; never split into make and model by guesswork; a third-party vehicle is never the claimant's |
-| Vehicle make, model | From the instruction, else an authorised lookup |
+| Vehicle make, model | Read from the instruction; replaced by the DVLA/DVSA lookup when it answers ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#vehicle-lookup-dvla-and-dvsa)) |
 | Claimant name, circumstances, date of incident | From the instruction |
 | Inspection address | [contacts-and-access](contacts-and-access.md) |
 

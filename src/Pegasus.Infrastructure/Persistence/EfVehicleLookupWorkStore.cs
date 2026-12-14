@@ -408,10 +408,11 @@ internal sealed class EfVehicleLookupWorkStore(
     /// lands, carrying Lookup provenance so the report and Case page can say
     /// where the value came from.
     ///
-    /// <see cref="Pegasus.Core.Vehicle.VehicleLookupFillPolicy.Fills(string, CaseDataSourceKind?, bool)"/>
+    /// <see cref="Pegasus.Core.Vehicle.VehicleLookupFillPolicy.Fills(string, CaseDataSourceKind?, bool, string?)"/>
     /// is the rule for the Case-data fields: Make and Model fill empty fields
-    /// and replace extracted instruction facts, never a value a person recorded
-    /// or cleared or an earlier lookup's value; Year fills only empty fields.
+    /// and replace instruction-extracted facts, never a value a person recorded
+    /// or cleared, a separately filed vehicle-capture PDF's value, or an earlier
+    /// lookup's value; Year fills only empty fields.
     /// The facts only the lookup records
     /// (<see cref="AssessmentVocabulary.LookupDerivedPaths"/>) follow each
     /// answer as
@@ -483,7 +484,7 @@ internal sealed class EfVehicleLookupWorkStore(
                 ? (CaseDataSourceKind?)null
                 : EfCaseDataStore.ParseSourceKind(fact.SourceKind);
             if (string.IsNullOrWhiteSpace(value)
-                || !VehicleLookupFillPolicy.Fills(fieldName, factSource, hasConfirmed))
+                || !VehicleLookupFillPolicy.Fills(fieldName, factSource, hasConfirmed, fact?.PolicyKey))
             {
                 return;
             }

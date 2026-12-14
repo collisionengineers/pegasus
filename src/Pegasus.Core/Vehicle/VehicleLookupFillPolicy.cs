@@ -1,6 +1,7 @@
 using System.Globalization;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Intake.ThirdPartyReports;
 
 namespace Pegasus.Core.Vehicle;
 
@@ -15,8 +16,9 @@ namespace Pegasus.Core.Vehicle;
 /// empty field and also replaces an extracted fact read from the instruction
 /// (operator, 14 December 2026: "extraction shouldn't superseded DVLA/DVSA on
 /// this matter"), never a value a person recorded or cleared, an earlier
-/// lookup's value, or any other provenance. Every other Case-data field fills
-/// only where empty. The facts only the lookup records
+/// lookup's value, a separately filed vehicle-capture PDF's value
+/// (<see cref="VehicleCaptureFill.PolicyKey"/>), or any other provenance. Year
+/// fills only where empty. The facts only the lookup records
 /// (<see cref="AssessmentVocabulary.LookupDerivedPaths"/>) follow each answer
 /// for the registration the Case now names
 /// (<see cref="DerivedAssessmentWrites"/>).
@@ -42,15 +44,22 @@ public static class VehicleLookupFillPolicy
     /// A lookup fills a Case-data field where the Case holds neither a fact nor
     /// a confirmed value. For <see cref="CaseDataFieldNames.VehicleMake"/> and
     /// <see cref="CaseDataFieldNames.VehicleModel"/>, a lookup answer also
-    /// replaces an extracted fact (<see cref="CaseDataSourceKind.IntakeEvidence"/>),
+    /// replaces an instruction-extracted fact
+    /// (<see cref="CaseDataSourceKind.IntakeEvidence"/> other than a separately
+    /// filed vehicle-capture PDF's <see cref="VehicleCaptureFill.PolicyKey"/>),
     /// never a value a person recorded or cleared, an earlier lookup's value, or
     /// any other non-extraction provenance (operator, 14 December 2026:
     /// "extraction shouldn't superseded DVLA/DVSA on this matter").
     /// </summary>
-    public static bool Fills(string fieldName, CaseDataSourceKind? factSource, bool hasConfirmed) =>
+    public static bool Fills(
+        string fieldName,
+        CaseDataSourceKind? factSource,
+        bool hasConfirmed,
+        string? factPolicyKey = null) =>
         !hasConfirmed
         && (factSource is null
             || (factSource == CaseDataSourceKind.IntakeEvidence
+                && !string.Equals(factPolicyKey, VehicleCaptureFill.PolicyKey, StringComparison.Ordinal)
                 && fieldName is CaseDataFieldNames.VehicleMake or CaseDataFieldNames.VehicleModel));
 
     /// <summary>
