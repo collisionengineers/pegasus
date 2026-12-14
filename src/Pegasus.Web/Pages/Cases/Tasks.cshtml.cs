@@ -17,7 +17,6 @@ namespace Pegasus.Web.Pages.Cases;
 public sealed class TasksModel(
     IRecordManualCaseChase recordManualCaseChase,
     IAddCaseNote addCaseNote,
-    ILinkReportEvidence linkReportEvidence,
     MarkReportSent markReportSent,
     IUnlinkReportEvidence unlinkReportEvidence,
     TimeProvider timeProvider,
@@ -120,44 +119,6 @@ public sealed class TasksModel(
             pageHandler: null,
             routeValues: new { id, section = "notes", view = ReturnView },
             fragment: Pegasus.Web.Presentation.CaseWorkspaceLabels.Chase.ReadBackFragment);
-
-    /// <summary>
-    /// Mark report sent and Unlink are Actions-menu items: in and out of an
-    /// edit session, under the session's lease or one claimed for the action
-    /// (operator, 29 September 2026).
-    /// </summary>
-    public Task<IActionResult> OnPostLinkReportEvidenceAsync(
-        Guid id,
-        Guid evidenceId,
-        long expectedVersion,
-        string operationKey,
-        string reason,
-        string? editLeaseToken,
-        string? view,
-        CancellationToken cancellationToken) =>
-        ExecuteCaseCommandUnderLeaseAsync(
-            id,
-            expectedVersion,
-            editLeaseToken,
-            "link_report_evidence",
-            (actor, lease) => linkReportEvidence.ExecuteAsync(
-                new(
-                    id,
-                    expectedVersion,
-                    actor,
-                    operationKey,
-                    reason,
-                    lease,
-                    evidenceId,
-                    // The primary view marks the primary work's report sent on
-                    // its own work once the Audit exists (operator, 1 October 2026).
-                    DetailsModel.WorkOf(view)),
-                cancellationToken),
-            "The exact retained report-Sent evidence was linked.",
-            // ...and reads the outcome back where it was marked.
-            DetailsModel.ViewRouteOf(view) is { } primaryView
-                ? caseId => RedirectToPrimaryReport(caseId, primaryView)
-                : null);
 
     public Task<IActionResult> OnPostMarkReportSentAsync(
         Guid id,
