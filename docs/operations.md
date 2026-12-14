@@ -188,7 +188,7 @@ checks actually performed.
 | [#2640](https://github.com/collisionengineers/pegasus/issues/2640) | The release script: provision's restart overlaps the Web package deploy |
 | [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
 | [#2539](https://github.com/collisionengineers/pegasus/issues/2539) | The intake stranded while the holding folder was missing: every receipt's files seen held or filed |
-| [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
+| [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | Production WhatsApp reader tasks added beside the test ones (test instance keeps both readers), when the operator says |
 | [#1846](https://github.com/collisionengineers/pegasus/issues/1846) | A second alert recipient outside Exchange: `PEGASUS_ALERT_EMAIL_SECOND` is unset |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |
 | [#2177](https://github.com/collisionengineers/pegasus/issues/2177) | The 14 integration login secrets retired from Key Vault, their `*_SECRET_URI` keys unset in the azd environment, and `authentication-ring/brego-session.json` deleted |
