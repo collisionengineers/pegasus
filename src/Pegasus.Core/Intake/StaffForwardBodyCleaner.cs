@@ -158,11 +158,14 @@ public static partial class StaffForwardBodyCleaner
     /// 2026). Empty when the body has no forwarded header; a part carrying no
     /// address is skipped.
     /// </summary>
-    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(string body)
+    public static (IReadOnlyList<string> To, IReadOnlyList<string> Cc) ForwardedRecipients(
+        string body, string? originalSender = null)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var boundary = ForwardedHeaderRegex().Match(body);
-        if (!boundary.Success)
+        var boundary = ForwardedHeaderRegex().Matches(body).Cast<Match>()
+            .FirstOrDefault(match => originalSender is null || HeaderAddresses(match.Groups["from"].Value)
+                .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
+        if (boundary is null)
         {
             return ([], []);
         }

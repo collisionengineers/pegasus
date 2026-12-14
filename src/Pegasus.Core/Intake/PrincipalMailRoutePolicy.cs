@@ -11,7 +11,7 @@ namespace Pegasus.Core.Intake;
 public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
 {
     public const string Key = "principal_mail_route";
-    public const int Version = 1;
+    public const int Version = 2;
     private const string StaffTransportDomain = "collisionengineers.co.uk";
 
     /// <summary>
@@ -96,21 +96,26 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
     {
         var transport = SenderIdentities(readResult.TransportEvidence, IntakeSenderIdentityKind.Transport);
         var originals = OriginalIdentities(readResult.TransportEvidence);
-        var staffForward = transport.Length == 1 && originals.Length == 1
+        var selectedOriginal = SelectOriginal(originals, HasInlineOriginal(readResult.TransportEvidence));
+        var staffForward = transport.Length == 1 && selectedOriginal is not null
             && TryGetMailboxDomain(transport[0].Address, out var domain)
             && string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase);
         foreach (var fragment in readResult.Content)
         {
             var nested = fragment.SourceLabel.IndexOf(", attached email ", StringComparison.Ordinal);
             if (nested >= 0 && (!staffForward
-                || !fragment.SourceLabel.StartsWith(originals[0].SourceLabel + ",", StringComparison.Ordinal)
+                || !fragment.SourceLabel.StartsWith(selectedOriginal!.SourceLabel + ",", StringComparison.Ordinal)
                 || fragment.SourceLabel.IndexOf(", attached email ", nested + 1, StringComparison.Ordinal) >= 0))
             {
                 continue;
             }
-            var forwardedBody = staffForward && fragment.Source == IntakeEvidenceSource.EmailBody
-                && string.Equals(StaffForwardBodyCleaner.ForwardedSenderAddress(fragment.Text),
-                    originals[0].Address, StringComparison.OrdinalIgnoreCase);
+            var senderHeader = staffForward && fragment.Source == IntakeEvidenceSource.EmailBody
+                ? StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(fragment.Text)
+                    .Cast<System.Text.RegularExpressions.Match>()
+                    .FirstOrDefault(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value)
+                        .Any(address => string.Equals(address, selectedOriginal!.Address, StringComparison.OrdinalIgnoreCase)))
+                : null;
+            var forwardedBody = senderHeader is not null;
             if (fragment.Locator?.MessagePart == IntakeMessagePart.QuotedHistory && !forwardedBody)
             {
                 continue;
@@ -120,7 +125,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 yield return fragment with
                 {
                     Text = StaffForwardBodyCleaner.FreshBody(
-                        StaffForwardBodyCleaner.Clean(fragment.Text, isStaffForward: true),
+                        StaffForwardBodyCleaner.Clean(fragment.Text[senderHeader!.Index..], isStaffForward: true),
                         isStaffForward: true)
                 };
             }
@@ -159,18 +164,22 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
             return null;
         }
 
-        if (StaffForwardBodyCleaner.ForwardedSenderAddress(retainedBodyPlainText)
-                is not { } originalSender
-            || !TryGetMailboxDomain(originalSender, out var originalDomain)
-            || string.Equals(
-                originalDomain,
-                StaffTransportDomain,
-                StringComparison.OrdinalIgnoreCase))
+        var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(retainedBodyPlainText)
+            .Cast<System.Text.RegularExpressions.Match>()
+            .Select(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
+            .ToArray();
+        if (blocks.Length == 0 || blocks.Any(addresses => addresses.Count != 1
+            || !TryGetMailboxDomain(addresses[0], out _)))
         {
             return null;
         }
-
-        return originalSender;
+        var originals = blocks.Select(addresses => addresses[0])
+            .Where(address => TryGetMailboxDomain(address, out var domain)
+                && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(address => new MailRouteIdentity(address, "inline forwarded-message header"))
+            .ToArray();
+        return originals.Length == 1 ? originals[0].Address : null;
     }
 
     /// <summary>
@@ -219,9 +228,10 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 StaffTransportDomain,
                 StringComparison.OrdinalIgnoreCase);
         var hasOneOriginalSender = originalIdentities.Length == 1;
+        var selectedOriginal = SelectOriginal(originalIdentities, HasInlineOriginal(readResult.TransportEvidence));
         var originalDomain = string.Empty;
-        var hasValidOriginalSender = hasOneOriginalSender
-            && TryGetMailboxDomain(originalIdentities[0].Address, out originalDomain);
+        var hasValidOriginalSender = selectedOriginal is not null
+            && TryGetMailboxDomain(selectedOriginal.Address, out originalDomain);
         var hasExternalOriginalSender = hasValidOriginalSender
             && !string.Equals(
                 originalDomain,
@@ -229,7 +239,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 StringComparison.OrdinalIgnoreCase);
         var effectiveSender = isStaffForward
             ? hasExternalOriginalSender
-                ? originalIdentities[0]
+                ? selectedOriginal
                 : null
             : hasValidTransportSender
                 ? transportIdentities[0]
@@ -315,7 +325,7 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
                 null);
         }
 
-        if (isStaffForward && !hasOneOriginalSender)
+        if (isStaffForward && selectedOriginal is null)
         {
             return Result(
                 MailRouteDisposition.NeedsSorting,
@@ -387,6 +397,26 @@ public sealed class PrincipalMailRoutePolicy : IMailRoutePolicy
             transportIdentities,
             originalIdentities,
             effectiveSender);
+    }
+
+    private static bool HasInlineOriginal(IReadOnlyList<IntakeTransportEvidence> evidence) =>
+        evidence.Any(item => item.Source == IntakeEvidenceSource.Sender
+            && item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+
+    private static MailRouteIdentity? SelectOriginal(
+        MailRouteIdentity[] originals, bool inline)
+    {
+        if (originals.Length == 1) return originals[0];
+        if (!inline) return null;
+        var matching = originals.Where(original =>
+        {
+            if (!TryGetMailboxDomain(original.Address, out var domain)
+                || string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) return false;
+            var direct = AcceptedIdentities.Any(entry => entry.Value.Any(identity => string.Equals(
+                identity.Contains('@') ? original.Address : domain, identity, StringComparison.OrdinalIgnoreCase)));
+            return direct;
+        }).Take(2).ToArray();
+        return matching.Length == 1 ? matching[0] : null;
     }
 
     /// <summary>

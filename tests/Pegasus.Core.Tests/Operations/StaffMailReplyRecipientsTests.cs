@@ -88,6 +88,17 @@ public sealed class StaffMailReplyRecipientsTests
         Assert.Equal(CopyOnly, Addresses(cc));
     }
 
+    [Fact]
+    public void ReplyAllUsesTheMatchedSendersHeaderWhenItIsNotFirst()
+    {
+        const string body = "From: broker@other.example\nSent: now\nTo: unrelated@other.example\nCc: wrong@other.example\nSubject: Fwd\n\nOther.\n\n"
+            + "From: handler@principal.example\nSent: before\nTo: colleague@principal.example\nCc: copy@principal.example\nSubject: Request\n\nRequest.";
+        var detail = Message(Instructions, Desk, Handler, replyTo: DeskOnly, body: body);
+        var (to, cc) = StaffMailReplyRecipients.ReplyAll(detail, Instructions);
+        Assert.Equal(ForwardedReplyAllTo, Addresses(to));
+        Assert.Equal(CopyOnly, Addresses(cc));
+    }
+
     /// <summary>
     /// The Triage Case's reply answers a staff forward's original sender
     /// whichever mailbox holds it, where the message page's Reply answers it

@@ -179,9 +179,13 @@ API."
   An identity containing `@` is one mailbox, never its domain. No suffix or
   subdomain widening, ever.
 - The sender is the effective sender: the one transport sender, or for a
-  Collision Engineers staff forward the one proved external original sender
-  ([intake](intake.md)). No sender, several, a malformed one, or a staff
-  forward without exactly one external original fails closed for staff.
+  Collision Engineers staff forward its proved external original sender
+  ([intake](intake.md)). A forwarded thread with several outside senders
+  routes when exactly one sender matches a direct Principal route; two matching
+  senders, even on the same Principal, remain for staff to sort. A thread
+  with several senders and only an intermediary route remains for staff to
+  sort. A malformed
+  sender or an unproved forward also fails closed.
 - An accepted sender on its own classifies and allocates nothing.
 - Branding never makes a Principal: HD UK Network letters on the YML mailbox
   are YML's, with HD UK Network recorded as the document issuer.

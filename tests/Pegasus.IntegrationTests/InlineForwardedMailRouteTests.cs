@@ -63,15 +63,10 @@ public sealed class InlineForwardedMailRouteTests
     }
 
     /// <summary>
-    /// MAIL-011 widens the header shape, so a body can now match twice where
-    /// it matched once — an outer block with no Cc quoting an inner one that
-    /// has it. Route identity stays fail-closed on that: two forwarded blocks
-    /// naming two different external senders prove no single original sender,
-    /// and this pins the transition rather than leaving it to be discovered in
-    /// production.
+    /// Two matching sender addresses remain ambiguous, even on the same Principal.
     /// </summary>
     [Fact]
-    public async Task TwoForwardedBlocksStillProveNoOriginalSender()
+    public async Task TwoMatchingForwardedSendersRemainAmbiguous()
     {
         var result = await ReadAsync(
             "desk@collisionengineers.co.uk",
@@ -89,9 +84,8 @@ public sealed class InlineForwardedMailRouteTests
 
         var route = new PrincipalMailRoutePolicy().Evaluate(result);
 
-        Assert.DoesNotContain(
-            result.TransportEvidence,
-            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
+        Assert.Equal(2, result.TransportEvidence.Count(
+            item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal));
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
     }
 
@@ -151,27 +145,15 @@ public sealed class InlineForwardedMailRouteTests
     }
 
     /// <summary>
-    /// A thread proves no sender when its blocks name two different external
-    /// senders (which counts is not stated), when a block names someone with
-    /// no address (Outlook writes a name alone, and the name could be an
-    /// outside party's), or when one From: line names two addresses.
+    /// A thread proves no sender when a block has no address or more than one.
     /// </summary>
     [Theory]
-    [InlineData("two external senders")]
     [InlineData("name-only first block")]
     [InlineData("two addresses on one From line")]
-    public async Task AThreadWithAnUnprovedOrSecondExternalSenderProvesNone(string shape)
+    public async Task AThreadWithAnUnprovedSenderProvesNone(string shape)
     {
         var body = shape switch
         {
-            "two external senders" => StaffSignature
-                + PrincipalReplyBlock
-                + StaffReplyBlock
-                + "From: Sam Broker <sam.broker@broker.example>\r\n"
-                + "Sent: 10 August 2031 16:05\r\n"
-                + "To: Rowan Staff <rowan.staff@collisionengineers.co.uk>\r\n"
-                + "Subject: (QDOS99) Inspection request\r\n\r\n"
-                + "Please inspect.",
             "name-only first block" => StaffSignature
                 + "From: Sam Broker\r\n"
                 + "Sent: 11 August 2031 09:12\r\n"
@@ -196,6 +178,28 @@ public sealed class InlineForwardedMailRouteTests
             item => item.SenderIdentityKind == IntakeSenderIdentityKind.InlineForwardedOriginal);
         Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
         Assert.Null(route.EffectiveSender);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThreadRoutesAndUsesTheOnlyMatchingSendersOwnText(bool matchingFirst)
+    {
+        const string match = "morgan.claims@qdosassist.co.uk";
+        const string other = "broker@example.invalid";
+        static string Block(string sender, string text) =>
+            $"From: {sender}\r\nSent: 11 August 2031 09:12\r\nTo: desk@collisionengineers.co.uk\r\nSubject: Request\r\n\r\n{text}\r\n\r\n";
+        var body = StaffSignature + (matchingFirst
+            ? Block(match, "MATCHED REQUEST") + Block(other, "OTHER REQUEST")
+            : Block(other, "OTHER REQUEST") + Block(match, "MATCHED REQUEST"));
+        var read = await ReadAsync(ThreadForward(body));
+        var route = new PrincipalMailRoutePolicy().Evaluate(read);
+        Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
+        Assert.Equal(match, route.EffectiveSender?.Address);
+        Assert.Equal(2, route.OriginalIdentities.Count);
+        var current = PrincipalMailRoutePolicy.CurrentInstructionContent(read).ToArray();
+        Assert.Contains(current, fragment => fragment.Text.Contains("MATCHED REQUEST", StringComparison.Ordinal));
+        Assert.DoesNotContain(current, fragment => fragment.Text.Contains("OTHER REQUEST", StringComparison.Ordinal));
     }
 
     [Fact]

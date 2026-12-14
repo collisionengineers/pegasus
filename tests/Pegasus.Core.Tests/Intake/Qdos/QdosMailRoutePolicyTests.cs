@@ -190,7 +190,7 @@ public sealed class PrincipalMailRoutePolicyTests
     public void GeneralizedPolicyHasItsOwnVersionedIdentity()
     {
         Assert.Equal("principal_mail_route", PrincipalMailRoutePolicy.Key);
-        Assert.Equal(1, PrincipalMailRoutePolicy.Version);
+        Assert.Equal(2, PrincipalMailRoutePolicy.Version);
     }
 
     [Fact]
@@ -503,6 +503,40 @@ public sealed class PrincipalMailRoutePolicyTests
     // The two PCH intermediaries as the Contacts directory links them (synthetic mailboxes).
     private static readonly IntermediaryDomains PchIntermediaries = new(
         [("desk@connexus.co.uk", "PCH"), ("desk@ensurance-claims.co.uk", "PCH")]);
+
+    [Theory]
+    [InlineData("handler@qdosassist.co.uk", "other@example.invalid", true, "handler@qdosassist.co.uk")]
+    [InlineData("other@example.invalid", "handler@qdosassist.co.uk", true, "handler@qdosassist.co.uk")]
+    [InlineData("handler@qdosassist.co.uk", "handler@pch-ltd.com", false, null)]
+    [InlineData("first@qdosassist.co.uk", "second@qdosassist.co.uk", false, null)]
+    [InlineData("first@example.invalid", "second@example.invalid", false, null)]
+    public void MultipleInlineSendersNeedExactlyOneMatchingAddress(
+        string first, string second, bool accepted, string? expectedSender)
+    {
+        var read = Readable([
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+            new(IntakeEvidenceSource.Sender, first, IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header"),
+            new(IntakeEvidenceSource.Sender, second, IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header")
+        ]);
+        var route = new PrincipalMailRoutePolicy().Evaluate(read);
+        Assert.Equal(accepted ? MailRouteDisposition.Accepted : MailRouteDisposition.NeedsSorting, route.Disposition);
+        Assert.Equal(expectedSender, route.EffectiveSender?.Address);
+        Assert.Equal(2, route.OriginalIdentities.Count);
+    }
+
+    [Fact]
+    public void MultipleSendersWithOnlyAnIntermediaryRouteStillNeedSorting()
+    {
+        var read = Readable([
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+            new(IntakeEvidenceSource.Sender, "instructions@connexus.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "other@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+        ]);
+        var route = new PrincipalMailRoutePolicy().Evaluate(read,
+            InstructionPolicySelection.Selected(new PchInstructionExtractionPolicy()), PchIntermediaries);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, route.Disposition);
+        Assert.Null(route.EffectiveSender);
+    }
 
     private static IntakeSourceReadResult Readable(
         IReadOnlyList<IntakeTransportEvidence>? transport = null) =>
