@@ -11,7 +11,7 @@ public interface ILinkedWhatsAppBurstStore
 {
     Task<IReadOnlyList<LinkedWhatsAppBurst>> ListLinkedBurstsAsync(int maximumItems, CancellationToken cancellationToken);
 
-    /// <summary>Links all the receipts with their record. Returns any committed fold ready to dispatch.</summary>
+    /// <summary>Links the receipts held by the record. Returns any committed fold ready to dispatch.</summary>
     Task<Guid?> LinkBurstAsync(LinkedWhatsAppBurst burst, CancellationToken cancellationToken);
 }
 
@@ -22,6 +22,9 @@ public interface ILinkedWhatsAppBurstStore
 public sealed class ReconcileLinkedWhatsAppBursts(
     ILinkedWhatsAppBurstStore store, ICommittedExternalWorkPublisher publisher)
 {
+    /// <summary>A refused or interrupted attempt gives other records their turn.</summary>
+    public static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(15);
+
     public async Task<int> ExecuteAsync(
         int maximumItems, Action<Guid, Exception> onFailure, CancellationToken cancellationToken)
     {

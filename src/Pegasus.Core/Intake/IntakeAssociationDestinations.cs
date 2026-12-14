@@ -1,4 +1,5 @@
 using Pegasus.Core.Identity;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
@@ -94,6 +95,15 @@ public static class IntakeAssociationDestinationPolicy
 {
     public static bool CanOffer(IntakeReceipt receipt) =>
         receipt.CurrentCaseId is null && CanBeLinked(receipt);
+
+    // A WhatsApp burst with a declared destination takes the files
+    // retained even when the reader failed, just as it does at settlement.
+    public static bool CanLink(IntakeReceipt receipt, ActionActor actor) =>
+        CanOffer(receipt)
+        || (actor is { Kind: ActorKind.SystemWorker, SubjectId: WhatsAppCaseAssociationPolicy.SystemActorId }
+            && receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+            && receipt.CurrentCaseId is null
+            && IntakeDecisionPolicy.CouldNotBeRead(receipt.Decision));
 
     /// <summary>
     /// Change linked Case offers a linked message the same destinations. It

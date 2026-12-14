@@ -10,6 +10,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 
@@ -23,7 +24,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
     public async Task ALateLinkTakesTheWholeRecordOnceAndTheFeedShowsItsHolderUntilThen(bool identified)
     {
         var statements = new SqlStatementCounter();
-        using var host = new IntakeWebApplicationFactory("Development", true, commandInterceptor: statements,
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock, commandInterceptor: statements,
             recognitionEngine: new FakeVrmRecognitionEngine(identified ? "SB12RHK" : null));
         using var configured = host.WithWebHostBuilder(builder =>
             builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
@@ -83,11 +85,13 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(2, messages.Count);
         Assert.All(messages, row => Assert.Equal(holder, row.IntakeRecord?.Id));
         Assert.True(statements.Count <= 4, statements.Describe());
+        Assert.Equal(0, statements.CountContaining("[ImageIntakes]", "ROW_NUMBER("));
         statements.Reset();
         var thread = await reads.ListThreadAsync(chatId, new(null, null, 50), default);
         Assert.Equal(2, thread.Count);
         Assert.All(thread, row => Assert.Equal(holder, row.Message.IntakeRecord?.Id));
         Assert.True(statements.Count <= 4, statements.Describe());
+        Assert.Equal(0, statements.CountContaining("[ImageIntakes]", "ROW_NUMBER("));
 
         // Start a fresh pass with only the persisted links, as after deployment.
         Assert.Equal(1, await RunAsync());
@@ -107,6 +111,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             Assert.Equal(0, replay.Failures);
         }
 
+        clock.AdvanceMinutes(15);
         Assert.Equal(0, await RunAsync());
         Assert.Empty(failures);
         Assert.Equal(2, await db.IntakeManualAssociations.CountAsync(row => row.IsActive && row.CaseId == destination
@@ -126,7 +131,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
     [Fact]
     public async Task OnlyOneCommonCaseCanTakeABurstAndAnUnlinkBeforeTheWriteWins()
     {
-        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var database = await host.DatabaseAsync;
@@ -147,6 +153,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.UnlinkedAtUtc, At.AddMinutes(1))
                 .SetProperty(row => row.UnlinkedByActor, "staff-1").SetProperty(row => row.UnlinkReason, "wrong Case"));
         await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(candidate, default));
+        clock.AdvanceMinutes(14);
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+        clock.AdvanceMinutes(1);
         var changed = Assert.Single(await store.ListLinkedBurstsAsync(5, default));
         Assert.Equal(second, changed.CaseId);
         Assert.Empty(await db.IntakeManualAssociations.ToListAsync());
@@ -199,11 +208,12 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task AnArchivedDestinationLeavesItsGroupUntouchedAndYieldsToTheNextGroup(int limit)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnArchiveOrALiveEditAfterDiscoveryGuardsTheWriteAndLeavesTheNextSlotFree(bool archive)
     {
-        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var database = await host.DatabaseAsync;
@@ -212,25 +222,244 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await SettlePicturesAsync(database, services, separate: true);
         await LinkAsync(database, first, "shot-0");
         await LinkAsync(database, second, "shot-1");
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        var stale = Assert.Single(await store.ListLinkedBurstsAsync(1, default));
+        Assert.Equal(first, stale.CaseId);
         await using var db = await database.CreateContextAsync();
-        await db.CaseWorkflows.Where(row => row.CaseId == first)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.ArchivedAtUtc, At)
-                .SetProperty(row => row.ArchivedByKind, nameof(ActorKind.Staff))
-                .SetProperty(row => row.ArchivedBySubjectId, "staff-1")
-                .SetProperty(row => row.ArchivedByRolesJson, "[]").SetProperty(row => row.ArchiveReason, "test"));
+        var workflow = await db.CaseWorkflows.SingleAsync(row => row.CaseId == first);
+        if (archive)
+        {
+            workflow.ArchivedAtUtc = At;
+            workflow.ArchivedByKind = nameof(ActorKind.Staff);
+            workflow.ArchivedBySubjectId = "staff-1";
+            workflow.ArchivedByRolesJson = "[]";
+            workflow.ArchiveReason = "test";
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<CaseArchivedException>(() => store.LinkBurstAsync(stale, default));
+        }
+        else
+        {
+            workflow.EditLeaseHolder = "staff-1";
+            workflow.EditLeaseHolderKind = nameof(ActorKind.Staff);
+            workflow.EditLeaseTokenHash = new string('A', 64);
+            workflow.EditLeaseExpiresAtUtc = clock.GetUtcNow().AddMinutes(25);
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(stale, default));
+        }
 
         var sweep = ActivatorUtilities.CreateInstance<ReconcileLinkedWhatsAppBursts>(services);
+        // The refusal has reached its retry time. An archive or a live
+        // edit must still leave the one available slot for the next Case.
+        clock.AdvanceMinutes(15);
         var refused = new List<Guid>();
-        Assert.Equal(limit - 1, await sweep.ExecuteAsync(limit, (group, _) => refused.Add(group), default));
-        var untouched = Assert.Single(refused);
-        if (limit == 1)
-        {
-            Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
-        }
-        Assert.Single(refused);
-        Assert.Equal(untouched, await db.UnidentifiedItems.Where(row => row.State == nameof(UnidentifiedState.Open))
+        Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+        Assert.Equal(stale.GroupId, await db.UnidentifiedItems.Where(row => row.State == nameof(UnidentifiedState.Open))
             .Select(row => row.OriginId).SingleAsync());
         Assert.Equal(second, await db.IntakeManualAssociations.Select(row => row.CaseId).SingleAsync());
+        if (!archive)
+        {
+            clock.AdvanceMinutes(10);
+            Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
+            Assert.True(await db.IntakeManualAssociations.AnyAsync(row => row.CaseId == first));
+        }
+        Assert.Empty(refused);
+    }
+
+    private sealed class SweepClock : TimeProvider
+    {
+        private DateTimeOffset now = At.AddMinutes(10);
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        internal void AdvanceMinutes(int minutes) => now = now.AddMinutes(minutes);
+    }
+
+    [Fact]
+    public async Task MergingOneCarCannotPullInTheNextUntilStaffConfirmTheNearbyLink()
+    {
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new TwoPlates());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "MJ68WFB");
+        await SettlePicturesAsync(database, services, separate: true);
+        await LinkAsync(database, target, "shot-0");
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        var sweep = ActivatorUtilities.CreateInstance<ReconcileLinkedWhatsAppBursts>(services);
+        var failures = new List<Exception>();
+        Task<int> RunAsync() => sweep.ExecuteAsync(5, (_, error) => failures.Add(error), default);
+        Assert.Equal(1, await RunAsync());
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal(target, await db.ImageIntakes.Where(row => row.NormalizedVehicleRegistration == "SB12RHK")
+            .Select(row => row.MergedIntoCaseId).SingleAsync());
+        var second = await db.ImageIntakes.AsNoTracking().SingleAsync(row => row.NormalizedVehicleRegistration == "AB12CDE");
+        var messageId = await db.Set<RetainedWhatsAppMessageEntity>().Where(row => row.ProviderMessageId == "shot-1")
+            .Select(row => row.Id).SingleAsync();
+        var links = db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().Where(row => row.MessageId == messageId);
+        var nearby = await links.SingleAsync();
+        Assert.Equal("image_correspondence", nearby.LinkReason);
+        Assert.Equal(target, nearby.CaseId);
+        Assert.Equal(0, await RunAsync());
+        var stale = new LinkedWhatsAppBurst(messageId, second.SubmissionGroupId!.Value, target, second.Id, second.LifecycleVersion);
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(stale, default));
+        Assert.Null(await db.ImageIntakes.Where(row => row.Id == second.Id).Select(row => row.MergedIntoCaseId).SingleAsync());
+        clock.AdvanceMinutes(15);
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+
+        var staff = services.GetRequiredService<IWhatsAppCaseAssociationStore>();
+        var choice = new WhatsAppManualCaseLink(LinkActor(), target, [messageId], null, "confirm-neighbour");
+        var when = clock.GetUtcNow();
+        var answer = await staff.LinkAsync(choice, when, default);
+        Assert.Equal(0, answer.Linked);
+        Assert.Equal(1, answer.AlreadyLinked);
+        Assert.Equal(1, (await staff.LinkAsync(choice, when.AddMinutes(1), default)).AlreadyLinked);
+        var confirmed = await links.SingleAsync();
+        Assert.Equal(nearby.Id, confirmed.Id);
+        Assert.Equal(LinkActor().SubjectId, confirmed.LinkedByActor);
+        Assert.Equal("staff", confirmed.LinkReason);
+        Assert.Equal(when, confirmed.LinkedAtUtc);
+        Assert.Null(confirmed.PolicyKey);
+        Assert.Null(confirmed.PolicyVersion);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateId = N'{target:D}' AND EventKind = N'whatsapp_message_linked' AND CorrelationId = N'confirm-neighbour'"));
+        Assert.Equal(1, await RunAsync());
+        Assert.Equal(0, await RunAsync());
+        Assert.Empty(failures);
+        Assert.Equal(target, await db.ImageIntakes.Where(row => row.Id == second.Id).Select(row => row.MergedIntoCaseId).SingleAsync());
+    }
+
+    [Theory]
+    [InlineData("image_on_case", false)]
+    [InlineData("quoted_reply", true)]
+    public async Task OnlyASystemLinkIndependentOfAMergeCanDeclareTheDestination(string reason, bool declares)
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "MJ68WFB");
+        await SettlePicturesAsync(database, services);
+        await LinkAsync(database, target, "shot-0");
+        await LinkAsync(database, target, "shot-1");
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        var candidate = Assert.Single(await store.ListLinkedBurstsAsync(5, default));
+        await using var db = await database.CreateContextAsync();
+        await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.OperationKey == "key-shot-1")
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+                .SetProperty(row => row.LinkReason, reason));
+        if (declares)
+        {
+            Assert.Equal(candidate, Assert.Single(await store.ListLinkedBurstsAsync(5, default)));
+            await store.LinkBurstAsync(candidate, default);
+            Assert.Equal(2, await db.IntakeManualAssociations.CountAsync(row => row.CaseId == target));
+        }
+        else
+        {
+            Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+            await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(candidate, default));
+            Assert.Empty(await db.IntakeManualAssociations.ToListAsync());
+        }
+    }
+
+    private sealed class TwoPlates : IVrmRecognitionEngine
+    {
+        public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
+            new FakeVrmRecognitionEngine(imageBytes.Span.SequenceEqual(MultiFormatFixture.Photograph(1)) ? "SB12RHK" : "AB12CDE")
+                .RecognizeAsync(imageBytes, cancellationToken);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnreadableSiblingMustBeLinkedButDoesNotBlockTheRecordsPictures(bool identified)
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true,
+            recognitionEngine: new FakeVrmRecognitionEngine(identified ? "SB12RHK" : null));
+        using var configured = host.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(collection => collection.AddSingleton<IIntakeSourceReader, SecondPictureUnreadable>()));
+        await using var scope = configured.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "MJ68WFB");
+        await ImageIntakeTestData.ProcessCustodyAsync(host, ExternalWorkKinds.CreateCaseCustody);
+        await SettlePicturesAsync(database, services);
+        await using var db = await database.CreateContextAsync();
+        var unreadable = await db.IntakeReceipts.Where(row => row.Decision == "technical_failure")
+            .Select(row => row.Id).SingleAsync();
+        if (identified)
+        {
+            var image = await db.ImageIntakes.AsNoTracking().SingleAsync();
+            Assert.NotEqual(unreadable, image.OriginReceiptId);
+            await ImageIntakeTestData.ProcessImageCaseCustodyAsync(host);
+        }
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        await LinkAsync(database, target, "shot-0");
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+        await LinkAsync(database, target, "shot-1");
+        var choice = Assert.Single(await store.ListLinkedBurstsAsync(5, default));
+        var chat = await services.GetRequiredService<IWhatsAppReads>().ListForCaseAsync(target, new(null, null, 50), default);
+        var unreadableRow = Assert.Single(chat, message => message.ProviderMessageId == "shot-1");
+        var item = await db.UnidentifiedItems.SingleAsync(row => row.OriginId == (identified ? unreadable : choice.GroupId));
+        Assert.Equal(item.Id, unreadableRow.IntakeRecord?.Id);
+        await store.LinkBurstAsync(choice, default);
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+        if (identified)
+        {
+            var image = await db.ImageIntakes.AsNoTracking().SingleAsync();
+            Assert.Equal(image.OriginReceiptId, await db.IntakeManualAssociations.Select(row => row.IntakeReceiptId).SingleAsync());
+            Assert.Equal(target, image.MergedIntoCaseId);
+            await ImageIntakeTestData.ProcessCustodyAsync(host, ExternalWorkKinds.MergeImageCaseCustody);
+        }
+        else
+        {
+            Assert.Equal(target.ToString("N"), await db.UnidentifiedItems.Where(row => row.OriginId == choice.GroupId)
+                .Select(row => row.ResolutionTargetId).SingleAsync());
+            Assert.True(await db.IntakeManualAssociations.AnyAsync(row => row.IntakeReceiptId == unreadable && row.CaseId == target));
+            var replay = await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(services).ExecuteAsync(50, default);
+            Assert.Equal(0, replay.Failures);
+        }
+        Assert.Equal(identified ? 1 : 2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row =>
+            row.CaseId == target && row.SemanticRole == DocumentSemanticRole.Image));
+    }
+
+    private sealed class SecondPictureUnreadable(TimeProvider timeProvider) : IIntakeSourceReader
+    {
+        private readonly MimeKitPdfPigOpenXmlIntakeSourceReader reader = new(timeProvider);
+
+        public Task<IntakeSourceReadResult> ReadAsync(IntakeSource source, CancellationToken cancellationToken) =>
+            source.Content.Span.SequenceEqual(MultiFormatFixture.Photograph(2))
+                ? Task.FromResult(new IntakeSourceReadResult(IntakeSourceReadStatus.TechnicalFailure, [], [], [], false,
+                    "source_reader_failure", "Test reader failure."))
+                : reader.ReadAsync(source, cancellationToken);
+    }
+
+    [Fact]
+    public async Task TheRemainingMessageCanDeclareATriageAfterTheFirstIsRevoked()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var triage = await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(LinkActor(), "triage", "QDOS", CaseType.Triage, new(VehicleRegistration: "MJ68WFB")), default);
+        await ImageIntakeTestData.ProcessCustodyAsync(host, ExternalWorkKinds.CreateCaseCustody);
+        await SettlePicturesAsync(database, services);
+        await LinkAsync(database, triage.CaseId, "shot-1");
+        await using var db = await database.CreateContextAsync();
+        await db.Set<RetainedWhatsAppMessageEntity>().Where(row => row.ProviderMessageId == "shot-0")
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.RevokedAtUtc, At.AddMinutes(10)));
+        var store = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+        var candidate = Assert.Single(await store.ListLinkedBurstsAsync(1, default));
+        await store.LinkBurstAsync(candidate, default);
+        var resolved = await db.UnidentifiedItems.SingleAsync();
+        Assert.Equal(nameof(UnidentifiedResolutionTargetKind.Triage), resolved.ResolutionTargetKind);
+        Assert.Equal(triage.CaseId.ToString("N"), resolved.ResolutionTargetId);
+        var replay = await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(services).ExecuteAsync(50, default);
+        Assert.Equal(0, replay.Failures);
+        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row =>
+            row.CaseId == triage.CaseId && row.SemanticRole == DocumentSemanticRole.Image));
     }
 
     private static ActionActor LinkActor() =>
@@ -244,7 +473,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     private static async Task SettlePicturesAsync(
         LocalDbTestDatabase database, IServiceProvider services, bool separate = false)
     {
-        var later = At.AddSeconds(separate ? 180 : 10);
+        var later = At.AddSeconds(separate ? 480 : 10);
         await ApplyAsync(database, Image("shot-0", At), Image("shot-1", later));
         await EnableChatMediaAsync(database);
         var staging = new InMemoryStaging();

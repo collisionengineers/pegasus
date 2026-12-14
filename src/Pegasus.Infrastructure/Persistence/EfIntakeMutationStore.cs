@@ -1428,7 +1428,7 @@ internal sealed class EfIntakeMutationStore(
     {
         var source = EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
         IntakeChannelPolicy.RequireSortableBy(actor, source.SourceIdentity);
-        if (!IntakeAssociationDestinationPolicy.CanOffer(source)
+        if (!IntakeAssociationDestinationPolicy.CanLink(source, actor)
             || (authority.Workflow is { } workflow
                 && !IntakeAssociationDestinationPolicy.IsViable(workflow.ArchivedAtUtc is not null)))
         {

@@ -198,6 +198,11 @@ past retention with it and the system never links it again.
   record or Unidentified item to that Case. It checks each minute, so
   linking the messages can finish before the pictures arrive. Unlinking
   a message afterwards leaves the Case's files alone.
+- A merge's own links for photographs and nearby chat do not count
+  towards a later destination. Staff links, Automation links and other
+  system links still count. Linking a nearby message to the same Case
+  by hand confirms the standing link. It records who chose it, when
+  and why, adds the usual History entry and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
   record shows. In the merge transaction Pegasus links the photographs'
   own messages and the retained conversation in that chat from 15 minutes
@@ -244,9 +249,10 @@ past retention with it and the system never links it again.
   [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
-  already on the Case is left as it is, and so is one a request linked
-  before and staff have since unlinked. Each request leaves one entry in the
-  Case's history.
+  already on the Case is left as it is unless staff are confirming a nearby
+  chat link as above. Repeating a request after staff have unlinked a
+  message leaves it unlinked. A request that links or confirms messages
+  leaves one entry in the Case's history.
 - A revoked message cannot be newly linked to a Case or marked by staff or
   Automation. A standing link made before revocation can still be unlinked.
   If a Link or Mark selection includes deleted messages, the other messages
@@ -378,8 +384,10 @@ and the Automation actor.
 
 - On the WhatsApp page and in the Case's WhatsApp tab a picture held
   in Vehicle images or Unidentified shows its record's reference as a
-  link. A closed Vehicle images record keeps the link. Once the pictures
-  go to a Case, the Case link and **Filed in Images** show where they are.
+  link. A closed Vehicle images record keeps the link. A file left out
+  of that record because it could not be read links to its own Unidentified
+  item when it has one. Once the pictures go to a Case, the Case link and
+  **Filed in Images** show where they are.
 - A **Case's** WhatsApp messages are the ones that stand linked to it, newest
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said

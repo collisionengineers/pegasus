@@ -576,18 +576,18 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.MessageNotFound);
         }
 
-        // A message already on the Case is left alone, and so is one this
-        // request linked before and staff have since unlinked.
+        // A repeated request cannot undo an unlink. Staff can confirm
+        // a link made only because the message was near another record.
+        // Keep that row, including any file, chase or query it names.
         var keys = messageIds.ToDictionary(id => id, id => $"{request.OperationKey}:{id:N}");
         var keyValues = keys.Values.ToArray();
         var onCase = await context.Set<WhatsAppMessageCaseLinkEntity>()
-            .AsNoTracking()
+            .AsTracking()
             .Where(item => item.CaseId == request.CaseId
                 && ((item.UnlinkedAtUtc == null && messageIds.Contains(item.MessageId))
                     || keyValues.Contains(item.OperationKey)))
-            .Select(item => new { item.MessageId, item.OperationKey })
             .ToListAsync(cancellationToken);
-        var settled = onCase.Select(item => item.MessageId).ToHashSet();
+        var standing = onCase.Where(item => item.UnlinkedAtUtc == null).ToDictionary(item => item.MessageId);
         var replayed = onCase.Where(item => keys.TryGetValue(item.MessageId, out var key) && key == item.OperationKey)
             .Select(item => item.MessageId).ToHashSet();
 
@@ -611,7 +611,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 .ToList();
         }
 
-        var linked = new List<Guid>();
+        var written = new List<Guid>();
         var outcomes = new List<WhatsAppLinkMessageResult>(messageIds.Length);
         foreach (var messageId in messageIds)
         {
@@ -621,8 +621,20 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 continue;
             }
 
-            if (settled.Contains(messageId))
+            if (standing.TryGetValue(messageId, out var nearby) || replayed.Contains(messageId))
             {
+                if (!request.EligibleOnly && request.Actor.Kind == ActorKind.Staff && !replayed.Contains(messageId)
+                    && nearby is { LinkedByActor: SystemActorId }
+                    && nearby.LinkReason == WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason)
+                {
+                    nearby.LinkedByActor = request.Actor.SubjectId;
+                    nearby.LinkedAtUtc = nowUtc;
+                    nearby.LinkReason = request.Reason ?? DefaultManualReason;
+                    nearby.OperationKey = keys[messageId];
+                    nearby.PolicyKey = null;
+                    nearby.PolicyVersion = null;
+                    written.Add(messageId);
+                }
                 outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.AlreadyLinked));
                 continue;
             }
@@ -683,7 +695,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 LinkReason = request.Reason ?? DefaultManualReason,
                 OperationKey = keys[messageId]
             });
-            linked.Add(messageId);
+            written.Add(messageId);
             outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.Linked));
         }
 
@@ -692,7 +704,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
-        if (linked.Count > 0)
+        if (written.Count > 0)
         {
             EfOrganizationAdministration.AddHistory(
                 context,
@@ -704,14 +716,15 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 nowUtc,
                 request.Reason,
                 null,
-                new LinkHistory(linked, request.Reason ?? DefaultManualReason),
+                new LinkHistory(written, request.Reason ?? DefaultManualReason),
                 PolicyVersion);
             await context.SaveChangesAsync(cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
         // Already linked is only that: a message the guard left (changed, decided, not found…) is neither.
-        return new(linked.Count, outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.AlreadyLinked), outcomes);
+        return new(outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.Linked),
+            outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.AlreadyLinked), outcomes);
     }
 
     public Task<WhatsAppUnlinkResult> UnlinkAsync(

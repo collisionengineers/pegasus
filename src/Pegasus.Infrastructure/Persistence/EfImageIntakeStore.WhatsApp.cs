@@ -16,35 +16,44 @@ public sealed partial class EfImageIntakeStore
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // One standing link per message and Case. Only a Case whose count
-        // equals the number of unrevoked messages is common to the burst.
-        // Exclude incomplete and ambiguous sets before taking the page.
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        var awaiting = ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+        var images = db.ImageIntakes.Where(row => row.SourceChannel == "whatsapp"
+                && row.LifecycleState == awaiting && row.SubmissionGroupId != null)
+            .Select(row => new { GroupId = row.SubmissionGroupId!.Value, ImageId = (Guid?)row.Id, Version = row.LifecycleVersion });
+        var items = db.UnidentifiedItems.Where(row => row.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
+                && row.State == nameof(UnidentifiedState.Open)
+                && !db.ImageIntakes.Any(image => image.SubmissionGroupId == row.OriginId))
+            .Select(row => new { GroupId = row.OriginId, ImageId = (Guid?)null, row.Version });
+
+        // Start at open records. Only a link on the first surviving member
+        // can be common to the whole set. Check that member's choices against
+        // this claim's other members, without grouping the history of every chat.
         var members = from member in db.Set<WhatsAppBurstClaimMemberEntity>()
                       join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
                       where message.RevokedAtUtc == null
                       select member;
-        var counts = from member in members
-                     join link in db.Set<WhatsAppMessageCaseLinkEntity>() on member.MessageId equals link.MessageId
-                     where link.UnlinkedAtUtc == null
-                     group link by new { member.FirstMessageId, link.CaseId } into links
-                     select new { links.Key.FirstMessageId, links.Key.CaseId, Count = links.Count() };
-        var common = counts.Where(row => row.Count == members.Count(member => member.FirstMessageId == row.FirstMessageId));
-        var awaiting = ToCode(ImageInitiatedCaseState.AwaitingInstruction);
-        var items = db.UnidentifiedItems.Where(item => item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
-            && item.State == nameof(UnidentifiedState.Open));
+        var links = DestinationLinks(db);
+        var retryBefore = now - ReconcileLinkedWhatsAppBursts.RetryDelay;
         return await (
-            from claim in db.Set<WhatsAppBurstClaimEntity>()
-            join submission in db.IntakeSubmissionGroups
-                on claim.SubmissionToken equals EF.Functions.Collate(submission.SubmissionToken, PegasusDbContext.BinaryCollation)
-            join destination in common on claim.FirstMessageId equals destination.FirstMessageId
-            join record in db.ImageIntakes on (Guid?)submission.Id equals record.SubmissionGroupId into records
-            from image in records.DefaultIfEmpty()
-            join open in items on submission.Id equals open.OriginId into unidentified
-            from item in unidentified.DefaultIfEmpty()
+            from open in images.Concat(items)
+            join submission in db.IntakeSubmissionGroups on open.GroupId equals submission.Id
+            join claim in db.Set<WhatsAppBurstClaimEntity>()
+                on EF.Functions.Collate(submission.SubmissionToken, PegasusDbContext.BinaryCollation) equals claim.SubmissionToken
+            join destination in links on members.Where(member => member.FirstMessageId == claim.FirstMessageId)
+                .OrderBy(member => member.Ordinal).Select(member => (Guid?)member.MessageId).FirstOrDefault()
+                equals (Guid?)destination.MessageId
             where claim.State == WhatsAppBurstClaimStates.Submitted && submission.SourceChannel == "whatsapp"
+                && (claim.LastAttemptedAtUtc == null || claim.LastAttemptedAtUtc <= retryBefore)
                 && submission.DiscardedAtUtc == null
-                && (image != null ? image.LifecycleState == awaiting : item != null)
-                && !common.Any(other => other.FirstMessageId == claim.FirstMessageId && other.CaseId != destination.CaseId)
+                && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
+                    && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId))
+                && !links.Any(other => other.MessageId == destination.MessageId && other.CaseId != destination.CaseId
+                    && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
+                        && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == other.CaseId)))
+                // Do not let an archive or an edit make an ambiguous choice unique.
+                && !db.CaseWorkflows.Any(row => row.CaseId == destination.CaseId
+                    && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))
                 && !(from member in db.IntakeSubmissionGroupMembers
                      join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
                      where member.GroupId == submission.Id && (work.State != "completed" || work.ProcessedReceiptId == null
@@ -53,9 +62,17 @@ public sealed partial class EfImageIntakeStore
                      select member).Any()
             orderby claim.LastAttemptedAtUtc, claim.FirstTimestampUtc, claim.FirstMessageId
             select new LinkedWhatsAppBurst(claim.FirstMessageId, submission.Id, destination.CaseId,
-                image == null ? null : image.Id, image == null ? item.Version : image.LifecycleVersion))
+                open.ImageId, open.Version))
             .Take(maximumItems).ToArrayAsync(cancellationToken);
     }
+
+    // A merge's own links describe where its photos went and the chat
+    // around them. They cannot direct a second record to the same Case.
+    private static IQueryable<WhatsAppMessageCaseLinkEntity> DestinationLinks(PegasusDbContext db) =>
+        db.Set<WhatsAppMessageCaseLinkEntity>().Where(link => link.UnlinkedAtUtc == null
+            && (link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId
+                || (link.LinkReason != WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason
+                    && link.LinkReason != WhatsAppCaseAssociationPolicy.ImageOnCaseReason)));
 
     public async Task<Guid?> LinkBurstAsync(LinkedWhatsAppBurst burst, CancellationToken cancellationToken)
     {
@@ -130,20 +147,22 @@ public sealed partial class EfImageIntakeStore
             where claim.FirstMessageId == burst.FirstMessageId && claim.State == WhatsAppBurstClaimStates.Submitted
                 && submission.Id == burst.GroupId && submission.SourceChannel == "whatsapp" && submission.DiscardedAtUtc == null
                 && staged.SourceChannel == "whatsapp" && receipt.SourceChannel == "whatsapp" && work.State == "completed"
+                && !db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == receipt.Id)
+                && !db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == receipt.Id)
                 && member.MemberToken == EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
                 && member.MemberToken == EF.Functions.Collate(receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
             orderby member.Ordinal
             select new { member.MessageId, message.RevokedAtUtc, submission.ExpectedMemberCount, receipt.Id, receipt.Version })
             .ToArrayAsync(cancellationToken);
         if (roster.Length == 0 || roster.Length != roster[0].ExpectedMemberCount
-            || (registered is not null && !registered.ToHashSet().SetEquals(roster.Select(row => row.Id))))
+            || (registered is not null && !registered.ToHashSet().IsSubsetOf(roster.Select(row => row.Id))))
         {
             throw new IntakeVersionConflictException();
         }
 
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
-        var links = (await db.Set<WhatsAppMessageCaseLinkEntity>()
-            .Where(row => ids.Contains(row.MessageId) && row.UnlinkedAtUtc == null)
+        var links = (await DestinationLinks(db)
+            .Where(row => ids.Contains(row.MessageId))
             .Select(row => new { row.MessageId, row.CaseId }).ToArrayAsync(cancellationToken))
             .ToLookup(row => row.MessageId, row => row.CaseId);
         if (WhatsAppBurstIntake.DeclaredCase([.. ids.Select(id => links[id].ToArray())]) != authority.Case.Id)
@@ -151,10 +170,14 @@ public sealed partial class EfImageIntakeStore
             throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");
         }
 
+        // Every message participates in the choice. A Vehicle images
+        // record can hold fewer receipts, for example after a reader failure.
+        // Its normal merge owns exactly which photographs can move.
         var request = new LinkIntakeGroupRequest(burst.GroupId, authority.Case.Id, authority.Version, string.Empty,
-            BurstActor, [.. roster.Select(row => new LinkIntakeGroupMember(row.Id, row.Version, $"declared-destination:{row.Id:N}"))]);
+            BurstActor, [.. roster.Where(row => registered is null || registered.Contains(row.Id))
+                .Select(row => new LinkIntakeGroupMember(row.Id, row.Version, $"declared-destination:{row.Id:N}"))]);
         await EfIntakeMutationStore.ApplyGroupLinksAsync(db, dashboardReaderGate, authority, request,
-            allMembersLinked: true, WhatsAppBurstIntake.DeclaredDestinationReason,
+            request.Members.Count == roster.Length, WhatsAppBurstIntake.DeclaredDestinationReason,
             (timeProvider ?? TimeProvider.System).GetUtcNow(), cancellationToken);
     }
 }
