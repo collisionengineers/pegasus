@@ -605,30 +605,8 @@ public sealed class CaseCustodyWebTests
             Assert.DoesNotContain("data-dialog=\"remove-doc-", fragment, StringComparison.Ordinal);
         }
 
-        // Closed Case: neither button nor dialog is offered.
-        store.LeaseHolder = null;
-        store.State = CaseLifecycleState.Closed;
-        using (var baseFactory = IntakeWebApplicationFactory.WithoutDatabase())
-        using (var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-            {
-                Substitute<IGetCaseEditBasis>(services, store);
-                Substitute<IGetCasePageFrame>(services, store);
-                Substitute<IGetCaseFilesSection>(services, store);
-                Substitute<IGetAssessmentWorkspace>(services, store);
-            })))
-        using (var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            AllowAutoRedirect = false,
-            BaseAddress = new Uri("https://localhost")
-        }))
-        {
-            var closedHtml = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=files");
-            Assert.DoesNotContain("data-dialog-open=\"remove-doc-", closedHtml, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-dialog=\"remove-doc-", closedHtml, StringComparison.Ordinal);
-        }
-
         // Held Case while holding the edit lease: Files custody actions stay available.
+        store.LeaseHolder = null;
         store.State = CaseLifecycleState.Held;
         using var heldWorkspace = await EnterEditModeAsync(store, _ => { });
         var heldHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
@@ -637,7 +615,14 @@ public sealed class CaseCustodyWebTests
         Assert.Contains($"data-dialog=\"remove-doc-{confirmedId:D}\"", heldHtml, StringComparison.Ordinal);
         Assert.Contains($"data-dialog=\"remove-doc-{pendingId:D}\"", heldHtml, StringComparison.Ordinal);
 
-        // Archived Case (even while the lease cookie is still held): neither button nor dialog is offered.
+        // Closed Case (even while the lease cookie is still held): neither button nor dialog is offered.
+        store.State = CaseLifecycleState.PrincipalCancelled;
+        var closedHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
+        Assert.DoesNotContain("data-dialog-open=\"remove-doc-", closedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"remove-doc-", closedHtml, StringComparison.Ordinal);
+
+        // Archived Case (even while non-terminal and the lease cookie is still held): neither button nor dialog is offered.
+        store.State = CaseLifecycleState.Held;
         store.Archive = new(
             DateTimeOffset.UtcNow,
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
