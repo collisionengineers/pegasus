@@ -132,8 +132,8 @@ internal static class EfImageSourceResolution
         CancellationToken cancellationToken)
     {
         var missing = MissingTokens(tokens, chatBurst);
-        var times = await ReceiptTimesAsync(context, missing, cancellationToken);
-        return Window(chatBurst, times.Values);
+        var pending = await PendingMembersAsync(context, missing, cancellationToken);
+        return Window(chatBurst, pending.Values);
     }
 
     internal static async Task<Dictionary<Guid, IntakeChatWindow>> WindowsAsync(
@@ -143,10 +143,10 @@ internal static class EfImageSourceResolution
     {
         var bursts = await BurstsAsync(context, byRecord, cancellationToken);
         var missing = bursts.ToDictionary(pair => pair.Key, pair => MissingTokens(byRecord[pair.Key], pair.Value));
-        var times = await ReceiptTimesAsync(context, missing.Values.SelectMany(keys => keys).Distinct().ToArray(),
+        var pending = await PendingMembersAsync(context, missing.Values.SelectMany(keys => keys).Distinct().ToArray(),
             cancellationToken);
         return bursts.ToDictionary(pair => pair.Key, pair => Window(pair.Value,
-            missing[pair.Key].Where(times.ContainsKey).Select(key => times[key])));
+            missing[pair.Key].Where(pending.ContainsKey).Select(key => pending[key])));
     }
 
     // A burst published before all of its messages are marked still spans
@@ -161,7 +161,11 @@ internal static class EfImageSourceResolution
             && !string.Equals(token, WhatsAppBurstIntake.GroupToken(first), StringComparison.Ordinal)).ToArray();
     }
 
-    private static async Task<Dictionary<string, DateTimeOffset>> ReceiptTimesAsync(
+    private sealed record PendingMember(DateTimeOffset Sent, Guid? MessageId);
+
+    // Publication can finish before the mark and receipt link. The frozen
+    // allocation still identifies the photograph for its link reason.
+    private static async Task<Dictionary<string, PendingMember>> PendingMembersAsync(
         PegasusDbContext context, string[] missing, CancellationToken cancellationToken)
     {
         if (missing.Length == 0)
@@ -171,16 +175,57 @@ internal static class EfImageSourceResolution
         var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
         return await context.IntakeReceipts.AsNoTracking()
             .Where(receipt => receipt.SourceChannel == whatsapp && missing.Contains(receipt.ExternalReceiptToken))
-            .ToDictionaryAsync(receipt => receipt.ExternalReceiptToken, receipt => receipt.ReceivedAtUtc, cancellationToken);
+            .Select(receipt => new
+            {
+                receipt.ExternalReceiptToken,
+                receipt.ReceivedAtUtc,
+                MessageId = context.Set<WhatsAppBurstClaimMemberEntity>()
+                    .Where(member => member.MemberToken == EF.Functions.Collate(
+                        receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation))
+                    .Select(member => (Guid?)member.MessageId)
+                    .FirstOrDefault()
+            })
+            .ToDictionaryAsync(row => row.ExternalReceiptToken,
+                row => new PendingMember(row.ReceivedAtUtc, row.MessageId), cancellationToken);
     }
 
-    private static IntakeChatWindow Window(ResolvedBurstMessage[] chatBurst, IEnumerable<DateTimeOffset> receiptTimes)
+    private static IntakeChatWindow Window(ResolvedBurstMessage[] chatBurst, IEnumerable<PendingMember> pending)
     {
-        var times = chatBurst.Select(message => message.TimestampUtc).Concat(receiptTimes).ToArray();
+        var members = chatBurst.Select(message => message.Id).ToHashSet();
+        var first = chatBurst[0].TimestampUtc;
+        var last = chatBurst[^1].TimestampUtc;
+        foreach (var member in pending)
+        {
+            if (member.Sent < first)
+            {
+                first = member.Sent;
+            }
+            if (member.Sent > last)
+            {
+                last = member.Sent;
+            }
+            if (member.MessageId is { } id)
+            {
+                members.Add(id);
+            }
+        }
         return new(chatBurst[0].ChatId,
-            times.Min() - ImageIntakeSource.CorrespondenceWindow,
-            times.Max() + ImageIntakeSource.CorrespondenceWindow,
-            chatBurst.Select(message => message.Id).ToHashSet());
+            first - ImageIntakeSource.CorrespondenceWindow,
+            last + ImageIntakeSource.CorrespondenceWindow,
+            members);
+    }
+
+    internal static async Task<Dictionary<Guid, string>> TokensByReceiptAsync(
+        PegasusDbContext context, Guid[] receiptIds, CancellationToken cancellationToken)
+    {
+        if (receiptIds.Length == 0)
+        {
+            return [];
+        }
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        return await context.IntakeReceipts.AsNoTracking()
+            .Where(receipt => receiptIds.Contains(receipt.Id) && receipt.SourceChannel == whatsapp)
+            .ToDictionaryAsync(receipt => receipt.Id, receipt => receipt.ExternalReceiptToken, cancellationToken);
     }
 
     internal static async Task<string[]> MemberTokensAsync(

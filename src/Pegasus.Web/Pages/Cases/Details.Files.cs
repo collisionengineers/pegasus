@@ -128,11 +128,29 @@ public sealed partial class DetailsModel
     private Guid CurrentCaseId => FilesSection?.Frame.Workflow.CaseId ?? Case!.Workflow.CaseId;
 
     /// <summary>
-    /// The associated Vehicle images records whose photographs are still the
-    /// record's own. Once a record's merge files them they are Case images,
-    /// drawn once as tiles, and the record has no group here.
+    /// The associated Vehicle images records. After the fold, only the
+    /// Summary stays here. The Case gallery owns the photographs.
     /// </summary>
     public IReadOnlyList<ImageIntakeSummary> ImageIntakes { get; private set; } = [];
+
+    public Pegasus.Web.Pages.ImageIntake.ImageIntakeSourceView? SourceSummary(ImageIntakeSummary intake)
+    {
+        ArgumentNullException.ThrowIfNull(intake);
+        if (intake.MergedSource is not { } source)
+        {
+            return null;
+        }
+
+        // A link can supply several batches. Match each to its record
+        // using the same group identity as the settle, including before
+        // the sweep fills in the Case on the capture.
+        return new(intake.Source, WhatsAppConfigured ? source.Chat : null, source.OriginalFileName,
+            source.OriginalCustody, source.SubmissionGroupId is { } group
+                ? [.. PhotoCaptureStories.Where(story => story.Items.Any(item =>
+                    Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.BatchGroupId(item.CaptureId, item.Batch) == group))]
+                : [],
+            LinkCaptures: true);
+    }
 
     /// <summary>
     /// The shared image-tag vocabulary, loaded only when the Files section
@@ -234,13 +252,9 @@ public sealed partial class DetailsModel
         IReadOnlyDictionary<Guid, IReadOnlyList<ImageIntakeImage>> Images)>
         ReadIntakesAndImagesAsync(Guid caseId, CancellationToken cancellationToken)
     {
-        IReadOnlyList<ImageIntakeSummary> intakes =
-        [
-            .. (await imageIntakeQueries.ListForCaseAsync(caseId, cancellationToken))
-                .Where(intake => !intake.PhotographsAreCaseImages)
-        ];
+        var intakes = await imageIntakeQueries.ListForCaseAsync(caseId, cancellationToken);
         var images = await imageIntakeQueries.ListImagesAsync(
-            intakes.Select(intake => intake.Id).ToArray(),
+            intakes.Where(intake => !intake.PhotographsAreCaseImages).Select(intake => intake.Id).ToArray(),
             cancellationToken);
         return (intakes, images);
     }

@@ -255,6 +255,8 @@ public sealed class ImageIntakeWebTests
                 foreach (var (recordId, token) in new[] { (three, threeToken), (six, sixToken) })
                 {
                     await context.Database.ExecuteSqlAsync(
+                        $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = (SELECT OriginReceiptId FROM ImageIntakes WHERE Id = {recordId})");
+                    await context.Database.ExecuteSqlAsync(
                         $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {recordId}");
                 }
 

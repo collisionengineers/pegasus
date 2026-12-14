@@ -311,6 +311,12 @@ public sealed class ImageViewingWebTests
         }
         var after = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
         Assert.DoesNotContain("data-intake-group", after, StringComparison.Ordinal);
+        Assert.Contains($"data-merged-source=\"{detail.Record.Id:D}\"", after, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"/VehicleImages/{detail.Record.Id:D}", after, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(detail.Record.ImageIntakeReference, after, StringComparison.Ordinal);
+        Assert.Contains("<dt>Original file</dt><dd>vehicle.png", after, StringComparison.Ordinal);
+        Assert.Contains("<dt>Registered</dt>", after, StringComparison.Ordinal);
+        Assert.Contains(detail.Record.NormalizedVehicleRegistration, after, StringComparison.Ordinal);
         Assert.DoesNotContain($"/Received/{receiptId:D}/", after, StringComparison.OrdinalIgnoreCase);
         var tile = $"data-image-tile=\"{occurrenceId:D}\"";
         Assert.Equal(after.IndexOf(tile, StringComparison.OrdinalIgnoreCase),

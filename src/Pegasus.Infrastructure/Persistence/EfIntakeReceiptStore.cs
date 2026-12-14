@@ -1083,9 +1083,12 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         entity.BoundsJson is null ? null : DeserializeEnvelope<IntakeAssetBounds>(entity.BoundsJson),
         entity.WidthPixels,
         entity.HeightPixels,
-        string.IsNullOrWhiteSpace(entity.CustodyStatus)
+        AssetCustody(entity.CustodyStatus));
+
+    internal static IncomingArtifactCustodyState AssetCustody(string? status) =>
+        string.IsNullOrWhiteSpace(status)
             ? IncomingArtifactCustodyState.Unknown
-            : EfIncomingArtifactRetentionStore.ParseCustodyState(entity.CustodyStatus));
+            : EfIncomingArtifactRetentionStore.ParseCustodyState(status);
 
     /// <summary>
     /// The message subject, read back from the recorded evidence.

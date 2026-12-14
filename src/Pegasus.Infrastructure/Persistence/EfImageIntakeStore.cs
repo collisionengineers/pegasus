@@ -2163,7 +2163,8 @@ public sealed class EfImageIntakeStore(
                     && context.CaseIntakeLinks.Any(link =>
                         link.IntakeReceiptId == intake.OriginReceiptId && link.CaseId == caseId))),
             context,
-            cancellationToken);
+            cancellationToken,
+            filesOfCase: caseId);
         return rows;
     }
 
@@ -2489,7 +2490,8 @@ public sealed class EfImageIntakeStore(
     private static async Task<IReadOnlyList<ImageIntakeSummary>> ProjectAsync(
         IQueryable<ImageIntakeEntity> query,
         PegasusDbContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? filesOfCase = null)
     {
         var rows = await query
             .Select(intake => new
@@ -2537,14 +2539,17 @@ public sealed class EfImageIntakeStore(
                     ? members.Select(member => member.ProcessedReceiptId)
                     : []));
         var allReceiptIds = receiptIdsByIntake.Values.SelectMany(value => value).Distinct().ToArray();
+        var originals = new Dictionary<Guid, IntakeAssetRecord>();
         var selectedByReceipt = allReceiptIds.Length == 0
             ? new Dictionary<Guid, int>()
             : (await context.IntakeAssets.AsNoTracking()
                     .Where(asset => allReceiptIds.Contains(asset.IntakeReceiptId))
-                    // Only the columns InstructionEvidenceImages.Select reads.
+                    // The existing image count read can carry original custody
+                    // too, without fetching the receipt or its stored content.
                     .Select(asset => new
                     {
                         asset.IntakeReceiptId,
+                        Custody = filesOfCase.HasValue ? asset.CustodyStatus : null,
                         asset.Id,
                         asset.FileName,
                         asset.MediaType,
@@ -2557,23 +2562,42 @@ public sealed class EfImageIntakeStore(
                 .GroupBy(asset => asset.IntakeReceiptId)
                 .ToDictionary(
                     group => group.Key,
-                    group => InstructionEvidenceImages.Select(group.Select(asset => new IntakeAssetRecord(
-                        asset.Id,
-                        string.Empty,
-                        asset.FileName,
-                        asset.MediaType,
-                        EfIntakeReceiptStore.ParseAssetKind(asset.Kind),
-                        EfIntakeReceiptStore.ParseAssetDisposition(asset.Disposition),
-                        asset.ContentLength,
-                        asset.ContentHash,
-                        string.Empty,
-                        null,
-                        null,
-                        null,
-                        null))).Count);
+                    group =>
+                    {
+                        var assets = group.Select(asset => new IntakeAssetRecord(
+                            asset.Id,
+                            string.Empty,
+                            asset.FileName,
+                            asset.MediaType,
+                            EfIntakeReceiptStore.ParseAssetKind(asset.Kind),
+                            EfIntakeReceiptStore.ParseAssetDisposition(asset.Disposition),
+                            asset.ContentLength,
+                            asset.ContentHash,
+                            string.Empty,
+                            null,
+                            null,
+                            null,
+                            null,
+                            EfIntakeReceiptStore.AssetCustody(asset.Custody))).ToArray();
+                        if (filesOfCase.HasValue && IntakeFileIdentity.SourceOfAssets(assets) is { } original)
+                        {
+                            originals.Add(group.Key, original);
+                        }
+                        return InstructionEvidenceImages.Select(assets).Count;
+                    });
         var imageCounts = receiptIdsByIntake.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Sum(receiptId => selectedByReceipt.GetValueOrDefault(receiptId)));
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var chats = rows
+            .Where(row => filesOfCase.HasValue && row.MergedIntoCaseId == filesOfCase && row.SourceChannel == whatsapp)
+            .ToDictionary(row => row.Id, row => receiptIdsByIntake[row.Id]);
+        var tokens = await EfImageSourceResolution.TokensByReceiptAsync(context,
+            chats.Values.SelectMany(ids => ids).Distinct().ToArray(), cancellationToken);
+        var bursts = await EfImageSourceResolution.BurstsAsync(context, chats.ToDictionary(
+            pair => pair.Key, pair => pair.Value.Where(tokens.ContainsKey).Select(id => tokens[id]).ToArray()), cancellationToken);
+        var sources = await EfImageIntakeSourceReads.SourcesAsync(context, bursts, cancellationToken);
+
         var associatedCaseIds = rows
             .Select(row => CurrentCaseId(
                 row.Association?.IsActive,
@@ -2599,6 +2623,7 @@ public sealed class EfImageIntakeStore(
                     row.Association?.IsActive,
                     row.Association?.CaseId,
                     row.AcceptedCaseId);
+                var original = originals.GetValueOrDefault(row.OriginReceiptId);
                 return new ImageIntakeSummary(
                     row.Id,
                     row.OriginReceiptId,
@@ -2621,7 +2646,14 @@ public sealed class EfImageIntakeStore(
                     // which after a reversal may not be the Case it is
                     // associated with now.
                     row.CustodyState == ImageCustodyStates.Merged && row.MergedIntoCaseId == caseId,
-                    row.DeclaredIncidentDate);
+                    row.DeclaredIncidentDate)
+                {
+                    MergedSource = filesOfCase.HasValue && row.MergedIntoCaseId == filesOfCase
+                        ? new(row.SubmissionGroupId, original?.FileName,
+                            original?.CustodyState ?? IncomingArtifactCustodyState.Unknown,
+                            sources.GetValueOrDefault(row.Id))
+                        : null
+                };
             })
             .ToArray();
     }

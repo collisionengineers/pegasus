@@ -713,6 +713,11 @@ body.has-expanded .sticky-block,body.has-expanded .utility-bar,body.has-expanded
 .image-tile-source{font-size:10.5px}
 .image-tile-source a{color:var(--navy);font-weight:600}
 .intake-group h3 a{color:var(--navy);font-weight:700;text-transform:none;letter-spacing:0;font-size:12px}
+.intake-source{margin-block:6px 0}
+.intake-source summary{font-weight:600;cursor:pointer}
+.intake-source .photo-link-summary-list{margin-top:8px}
+.intake-source .photo-link-summary-list>div{grid-template-columns:135px minmax(0,1fr)}
+.intake-source .photo-link-sub{display:block}
 
 /* The per-tile tag picker: a disclosure, so it opens and closes without script. */
 .tag-picker{position:relative}

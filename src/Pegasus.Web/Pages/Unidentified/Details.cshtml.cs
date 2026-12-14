@@ -518,8 +518,9 @@ public sealed partial class DetailsModel(
             ? reads.Start(token => getPreparations.ExecuteAsync(actor, imageAssetIds, token))
             : null;
         var tagsRead = IsOpen && imageAssetIds.Length > 0 ? reads.Start(tagVocabulary.ListAsync) : null;
-        var sourceRead = WhatsAppConfigured && (SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
-                || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+        var fromChat = SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
+            || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp;
+        var sourceRead = WhatsAppConfigured && fromChat
             ? reads.Start(token => ReadSourceAsync(sourceReads!, id, MaterialReceipts
                 .Where(member => member.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
                 .Select(member => member.SourceIdentity.ExternalReceiptToken).ToArray(), token))
@@ -545,6 +546,10 @@ public sealed partial class DetailsModel(
         if (sourceRead is not null)
         {
             (Source, ChatFailed) = await sourceRead;
+        }
+        else if (fromChat)
+        {
+            ChatFailed = true;
         }
         if (mailRead is not null)
         {

@@ -301,9 +301,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         });
 
         var receiptIds = receipts.Values.SelectMany(ids => ids).Distinct().ToArray();
-        var tokens = await context.IntakeReceipts.AsNoTracking()
-            .Where(receipt => receiptIds.Contains(receipt.Id) && receipt.SourceChannel == whatsapp)
-            .ToDictionaryAsync(receipt => receipt.Id, receipt => receipt.ExternalReceiptToken, cancellationToken);
+        var tokens = await EfImageSourceResolution.TokensByReceiptAsync(context, receiptIds, cancellationToken);
         var windows = await EfImageSourceResolution.WindowsAsync(context,
             receipts.ToDictionary(pair => pair.Key, pair => pair.Value.Where(tokens.ContainsKey).Select(id => tokens[id]).ToArray()),
             cancellationToken);

@@ -202,7 +202,17 @@ public sealed record ImageIntakeSummary(
     Guid? PrincipalId = null,
     int GroupExpectedMemberCount = 1,
     bool PhotographsAreCaseImages = false,
-    DateOnly? DeclaredIncidentDate = null);
+    DateOnly? DeclaredIncidentDate = null)
+{
+    /// <summary>On the destination Case, the record's source survives the fold of its images.</summary>
+    public MergedImageSource? MergedSource { get; init; }
+}
+
+public sealed record MergedImageSource(
+    Guid? SubmissionGroupId,
+    string? OriginalFileName,
+    IncomingArtifactCustodyState OriginalCustody,
+    ImageIntakeSource? Chat);
 
 public sealed record ImageIntakeLifecycleEvent(
     Guid Id,

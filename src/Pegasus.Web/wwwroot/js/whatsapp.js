@@ -247,6 +247,22 @@
     return url.toString();
   }
 
+  // Registration suggestions use the whole burst window. On Unidentified
+  // show the corresponding rows only for the page of messages on screen.
+  function showVisibleRegistrations(container) {
+    const panel = container.closest('.intake-record [data-file-tab-panel="correspondence"]');
+    const table = panel && panel.querySelector('[data-unidentified-chat-messages]');
+    if (!table) return;
+    const visible = new Set(Array.from(container.querySelectorAll('[data-case-wa-msg]'),
+      (row) => row.dataset.caseWaMsg));
+    let any = false;
+    table.querySelectorAll('[data-unidentified-chat-message]').forEach((row) => {
+      row.hidden = !visible.has(row.dataset.unidentifiedChatMessage);
+      if (!row.hidden) any = true;
+    });
+    table.hidden = !any;
+  }
+
   function loadCaseWhatsApp(container, url) {
     if (!container || !url) return;
     const caseKey = container.dataset.caseWhatsappId || '';
@@ -267,6 +283,7 @@
       .then((html) => {
         if (Number(container.dataset.waSeq) !== seq) return;
         container.innerHTML = html;
+        showVisibleRegistrations(container);
         container.dataset.waLoaded = 'true';
         // Re-run shared mount binders so [data-evidence-item] binds to _EvidenceViewer.
         (window.pegasusMountBinders || []).forEach((binder) => {
@@ -277,6 +294,7 @@
         if (Number(container.dataset.waSeq) !== seq) return;
         container.dataset.waLoaded = 'error';
         container.innerHTML = '<p class="empty-line">WhatsApp messages could not be loaded.</p>';
+        showVisibleRegistrations(container);
       });
   }
 

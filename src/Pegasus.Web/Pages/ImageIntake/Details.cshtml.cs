@@ -80,6 +80,17 @@ public sealed class DetailsModel(
         ? IntakeFileIdentity.SourceAsset(receipt)
         : null;
 
+    public ImageIntakeSourceView SourceSummary
+    {
+        get
+        {
+            var original = SourceAsset;
+            return new(Detail.Record.Origin.SourceIdentity.Channel, Source, original?.FileName,
+                original?.CustodyState ?? IncomingArtifactCustodyState.Unknown,
+                PhotoCaptures, PhotoCaptures.Count > 1 && PhotoCaptureEnabled);
+        }
+    }
+
     public bool IsSourceStored => SourceAsset?.CustodyState == IncomingArtifactCustodyState.Confirmed;
 
     /// <summary>
@@ -334,6 +345,10 @@ public sealed class DetailsModel(
         if (imageSourceRead is not null)
         {
             (Source, ChatFailed) = await imageSourceRead;
+        }
+        else if (detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+        {
+            ChatFailed = true;
         }
 
         return Page();

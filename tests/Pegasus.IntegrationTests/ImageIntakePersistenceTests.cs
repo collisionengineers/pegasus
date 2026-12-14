@@ -2516,6 +2516,13 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
         Assert.Equal(principalsCase, merged.MergedIntoCaseId);
         Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
+        var summary = Assert.Single(await store.ListForCaseAsync(principalsCase, CancellationToken.None));
+        var source = Assert.IsType<ImageIntakeSource>(summary.MergedSource?.Chat);
+        Assert.Equal("A garage", source.ChatName);
+        Assert.Equal("Sam", Assert.Single(source.Senders));
+        Assert.Equal(organizationId, Assert.Single(source.Contacts).OrganizationId);
+        Assert.Equal(principalId, Assert.Single(source.SuggestedPrincipals).Id);
+
         // The real links exist at commit, before the association sweep runs.
         await using (var context = await contextFactory.CreateDbContextAsync())
         {

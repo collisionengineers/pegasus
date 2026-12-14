@@ -70,7 +70,7 @@ public abstract partial class IntakeRecordPageModel(
         {
             var source = await sourceReads.ReadAsync(tokens, token,
                 includeRegistrationMessages: Owner(id).UnidentifiedItemId.HasValue, includeMessageCount: true);
-            return (source, false);
+            return (source, source is null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not StaffAuthorizationException)
         {

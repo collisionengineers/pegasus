@@ -37,7 +37,7 @@
     }
     @if (Model is Pegasus.Web.Pages.Unidentified.DetailsModel itemPage && itemPage.Source is { RegistrationMessages.Count: > 0 } chatSource)
     {
-        <section class="panel" aria-labelledby="unidentified-chat-registrations-title" data-unidentified-chat-messages>
+        <section class="panel" aria-labelledby="unidentified-chat-registrations-title" data-unidentified-chat-messages hidden>
             <div class="panel-head"><h2 id="unidentified-chat-registrations-title">Chat messages naming a registration</h2></div>
             <table class="table table--compact">
                 <thead><tr><th scope="col">Sent</th><th scope="col">Sender</th><th scope="col">Registration</th><th scope="col">Message</th></tr></thead>

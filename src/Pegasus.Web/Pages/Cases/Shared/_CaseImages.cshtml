@@ -8,6 +8,22 @@
 @using ReportImageLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.ReportImages
 @using FilesLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Files
 @{
+    async Task MergedSummary(Pegasus.Core.ImageIntake.ImageIntakeSummary intake)
+    {
+        if (Model.SourceSummary(intake) is { } source)
+        {
+            <details class="intake-source" data-merged-source="@intake.Id">
+                <summary>@OperatorLabels.PhotoCapture.Summary</summary>
+                <dl class="photo-link-summary-list">
+                    <div><dt>Registration</dt><dd class="mono">@intake.NormalizedVehicleRegistration</dd></div>
+                    <div><dt>Registered</dt><dd>@OperatorLabels.OfficeTime(intake.RegisteredAtUtc)</dd></div>
+                    <div><dt>@OperatorLabels.Principal</dt><dd>@(intake.PrincipalCode ?? OperatorLabels.PrincipalNotKnown)</dd></div>
+                    <partial name="/Pages/Shared/_ImageIntakeSource.cshtml" model="source" />
+                </dl>
+            </details>
+        }
+    }
+
     var workflow = Model.CurrentWorkflow!;
     var leaseToken = Model.RenderLeaseToken;
     var mayEdit = Model.CanEditCaseData;
@@ -523,9 +539,21 @@ else
     @* The photographs of a Vehicle images record associated with the Case and
        not yet merged into it, under the record they arrived on. They are not
        Case images yet, so they carry no tags and no preparation here. The
-       merge files them as Case images, and the record's group goes. *@
+       fold files them as Case images. Keep the source and a link back
+       to the record for its notes, readings and history. *@
     @foreach (var intake in Model.ImageIntakes)
     {
+        if (intake.PhotographsAreCaseImages)
+        {
+            <div class="sub-panel intake-group">
+                <h3>
+                    <a asp-page="/ImageIntake/Details" asp-route-id="@intake.Id">@FilesLabels.VehicleImages @intake.ImageIntakeReference</a>
+                    <span class="rt">@intake.ImageCount @FilesLabels.Photographs</span>
+                </h3>
+                @{ await MergedSummary(intake); }
+            </div>
+            continue;
+        }
         var intakeImages = Model.ImagesByIntake.GetValueOrDefault(intake.Id, []);
         <div class="sub-panel intake-group" data-intake-group="@intake.Id">
             <h3>
@@ -568,6 +596,7 @@ else
                     </li>
                 }
             </ul>
+            @{ await MergedSummary(intake); }
         </div>
     }
 }
