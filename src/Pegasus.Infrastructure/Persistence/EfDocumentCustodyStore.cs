@@ -2444,13 +2444,20 @@ internal sealed class EfDocumentCustodyStore(
             return staged.Deferred(pendingStorageKey);
         }
 
+        var write = await contentStore.StoreVersionAsync(
+            staged.Address, command.Content, contentHash, cancellationToken);
+        if (write.Disposition == DocumentContentWriteDisposition.Deferred)
+        {
+            var pendingStorageKey = await StagePendingContentAsync(
+                quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            return staged.Deferred(pendingStorageKey);
+        }
         await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
             context, command.CaseId, command.OperationKey, now, cancellationToken);
-        return staged.Written(await contentStore.StoreVersionAsync(
-            staged.Address, command.Content, contentHash, cancellationToken));
+        return staged.Written(write);
     }
 
-    private static async Task<string> StagePendingContentAsync(
+    internal static async Task<string> StagePendingContentAsync(
         IIntakeQuarantineArtifactStore? quarantineArtifactStore,
         ReadOnlyMemory<byte> content,
         string contentHash,

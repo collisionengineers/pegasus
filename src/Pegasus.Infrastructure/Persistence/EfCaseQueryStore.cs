@@ -1002,6 +1002,8 @@ public sealed class EfCaseQueryStore(
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
                 HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
+                CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.WorkId == item.Id
+                    && work.Kind == ExternalWorkKinds.CaseFolderHold && work.State != ExternalWorkStatePersistence.Completed),
                 AuditFolderFailed = item.ExternalWork.Any(work =>
                     work.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
                     && work.State == ExternalWorkStatePersistence.Failed)
@@ -1020,7 +1022,10 @@ public sealed class EfCaseQueryStore(
             sectionFrame.CustodyState, correspondenceEmails,
             auditFacts.StandaloneAuditEvidenceId,
             auditCustodyState,
-            auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null);
+            auditFacts.HasAuditWork ? auditFacts.AuditCustodyRemoteId : null)
+        {
+            CaseFolderHoldActive = auditFacts.CaseFolderHoldActive
+        };
     }
 
     public async Task<CaseRenderLeaseValidation?> GetRenderLeaseValidationAsync(

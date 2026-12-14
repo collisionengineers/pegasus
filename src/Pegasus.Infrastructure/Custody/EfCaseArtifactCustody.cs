@@ -863,6 +863,8 @@ internal sealed partial class EfCaseArtifactCustody(
                 && value.CustodyStatus == DocumentCustodyStatus.Pending
                 && value.PendingContentStorageKey == pendingContentStorageKey
                 && caseAtRoot.Any()
+                && !db.ExternalWorkItems.Any(hold => hold.WorkId == caseId
+                    && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed")
                 && promotionTargetCurrent)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(value => value.BoxFileId, write.RemoteId)
@@ -1816,6 +1818,7 @@ public sealed partial class ReconcilePendingArtifactCustody
     private readonly TimeProvider timeProvider;
     private readonly IDocumentContentCachePublisher? cachePublisher;
     private readonly ILogger logger;
+    private readonly EfCaseFolderHold? caseFolderHold;
     private const string AttemptEvent = "ArtifactCustodyReconciliationAttempt";
     private const string RetainedOutcome = "Retained";
     private const string FailedOutcome = "Failed";
@@ -1843,7 +1846,8 @@ public sealed partial class ReconcilePendingArtifactCustody
         IIntakeArtifactStore artifactStore,
         TimeProvider? timeProvider = null,
         IDocumentContentCachePublisher? cachePublisher = null,
-        ILogger<ReconcilePendingArtifactCustody>? logger = null)
+        ILogger<ReconcilePendingArtifactCustody>? logger = null,
+        EfCaseFolderHold? caseFolderHold = null)
     {
         this.dbContextFactory = dbContextFactory;
         this.contentStore = contentStore;
@@ -1851,6 +1855,7 @@ public sealed partial class ReconcilePendingArtifactCustody
         this.timeProvider = timeProvider ?? TimeProvider.System;
         this.cachePublisher = cachePublisher;
         this.logger = logger ?? NullLogger<ReconcilePendingArtifactCustody>.Instance;
+        this.caseFolderHold = caseFolderHold;
     }
     public async Task<PendingArtifactCustodyReconciliationResult> ExecuteAsync(
         int maximumItems,
@@ -1881,6 +1886,8 @@ public sealed partial class ReconcilePendingArtifactCustody
                 && version.CreatedAtUtc <= recordedBefore
                 && !waiting.Contains(version.Id)
                 && !leftAlone.Contains(version.Id)
+                && !db.ExternalWorkItems.Any(item => item.WorkId == caseEntity.Id
+                    && item.Kind == ExternalWorkKinds.CaseFolderHold && item.State != "completed")
             let lastAttempt = db.Set<ActionHistoryEntity>()
                 .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
                     && history.AggregateId == version.Id.ToString()
@@ -1898,7 +1905,9 @@ public sealed partial class ReconcilePendingArtifactCustody
         foreach (var candidate in candidates)
         {
             var folderRoot = CaseCustodyFolders.RootOf(candidate.Case, candidate.Document);
-            if (string.IsNullOrWhiteSpace(folderRoot))
+            if (string.IsNullOrWhiteSpace(folderRoot)
+                && (candidate.Document.CustodySubfolder != CaseCustodyFolders.MarketResearch
+                    || string.IsNullOrWhiteSpace(candidate.Case.CustodyRootRemoteId)))
             {
                 await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, CaseRootUnavailableReason);
                 retained++;
@@ -1914,6 +1923,32 @@ public sealed partial class ReconcilePendingArtifactCustody
             }
             try
             {
+                if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(candidate.Case.Id, cancellationToken))
+                {
+                    retained++;
+                    continue;
+                }
+                // A research submission accepted while the root was held did
+                // not create its child folder. Create that existing destination
+                // only after the same Case root has been proved again.
+                if (string.IsNullOrWhiteSpace(folderRoot)
+                    && candidate.Document.CustodySubfolder == CaseCustodyFolders.MarketResearch
+                    && !string.IsNullOrWhiteSpace(candidate.Case.CustodyRootRemoteId))
+                {
+                    var root = candidate.Case.CustodyRootRemoteId;
+                    var child = await contentStore.EnsureCaseSubfolderAsync(root, CaseCustodyFolders.MarketResearch, cancellationToken);
+                    await db.Cases.Where(item => item.Id == candidate.Case.Id && item.CustodyRootRemoteId == root
+                            && item.MarketResearchCustodyRemoteId == null)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.MarketResearchCustodyRemoteId, child), cancellationToken);
+                    folderRoot = await db.Cases.AsNoTracking().Where(item => item.Id == candidate.Case.Id && item.CustodyRootRemoteId == root)
+                        .Select(item => item.MarketResearchCustodyRemoteId).SingleOrDefaultAsync(cancellationToken);
+                }
+                if (string.IsNullOrWhiteSpace(folderRoot))
+                {
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, CaseRootUnavailableReason);
+                    retained++;
+                    continue;
+                }
                 var bytes = await artifactStore.ReadAsync(
                     candidate.Version.PendingContentStorageKey!,
                     cancellationToken)
@@ -1947,6 +1982,11 @@ public sealed partial class ReconcilePendingArtifactCustody
                     address, bytes, candidate.Version.Sha256, cancellationToken);
                 if (write.Disposition == DocumentContentWriteDisposition.Deferred)
                 {
+                    if (caseFolderHold is not null && await caseFolderHold.IsHeldAsync(candidate.Case.Id, cancellationToken))
+                    {
+                        retained++;
+                        continue;
+                    }
                     // Nothing was filed; the next sweep tries again.
                     await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "SeriesFileContended");
                     retained++;
@@ -1985,7 +2025,9 @@ public sealed partial class ReconcilePendingArtifactCustody
                     .Where(value => value.Id == candidate.Version.Id
                         && value.CustodyStatus == DocumentCustodyStatus.Pending
                         && value.PendingContentStorageKey == candidate.Version.PendingContentStorageKey
-                        && caseAtRoot.Any())
+                        && caseAtRoot.Any()
+                        && !update.ExternalWorkItems.Any(hold => hold.WorkId == candidate.Case.Id
+                            && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed"))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(value => value.BoxFileId, write.RemoteId)
                         .SetProperty(value => value.BoxVersionId, write.BoxVersionId)
@@ -2051,6 +2093,11 @@ public sealed partial class ReconcilePendingArtifactCustody
                 }
                 else
                 {
+                    if (caseFolderHold is not null && await caseFolderHold.IsHeldAsync(candidate.Case.Id, cancellationToken))
+                    {
+                        retained++;
+                        continue;
+                    }
                     await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "CustodyStateChanged");
                     retained++;
                 }

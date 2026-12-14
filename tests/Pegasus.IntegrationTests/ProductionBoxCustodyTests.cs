@@ -280,8 +280,44 @@ public sealed class ProductionBoxCustodyTests
         });
         var custody = Create(handler);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+        await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
             custody.GetExistingCaseRootAsync(caseId, "QDOS31001", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RecordedCaseRootNotFoundIsTypedAsMissing()
+    {
+        var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var custody = Create(handler);
+        var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
+            custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
+        Assert.Equal("case-folder", missing.FolderId);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task RecordedCaseRootServiceErrorsAreNotMissingProof(HttpStatusCode status)
+    {
+        var handler = new DelegateHandler(_ => new HttpResponseMessage(status));
+        var custody = Create(handler);
+        var error = await Record.ExceptionAsync(() =>
+            custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
+        Assert.NotNull(error);
+        Assert.IsNotType<CaseFolderMissingException>(error);
+    }
+
+    [Fact]
+    public async Task RecordedTrashedCaseRootIsTypedAsMissing()
+    {
+        var handler = new DelegateHandler(_ => Json("""
+            {"id":"case-folder","name":"QDOS31001","type":"folder","parent":{"id":"405543781910"},"trashed_at":"2031-01-01T00:00:00Z"}
+            """));
+        var custody = Create(handler);
+        var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
+            custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
+        Assert.Equal("case-folder", missing.FolderId);
     }
 
     [Fact]
@@ -441,7 +477,7 @@ public sealed class ProductionBoxCustodyTests
         var source = new IntakeSourceCustodyReference(
             Guid.NewGuid(), "instruction.eml", "message/rfc822", Sha256(bytes), "source-key", bytes.Length);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+        await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
             custody.RetainAcceptedIntakeSourceAsync(root, source, "retain-operation", default));
         current = "restored";
         var retained = await custody.RetainAcceptedIntakeSourceAsync(root, source, "retain-operation", default);
@@ -677,10 +713,10 @@ public sealed class ProductionBoxCustodyTests
     /// trash. Anything else is refused, and the read memory forgets the folder.
     /// </summary>
     [Theory]
-    [InlineData("trashed", typeof(UnauthorizedAccessException))]
+    [InlineData("trashed", typeof(CaseFolderMissingException))]
     [InlineData("renamed", typeof(UnauthorizedAccessException))]
-    [InlineData("moved", typeof(UnauthorizedAccessException))]
-    [InlineData("missing", typeof(HttpRequestException))]
+    [InlineData("moved", typeof(CaseFolderMissingException))]
+    [InlineData("missing", typeof(CaseFolderMissingException))]
     public async Task ARecordedFolderThatIsNotTheCasesOwnIsRefusedAndForgotten(string state, Type refusal)
     {
         var requests = 0;
@@ -1539,7 +1575,7 @@ public sealed class ProductionBoxCustodyTests
         var wrongAncestry = new StatefulBox();
         wrongAncestry.SeedEmptyCase("QDOS31001");
         wrongAncestry.MakeCaseMetadataOutside("QDOS31001");
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new BoxCaseCustody(
+        await Assert.ThrowsAsync<CaseFolderMissingException>(() => new BoxCaseCustody(
             new EmptyArtifactStore(), CreateClient(wrongAncestry)).GetExistingCaseRootAsync(
                 caseId, "QDOS31001", default));
 

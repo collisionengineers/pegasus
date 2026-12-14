@@ -557,6 +557,10 @@ internal sealed partial class BoxContentClient(
                     $"folders/{Uri.EscapeDataString(folderId)}?fields=id,name,type,parent,trashed_at"),
                 null,
                 cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                throw new CaseFolderMissingException(folderId);
+            }
             using var document = await ReadSuccessJsonAsync(response, cancellationToken);
             var folder = ParseItem(document.RootElement);
             if (!string.Equals(folder.Id, folderId, StringComparison.Ordinal)
@@ -564,17 +568,17 @@ internal sealed partial class BoxContentClient(
             {
                 throw new InvalidDataException("Box returned the wrong object for a custody folder.");
             }
-            if (IsTrashed(document.RootElement))
-            {
-                throw new UnauthorizedAccessException("A Box custody object is in trash.");
-            }
             if (!string.Equals(folder.Name, caseFolderName, StringComparison.Ordinal))
             {
                 throw new UnauthorizedAccessException("The Box custody folder is not the Case's own folder.");
             }
+            if (IsTrashed(document.RootElement))
+            {
+                throw new CaseFolderMissingException(folderId);
+            }
             if (!string.Equals(folder.ParentId, options.RootFolderId, StringComparison.Ordinal))
             {
-                throw new UnauthorizedAccessException("The Box custody folder parent is inconsistent.");
+                throw new CaseFolderMissingException(folderId);
             }
             return new ProvedFolder(folder.Id);
         }

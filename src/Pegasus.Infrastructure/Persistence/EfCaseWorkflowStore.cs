@@ -3077,7 +3077,7 @@ public sealed partial class EfCaseWorkflowStore(
             .SingleAsync(cancellationToken);
     }
 
-    private static async Task<CaseArchiveReadiness> LoadArchiveReadinessAsync(
+    internal static async Task<CaseArchiveReadiness> LoadArchiveReadinessAsync(
         PegasusDbContext context,
         CaseEntity caseEntity,
         CancellationToken cancellationToken)
@@ -3097,7 +3097,9 @@ public sealed partial class EfCaseWorkflowStore(
         var hasBlockingExternalWork = await context.ExternalWorkItems
             .AsNoTracking()
             .AnyAsync(
-                item => item.CaseId == caseEntity.Id
+                item => (item.Kind == ExternalWorkKinds.CaseFolderHold
+                        && item.WorkId == caseEntity.Id && item.State != "completed")
+                    || (item.CaseId == caseEntity.Id
                     && ((item.Kind == ExternalWorkKinds.CreateCaseCustody
                             && item.State != "completed")
                         || (item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
@@ -3111,7 +3113,7 @@ public sealed partial class EfCaseWorkflowStore(
                             && item.Kind != ExternalWorkKinds.CreateAuditReferenceCustody
                             && item.Kind != ExternalWorkKinds.VehicleLookup
                             && item.Kind != ExternalWorkKinds.DashboardPhoto
-                            && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind))),
+                            && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind)))),
                 cancellationToken);
         return new(isCustodyConfirmed, hasBlockingExternalWork);
     }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
+using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.Infrastructure.Custody;
 
@@ -12,7 +13,7 @@ namespace Pegasus.Infrastructure.Custody;
 /// and original filename. Remote and internal identifiers stay in SQL and
 /// provenance rather than in Box names or sidecar files.
 /// </summary>
-internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocumentContentStore
+internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFolderHold? caseFolderHold = null) : IDocumentContentStore
 {
     public bool RequiresCaseRootFolder => true;
 
@@ -165,6 +166,8 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         CancellationToken cancellationToken)
     {
         Validate(address);
+        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         var normalizedHash = NormalizeSha256(expectedSha256);
         Verify(content.Span, normalizedHash, content.Length);
         return await StoreVerifiedVersionAsync(
@@ -209,6 +212,8 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
             throw new ArgumentException("The managed document stream must be readable.", nameof(content));
         }
 
+        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         var normalizedHash = NormalizeSha256(expectedSha256);
         await using var staged = await StageVerifiedStreamAsync(
             content,
@@ -233,6 +238,8 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         CancellationToken cancellationToken)
     {
         Validate(address);
+        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+            return new(DocumentContentWriteDisposition.Deferred, null);
         return await StoreVerifiedVersionAsync(
             address,
             contentLength,

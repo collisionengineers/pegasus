@@ -236,6 +236,15 @@ Where a change belongs:
 - **Decision.** Test databases turn read-committed snapshot on; production's
   setting is read back, never written. **Why.** Azure SQL has it on by
   default; LocalDB and the container do not.
+- **Decision.** A Case-folder hold takes a transaction-scoped application lock
+  keyed to the Case, independently of the caller's WhatsApp message, Case or
+  Triage workflow, capture, document and filing, and standing-link locks (in
+  that existing order). It takes no Case-row or workflow lock: read-committed
+  snapshot reads the recorded root. This work kind stores the owning Case ID
+  in `ExternalWorkItems.WorkId` (which has no foreign key) and leaves `CaseId`
+  null; for automatic requests `WorkId` continues to name the selected work.
+  The hold transaction never waits for a caller's Case row while that caller waits for the hold. **Why.** A filing
+  may discover the missing folder while its own transaction holds those rows.
 - **Decision.** Case references come from one allocator that locks the
   lineage's sequence row, never `MAX + 1`. **Why.** A reference is never
   duplicated or reused; [cases](product/cases.md) owns the numbering.

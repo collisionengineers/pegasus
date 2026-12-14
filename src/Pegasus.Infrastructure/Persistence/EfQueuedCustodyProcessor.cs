@@ -20,7 +20,8 @@ internal sealed class EfQueuedCustodyProcessor(
     TimeProvider timeProvider,
     IDocumentContentCachePublisher? cachePublisher = null,
     PrefetchedExternalWork? prefetched = null,
-    ICommittedExternalWorkPublisher? committedPublisher = null) : IProcessQueuedCustody
+    ICommittedExternalWorkPublisher? committedPublisher = null,
+    EfCaseFolderHold? caseFolderHold = null) : IProcessQueuedCustody
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
@@ -33,6 +34,7 @@ internal sealed class EfQueuedCustodyProcessor(
 
         var leaseToken = Guid.NewGuid().ToString("N");
         CustodyWorkPayload payload;
+        Guid? payloadCaseId = null;
         while (true)
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -66,12 +68,29 @@ internal sealed class EfQueuedCustodyProcessor(
                 throw new InvalidDataException(
                     $"The custody work item has unknown state '{work.State}'.");
             }
+            if (caseFolderHold is not null && work.CaseId is { } ownerId
+                && !await caseFolderHold.MayFileAsync(ownerId, cancellationToken))
+            {
+                var parked = await context.ExternalWorkItems.Where(value => value.Id == work.Id
+                        && value.State == work.State && value.LeaseToken == work.LeaseToken
+                        && context.ExternalWorkItems.Any(hold => hold.WorkId == ownerId
+                            && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed"))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+                if (parked != 0) return;
+                continue;
+            }
 
             var claimed = await context.ExternalWorkItems
                 .Where(value => value.Id == work.Id
                     && value.State == work.State
                     && value.LeaseToken == work.LeaseToken
-                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc)
+                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc
+                    && (value.CaseId == null || !context.ExternalWorkItems.Any(hold => hold.WorkId == value.CaseId
+                        && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed")))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(value => value.State, "processing")
                     .SetProperty(value => value.AttemptCount, value => value.AttemptCount + 1)
@@ -87,6 +106,7 @@ internal sealed class EfQueuedCustodyProcessor(
 
             try
             {
+                payloadCaseId = work.CaseId;
                 payload = work.Kind switch
                 {
                     ExternalWorkKinds.CreateImageCaseCustody => await LoadImageCreatePayloadAsync(
@@ -128,8 +148,10 @@ internal sealed class EfQueuedCustodyProcessor(
 
         try
         {
-            var leaseGuard = new CustodyEffectLeaseGuard(
-                token => workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token));
+            var leaseGuard = new CustodyEffectLeaseGuard(async token =>
+                await workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token)
+                && (caseFolderHold is null || payloadCaseId is null
+                    || !await caseFolderHold.IsHeldAsync(payloadCaseId.Value, token)));
             if (payload is ImageMergePayload imageMerge)
             {
                 // The fold reads its lease just before its Box work: a wait,
@@ -253,6 +275,25 @@ internal sealed class EfQueuedCustodyProcessor(
                     cancellationToken);
             }
         }
+        catch (CaseFolderMissingException exception) when (caseFolderHold is not null && payload is WorkPayload)
+        {
+            var owner = (WorkPayload)payload;
+            if (!await caseFolderHold.HoldAsync(owner.CaseId, exception.FolderId, cancellationToken))
+            {
+                await workStore.FailProcessingAsync(workId, leaseToken, timeProvider.GetUtcNow(),
+                    GetFailureCode(exception), GetFailureReason(exception), CancellationToken.None);
+                throw;
+            }
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+            await context.ExternalWorkItems.Where(value => value.Id == workId
+                    && value.State == "processing" && value.LeaseToken == leaseToken)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(value => value.State, "pending")
+                    .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                    .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                    .SetProperty(value => value.LeaseToken, (string?)null)
+                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             await workStore.FailProcessingAsync(
@@ -266,6 +307,20 @@ internal sealed class EfQueuedCustodyProcessor(
         }
         catch (Exception exception)
         {
+            if (caseFolderHold is not null && payloadCaseId is { } ownerId
+                && await caseFolderHold.IsHeldAsync(ownerId, CancellationToken.None))
+            {
+                await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
+                await context.ExternalWorkItems.Where(value => value.Id == workId
+                        && value.State == "processing" && value.LeaseToken == leaseToken)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
+                return;
+            }
             await workStore.FailProcessingAsync(
                 workId,
                 leaseToken,
@@ -281,6 +336,15 @@ internal sealed class EfQueuedCustodyProcessor(
     /// The Case's custody root. The Case's recorded folder is proved directly
     /// when there is one; a Case that has none yet is looked up by name.
     /// </summary>
+    private static void RequireSameRecordedRoot(CaseEntity owner, string remoteId)
+    {
+        if (!string.IsNullOrWhiteSpace(owner.CustodyRootRemoteId)
+            && !string.Equals(owner.CustodyRootRemoteId, remoteId, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("The recorded Case folder identity cannot be replaced.");
+        }
+    }
+
     private Task<CaseCustodyRoot> ExistingCaseRootAsync(
         Guid caseId,
         string caseReference,
@@ -921,6 +985,7 @@ internal sealed class EfQueuedCustodyProcessor(
         var caseEntity = authority.Case;
 
         var beforeVersion = authority.Version;
+        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.CustodySourceRemoteId = version.RemoteId;
         caseEntity.CustodySourceContentHash = version.ContentHash;
@@ -1033,6 +1098,7 @@ internal sealed class EfQueuedCustodyProcessor(
         authority.RequireMutable();
 
         var beforeVersion = authority.Version;
+        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.CustodyConfirmedAtUtc = now;
         caseEntity.CustodyState = "confirmed";
@@ -1099,6 +1165,7 @@ internal sealed class EfQueuedCustodyProcessor(
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
+        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
         caseEntity.AuditCustodyConfirmedAtUtc = now;

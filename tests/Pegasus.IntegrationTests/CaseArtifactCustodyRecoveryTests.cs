@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
@@ -3456,6 +3457,242 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task ARecordedFolderHoldIsUniqueRechecksAndResumesItsParkedWork()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var clock = new FolderHoldClock(DateTimeOffset.UtcNow);
+        var custody = new FolderHoldCustody { Missing = true };
+        var signal = new FolderHoldSignal();
+        var hold = new EfCaseFolderHold(factory, () => custody, clock, NullLogger<EfCaseFolderHold>.Instance, signal);
+
+        Assert.False(await hold.HoldAsync(caseId, "wrong-folder", CancellationToken.None));
+        var observations = await Task.WhenAll(Enumerable.Range(0, 3)
+            .Select(_ => hold.HoldAsync(caseId, "case-root", CancellationToken.None)));
+        Assert.All(observations, value => Assert.True(value));
+        Guid holdId;
+        Guid parkedId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var row = await context.ExternalWorkItems.SingleAsync(item => item.Kind == ExternalWorkKinds.CaseFolderHold);
+            holdId = row.Id;
+            Assert.Equal("pending", row.State);
+            Assert.Equal(0, row.AttemptCount);
+            Assert.Equal(clock.GetUtcNow() + TimeSpan.FromMinutes(10), row.DueAtUtc);
+            context.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = parkedId, CaseId = caseId, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                OperationKey = $"hold-test:{parkedId:N}", State = "pending", DueAtUtc = EfCaseFolderHold.ParkedUntil
+            });
+            await context.SaveChangesAsync();
+        }
+        await new EfExternalWorkStore(factory, clock).MarkPoisonedAsync(holdId, clock.GetUtcNow(), CancellationToken.None);
+        await hold.ExecuteAsync(holdId, CancellationToken.None);
+        Assert.Equal(0, custody.Proofs);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await hold.ExecuteAsync(holdId, CancellationToken.None);
+        Assert.Equal(1, custody.Proofs);
+        Assert.True(await hold.IsHeldAsync(caseId, CancellationToken.None));
+        await hold.ExecuteAsync(holdId, CancellationToken.None);
+        Assert.Equal(1, custody.Proofs);
+        custody.Missing = false;
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await hold.ExecuteAsync(holdId, CancellationToken.None);
+        Assert.False(await hold.IsHeldAsync(caseId, CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            Assert.Equal("completed", (await context.ExternalWorkItems.SingleAsync(item => item.Id == holdId)).State);
+            var parked = await context.ExternalWorkItems.SingleAsync(item => item.Id == parkedId);
+            Assert.Equal(0, parked.AttemptCount);
+            Assert.Equal(clock.GetUtcNow(), parked.DueAtUtc);
+        }
+        Assert.Contains(caseId, signal.Cases);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", CancellationToken.None));
+        await using var final = await database.CreateContextAsync();
+        Assert.Single(await final.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CaseFolderHold).ToListAsync());
+    }
+
+    [Fact]
+    public async Task ArchiveReadinessSeesAnActiveHoldAndNotACompletedHold()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        await using var db = await database.CreateContextAsync();
+        var owner = await db.Cases.SingleAsync(item => item.Id == caseId);
+        Assert.True((await EfCaseWorkflowStore.LoadArchiveReadinessAsync(db, owner, default)).HasBlockingExternalWork);
+        await db.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CaseFolderHold && item.WorkId == caseId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, "completed"));
+        Assert.False((await EfCaseWorkflowStore.LoadArchiveReadinessAsync(db, owner, default)).HasBlockingExternalWork);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFolderHoldDoesNotWaitForAnOpenCaseRowWrite(bool triage)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, triage);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance);
+        await using var caller = await database.CreateContextAsync();
+        await using var transaction = await caller.Database.BeginTransactionAsync();
+        await caller.Database.ExecuteSqlInterpolatedAsync($"UPDATE [Cases] SET [Version] = [Version] WHERE [Id] = {caseId}");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.True(await hold.HoldAsync(caseId, "case-root", deadline.Token));
+        await transaction.RollbackAsync();
+        Assert.True(await hold.IsHeldAsync(caseId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AFolderHoldDoesNotClaimItsCaseWorkOrStarveAnotherCase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var heldCase = await SeedCaseAsync(database, sequence: 1);
+        var otherCase = await SeedCaseAsync(database, sequence: 2);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var clock = new FolderHoldClock(DateTimeOffset.UtcNow);
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), clock, NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(heldCase, "case-root", default));
+        var heldId = Guid.NewGuid();
+        var otherId = Guid.NewGuid();
+        await using (var db = await database.CreateContextAsync())
+        {
+            db.ExternalWorkItems.AddRange(
+                new ExternalWorkItemEntity { Id = heldId, CaseId = heldCase, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                    OperationKey = $"held:{heldId:N}", State = "pending", DueAtUtc = clock.GetUtcNow().AddMinutes(-2) },
+                new ExternalWorkItemEntity { Id = otherId, CaseId = otherCase, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                    OperationKey = $"other:{otherId:N}", State = "pending", DueAtUtc = clock.GetUtcNow().AddMinutes(-1) });
+            await db.SaveChangesAsync();
+        }
+        var dispatch = new EfExternalWorkStore(factory, clock);
+        var claim = await dispatch.ClaimDispatchAsync(clock.GetUtcNow(), TimeSpan.FromMinutes(1), default);
+        Assert.NotNull(claim);
+        Assert.Equal(otherId, claim.WorkItemId);
+        await using var verify = await database.CreateContextAsync();
+        var untouched = await verify.ExternalWorkItems.SingleAsync(item => item.Id == heldId);
+        Assert.Equal("pending", untouched.State);
+        Assert.Equal(0, untouched.AttemptCount);
+    }
+
+    [Fact]
+    public async Task HeldArtifactsDoNotConsumeTheBatchOrRetryUntilTheFolderReturns()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var content = new FailFirstContentStore();
+        var artifacts = new MemoryArtifactStore();
+        var intake = new EfCaseArtifactCustody(factory, content, artifacts, TimeProvider.System);
+        await Assert.ThrowsAsync<IOException>(() => intake.RetainAsync(
+            ArtifactRequest(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), caseId, "held"u8.ToArray()), default));
+        var clock = new FolderHoldClock(DateTimeOffset.UtcNow + TimeSpan.FromMinutes(3));
+        var proof = new FolderHoldCustody { Missing = false };
+        var hold = new EfCaseFolderHold(factory, () => proof, clock, NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        var reconcile = new ReconcilePendingArtifactCustody(factory, content, artifacts, clock, null, null, hold);
+        var waiting = await reconcile.ExecuteAsync(10, default);
+        Assert.Equal(0, waiting.Candidates);
+        Assert.Single(content.Addresses);
+        Guid holdId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            holdId = (await db.ExternalWorkItems.SingleAsync(item => item.Kind == ExternalWorkKinds.CaseFolderHold)).Id;
+            Assert.Empty(await db.Set<ActionHistoryEntity>().Where(item => item.EventKind == "ArtifactCustodyReconciliationAttempt").ToArrayAsync());
+        }
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await hold.ExecuteAsync(holdId, default);
+        var resumed = await reconcile.ExecuteAsync(10, default);
+        Assert.Equal(1, resumed.Confirmed);
+        Assert.Equal(2, content.Addresses.Count);
+    }
+
+    [Fact]
+    public async Task AHoldAppearingDuringAnUploadKeepsTheVersionPending()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance);
+        var content = new SuccessfulContentStore(async () =>
+        {
+            Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        });
+        var intake = new EfCaseArtifactCustody(factory, content, new MemoryArtifactStore(), TimeProvider.System);
+        var result = await intake.RetainAsync(
+            ArtifactRequest(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), caseId, "in-flight"u8.ToArray()), default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, result.Disposition);
+        Assert.Equal(1, content.WriteCount);
+        await using var context = await database.CreateContextAsync();
+        Assert.Equal(DocumentCustodyStatus.Pending, (await context.Set<DocumentVersionEntity>().SingleAsync()).CustodyStatus);
+    }
+
+    [Fact]
+    public async Task TheCaseFilesAndHealthShowAnActiveFolderHoldAsWaiting()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var database = await factory.DatabaseAsync;
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(), WorkId = caseId, Kind = ExternalWorkKinds.CaseFolderHold,
+                OperationKey = $"case-folder-hold:{caseId:N}", State = "pending",
+                DueAtUtc = DateTimeOffset.UtcNow.AddMinutes(10), ExternalReceipt = "case-root"
+            });
+            await context.SaveChangesAsync();
+        }
+        var files = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
+        var health = await IntakeWebDriver.GetHtmlAsync(client, "/Administration/Health");
+        Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, files, StringComparison.Ordinal);
+        Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, health, StringComparison.Ordinal);
+        Assert.DoesNotContain("status--red status--plain\" data-custody-chip", files, StringComparison.Ordinal);
+    }
+
+    private sealed class FolderHoldClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan duration) => now += duration;
+    }
+
+    private sealed class FolderHoldSignal : ICaseFolderHoldSignal
+    {
+        public ConcurrentBag<Guid> Cases { get; } = [];
+        public void Active(Guid caseId) => Cases.Add(caseId);
+    }
+
+    private sealed class FolderHoldCustody : ICaseCustody
+    {
+        public bool Missing { get; set; }
+        public int Proofs { get; private set; }
+        public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid id, string reference, CancellationToken token) =>
+            GetExistingCaseRootAsync(id, reference, "case-root", token);
+        public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid id, string reference, string remoteId, CancellationToken token)
+        {
+            Proofs++;
+            if (Missing) throw new CaseFolderMissingException(remoteId);
+            return Task.FromResult(new CaseCustodyRoot(id, remoteId, reference));
+        }
+        public Task<CaseCustodyRoot> CreateCaseRootAsync(Guid id, string reference, string owner, string key, CancellationToken token) => throw new NotSupportedException();
+        public Task<CustodyDocumentVersion> RetainAcceptedIntakeSourceAsync(CaseCustodyRoot root, IntakeSourceCustodyReference source, string key, CancellationToken token) => throw new NotSupportedException();
+        public Task<string> CreateAuditReferenceFolderAsync(CaseCustodyRoot root, string reference, string owner, string key, CancellationToken token) => throw new NotSupportedException();
     }
 
     private static CaseArtifactCustodyRequest ArtifactRequest(

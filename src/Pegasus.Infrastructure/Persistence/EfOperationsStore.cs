@@ -27,18 +27,22 @@ internal sealed class EfOperationsStore(
         // but keeps standard Case custody, so its failed job is retried here too.
         var workRows = await (
                 from item in context.ExternalWorkItems.AsNoTracking()
-                where item.CaseId != null
-                    && item.State == "failed"
+                join owner in context.Cases.AsNoTracking()
+                    on (item.Kind == ExternalWorkKinds.CaseFolderHold ? item.WorkId : item.CaseId) equals (Guid?)owner.Id
+                where (item.CaseId != null || (item.Kind == ExternalWorkKinds.CaseFolderHold && item.WorkId != null))
+                    && (item.State == "failed"
+                        || (item.Kind == ExternalWorkKinds.CaseFolderHold && item.State != "completed"))
                     && item.Kind != ExternalWorkKinds.DashboardPhoto
-                    && ((item.LeaseToken == null && item.LeaseExpiresAtUtc == null)
+                    && (item.Kind == ExternalWorkKinds.CaseFolderHold
+                        || (item.LeaseToken == null && item.LeaseExpiresAtUtc == null)
                         || (item.LeaseToken != null && item.LeaseExpiresAtUtc <= nowUtc))
                 orderby item.DueAtUtc descending, item.Id
                 select new ExternalWorkRow(
                     item.Id,
                     item.State,
-                    item.CaseId!.Value,
-                    item.Case!.Reference,
-                    item.Case!.Principal.Code,
+                    owner.Id,
+                    owner.Reference,
+                    owner.Principal.Code,
                     item.Kind,
                     item.AttemptCount,
                     item.DueAtUtc,

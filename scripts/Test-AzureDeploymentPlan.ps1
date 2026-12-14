@@ -195,6 +195,7 @@ foreach ($locked in @('sqlDatabase', 'transportStorage', 'custodyStorage')) {
     Assert-Text $platformBicep "resource\s+${locked}Lock\s+'Microsoft\.Authorization/locks@[^']+'\s*=\s*\{[\s\S]{0,120}?scope:\s*$locked\s+properties:\s*\{\s*level:\s*'CanNotDelete'" "The template must hold a delete lock on $locked."
 }
 Assert-Text $platformBicep "resource\s+staleInboxAlert[\s\S]*?Name == `"PendingWorkRecoveryFunction`" and Success == false[\s\S]*?threshold:\s*3\b[\s\S]*?actionGroups:\s*\[actionGroup\.id\]" 'The stale-Inbox alert must page on three failed PendingWorkRecoveryFunction runs.'
+Assert-Text $platformBicep "resource\s+caseFolderHoldAlert[\s\S]*?Case filing is paused until its Box folder is restored\.[\s\S]*?Pegasus\.CaseFolderHold\.Active[\s\S]*?dimensions:[\s\S]*?CaseId[\s\S]*?autoMitigate:\s*true[\s\S]*?actionGroups:\s*\[actionGroup\.id\]" 'The Case-folder hold alert must use the unsampled per-Case signal and existing operations action group.'
 Assert-Text $platformBicep "resource\s+actionGroup[\s\S]*?emailAddress:\s*alertSecondEmailAddress" 'The action group must carry the second recipient.'
 Assert-Text $parameters 'PEGASUS_ALERT_EMAIL_SECOND' 'The second alert recipient must be a release input.'
 Assert-TextAbsent $combined '(?i)box-?link' 'The unused box-links container has left the template.'

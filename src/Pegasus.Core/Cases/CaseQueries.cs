@@ -610,6 +610,7 @@ public sealed record CaseFilesSection(
     /// read only when the Case Files panel asks for them.
     /// </summary>
     public DeclaredCaseUploadStatus DeclaredUploads { get; init; } = DeclaredCaseUploadStatus.None;
+    public bool CaseFolderHoldActive { get; init; }
 }
 
 /// <summary>
@@ -884,7 +885,10 @@ public sealed record CaseFilesSectionData(
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
     Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
-    string? AuditCustodyFolderRemoteId = null);
+    string? AuditCustodyFolderRemoteId = null)
+{
+    public bool CaseFolderHoldActive { get; init; }
+}
 
 public interface IGetCaseVehicleSection
 {
@@ -1251,7 +1255,8 @@ public sealed class GetCaseFilesSection(
             body.StandaloneAuditEvidenceId,
             body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
         {
-            DeclaredUploads = declaredTask.Result
+            DeclaredUploads = declaredTask.Result,
+            CaseFolderHoldActive = body.CaseFolderHoldActive
         };
     }
 }
