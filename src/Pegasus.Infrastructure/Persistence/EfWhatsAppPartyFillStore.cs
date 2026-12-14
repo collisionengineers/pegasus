@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
@@ -120,29 +121,86 @@ internal sealed class EfWhatsAppPartyFillStore(
             .Select(item => item.PrincipalId)
             .SingleAsync(cancellationToken);
 
-        var contacts = await (
-                from link in context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
-                where link.CaseId == caseId && link.UnlinkedAtUtc == null
-                join message in context.Set<RetainedWhatsAppMessageEntity>() on link.MessageId equals message.Id
-                join contact in context.Set<WhatsAppChatContactLinkEntity>() on message.ChatId equals contact.ChatId
-                join organization in context.Organizations on contact.OrganizationId equals organization.Id
-                where contact.State == WhatsAppLinkStates.Confirmed
-                    && organization.Active
-                    && (organization.Role == RepairerRole
-                        || (organization.Role == ClaimSourceRole
-                            && context.Set<ContactPrincipalLinkEntity>().Any(principalLink =>
-                                principalLink.OrganizationId == organization.Id
-                                && principalLink.PrincipalId == principalId)))
-                select new { OrganizationId = organization.Id, organization.Role })
-            .Distinct()
-            .ToListAsync(cancellationToken);
-        List<Guid> claimSources = claimSourceHeld
-            ? []
-            : contacts.Where(item => item.Role == ClaimSourceRole).Select(item => item.OrganizationId).ToList();
-        List<Guid> repairers = repairerHeld
-            ? []
-            : contacts.Where(item => item.Role == RepairerRole).Select(item => item.OrganizationId).ToList();
-        return new(caseId, claimSources, repairers);
+        var contacts = await EligiblePartiesAsync(context, caseId, principalId, null, cancellationToken);
+        // A different standing photo link counts towards a tie. Only a chat
+        // can supply a WhatsApp fact. The photo link writes its own at merge.
+        List<Guid> ChatCandidates(string role)
+        {
+            var firms = contacts.Where(item => item.Contact.Role == role).ToArray();
+            return firms.Any(item => item.CaptureId is null)
+                ? firms.Select(item => item.Contact.Id).Distinct().ToList()
+                : [];
+        }
+        return new(caseId, claimSourceHeld ? [] : ChatCandidates(ClaimSourceRole),
+            repairerHeld ? [] : ChatCandidates(RepairerRole));
+    }
+
+    private sealed record PartySource(OrganizationEntity Contact, Guid? CaptureId, bool FromCurrentRecord);
+
+    private static async Task<PartySource[]> EligiblePartiesAsync(
+        PegasusDbContext context, Guid caseId, Guid principalId, Guid? mergingId, CancellationToken cancellationToken)
+    {
+        var chats =
+            from link in context.Set<WhatsAppMessageCaseLinkEntity>()
+            where link.CaseId == caseId && link.UnlinkedAtUtc == null
+            join message in context.Set<RetainedWhatsAppMessageEntity>() on link.MessageId equals message.Id
+            join contact in context.Set<WhatsAppChatContactLinkEntity>() on message.ChatId equals contact.ChatId
+            where contact.State == WhatsAppLinkStates.Confirmed
+            select new { contact.OrganizationId, CaptureId = (Guid?)null, FromCurrentRecord = false };
+        var staff = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.StandingStaff);
+        var forwarded = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.StandingForwarded);
+        var links =
+            from record in context.ImageIntakes
+            where record.MergedIntoCaseId == caseId || record.Id == mergingId
+            join member in context.IntakeSubmissionGroupMembers on record.SubmissionGroupId equals (Guid?)member.GroupId
+            join item in context.PhotoCaptureItems on (Guid?)member.StagedReceiptId equals item.StagedReceiptId
+            join capture in context.PhotoCaptures on item.CaptureId equals capture.Id
+            where capture.OrganizationId != null && (capture.Origin == staff || capture.Origin == forwarded)
+            select new
+            {
+                OrganizationId = capture.OrganizationId!.Value, CaptureId = (Guid?)capture.Id,
+                FromCurrentRecord = record.Id == mergingId
+            };
+
+        return await (
+            from source in chats.Concat(links).Distinct()
+            join organization in context.Organizations.AsNoTracking() on source.OrganizationId equals organization.Id
+            where organization.Active && (organization.Role == RepairerRole
+                || (organization.Role == ClaimSourceRole
+                    && context.Set<ContactPrincipalLinkEntity>().Any(principalLink =>
+                        principalLink.OrganizationId == organization.Id && principalLink.PrincipalId == principalId)))
+            select new PartySource(organization, source.CaptureId, source.FromCurrentRecord))
+            .ToArrayAsync(cancellationToken);
+    }
+
+    internal static async Task<List<string>> FillFromStandingLinkAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid recordId,
+        Guid workId,
+        List<CaseDataFieldEntity> fields,
+        CancellationToken cancellationToken)
+    {
+        var contacts = await EligiblePartiesAsync(context, workflow.CaseId, workflow.Case.PrincipalId, recordId, cancellationToken);
+        var evidence = new WhatsAppPartyEvidence(workflow.CaseId,
+            contacts.Where(item => item.Contact.Role == ClaimSourceRole).Select(item => item.Contact.Id).ToArray(),
+            contacts.Where(item => item.Contact.Role == RepairerRole).Select(item => item.Contact.Id).ToArray());
+        var written = new List<string>();
+        foreach (var fill in WhatsAppPartyFillPolicy.Decide(evidence))
+        {
+            var source = contacts.FirstOrDefault(item => item.FromCurrentRecord && item.Contact.Id == fill.OrganizationId);
+            if (source?.CaptureId is not { } captureId)
+            {
+                continue;
+            }
+            if (fill.Role == WhatsAppPartyRole.ClaimSource
+                && !await HoldsPrincipalLinkAsync(context, fill.OrganizationId, workflow.Case.PrincipalId, cancellationToken))
+            {
+                continue;
+            }
+            written.AddRange(AddPartyFacts(context, workId, fields, fill.Role, source.Contact, captureId));
+        }
+        return written;
     }
 
     public Task<bool> FillAsync(
@@ -200,86 +258,7 @@ internal sealed class EfWhatsAppPartyFillStore(
         var fields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
-        var (idName, nameName) = fill.Role == WhatsAppPartyRole.ClaimSource
-            ? (CaseDataFieldNames.ClaimSourceId, CaseDataFieldNames.ClaimSourceName)
-            : (CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName);
-        // The party is empty only where nothing is held for it and staff did not
-        // empty it: a fact, a confirmed value and a cleared box all count.
-        if (fields.Exists(item => item.ValueKind != CaseDataCodes.Suggestion
-            && (item.FieldName == idName || item.FieldName == nameName)))
-        {
-            return false;
-        }
-
-        var written = new List<string>();
-        void Put(string fieldName, string valueType, string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return;
-            }
-
-            // A value staff confirmed, or emptied, for a field of its own is theirs.
-            if (fields.Exists(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed))
-            {
-                return;
-            }
-
-            var fact = fields.Find(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Fact);
-            if (fact is null)
-            {
-                fact = new CaseDataFieldEntity
-                {
-                    WorkId = workId,
-                    FieldName = fieldName,
-                    ValueKind = CaseDataCodes.Fact,
-                    ValueType = valueType,
-                    Value = value.Trim(),
-                    SourceKind = CaseDataCodes.IntakeEvidence,
-                    SourceIdentity = organization.Id.ToString("D"),
-                    SourceLabel = WhatsAppPartyFillPolicy.SourceLabel,
-                    PolicyKey = WhatsAppPartyFillPolicy.PolicyKey,
-                    PolicyVersion = WhatsAppPartyFillPolicy.PolicyVersion
-                };
-                context.CaseDataFields.Add(fact);
-                fields.Add(fact);
-            }
-            else
-            {
-                fact.ValueType = valueType;
-                fact.Value = value.Trim();
-                fact.SourceKind = CaseDataCodes.IntakeEvidence;
-                fact.SourceIdentity = organization.Id.ToString("D");
-                fact.SourceLabel = WhatsAppPartyFillPolicy.SourceLabel;
-                fact.PolicyKey = WhatsAppPartyFillPolicy.PolicyKey;
-                fact.PolicyVersion = WhatsAppPartyFillPolicy.PolicyVersion;
-            }
-
-            written.Add(fieldName);
-        }
-
-        var version = organization.Version.ToString(CultureInfo.InvariantCulture);
-        if (fill.Role == WhatsAppPartyRole.ClaimSource)
-        {
-            Put(CaseDataFieldNames.ClaimSourceId, CaseDataCodes.Text, organization.Id.ToString("D"));
-            Put(CaseDataFieldNames.ClaimSourceVersion, CaseDataCodes.Integer, version);
-            Put(CaseDataFieldNames.ClaimSourceName, CaseDataCodes.Text, organization.Name);
-            Put(CaseDataFieldNames.ClaimSourceContactTelephone, CaseDataCodes.Text, organization.Telephone);
-            Put(CaseDataFieldNames.ClaimSourceContactEmailAddress, CaseDataCodes.Text, organization.Email);
-        }
-        else
-        {
-            Put(CaseDataFieldNames.RepairerId, CaseDataCodes.Text, organization.Id.ToString("D"));
-            Put(CaseDataFieldNames.RepairerVersion, CaseDataCodes.Integer, version);
-            Put(CaseDataFieldNames.RepairerName, CaseDataCodes.Text, organization.Name);
-            // As linking a Repairer by hand does: the contact's address comes
-            // too, so Repairer location is one of the Case's Inspect at options.
-            Put(
-                CaseDataFieldNames.RepairerAddress,
-                CaseDataCodes.Text,
-                EfContactDirectoryAdministration.FullAddress(organization.Address, organization.Postcode));
-        }
-
+        var written = AddPartyFacts(context, workId, fields, fill.Role, organization, null);
         if (written.Count == 0)
         {
             return false;
@@ -330,5 +309,82 @@ internal sealed class EfWhatsAppPartyFillStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
+    }
+
+    private static List<string> AddPartyFacts(
+        PegasusDbContext context,
+        Guid workId,
+        List<CaseDataFieldEntity> fields,
+        WhatsAppPartyRole role,
+        OrganizationEntity organization,
+        Guid? captureId)
+    {
+        var (idName, nameName) = role == WhatsAppPartyRole.ClaimSource
+            ? (CaseDataFieldNames.ClaimSourceId, CaseDataFieldNames.ClaimSourceName)
+            : (CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName);
+        // The party is empty only where nothing is held for it and staff did not
+        // empty it: a fact, a confirmed value and a cleared box all count.
+        if (fields.Exists(item => item.ValueKind != CaseDataCodes.Suggestion
+            && (item.FieldName == idName || item.FieldName == nameName)))
+        {
+            return [];
+        }
+
+        var written = new List<string>();
+        void Put(string fieldName, string valueType, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
+            // Even when the party itself is empty a contact detail may
+            // already be a fact, a confirmation or a deliberate staff clear.
+            if (fields.Exists(item => item.FieldName == fieldName && item.ValueKind != CaseDataCodes.Suggestion))
+            {
+                return;
+            }
+
+            var fact = new CaseDataFieldEntity
+            {
+                WorkId = workId,
+                FieldName = fieldName,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = valueType,
+                Value = value.Trim(),
+                SourceKind = captureId.HasValue ? CaseDataCodes.PhotoLink : CaseDataCodes.IntakeEvidence,
+                SourceIdentity = (captureId ?? organization.Id).ToString("D"),
+                SourceLabel = captureId.HasValue ? PhotoCaptureCaseFields.StandingSourceLabel : WhatsAppPartyFillPolicy.SourceLabel,
+                PolicyKey = captureId.HasValue ? PhotoCaptureCaseFields.PolicyKey : WhatsAppPartyFillPolicy.PolicyKey,
+                PolicyVersion = captureId.HasValue ? PhotoCaptureCaseFields.PolicyVersion : WhatsAppPartyFillPolicy.PolicyVersion
+            };
+            context.CaseDataFields.Add(fact);
+            fields.Add(fact);
+            written.Add(fieldName);
+        }
+
+        var version = organization.Version.ToString(CultureInfo.InvariantCulture);
+        if (role == WhatsAppPartyRole.ClaimSource)
+        {
+            Put(CaseDataFieldNames.ClaimSourceId, CaseDataCodes.Text, organization.Id.ToString("D"));
+            Put(CaseDataFieldNames.ClaimSourceVersion, CaseDataCodes.Integer, version);
+            Put(CaseDataFieldNames.ClaimSourceName, CaseDataCodes.Text, organization.Name);
+            Put(CaseDataFieldNames.ClaimSourceContactTelephone, CaseDataCodes.Text, organization.Telephone);
+            Put(CaseDataFieldNames.ClaimSourceContactEmailAddress, CaseDataCodes.Text, organization.Email);
+        }
+        else
+        {
+            Put(CaseDataFieldNames.RepairerId, CaseDataCodes.Text, organization.Id.ToString("D"));
+            Put(CaseDataFieldNames.RepairerVersion, CaseDataCodes.Integer, version);
+            Put(CaseDataFieldNames.RepairerName, CaseDataCodes.Text, organization.Name);
+            // As linking a Repairer by hand does: the contact's address comes
+            // too, so Repairer location is one of the Case's Inspect at options.
+            Put(
+                CaseDataFieldNames.RepairerAddress,
+                CaseDataCodes.Text,
+                EfContactDirectoryAdministration.FullAddress(organization.Address, organization.Postcode));
+        }
+
+        return written;
     }
 }

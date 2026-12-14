@@ -9,6 +9,8 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Triage;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
@@ -17,8 +19,11 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null) : IImageIntakeStore
+    TimeProvider? timeProvider = null,
+    IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null) : IImageIntakeStore
 {
+    internal const string MergedEventType = "image_initiated_case_merged";
+
     public async Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken)
@@ -1348,6 +1353,7 @@ public sealed class EfImageIntakeStore(
 
         string? caseReference = null;
         Guid[] memberIds = [];
+        var supplyRegistration = false;
         CaseMutationGuard? mergeAuthority = null;
         if (caseId is { } targetCaseId)
         {
@@ -1403,6 +1409,7 @@ public sealed class EfImageIntakeStore(
                     throw new IntakeAssociationConflictException("The automatic image association is no longer unambiguous.");
                 }
             }
+            supplyRegistration = ImageIntakeLifecycleRules.SuppliesRegistration(staffDecision, ParseChannel(entity.SourceChannel));
             caseReference = caseAuthority.Case.Reference;
             mergeAuthority = caseAuthority;
         }
@@ -1479,6 +1486,8 @@ public sealed class EfImageIntakeStore(
                 // merge is a system completion, so it advances the version a
                 // member of staff's next save is checked against.
                 var beforeCaseVersion = workflow.Version;
+                var filled = await FillAtMergeAsync(
+                    context, workflow, entity, supplyRegistration, now, cancellationToken);
                 mergeAuthority.CompleteSystemMutation();
                 CaseMutationHistory.Add(
                     context,
@@ -1486,14 +1495,19 @@ public sealed class EfImageIntakeStore(
                     actor,
                     $"{operation}:formal-case",
                     formalCaseReason,
-                    "image_initiated_case_merged",
+                    MergedEventType,
                     fingerprint,
                     beforeCaseVersion,
                     workflow.Version,
                     JsonSerializer.Serialize(new { ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(ImageInitiatedCaseState.AwaitingInstruction) }),
-                    JsonSerializer.Serialize(new { ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(targetState), CaseReference = caseReference }),
+                    JsonSerializer.Serialize(new
+                    {
+                        ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(targetState),
+                        CaseReference = caseReference, Facts = filled
+                    }),
                     "image-intake-lifecycle/v1",
-                    now);
+                    now,
+                    resultJson: filled.Count == 0 ? null : JsonSerializer.Serialize(new { facts = filled }));
             }
             else
             {
@@ -1501,7 +1515,7 @@ public sealed class EfImageIntakeStore(
                 {
                     Id = Guid.NewGuid(),
                     CaseId = linkedCaseId,
-                    EventType = "image_initiated_case_merged",
+                    EventType = MergedEventType,
                     Actor = actor.SubjectId,
                     Reason = formalCaseReason,
                     OperationKey = $"{operation}:formal-case",
@@ -1516,6 +1530,81 @@ public sealed class EfImageIntakeStore(
         // A waiting fold is not handed back to publish: its claim would find
         // nothing due.
         return Map(entity) with { PendingExternalWorkId = foldWaitsForAFolder ? null : mergeWorkId };
+    }
+
+    // The merge already holds the destination and records a single workflow
+    // transition. Supply only absent facts on the current work. Keep the
+    // names with that transition for a save prepared before the merge.
+    private async Task<List<string>> FillAtMergeAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        ImageIntakeEntity image,
+        bool supplyRegistration,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var photoLink = ParseChannel(image.SourceChannel) == IntakeSourceChannel.PhotoCapture;
+        if ((!supplyRegistration && !photoLink)
+            || !Enum.TryParse<CaseLifecycleState>(workflow.State, out var state)
+            || CaseLifecycleRules.IsTerminal(state))
+        {
+            return [];
+        }
+
+        var caseId = workflow.CaseId;
+        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var snapshot = await context.CaseDataSnapshots.AsNoTracking().Include(row => row.Fields)
+            .SingleOrDefaultAsync(row => row.WorkId == workId, cancellationToken);
+        if (snapshot is null)
+        {
+            return [];
+        }
+
+        var fields = snapshot.Fields;
+        List<string> filled;
+        if (photoLink)
+        {
+            filled = await EfWhatsAppPartyFillStore.FillFromStandingLinkAsync(
+                context, workflow, image.Id, workId, fields, cancellationToken);
+        }
+        else
+        {
+            if (fields.Exists(field => field.FieldName == CaseDataFieldNames.VehicleRegistration
+                && field.ValueKind != CaseDataCodes.Suggestion))
+            {
+                return [];
+            }
+
+            var registration = new CaseDataFieldEntity
+            {
+                WorkId = workId,
+                FieldName = CaseDataFieldNames.VehicleRegistration,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = image.NormalizedVehicleRegistration,
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = image.Id.ToString("D"),
+                SourceLabel = image.ImageIntakeReference,
+                PolicyKey = "image-intake-lifecycle",
+                PolicyVersion = 1
+            };
+            context.CaseDataFields.Add(registration);
+            fields.Add(registration);
+            filled = [registration.FieldName];
+            var projected = CaseMatchIndexProjector.Project(workflow.Case, fields, caseMatchPolicies ?? [], now);
+            if (projected is not null)
+            {
+                CaseMatchIndexProjector.Apply(context,
+                    await context.CaseMatchIndex.SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken),
+                    projected);
+            }
+        }
+        if (filled.Count > 0)
+        {
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId, workId,
+                CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+        }
+        return filled;
     }
 
     public async Task<IReadOnlyList<ImageIntakeSummary>> ListAsync(

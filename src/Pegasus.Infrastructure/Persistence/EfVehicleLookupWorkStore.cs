@@ -886,6 +886,7 @@ internal sealed class EfVehicleLookupWorkStore(
                     || item.EventType == EfVehicleCaptureFill.EventType
                     || item.EventType == EfPhotoCaptureCaseWriter.FilledEventType
                     || item.EventType == EfWhatsAppPartyFillStore.EventType
+                    || item.EventType == EfImageIntakeStore.MergedEventType
                     || item.EventType == EfDocumentCustodyStore.OriginalReportRecordedEventKind
                     || item.EventType == EfDocumentCustodyStore.EstimateReadEventKind)
                 && item.ResultJson != null)

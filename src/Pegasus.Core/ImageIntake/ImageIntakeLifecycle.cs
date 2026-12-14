@@ -67,6 +67,10 @@ public sealed class CorrectImageIntakeRegistration(
 
 public static class ImageIntakeLifecycleRules
 {
+    /// <summary>Staff can supply a missing registration at merge. A photo link's typed registration only routes it.</summary>
+    public static bool SuppliesRegistration(bool staffDecision, IntakeSourceChannel channel) =>
+        staffDecision && channel != IntakeSourceChannel.PhotoCapture;
+
     /// <summary>
     /// Recording, replacing or clearing the known principal is casework, not a
     /// lifecycle transition, so it takes no operation key and no reason. A

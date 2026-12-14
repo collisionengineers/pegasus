@@ -1424,6 +1424,58 @@ public sealed class ImageIntakePersistenceTests
         }
     }
 
+    [Theory]
+    [InlineData(null, "AB12CDE")]
+    [InlineData("", "")]
+    [InlineData("XY34ZZZ", "XY34ZZZ")]
+    public async Task AStaffLinkSuppliesOnlyAMissingRegistration(string? held, string expected)
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("registration-merge");
+        using var host = factory;
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        var token = CancellationToken.None;
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        void Field(string name, string value, bool confirmed)
+        {
+            context.CaseDataFields.Add(new()
+            {
+                WorkId = caseId, FieldName = name, ValueType = CaseDataCodes.Text, Value = value,
+                ValueKind = confirmed ? CaseDataCodes.Confirmed : CaseDataCodes.Fact,
+                SourceKind = CaseDataCodes.IntakeEvidence, SourceIdentity = "case", SourceLabel = "Fixture",
+                PolicyKey = "fixture", PolicyVersion = 1,
+                ConfirmedByActor = confirmed ? "staff" : null,
+                ConfirmedAtUtc = confirmed ? CreatedAfterRegistration : null
+            });
+        }
+
+        Field(CaseDataFieldNames.PrincipalCode, "QDOS", false);
+        if (held is not null)
+        {
+            Field(CaseDataFieldNames.VehicleRegistration, held, held.Length == 0);
+        }
+        await context.SaveChangesAsync(token);
+        var actor = StaffActor();
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(detail.Record.Origin.ReceiptId, token);
+        var lease = await ClaimLeaseAsync(services, caseId, actor, "registration-lease");
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receipt!.Id, caseId, receipt.Version, lease.Version, lease.Token, actor, "registration-link",
+                "Staff confirmed the destination."), token);
+
+        var registration = await context.CaseDataFields.AsNoTracking().SingleAsync(
+            row => row.WorkId == caseId && row.FieldName == CaseDataFieldNames.VehicleRegistration, token);
+        Assert.Equal(expected, registration.Value);
+        if (held is null)
+        {
+            Assert.Equal(detail.Record.Id.ToString("D"), registration.SourceIdentity);
+            Assert.Equal(expected, await context.CaseMatchIndex.AsNoTracking().Where(row => row.CaseId == caseId)
+                .Select(row => row.NormalizedVrm).SingleAsync(token));
+        }
+        else
+        {
+            Assert.Equal("case", registration.SourceIdentity);
+        }
+    }
+
     [Fact]
     public async Task ReceiptLinkMergesTheImageIntakeAndReversalKeepsItsRegistration()
     {
