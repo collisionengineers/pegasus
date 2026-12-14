@@ -64,7 +64,10 @@ internal static class WhatsAppMessageEligibility
     internal static Task<HashSet<Guid>> PreviouslyLinkedAsync(
         PegasusDbContext context, IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken) =>
         context.Set<WhatsAppMessageCaseLinkEntity>().FromSqlRaw(
-                "SELECT * FROM [WhatsAppMessageCaseLinks] WITH (READCOMMITTED) WHERE [MessageId] IN (SELECT value FROM OPENJSON(@ids))",
+                """
+                SELECT * FROM [WhatsAppMessageCaseLinks] WITH (READCOMMITTED)
+                WHERE [MessageId] IN (SELECT [Id] FROM OPENJSON(@ids) WITH ([Id] uniqueidentifier '$'))
+                """,
                 Ids(messageIds))
             .Select(link => link.MessageId)
             .ToHashSetAsync(cancellationToken);
@@ -72,7 +75,9 @@ internal static class WhatsAppMessageEligibility
     private static SqlParameter Ids(IReadOnlyCollection<Guid> messageIds) =>
         new("ids", System.Data.SqlDbType.NVarChar, -1)
         {
-            Value = JsonSerializer.Serialize(messageIds.Distinct().ToArray())
+            // Give overlapping batches the same key order whatever order
+            // the caller selected the messages in.
+            Value = JsonSerializer.Serialize(messageIds.Distinct().Order().ToArray())
         };
 
     /// <summary>Which of the chats the chat list shows by default: not one the audit called private or CE internal.</summary>

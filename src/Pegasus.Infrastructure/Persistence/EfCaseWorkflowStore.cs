@@ -1779,11 +1779,15 @@ public sealed partial class EfCaseWorkflowStore(
         // (operator, 15 October 2026, #1213 ruling 3).
         refuseAsync: RequireAssignedEngineerEligibleAsync);
 
-    public async Task<Guid> OpenQueryAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
+    public Task<Guid> OpenQueryAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => OpenQueryOnceAsync(request, token), cancellationToken);
+
+    private async Task<Guid> OpenQueryOnceAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var source = await EfWhatsAppCaseActionLocks.LockSourceAsync(context, request.WhatsAppMessageId, cancellationToken);
         await AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
         var operationKey = request.OperationKey.Trim();
         var hash = Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request)}");
@@ -1801,10 +1805,10 @@ public sealed partial class EfCaseWorkflowStore(
             ReportIsSent(workflow),
             workflow.ArchivedAtUtc is not null);
         WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
-        if (request.WhatsAppMessageId is { } whatsAppMessageId)
+        if (request.WhatsAppMessageId.HasValue)
         {
             whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
-                context, request.CaseId, whatsAppMessageId, outbound: false, cancellationToken);
+                context, request.CaseId, source, outbound: false, cancellationToken);
             if (whatsAppLink.CaseQueryId is not null)
             {
                 throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
@@ -1972,16 +1976,18 @@ public sealed partial class EfCaseWorkflowStore(
             CaseLifecycleRules.RequireCanBeArchived(StateOf(workflow));
         });
 
-    public async Task<CaseDueWork> RecordManualChaseAsync(
+    public Task<CaseDueWork> RecordManualChaseAsync(ManualChaseRecord request, CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => RecordManualChaseOnceAsync(request, token), cancellationToken);
+
+    private async Task<CaseDueWork> RecordManualChaseOnceAsync(
         ManualChaseRecord request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await AcquireWorkflowMutationLockAsync(
-            context,
-            request.CaseId,
-            cancellationToken);
+        var source = await EfWhatsAppCaseActionLocks.LockSourceAsync(context, request.WhatsAppMessageId, cancellationToken);
+        await AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == request.OperationKey.Trim(),
@@ -2023,16 +2029,13 @@ public sealed partial class EfCaseWorkflowStore(
         {
             throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
-        // A chase made from a WhatsApp message is kept on the message's link
-        // in this same transaction. The message and its standing link are
-        // locked after the workflow, in the order the query from a message
-        // takes, and must be an unrevoked outbound message with no chase kept
-        // yet; refused, nothing is saved, and the link is held to the commit.
+        // Keep the chase on the locked message's standing link in the
+        // same transaction. Only one chase may use an outbound message.
         WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
-        if (request.WhatsAppMessageId is { } messageId)
+        if (request.WhatsAppMessageId.HasValue)
         {
             whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
-                context, request.CaseId, messageId, outbound: true, cancellationToken);
+                context, request.CaseId, source, outbound: true, cancellationToken);
             if (whatsAppLink.CaseManualChaseId is not null)
             {
                 throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);

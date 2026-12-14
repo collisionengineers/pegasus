@@ -482,9 +482,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         if (message is null
             || message.RevokedAtUtc is not null
             || !string.Equals(message.TriageDisposition, EfWhatsAppStore.UndecidedDisposition, StringComparison.Ordinal)
+            || !(await LinkableCaseIdsAsync(context, [target.CaseId], cancellationToken)).Contains(target.CaseId)
             || await context.Set<WhatsAppMessageCaseLinkEntity>()
-                .AnyAsync(item => item.MessageId == messageId, cancellationToken)
-            || !(await LinkableCaseIdsAsync(context, [target.CaseId], cancellationToken)).Contains(target.CaseId))
+                .AnyAsync(item => item.MessageId == messageId, cancellationToken))
         {
             return false;
         }
@@ -585,8 +585,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var replayed = onCase.Where(item => keys.TryGetValue(item.MessageId, out var key) && key == item.OperationKey)
             .Select(item => item.MessageId).ToHashSet();
 
-        // A request acting only on what it read holds the messages from here
-        // and reads each one as it is now: a message that was linked elsewhere,
+        // A request acting only on what it read holds the messages and
+        // reads each one as it is now: a message that was linked elsewhere,
         // unlinked, decided, revoked, edited or moved out of the shown chats
         // since it was read is left and reported, as is one the automatic
         // association is about to link to another Case.
