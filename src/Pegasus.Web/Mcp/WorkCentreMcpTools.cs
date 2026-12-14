@@ -1,12 +1,39 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Operations;
+using Pegasus.Core.AiWork;
+using Pegasus.Core.Actors;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
+using Labels = Pegasus.Web.Presentation.OperatorLabels.WorkCentre;
 
 namespace Pegasus.Web.Mcp;
 
 internal sealed record WorkCentreDismissToolResult(
     Guid RecordId,
     string? OperationKey);
+
+internal sealed record WorkCentreListRow(
+    Guid RecordId,
+    Guid? CaseId,
+    string Reference,
+    string? Detail,
+    string? Kind,
+    string? State,
+    string? Owner,
+    string? Due,
+    string? Received,
+    string? Action,
+    string? StartedBy,
+    string? Title = null,
+    bool Urgent = false,
+    IReadOnlyList<string>? Actions = null,
+    string? Group = null);
+
+internal sealed record WorkCentreListResult(
+    string Tab, int Page, int? PageSize, int TotalCount, IReadOnlyList<WorkCentreListRow> Items);
 
 /// <summary>
 /// Work Centre Dismiss for the Automation Actor: the same
@@ -16,8 +43,134 @@ internal sealed record WorkCentreDismissToolResult(
 [McpServerToolType]
 internal sealed class WorkCentreMcpTools(
     DismissWorkCentreItem dismissItem,
+    IGetOperationsSnapshot snapshot,
+    IListRecentCases recentCases,
+    IListSystemActions systemActions,
+    ListWorkCentreAiJobs aiJobs,
+    IAiJobQueries aiQueries,
+    ICaseWorkflowConfiguration workflowConfiguration,
+    IStaffAccountQueries staffAccounts,
+    ICaseUrgencyStore urgency,
+    AutomationMcpOptions options,
+    TimeProvider timeProvider,
     AutomationMcpAuditor auditor)
 {
+    [McpServerTool(
+        Name = "pegasus_work_centre_list",
+        Title = "Work Centre",
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Needs attention, New cases, System Actions, AI Actions.")]
+    public Task<WorkCentreListResult> ListAsync(
+        [Description("new-cases, system-actions, ai-actions, attention.")] string tab = "new-cases",
+        [Description("Page.")] int page = 1,
+        CancellationToken cancellationToken = default) =>
+        auditor.CallAsync("pegasus_work_centre_list", "work-centre", async context =>
+        {
+            StaffAuthorization.Require(context.Actor, StaffAccessRight.AccessStaffApplication);
+            page = Math.Max(1, page);
+            var now = timeProvider.GetUtcNow();
+            switch (tab)
+            {
+                case "attention":
+                {
+                    var data = await snapshot.ExecuteAsync(new NeedsAttentionQuery(context.Actor,
+                        NeedsAttentionScope.Office, page, AsOfUtc: now), cancellationToken);
+                    var rows = NeedsAttentionPresentation.Groups.SelectMany(group =>
+                        data.Attention.Items.Where(item => item.Priority == group)).Select(item => new WorkCentreListRow(
+                        item.Id, item.CaseId, NeedsAttentionPresentation.ReferenceLabel(item),
+                        NeedsAttentionPresentation.RowSubject(item), Labels.KindChip(item.Kind), null,
+                        NeedsAttentionPresentation.OwnerLabel(item), Labels.DueText(item.Due, now),
+                        Labels.ReceivedAge(item.Received, now) ?? Labels.NotRecorded,
+                        NeedsAttentionPresentation.ActionLabel(item), null,
+                        NeedsAttentionPresentation.RowTitle(item),
+                        Group: Labels.Group(item.Priority, item.Priority switch
+                        {
+                            NeedsAttentionPriority.Overdue => data.Attention.OverdueCount,
+                            NeedsAttentionPriority.Today => data.Attention.TodayCount,
+                            _ => data.Attention.LaterCount
+                        }))).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.NeedsAttention, data.Attention.Page,
+                        data.Attention.PageSize, data.Attention.TotalCount, rows), cancellationToken);
+                }
+                case "new-cases":
+                {
+                    var feed = await recentCases.ExecuteAsync(context.Actor, page, false, null, null, cancellationToken, now);
+                    var rows = feed.Page.Items.Select(item => new WorkCentreListRow(item.CaseId, item.CaseId,
+                        item.Reference, string.Join(" · ", new[] { item.Registration, item.Claimant, item.Principal }
+                            .Where(value => !string.IsNullOrWhiteSpace(value))),
+                        Labels.Arrival(item.Arrival), null, null, null, OperatorLabels.OfficeTime(item.CreatedAtUtc), null, null)).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.NewCases, feed.Page.Page, feed.Page.PageSize, feed.Page.TotalCount, rows), cancellationToken);
+                }
+                case "system-actions":
+                {
+                    var result = await systemActions.ExecuteAsync(context.Actor, SystemActionFilter.All, null, page, cancellationToken, now);
+                    var rows = result.Items.Select(item => new WorkCentreListRow(item.RecordId, item.CaseId,
+                        item.Reference, string.Join(" · ", new[] { item.Registration, item.VehicleMake, item.VehicleModel }
+                            .Where(value => !string.IsNullOrWhiteSpace(value))),
+                        Labels.SystemActionKindLabel(item.Kind), null, null, null,
+                        OperatorLabels.OfficeTime(item.OccurredAtUtc),
+                        item.Kind == SystemActionKind.QueryOpenedAutomatically ? Labels.OpenQuery : Labels.OpenCase, null,
+                        Actions: item.Kind == SystemActionKind.QueryOpenedAutomatically
+                            ? item.QueryUnassigned && item.QueryId is not null ? [Labels.OpenQuery, Labels.Take] : [Labels.OpenQuery]
+                            : [Labels.OpenCase])).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.SystemActions, result.Page, result.PageSize, result.TotalCount, rows), cancellationToken);
+                }
+                case "ai-actions":
+                {
+                    var jobsTask = aiQueries.ListOpenAsync(cancellationToken);
+                    var configurationTask = workflowConfiguration.GetCurrentAsync(cancellationToken);
+                    await Task.WhenAll(jobsTask, configurationTask);
+                    var jobs = await aiJobs.ExecuteAsync(context.Actor, await jobsTask,
+                        (await configurationTask).AiDraftTargetDays, now, cancellationToken);
+                    var names = await ActorDisplayNames.ResolveStaffNamesAsync(staffAccounts,
+                        AiJobActions.StaffCreatorIds(jobs.Select(row => row.Job))
+                            .Concat(jobs.Select(row => row.AdoptedByStaffId).OfType<Guid>()).Distinct().ToArray(), cancellationToken);
+                    var rows = jobs.Select(row => new WorkCentreListRow(row.Job.JobId,
+                        row.Job.SubjectKind == AiJobSubjectKind.Case ? row.Job.SubjectId : null,
+                        NeedsAttentionPresentation.ReferenceLabel(row.Job.SubjectReference),
+                        OperatorLabels.AiJobs.Instruction(row.Job), Labels.AiActionLabel(row.Job.Kind, row.Job.State),
+                        OperatorLabels.AiJobs.State(row.Job.State),
+                        row.AdoptedByStaffId is { } adopted && names.TryGetValue(adopted, out var name) ? Labels.TakenBy(name)
+                            : row.Job.State == AiJobState.Taken && row.Job.LeaseExpiresAtUtc is { } until ? Labels.TakenUntil(until)
+                            : row.Job.State == AiJobState.Failed ? (string.IsNullOrWhiteSpace(row.Job.ClosureReason) ? Labels.NoReasonRecorded : row.Job.ClosureReason)
+                            : null,
+                        null, OperatorLabels.OfficeTime(row.Job.CreatedAtUtc),
+                        row.Draft is { Route.Length: > 0 } draft ? Labels.AiDraftAction(draft.Action.ToString()) : null,
+                        AiJobActions.StartedBy(row.Job, names, options.ClientId),
+                        Actions: AiActions(row))).ToArray();
+                    return await AttachUrgencyAsync(new WorkCentreListResult(Labels.AiActions, 1, null, rows.Length, rows), cancellationToken);
+                }
+                default:
+                    goto case "new-cases";
+            }
+        }, cancellationToken);
+
+    private static IReadOnlyList<string> AiActions(WorkCentreAiJob row)
+    {
+        var actions = new List<string>();
+        if (row.Draft is { Route.Length: > 0 } draft) actions.Add(Labels.AiDraftAction(draft.Action.ToString()));
+        if (row.Draft is not null && AiJobPolicy.CompletesByHand(row.Job)) actions.Add(OperatorLabels.AiJobs.CompleteJob);
+        if (row.Job.State == AiJobState.Failed && row.Job.SubjectKind == AiJobSubjectKind.Case
+            && row.Job.SubjectId is not null) actions.Add(Labels.OpenCase);
+        return actions;
+    }
+
+    private async Task<WorkCentreListResult> AttachUrgencyAsync(
+        WorkCentreListResult result, CancellationToken cancellationToken)
+    {
+        var ids = result.Items.Select(item => item.CaseId).OfType<Guid>().Distinct().ToArray();
+        if (ids.Length == 0) return result;
+        var urgent = await urgency.FindUrgentAsync(ids, cancellationToken);
+        return result with { Items = result.Items.Select(item => item with
+        {
+            Urgent = item.CaseId is { } id && urgent.Contains(id)
+        }).ToArray() };
+    }
+
     [McpServerTool(
         Name = "pegasus_work_centre_dismiss",
         Title = "Dismiss a Work Centre record",

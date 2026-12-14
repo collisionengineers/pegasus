@@ -372,6 +372,11 @@ excluded.
 
 ### Dismiss
 
+A staff connector can list the four Work Centre tabs through
+`pegasus_work_centre_list`, using the page's rows, names and paging. The
+service Automation Actor is refused the staff page's access right. The tool
+reads without marking the person's New cases visit.
+
 Dismiss takes a row off the Work Centre without changing its record. A
 dismissal belongs to the record behind the row and applies to everyone:
 every row of that record that began at or before the dismissal leaves every

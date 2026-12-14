@@ -126,7 +126,8 @@ public sealed class AutomationMcpIngressTests
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status",
         "pegasus_whatsapp_unlink_case",
-        "pegasus_work_centre_dismiss"
+        "pegasus_work_centre_dismiss",
+            "pegasus_work_centre_list"
     ];
 
     [Fact]

@@ -238,6 +238,10 @@ and other Case work.
   login. Glass's has its own scope, so a grant can hold casework without acting
   in Glass's. Get valuation uses Pegasus's own valuation account and is not a
   session.
+- `pegasus_work_centre_list` reads the four Work Centre tabs for a staff
+  connector, using the page's ordering, columns, record ids and paging.
+  It does not mark the person's New cases visit. The service Automation Actor
+  does not have the staff application's access right and is refused.
 - Every staff casework act has a tool, for a connector and for the Automation
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
