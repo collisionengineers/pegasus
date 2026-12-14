@@ -151,19 +151,30 @@ public static class DocumentReadTelemetry
             var start = Stopwatch.GetTimestamp();
             // The underlying scope clears AsyncLocals in the caller's flow.
             // Only the wait for outstanding publishes can cross an async boundary.
-            return FinishAsync(batch.DisposeAsync(), start);
+            ValueTask completion;
+            try { completion = batch.DisposeAsync(); }
+            catch
+            {
+                RecordDispose(start, failed: true);
+                throw;
+            }
+            return FinishAsync(completion, start);
         }
 
         private static async ValueTask FinishAsync(ValueTask completion, long start)
         {
+            var failed = false;
             try { await completion.ConfigureAwait(false); }
-            finally
-            {
-                var previous = Activity.Current;
-                Activity.Current = ReportParent();
-                try { Record("report.batch.dispose", Stopwatch.GetElapsedTime(start)); }
-                finally { Activity.Current = previous; }
-            }
+            catch { failed = true; throw; }
+            finally { RecordDispose(start, failed); }
+        }
+
+        private static void RecordDispose(long start, bool failed)
+        {
+            var previous = Activity.Current;
+            Activity.Current = ReportParent();
+            try { Record("report.batch.dispose", Stopwatch.GetElapsedTime(start), failed); }
+            finally { Activity.Current = previous; }
         }
     }
 
@@ -266,7 +277,7 @@ public static class DocumentReadTelemetry
     /// duration is handed over by a framework callback that fires after the
     /// work, such as a database connection opening.
     /// </summary>
-    public static void Record(string phase, TimeSpan duration)
+    public static void Record(string phase, TimeSpan duration, bool failed = false)
     {
         if (!IsAllowedPhase(phase))
         {
@@ -283,6 +294,10 @@ public static class DocumentReadTelemetry
         var end = DateTime.UtcNow;
         activity.SetStartTime(end - (duration < TimeSpan.Zero ? TimeSpan.Zero : duration));
         activity.Start();
+        if (failed)
+        {
+            activity.SetStatus(ActivityStatusCode.Error);
+        }
         activity.SetEndTime(end);
         activity.Stop();
     }

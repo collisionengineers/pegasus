@@ -1091,22 +1091,28 @@ public sealed class GenerateCaseReport(
     private async Task<CaseReportGenerationResult> ExecuteArtifactAsync(
         GenerateCaseReportRequest request, CancellationToken cancellationToken)
     {
-        using var freezeTiming = DocumentReadTelemetry.StartReportPhase("report.freeze");
-        var frozen = await store.FreezeAsync(
-            new FreezeCaseReportGenerationRequest(
-                request.Actor,
-                request.CaseId,
-                request.ExpectedCaseVersion,
-                request.LeaseToken,
-                request.OperationKey,
-                request.Kind,
-                request.Reason,
-                AssessmentReportContract.TemplateVersion,
-                renderer.EngineVersion,
-                request.TargetGenerationId,
-                request.Work),
-            cancellationToken).ConfigureAwait(false);
-        freezeTiming?.Stop();
+        CaseReportFreezeResult frozen;
+        using (var freezeTiming = DocumentReadTelemetry.StartReportPhase("report.freeze"))
+        {
+            try
+            {
+                frozen = await store.FreezeAsync(
+                    new FreezeCaseReportGenerationRequest(
+                        request.Actor,
+                        request.CaseId,
+                        request.ExpectedCaseVersion,
+                        request.LeaseToken,
+                        request.OperationKey,
+                        request.Kind,
+                        request.Reason,
+                        AssessmentReportContract.TemplateVersion,
+                        renderer.EngineVersion,
+                        request.TargetGenerationId,
+                        request.Work),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch { freezeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
 
         switch (frozen.Outcome)
         {
@@ -1134,11 +1140,17 @@ public sealed class GenerateCaseReport(
         // file and before its outcome was written left none.
         if (artifact.Status != CaseReportArtifactStatus.Confirmed)
         {
-            using var lookupTiming = DocumentReadTelemetry.StartReportPhase("report.custody.lookup");
-            var status = await custodyStatus
-                .FindByOperationKeyAsync(request.Actor, request.CaseId, artifact.OperationKey, cancellationToken)
-                .ConfigureAwait(false);
-            lookupTiming?.Stop();
+            CaseArtifactCustodyResult? status;
+            using (var lookupTiming = DocumentReadTelemetry.StartReportPhase("report.custody.lookup"))
+            {
+                try
+                {
+                    status = await custodyStatus
+                        .FindByOperationKeyAsync(request.Actor, request.CaseId, artifact.OperationKey, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch { lookupTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+            }
             if (status is { Disposition: CaseArtifactCustodyDisposition.Confirmed })
             {
                 // Custody's record holds the name; the report's is frozen.
@@ -1235,12 +1247,18 @@ public sealed class GenerateCaseReport(
         CaseReportArtifactKind kind,
         CancellationToken cancellationToken)
     {
-        using var composeTiming = DocumentReadTelemetry.StartReportPhase("report.compose");
-        var report = await contentSource
-            .ComposeAsync(generation.Snapshot, request.Actor, cancellationToken)
-            .ConfigureAwait(false);
-        report.Validate();
-        composeTiming?.Stop();
+        AssessmentReportSnapshot report;
+        using (var composeTiming = DocumentReadTelemetry.StartReportPhase("report.compose"))
+        {
+            try
+            {
+                report = await contentSource
+                    .ComposeAsync(generation.Snapshot, request.Actor, cancellationToken)
+                    .ConfigureAwait(false);
+                report.Validate();
+            }
+            catch { composeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        }
 
         using var render = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         render.CancelAfter(AssessmentReportRenderPolicy.RenderTimeout);
@@ -1311,26 +1329,30 @@ public sealed class GenerateCaseReport(
         CancellationToken cancellationToken)
     {
         using var timing = DocumentReadTelemetry.StartReportPhase("report.confirm");
-        return await store.ConfirmArtifactAsync(
-            new ConfirmCaseReportArtifactRequest(
-                request.Actor,
-                request.CaseId,
-                generation.Id,
-                artifact.Id,
-                custodyResult.DocumentId ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its logical document identity."),
-                custodyResult.VersionId ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its logical version identity."),
-                custodyResult.Sha256 ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its content hash."),
-                custodyResult.ContentLength ?? throw new InvalidOperationException(
-                    "A confirmed case artifact must carry its content length."),
-                fileName,
-                custodyResult.MediaType ?? "application/pdf",
-                custodyResult.BoxFileId,
-                custodyResult.BoxVersionId,
-                timeProvider.GetUtcNow()),
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await store.ConfirmArtifactAsync(
+                new ConfirmCaseReportArtifactRequest(
+                    request.Actor,
+                    request.CaseId,
+                    generation.Id,
+                    artifact.Id,
+                    custodyResult.DocumentId ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its logical document identity."),
+                    custodyResult.VersionId ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its logical version identity."),
+                    custodyResult.Sha256 ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its content hash."),
+                    custodyResult.ContentLength ?? throw new InvalidOperationException(
+                        "A confirmed case artifact must carry its content length."),
+                    fileName,
+                    custodyResult.MediaType ?? "application/pdf",
+                    custodyResult.BoxFileId,
+                    custodyResult.BoxVersionId,
+                    timeProvider.GetUtcNow()),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch { timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
     }
 
     private static CaseReportGenerationResult Result(CaseReportGenerationRecord generation) =>

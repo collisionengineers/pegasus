@@ -1164,6 +1164,53 @@ public sealed class CaseReportGenerationTests
         }
     }
 
+    [Fact]
+    public async Task AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException()
+    {
+        var failure = new InvalidOperationException("Version changed.");
+        var store = new FakeStore { FreezeException = failure };
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(Request(), default));
+
+        Assert.Same(failure, thrown);
+        var freeze = Assert.Single(spans, item => item.DisplayName == "report.freeze");
+        var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact");
+        Assert.Same(artifact, freeze.Parent);
+        Assert.Equal("AssessmentReport", freeze.GetTagItem("artifact.kind"));
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, freeze.Status);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, artifact.Status);
+    }
+
+    [Fact]
+    public async Task AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus()
+    {
+        var failure = new IOException("Cache publish failed.");
+        var custody = new RecordingCustody { DisposeBatchException = failure };
+        var generate = Use(new FakeStore(), new RecordingRenderer(), custody);
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            await using (generate.BeginBatch())
+            {
+            }
+        });
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(0, custody.OpenBatches);
+        var disposal = Assert.Single(spans, item => item.DisplayName == "report.batch.dispose");
+        Assert.Same(scope, disposal.Parent);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, disposal.Status);
+    }
+
     /// <summary>
     /// A fee note is made for a report request whose generation is Confirmed
     /// with a Confirmed report and no Confirmed fee note; for nothing else.
@@ -1867,6 +1914,8 @@ public sealed class CaseReportGenerationTests
 
         public CaseReportFreezeResult? Freeze { get; init; }
 
+        public Exception? FreezeException { get; init; }
+
         public Guid? PendingDocumentId { get; init; }
 
         public Guid? PendingVersionId { get; init; }
@@ -1886,6 +1935,10 @@ public sealed class CaseReportGenerationTests
             Sequence.Add("freeze");
             FreezeActivity = System.Diagnostics.Activity.Current;
             Freezes.Add(request);
+            if (FreezeException is { } failure)
+            {
+                return Task.FromException<CaseReportFreezeResult>(failure);
+            }
             if (Freeze is not null)
             {
                 return Task.FromResult(Freeze);
@@ -2043,6 +2096,8 @@ public sealed class CaseReportGenerationTests
         /// <summary>How many batches were open when each retain ran.</summary>
         public List<int> BatchDepthAtRetain { get; } = [];
 
+        public Exception? DisposeBatchException { get; init; }
+
         public Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
@@ -2065,7 +2120,9 @@ public sealed class CaseReportGenerationTests
             public ValueTask DisposeAsync()
             {
                 custody.OpenBatches--;
-                return ValueTask.CompletedTask;
+                return custody.DisposeBatchException is { } failure
+                    ? ValueTask.FromException(failure)
+                    : ValueTask.CompletedTask;
             }
         }
     }
