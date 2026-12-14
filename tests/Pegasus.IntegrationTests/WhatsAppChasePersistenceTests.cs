@@ -15,7 +15,8 @@ namespace Pegasus.IntegrationTests;
 /// back together: one chase per link whatever the operation key, nothing
 /// saved when the link is gone or the message revoked or inbound since the
 /// page read it, and a chase that stays when its link later ends. A chase is
-/// about a message Collision Engineers sent, so every source here is outbound.
+/// about a message Collision Engineers sent. A query uses an inbound message
+/// and shares the chase's lock order.
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class WhatsAppChasePersistenceTests
@@ -192,8 +193,8 @@ public sealed class WhatsAppChasePersistenceTests
             }
         }
 
-        // Both pass the command's own checks before the lock; the workflow lock serialises the
-        // writes, and the second finds the lease ended or the link already keeping a chase.
+        // Both pass the command's own checks before the message lock. The
+        // second finds the lease ended or the link already keeping a chase.
         var results = await Task.WhenAll(AttemptAsync("wa-race-1"), AttemptAsync("wa-race-2"));
 
         Assert.Single(results, result => result.Recorded);
@@ -202,6 +203,81 @@ public sealed class WhatsAppChasePersistenceTests
         Assert.Single(await ChaseIdsAsync(database, caseId));
         Assert.Equal(1, await HistoryCountAsync(database));
         Assert.NotNull((await LinkOfAsync(database, caseId, talk))!.CaseManualChaseId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChaseOrQueryAndAGuardedLinkQueueOnTheMessageBeforeEitherTakesTheCase(bool query)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var none = CancellationToken.None;
+        var clock = new FixedTime(At);
+        var plain = new EfCaseWorkflowStore(Factory(database), clock);
+        CaseEditLease? lease = null;
+        if (query)
+        {
+            await using var db = await database.CreateContextAsync();
+            await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.ReportSent)));
+        }
+        else
+        {
+            await SeedScheduledDueWorkAsync(database, caseId);
+            lease = await plain.ClaimAsync(new(caseId, 0, Staff, "claim-for-chase"), none);
+        }
+
+        await ApplyAsync(database, query ? Message("same", At, "Any update?") : Outbound("same", At, "Chasing the garage"));
+        var messageId = await MessageIdAsync(database, "same");
+        await LinkAsync(database, caseId, messageId);
+        var open = new OpenCaseQueryRequest(caseId, Staff, "record-query", null, CaseQueryChannel.WhatsApp, "Any update?")
+            { WhatsAppMessageId = messageId };
+
+        // Hold the message on a third connection. With the old order the
+        // Case action could take the workflow while the link held the message.
+        // Check where both writers queued, even if SQL chose a retry victim.
+        await using var blocker = await database.CreateContextAsync();
+        await using var blocked = await blocker.Database.BeginTransactionAsync();
+        await WhatsAppMessageEligibility.LockAsync(blocker, [messageId], track: false, none);
+        var gate = new LockStatementGate(expected: 2);
+        var statements = new SqlStatementCounter();
+        var writers = new PooledDbContextFactory<PegasusDbContext>(new DbContextOptionsBuilder<PegasusDbContext>()
+            .UseSqlServer(database.ConnectionString).AddInterceptors(statements, gate).Options);
+        var links = new EfWhatsAppCaseAssociationStore(writers);
+        var workflow = new EfCaseWorkflowStore(writers, clock);
+        var linking = links.LinkAsync(new(Staff, caseId, [messageId], null, "guarded-link",
+            EligibleOnly: true, ExpectedVersions: new Dictionary<Guid, long> { [messageId] = 1 }), At, none);
+        Task action = query
+            ? workflow.OpenQueryAsync(open, none)
+            : workflow.RecordManualChaseAsync(Record(lease!, "record-chase", messageId), none);
+        await gate.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var waiting = statements.Statements;
+        await blocked.CommitAsync();
+        await Task.WhenAll(linking, action);
+
+        const string messageLock = "[RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK, FORCESEEK)";
+        Assert.Collection(waiting.Where(sql => sql.Contains("UPDLOCK", StringComparison.Ordinal)),
+            sql => Assert.Contains(messageLock, sql, StringComparison.Ordinal),
+            sql => Assert.Contains(messageLock, sql, StringComparison.Ordinal));
+        Assert.Equal(2, statements.CountContaining(messageLock)); // No deadlock retry.
+        Assert.Equal(1, (await linking).AlreadyLinked);
+        var standing = await LinkOfAsync(database, caseId, messageId);
+        Assert.NotNull(standing);
+        Assert.Null(standing.UnlinkedAtUtc);
+        await links.UnlinkAsync(new(Staff, caseId, messageId, "No longer relevant", "unlink"), At.AddMinutes(1), none);
+        if (query)
+        {
+            Assert.Equal(standing.CaseQueryId, await plain.OpenQueryAsync(open, none));
+            Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM CaseQueries"));
+        }
+        else
+        {
+            var replay = await plain.RecordManualChaseAsync(Record(lease!, "record-chase", messageId), none);
+            Assert.Equal(1L, replay.Version);
+            Assert.Equal(standing.CaseManualChaseId, Assert.Single(await ChaseIdsAsync(database, caseId)));
+            Assert.Equal(1, await HistoryCountAsync(database));
+        }
     }
 
     private static ManualChaseRecord Record(CaseEditLease lease, string key, Guid messageId) =>

@@ -50,13 +50,24 @@ internal static class WhatsAppMessageEligibility
     internal static IQueryable<RetainedWhatsAppMessageEntity> Locked(
         PegasusDbContext context, IReadOnlyCollection<Guid> messageIds) =>
         context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
-            "SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN (SELECT value FROM OPENJSON(@ids))",
+            // An update-lock scan of this table can block even a mark in an
+            // unrelated chat. Lock the requested keys through the primary key.
+            """
+            SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK, FORCESEEK)
+            WHERE [Id] IN (SELECT [Id] FROM OPENJSON(@ids) WITH ([Id] uniqueidentifier '$'))
+            """,
             Ids(messageIds));
 
+    // Every insert first locks the message and an ended link keeps its
+    // row. Reading link history at READ COMMITTED under those locks avoids
+    // a serializable scan locking the gaps other chats need for inserts.
     internal static Task<HashSet<Guid>> PreviouslyLinkedAsync(
         PegasusDbContext context, IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken) =>
         context.Set<WhatsAppMessageCaseLinkEntity>().FromSqlRaw(
-                "SELECT * FROM [WhatsAppMessageCaseLinks] WHERE [MessageId] IN (SELECT value FROM OPENJSON(@ids))",
+                """
+                SELECT * FROM [WhatsAppMessageCaseLinks] WITH (READCOMMITTED)
+                WHERE [MessageId] IN (SELECT [Id] FROM OPENJSON(@ids) WITH ([Id] uniqueidentifier '$'))
+                """,
                 Ids(messageIds))
             .Select(link => link.MessageId)
             .ToHashSetAsync(cancellationToken);
@@ -64,7 +75,9 @@ internal static class WhatsAppMessageEligibility
     private static SqlParameter Ids(IReadOnlyCollection<Guid> messageIds) =>
         new("ids", System.Data.SqlDbType.NVarChar, -1)
         {
-            Value = JsonSerializer.Serialize(messageIds.Distinct().ToArray())
+            // Give overlapping batches the same key order whatever order
+            // the caller selected the messages in.
+            Value = JsonSerializer.Serialize(messageIds.Distinct().Order().ToArray())
         };
 
     /// <summary>Which of the chats the chat list shows by default: not one the audit called private or CE internal.</summary>
