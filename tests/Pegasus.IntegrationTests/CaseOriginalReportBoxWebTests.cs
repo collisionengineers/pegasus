@@ -270,6 +270,10 @@ public sealed class CaseOriginalReportBoxWebTests
     public async Task ThePageKeepsTheReportAnActInPlaceNames()
     {
         var store = Case();
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        var missing = new CaseReadinessEvaluation(
+            [CaseReadiness.Items.Single(item => item.Key == CaseReadinessItemKey.Images)], "test", 1);
+        store.DataOverride = data with { Completeness = data.Completeness with { Evaluation = missing } };
         using var workspace = await EnterEditModeAsync(store, Reports);
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/Cases/{store.CaseId:D}");
         request.Headers.Add("X-Pegasus-Original-Report", Second.ToString("D"));
@@ -281,6 +285,7 @@ public sealed class CaseOriginalReportBoxWebTests
         Assert.Contains($"data-original-report-shown=\"{Second:D}\"", html, StringComparison.Ordinal);
         // The record's own links keep the choice.
         Assert.Matches($"<a class=\"section-link\"[^>]*original={Second:D}", html);
+        Assert.Matches($"<a class=\"blocker-name\"[^>]*original={Second:D}[^>]*>Images incomplete</a>", html);
     }
 
     /// <summary>

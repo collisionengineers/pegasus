@@ -22,10 +22,14 @@ public sealed record CaseRequirement(string Title, string SectionKey, string? Fi
     public string SectionLabel =>
         OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == SectionKey).Label;
 
-    /// <summary>The Case opened at the place, for a link from another page.</summary>
-    public string Href(Guid caseId)
+    /// <summary>Open the Case at the missing item, retaining any selected original across views.</summary>
+    public string Href(Guid caseId, string? original = null)
     {
         var section = StaffNotificationPolicy.CaseRoute(caseId, SectionKey);
+        if (original is not null)
+        {
+            section += $"&original={Uri.EscapeDataString(original)}";
+        }
         return Field is not null ? $"{section}{(View is null ? null : $"&view={View}")}&field={Field}"
             : Tab is not null ? $"{section}#case-files-{Tab}"
             : section;

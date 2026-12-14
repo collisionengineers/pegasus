@@ -292,6 +292,11 @@ public sealed class CaseViewsWebTests
         Assert.Matches(
             "<a class=\"blocker-name\"[^>]*data-section-jump=\"files\"[^>]*>Images incomplete</a>", html);
 
+        var original = Guid.NewGuid().ToString("D");
+        var mileage = CaseRequirement.Of(missing, caseType, hasAudit: true).Single(item => item.Field is not null);
+        Assert.Equal($"/Cases/{store.CaseId:D}?section=vehicle&original={original}&view={view}&field={CaseDataFieldNames.VehicleMileage}",
+            mileage.Href(store.CaseId, original));
+
         var first = await host.ReadAsync(place);
         Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
         Assert.Contains($"data-field=\"{CaseDataFieldNames.VehicleMileage}\"", first, StringComparison.Ordinal);

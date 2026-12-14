@@ -48,11 +48,11 @@
     {
         if (requirement.View is null)
         {
-            <a class="@css" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-tab="@requirement.Tab" data-section-field="@requirement.Field">@words</a>
+            <a class="@css" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-route-original="@Model.OriginalReportRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-tab="@requirement.Tab" data-section-field="@requirement.Field">@words</a>
         }
         else
         {
-            <a class="@css" href="@requirement.Href(workflow.CaseId)">@words</a>
+            <a class="@css" href="@requirement.Href(workflow.CaseId, Model.OriginalReportRoute)">@words</a>
         }
     }
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
