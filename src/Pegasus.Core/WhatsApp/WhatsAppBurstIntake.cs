@@ -67,8 +67,8 @@ public static class WhatsAppBurstIntake
 
     /// <summary>
     /// The Case a burst files to without reading it: the one Case common to
-    /// every message's standing links. A burst with a message that has no
-    /// link, or with no single Case common to all its messages, is read like
+    /// every message's eligible standing links. A burst with a message that has no
+    /// eligible link, or with no single Case common to all its messages, is read like
     /// any other.
     /// </summary>
     public static Guid? DeclaredCase(IReadOnlyCollection<IReadOnlyCollection<Guid>> linkedCaseIdsByMessage)
