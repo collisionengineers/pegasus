@@ -199,35 +199,50 @@ public sealed class EfStaffAccountQueries(
     /// The eligible sign-off Engineers read on a caller's own context, so a
     /// store that already holds one (and perhaps its transaction) reads them
     /// there. Never kept: this is the read a staleness check makes under the
-    /// workflow lock, and it must see the row as it is.
+    /// workflow lock, and it must see the row as it is. Projects no signature
+    /// bytes.
     /// </summary>
     internal static async Task<IReadOnlyList<SignOffEngineerProfile>> ListSignOffEngineersAsync(
         PegasusDbContext context,
-        CancellationToken cancellationToken) =>
-        (await ReadSignOffEngineersAsync(context, null, cancellationToken)).Profiles;
-
-    /// <summary>
-    /// Freeze must resolve the Engineer again under the lock and check the
-    /// signature it projected. Read both together, bringing back bytes for
-    /// that account alone. An ordinary list never requests any bytes.
-    /// </summary>
-    internal static async Task<(IReadOnlyList<SignOffEngineerProfile> Profiles, byte[]? Signature)>
-        ReadSignOffEngineersAsync(
-            PegasusDbContext context, Guid? signatureFor, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
-        var candidates = await (
-            from user in context.Users.AsNoTracking()
-            where user.IsEnabled
-                && user.IsSignOffEngineer
-                && EF.Functions.DataLength(user.SignOffSignature) > 0
-            orderby user.SignOffPrintedName, user.Id
-            select new
+        var candidates = await EligibleSignOffEngineers(context)
+            .Select(user => new
             {
                 user.Id,
                 user.SignOffPrintedName,
                 user.SignOffQualifications,
                 user.IsDefaultSignOffEngineer,
-                Signature = signatureFor != null && user.Id == signatureFor ? user.SignOffSignature : null,
+            })
+            .ToListAsync(cancellationToken);
+
+        return candidates
+            .Select(user => new SignOffEngineerProfile(
+                user.Id,
+                user.SignOffPrintedName ?? throw new InvalidOperationException(
+                    "An eligible sign-off Engineer has no printed name."),
+                user.SignOffQualifications,
+                user.IsDefaultSignOffEngineer))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Freeze must resolve the Engineer again under the lock and check the
+    /// signature it projected. Read both together, bringing back bytes for
+    /// that account alone.
+    /// </summary>
+    internal static async Task<(IReadOnlyList<SignOffEngineerProfile> Profiles, byte[]? Signature)>
+        ReadSignOffEngineersAsync(
+            PegasusDbContext context, Guid signatureFor, CancellationToken cancellationToken)
+    {
+        var candidates = await EligibleSignOffEngineers(context)
+            .Select(user => new
+            {
+                user.Id,
+                user.SignOffPrintedName,
+                user.SignOffQualifications,
+                user.IsDefaultSignOffEngineer,
+                Signature = user.Id == signatureFor ? user.SignOffSignature : null,
             })
             .ToListAsync(cancellationToken);
 
@@ -241,6 +256,14 @@ public sealed class EfStaffAccountQueries(
             .ToArray();
         return (profiles, candidates.SingleOrDefault(user => user.Id == signatureFor)?.Signature);
     }
+
+    private static IQueryable<PegasusIdentityUser> EligibleSignOffEngineers(PegasusDbContext context) =>
+        from user in context.Users.AsNoTracking()
+        where user.IsEnabled
+            && user.IsSignOffEngineer
+            && EF.Functions.DataLength(user.SignOffSignature) > 0
+        orderby user.SignOffPrintedName, user.Id
+        select user;
 
     /// <summary>
     /// The signature bytes of one eligible sign-off Engineer, kept by
