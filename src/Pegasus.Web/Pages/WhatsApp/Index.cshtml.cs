@@ -1533,7 +1533,7 @@ public sealed class IndexModel(
             if (pm.FileKept && !string.IsNullOrWhiteSpace(pm.MimeType))
             {
                 var filedCaseIds = pm.Cases
-                    .Where(c => c.PromotedCaseDocumentId is not null)
+                    .Where(c => c.IsFiledOnCase)
                     .Select(c => c.CaseId.ToString("D"))
                     .Distinct()
                     .ToArray();

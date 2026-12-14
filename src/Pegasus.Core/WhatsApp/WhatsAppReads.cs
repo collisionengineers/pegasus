@@ -48,7 +48,18 @@ public sealed record WhatsAppCaseChip(
     bool LinkedBySystem,
     Guid? PromotedCaseDocumentId,
     Guid? CaseManualChaseId,
-    Guid? CaseQueryId);
+    Guid? CaseQueryId)
+{
+    /// <summary>
+    /// Whether this Case already holds the message's file by another route
+    /// (for example, a Vehicle images merge) even when this message link was
+    /// not the one that filed it.
+    /// </summary>
+    public bool HeldOnCaseByContent { get; init; }
+
+    /// <summary>Whether the message's file is already on this Case, by direct filing or by another route.</summary>
+    public bool IsFiledOnCase => PromotedCaseDocumentId is not null || HeldOnCaseByContent;
+}
 
 /// <summary>A link of the message to a Case that staff ended.</summary>
 public sealed record WhatsAppEndedLink(

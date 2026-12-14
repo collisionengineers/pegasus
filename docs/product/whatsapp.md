@@ -469,7 +469,10 @@ what they made.
   is kept on the link, so a message is filed once and asking again adds
   nothing. On a Case with no Box folder yet, the file is recorded on the Case
   (Case Files shows it as Storing) and files itself once the folder exists;
-  the notice and the message's badge say filed all the same. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
+  the notice and the message's badge say filed all the same. A message's filed
+  badge (**Filed in Images** / **Filed in Documents**) also shows whenever the
+  Case already holds that file by another route (such as a Vehicle images
+  merge), and **File to Case** is not offered again for that Case. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
   by the generated one. On `/WhatsApp`, casework staff can file either a

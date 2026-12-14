@@ -133,9 +133,145 @@ public sealed class UnidentifiedRecordWebTests
         });
 
         Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-close-dialog");
         await using var scope = factory.Services.CreateAsyncScope();
         var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.Equal(UnidentifiedState.Open, item!.State);
+    }
+
+    [Fact]
+    public async Task ARefusedLinkToCaseShowsTheAlertWithTheDialogClosedAndSearchStillOpensIt()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=LinkCase", new()
+        {
+            ["caseId"] = Guid.NewGuid().ToString("D"),
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["caseQuery"] = "AB12"
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(
+            html,
+            "unidentified-link-dialog",
+            "The material was not linked because the Case or the item changed, someone is editing the Case, or the link is not permitted.");
+
+        // Searching cases inside the Link to Case dialogue still keeps that dialogue open.
+        var searching = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}?dialog=link&caseQuery=AB12");
+        Assert.Contains(
+            "id=\"unidentified-link-dialog\" class=\"dialog-backdrop\" data-dialog=\"unidentified-link-dialog\" data-dialog-open-on-load=\"true\"",
+            searching,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARefusedRegisterImagesShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (itemId, _) = await UploadUnidentifiedImageAsync(factory, client);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=RegisterImages", new()
+        {
+            ["vehicleRegistration"] = " ",
+            ["reason"] = "Checked the plate.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-register-dialog");
+    }
+
+    [Fact]
+    public async Task ARefusedOpenTriageShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var acceptedMatch = new IntakeEvidence(
+            IntakeEvidenceSource.SystemDefault,
+            IntakeEvidenceStrength.Strong,
+            IntakeEvidenceFinding.AcceptedTriageMatch,
+            string.Empty,
+            "Accepted Triage match held for want of a registration.",
+            MatcherKey: "unidentified-triage-refusal-test",
+            MatcherVersion: 1);
+        var draft = new InstructionDraft(
+            SuggestedPrincipalCode: "QDOS",
+            ClaimantName: null,
+            ClaimNumber: "TRIAGE-REFUSAL-1",
+            VehicleRegistration: null,
+            VehicleMake: null,
+            VehicleModel: null,
+            VehicleMileage: null,
+            AccidentCircumstances: null,
+            DateOfIncident: null,
+            InspectionAddress: null);
+        var (_, itemId, _) = await SeedOpenItemAsync(
+            factory,
+            UnidentifiedReasonCode.NoUsableIdentification,
+            evidence: [acceptedMatch],
+            draft: draft);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=OpenTriage", new()
+        {
+            ["vehicleRegistration"] = " ",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-triage-dialog");
+    }
+
+    [Fact]
+    public async Task ARefusedReopenShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        await CloseAsync(factory, client, itemId);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Reopen", new()
+        {
+            ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["reason"] = " "
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-reopen-dialog");
+    }
+
+    private static void AssertRefusalShownWithDialogsClosed(string html, string dialogId, string? expectedText = null)
+    {
+        Assert.Contains($"id=\"{dialogId}\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog-open-on-load=\"true\"", html, StringComparison.Ordinal);
+        var alert = Regex.Match(
+            html,
+            "<div class=\"notice notice--danger\" role=\"alert\">(.*?)</div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(alert.Success, "Expected the refusal alert on the Unidentified page.");
+        var text = WebUtility.HtmlDecode(Regex.Replace(alert.Groups[1].Value, "<[^>]+>", string.Empty)).Trim();
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        if (expectedText is not null)
+        {
+            Assert.Contains(expectedText, text, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -935,7 +1071,9 @@ public sealed class UnidentifiedRecordWebTests
         IntakeWebApplicationFactory factory,
         UnidentifiedReasonCode reasonCode,
         IReadOnlyList<IntakeAssetRecord>? assets = null,
-        Guid? sourceMessageId = null)
+        Guid? sourceMessageId = null,
+        IReadOnlyList<IntakeEvidence>? evidence = null,
+        InstructionDraft? draft = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -968,9 +1106,9 @@ public sealed class UnidentifiedRecordWebTests
                 "test-actor",
                 IntakeDecision.NeedsSorting,
                 "test decision reason",
+                evidence ?? [],
                 [],
-                [],
-                null,
+                draft,
                 [],
                 null,
                 null,

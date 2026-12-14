@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
@@ -1078,6 +1079,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var chips = (await (
                     from link in context.Set<WhatsAppMessageCaseLinkEntity>()
                     join kase in context.Cases on link.CaseId equals kase.Id
+                    join message in context.Set<RetainedWhatsAppMessageEntity>() on link.MessageId equals message.Id
                     where ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null
                     orderby link.LinkedAtUtc
                     select new
@@ -1091,7 +1093,39 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         link.LinkedByActor,
                         link.PromotedCaseDocumentId,
                         link.CaseManualChaseId,
-                        link.CaseQueryId
+                        link.CaseQueryId,
+                        // A message's file is also already on the Case when a
+                        // current, live Case document holds the same SHA-256
+                        // (e.g. folded from a Vehicle images merge) or a merged
+                        // Vehicle images record owning its intake receipt is
+                        // still waiting for its fold.
+                        HeldOnCaseByContent = link.PromotedCaseDocumentId == null
+                            && message.StagedBlobKey != null
+                            && ((message.StagedBlobSha256 != null
+                                    && (from occurrence in context.Set<DocumentOccurrenceEntity>()
+                                        join version in context.Set<DocumentVersionEntity>()
+                                            on occurrence.VersionId equals version.Id
+                                        where occurrence.CaseId == link.CaseId
+                                            && version.IsCurrent
+                                            && !version.IsLogicallyRemoved
+                                            && version.CustodyStatus != DocumentCustodyStatus.Failed
+                                            && EF.Functions.Collate(version.Sha256, "Latin1_General_100_CI_AS")
+                                                == EF.Functions.Collate(message.StagedBlobSha256!, "Latin1_General_100_CI_AS")
+                                        select occurrence.Id).Any())
+                                || (message.IntakeReceiptId != null
+                                    && context.ImageIntakes.Any(intake =>
+                                        intake.MergedIntoCaseId == link.CaseId
+                                        && (intake.CustodyState == null
+                                            || (intake.CustodyState != ImageCustodyStates.Merged
+                                                && intake.CustodyState != ImageCustodyStates.Failed))
+                                        && (intake.OriginReceiptId == message.IntakeReceiptId
+                                            || (intake.SubmissionGroupId != null
+                                                && (from member in context.IntakeSubmissionGroupMembers
+                                                    join work in context.IntakeWorkItems
+                                                        on member.StagedReceiptId equals work.StagedReceiptId
+                                                    where (Guid?)member.GroupId == intake.SubmissionGroupId
+                                                        && work.ProcessedReceiptId == message.IntakeReceiptId
+                                                    select member.Id).Any())))))
                     })
                 .AsNoTracking()
                 .ToListAsync(cancellationToken))
@@ -1106,7 +1140,10 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     item.LinkedByActor == EfWhatsAppCaseAssociationStore.SystemActorId,
                     item.PromotedCaseDocumentId,
                     item.CaseManualChaseId,
-                    item.CaseQueryId));
+                    item.CaseQueryId)
+                {
+                    HeldOnCaseByContent = item.HeldOnCaseByContent
+                });
         var ended = (await (
                     from link in context.Set<WhatsAppMessageCaseLinkEntity>()
                     join kase in context.Cases on link.CaseId equals kase.Id
