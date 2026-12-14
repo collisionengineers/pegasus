@@ -1049,6 +1049,7 @@ running against the test instance, and rename `backup-test` first:
         $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
         $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
         if ($argsText -notlike "*--server $prodServer*") {
+            Disable-ScheduledTask -TaskName PegasusWhatsAppSync -ErrorAction SilentlyContinue
             throw "Task arguments do not point at production: $argsText"
         }
     }
@@ -1062,7 +1063,7 @@ running against the test instance, and rename `backup-test` first:
 }
 ```
 
-Wait 60 seconds and check `Test-Path (Join-Path $dir 'bridge-token.txt')`
+Wait 60 seconds and check `Test-Path "$env:LOCALAPPDATA\Pegasus\WhatsApp\bridge-token.txt"`
 (expect `False` once the reader's 60-second import tick takes it in). In
 `sync.log`, inspect only the lines after the last `started` entry (older lines
 belong to earlier test runs): expect `took in and protected: token`, `sent N
@@ -1093,6 +1094,7 @@ Roll one PC back to the test instance (`https://cemattypc-1.tail432b53.ts.net/`)
     $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
     $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
     if ($argsText -notlike "*--server $testServer*") {
+        Disable-ScheduledTask -TaskName PegasusWhatsAppSync -ErrorAction SilentlyContinue
         throw "Task arguments do not point at the test instance: $argsText"
     }
     Start-ScheduledTask -TaskName PegasusWhatsAppSync
