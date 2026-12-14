@@ -35,11 +35,12 @@ renamed folder or one moved within the approved root continues to accept
 ordinary document filing; a folder outside the approved root is refused as
 before.
 
-Pegasus can prepare a newly linked receipt during the hold. Once prepared,
-the receipt waits for the folder. The Worker can keep filing receipts for
-other Cases. The usual limits on automatic filing still apply. If staff
-withdraw a pending receipt, another eligible copy of its picture can still
-take its place.
+During the hold Pegasus can prepare a newly linked receipt and resume
+recording pending files after an interruption. A receipt waiting for
+another filing to finish recording a picture pauses until the folder
+returns. The Worker can keep filing receipts for other Cases. The usual
+limits on automatic filing still apply. If staff withdraw a pending
+receipt, another eligible copy of its picture can still take its place.
 
 When a Triage Case loses its folder, copying its files to the instruction
 Case pauses. The instruction Case can still take pictures from elsewhere

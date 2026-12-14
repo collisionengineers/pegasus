@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -11,9 +13,12 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfExternalWorkStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider,
-    PrefetchedExternalWork? prefetched = null)
+    PrefetchedExternalWork? prefetched = null,
+    ILogger<EfExternalWorkStore>? logger = null)
     : IExternalWorkStore, IQueuedExternalWorkReader, ICustodyRecoveryPersistence
 {
+    private readonly ILogger log = logger ?? NullLogger<EfExternalWorkStore>.Instance;
+
     public async Task<bool> HoldsProcessingLeaseAsync(
         Guid workItemId,
         string leaseToken,
@@ -844,7 +849,8 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 cancellationToken);
         if (deferred == 1 && dueAtUtc == EfCaseFolderHold.ParkedUntil)
         {
-            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(context, workItemId, now, cancellationToken);
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(
+                context, contextFactory, workItemId, now, log, cancellationToken);
         }
     }
 
@@ -977,7 +983,8 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
             .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
         if (heldCases.Length != 0)
         {
-            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(context, null, nowUtc, cancellationToken);
+            await EfDocumentCustodyStore.ReleaseHeldTriageImagesAsync(
+                context, contextFactory, null, nowUtc, log, cancellationToken);
         }
         await context.ExternalWorkItems.Where(item => item.State == ExternalWorkStatePersistence.Pending
                 && item.DueAtUtc == EfCaseFolderHold.ParkedUntil

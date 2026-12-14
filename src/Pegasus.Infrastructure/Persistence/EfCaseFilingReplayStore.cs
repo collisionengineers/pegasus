@@ -217,14 +217,16 @@ internal sealed class EfCaseFilingReplayStore(
             select new { association, receipt.Version, work.State };
         if (heldCases.Length != 0)
         {
-            // A completed intake can still prepare its first plan during a
-            // hold. A prepared receipt waiting on a versionless claim has no
-            // occurrence to keep it out of the oldest page on the next sweep.
+            // A wait on a versionless image claim would take the oldest
+            // slot every sweep. Other plans can still record pending files
+            // during the hold, even after a stop before the first file.
             listed = listed.Where(row => !heldCases.Contains(row.association.CaseId)
                 || (row.State == "completed" && !context.IntakeMutationHistory.Any(history =>
                     history.IntakeReceiptId == row.association.IntakeReceiptId
                     && history.CaseId == row.association.CaseId
-                    && history.EventType == PromotionStartedEventType)));
+                    && history.EventType == PromotionStartedEventType
+                    && history.AfterJson != null
+                    && history.AfterJson.Contains("\"WaitingForImages\":true"))));
         }
         if (after is { } cursor)
         {

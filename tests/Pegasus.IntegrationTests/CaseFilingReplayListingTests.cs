@@ -99,6 +99,30 @@ public sealed class CaseFilingReplayListingTests
     }
 
     [Fact]
+    public async Task AStartedAutomaticPlanWithNoImageWaitCanStillRecordItsFirstFileDuringAHold()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var now = DateTimeOffset.UtcNow;
+        var receipt = await harness.AddReceiptAsync(caseId, ActorKind.SystemWorker, now.AddMinutes(-5),
+            DocumentCustodyStatus.Pending, recordOccurrence: false);
+        await using var db = await harness.Database.CreateContextAsync();
+        db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+        {
+            Id = Guid.NewGuid(), WorkId = caseId, Kind = ExternalWorkKinds.CaseFolderHold,
+            OperationKey = EfCaseFolderHold.OperationKey(caseId), State = "pending", DueAtUtc = now
+        });
+        await db.SaveChangesAsync();
+
+        harness.Commands.Reset();
+        var candidate = Assert.Single(await harness.ListAsync(1));
+        Assert.Equal(receipt.ReceiptId, candidate.ReceiptId);
+        Assert.Equal(1, candidate.PlannedOccurrences);
+        Assert.Equal(0, candidate.RecordedOccurrences);
+        Assert.True(harness.Commands.Count <= 3, harness.Commands.Describe());
+    }
+
+    [Fact]
     public async Task APreparedImageWaitingOnAHeldCaseLeavesEverySweepFreeUntilRestoration()
     {
         await using var harness = await Harness.CreateAsync();

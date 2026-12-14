@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Cases;
@@ -1910,11 +1912,15 @@ public sealed class ImageIntakePersistenceTests
         Assert.True(forTriage.PhotographsAreCaseImages);
     }
 
-    [Fact]
-    public async Task HoldingJustTheTriageDuringCopyLetsTheDestinationTakeTheUntouchedPicture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HoldingJustTheTriageDuringCopyLetsTheDestinationTakeTheUntouchedPicture(bool expiredLease)
     {
         var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
-        using var factory = new IntakeWebApplicationFactory("Development", true, timeProvider: clock);
+        var conflict = new CopyReleaseConflict();
+        using var factory = new IntakeWebApplicationFactory("Development", true, timeProvider: clock,
+            commandInterceptor: conflict);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var create = services.GetRequiredService<ICreateManualCase>();
@@ -1956,9 +1962,9 @@ public sealed class ImageIntakePersistenceTests
         Assert.NotNull(bound.VersionId);
         Assert.Equal(EfDocumentCustodyStore.ComputeSha256(first), bound.Sha256);
 
-        // A process that stops between deferral and cleanup leaves the
-        // same unbound claim for dispatch recovery. No new delivery reaches
-        // the copy while the source hold is active.
+        // The worker stopped either before deferral (its lease has since
+        // expired) or between deferral and cleanup. Neither gets another
+        // delivery during the hold.
         var sourceId = await db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == source.CaseId
             && row.OperationKey == "second").Select(row => row.Id).SingleAsync();
         var copyKey = EfTriageCaseFilesCopy.FileKeyPrefix(source.CaseId) + sourceId.ToString("N");
@@ -1970,7 +1976,21 @@ public sealed class ImageIntakePersistenceTests
             Assert.True(claim[copyKey].OwnsHash);
             await transaction.CommitAsync();
         }
-        await services.GetRequiredService<IExternalWorkStore>().PrepareDispatchAsync(clock.GetUtcNow(), default);
+        if (expiredLease)
+        {
+            await db.ExternalWorkItems.Where(row => row.Id == workId).ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.State, "processing").SetProperty(row => row.LeaseToken, "lost")
+                .SetProperty(row => row.LeaseExpiresAtUtc, clock.GetUtcNow().AddSeconds(-1)));
+        }
+
+        // One copy can exhaust its retries without aborting dispatch.
+        var dispatch = services.GetRequiredService<IExternalWorkStore>();
+        conflict.Enabled = true;
+        await dispatch.PrepareDispatchAsync(clock.GetUtcNow(), default);
+        Assert.Equal(3, conflict.Attempts);
+        Assert.True(await owners.AnyAsync(row => row.OperationKey == copyKey && row.VersionId == null));
+        conflict.Enabled = false;
+        await dispatch.PrepareDispatchAsync(clock.GetUtcNow(), default);
         Assert.Equal(bound.Id, Assert.Single(await owners.ToListAsync()).Id);
         await AddAsync(target.CaseId, "hand-add", second);
         var sourceHold = await EfCaseFolderHold.Active(db).SingleAsync();
@@ -1991,6 +2011,24 @@ public sealed class ImageIntakePersistenceTests
                 picture.Length, EfDocumentCustodyStore.ComputeSha256(picture), content,
                 DocumentSemanticRole.Image, DocumentSource.StaffUpload), default);
             Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, added.Disposition);
+        }
+    }
+
+    private sealed class CopyReleaseConflict : DbCommandInterceptor
+    {
+        public bool Enabled { get; set; }
+        public int Attempts { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("[CaseWorkflows] WITH (UPDLOCK, HOLDLOCK)", StringComparison.Ordinal))
+            {
+                Attempts++;
+                throw new DbUpdateConcurrencyException("Simulated conflict releasing a parked copy.");
+            }
+            return ValueTask.FromResult(result);
         }
     }
 
