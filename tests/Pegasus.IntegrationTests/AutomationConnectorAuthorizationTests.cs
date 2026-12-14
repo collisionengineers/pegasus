@@ -706,8 +706,9 @@ public sealed class AutomationConnectorAuthorizationTests
             var names = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString())
                 .ToArray();
-            Assert.Equal(16, names.Length);
+            Assert.Equal(17, names.Length);
             Assert.Contains("pegasus_case_search", names);
+            Assert.Contains("pegasus_work_centre_list", names);
             Assert.DoesNotContain("pegasus_mail_send", names);
             Assert.DoesNotContain("pegasus_report_send", names);
         }
