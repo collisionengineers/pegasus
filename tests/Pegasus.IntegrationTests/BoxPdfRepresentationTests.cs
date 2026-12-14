@@ -73,14 +73,14 @@ public sealed class BoxPdfRepresentationTests
     }
 
     [Fact]
-    public async Task ARepresentationStillPendingWhenTheWaitRunsOutIsATimeout()
+    public async Task ARepresentationStillPendingWhenTheWaitRunsOutIsPending()
     {
         var box = NewBox();
         box.State = "pending";
         var client = Client(box);
 
         // The first poll would come after 250 ms, past this wait, so none is made.
-        await Assert.ThrowsAsync<TimeoutException>(() => client.FindOwnedVersionPdfAsync(
+        await Assert.ThrowsAsync<PdfRenderingPendingException>(() => client.FindOwnedVersionPdfAsync(
             FileId, VersionId, CaseFolderId, TimeSpan.FromMilliseconds(200), CancellationToken.None));
 
         Assert.Equal(0, box.CountOf(ScriptedBoxRequestKind.RepresentationInfo));
@@ -199,12 +199,12 @@ public sealed class BoxPdfRepresentationTests
     }
 
     [Fact]
-    public async Task ADownloadBoxHasNotFinishedIsATimeout()
+    public async Task ADownloadBoxHasNotFinishedIsPending()
     {
         var box = NewBox();
         box.ContentStatus = HttpStatusCode.Accepted;
 
-        await Assert.ThrowsAsync<TimeoutException>(() =>
+        await Assert.ThrowsAsync<PdfRenderingPendingException>(() =>
             Client(box).DownloadPdfRepresentationAsync(box.ContentAddress, MaximumLength, CancellationToken.None));
     }
 
