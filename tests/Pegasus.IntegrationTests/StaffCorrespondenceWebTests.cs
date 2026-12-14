@@ -751,7 +751,7 @@ public sealed class StaffCorrespondenceWebTests
         send.NextState = StaffMailState.Sent;
         using var sent = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(retry));
         Assert.Equal(HttpStatusCode.Redirect, sent.StatusCode);
-        Assert.Equal(2, send.Commands.Count);
+        Assert.Equal(2, send.Commands.Length);
         Assert.Equal(ticked, send.Commands[1].TidiesCaseCorrespondence);
     }
 
