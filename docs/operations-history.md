@@ -41,6 +41,7 @@ observation was.
 
 | Record | Date | Route or kind | Source | Full record |
 | --- | --- | --- | --- | --- |
+| Release 1.22.1 (deployment live) | 11 December 2026 | normal | `2d1e9c7dc` | [record](https://github.com/collisionengineers/pegasus/blob/d5cca289a24ccc2449759123e112bd0b95b9ad75/docs/operations.md#release-1221---11-december-2026-deployment-live) |
 | Release 1.22.0 (deployment live) | 10 December 2026 | normal | `164101418` | [record](https://github.com/collisionengineers/pegasus/blob/2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa/docs/operations.md#release-1220---10-december-2026-deployment-live) |
 | Release 1.21.0 (deployment live) | 10 December 2026 | normal | `fa76770d3` | [record](https://github.com/collisionengineers/pegasus/blob/16410141897f21b362a121e752d289abdc9abca8/docs/operations.md#release-1210---10-december-2026-deployment-live) |
 | Release 1.20.0 (deployment live) | 9 December 2026 | normal | `f1f9e5a98` | [record](https://github.com/collisionengineers/pegasus/blob/fa76770d3226964bb68c9f2cf35c5257ee8a0a7d/docs/operations.md#release-1200---9-december-2026-deployment-live) |

@@ -12,8 +12,8 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `1.15.0`, tag `v1.15.0`, source `cf712c1efc9a7986f3db509046702267ff7924c4`, which `main` holds |
-| Migration head | `20261204040000_HistoryCheckPreviousTotalLoss` |
+| Release | `1.23.0`, tag `v1.23.0`, source `e0084d090bad180425792bf5c8345f912fef5ba5`, which `main` holds |
+| Migration head | `20261211141230_AddFrozenAgreedFeeIndex` |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
 | Secrets | The Web and the Worker resolve them server-side through app-setting Key Vault references, each with its own managed identity |
@@ -148,21 +148,22 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.22.1 - 11 December 2026 (deployment live)
+## Release 1.23.0 - 14 December 2026 (deployment live)
 
-Release 1.22.1 deployed `dev` at the merge of #2658: one bug fix since `v1.22.0`. A mail whose filing had begun on one Case and was then re-linked to another now files on the second, and a failed Case-filing replay attempt logs its cause (#2660, issue #2656). Normal route; no migration; no provision; one Web restart at about 00:03Z.
+Release 1.23.0 deployed `dev` at the merge of #2701: the 21 pull requests since `v1.22.1` (#2632, #2662 to #2667, #2675, #2676, #2680, #2683, #2685, #2686, #2688, #2692 to #2696, #2698, #2699, #2701). Normal route after four additive migrations; no provision; one Web restart at about 01:41Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa`, promoted from `16410141897f21b362a121e752d289abdc9abca8` after the smoke; `main` and the annotated tag `v1.22.1` read it back |
-| Packages | manifest `9F9EBC6333C74C8B53F3A5E214ADA5A96ED98BC41754E984488B166ED7E42DAF`; `web.zip` `CD49C339D296B48784B00E7B4C010E5B6FBEF8A1371D89B7EDE2A79B5714FEA0`; `worker.zip` `8F3668FBAD9833AC9F558AF76D04E1A32A287B8FC7A15ABBC24E4303CAED0EAE` |
-| Candidate CI | dev push run 48675460179 green; the preflight listed two pull requests (#2658, #2660), each green; nothing was waived. The preflight proposed 1.23.0 because the record pull request #2658 closes no issue; the packages were built as 1.22.1 with `-Version`, the range being one bug fix and a docs record. The test instance served the candidate and its Smoke passed |
-| Migration | none (head `20261210160136_AddGlassVehicleChoices`) |
-| Deployment | on the operator's order of 10 December 2026, "2656 should be a resolve immediately and redeploy"; a 1 minute shutdown countdown completed; started 23:59:07Z on 10 December; Web OneDeploy `b3d43cf7-85f4-4cd4-abfe-d2257ff2b035` (succeeded 00:03:35Z); Worker `6c08cc66-bca9-433e-a6b0-28aa5bb23638`; classifier `b4e8c669-6fe7-4bf8-8a79-6f22f183ddef`; provision not run |
-| Smoke | passed at 00:09:31Z; `/diagnostics/version` reads `1.22.1` at the SHA and the deployed Web package's SHA-256 equals the approved `web.zip`. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:05:00Z |
-| Focused check | the three receipts the defect had stranded were read on production before any re-drive: `ACSP26003-p` already held all ten of its mail's files by content (added through the connector on 10 December), and `a.ULA26010-p` 26 of 28 from each of two mails, so nothing was re-driven and nothing but the release was written |
-| Evidence | `artifacts/releases/release-1.22.1-2d1e9c7d` on `cemattypc-1`; the run's logs in `artifacts/releases/_logs/` |
-| Owed | Release 1.22.0's checks stand (#2657) |
+| Source | `e0084d090bad180425792bf5c8345f912fef5ba5`, promoted from `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa` after the smoke; `main` and the annotated tag `v1.23.0` read it back |
+| Packages | manifest `9EE1D42E393D07694E0346CB8AC818AF093904A7A38FC7A5E977E1821645D52B`; `web.zip` `2FBA42C869F4EB1F5AE0500420E47D40A758B1D9D0E1F282391061159E6A3B9F`; `worker.zip` `13A5F9B5E4B024B5D72FE79DE01376CE7568652CD0FBBFD8E84AC2771BD16481`; `classifier.zip` `D98876BBE4987488AF42083C3BA55C66B2A9AF69F9A707E0A88FF07BB2ED8270`; `efbundle` `D5EB1D82D0B6BD210BE9E09D325798204F093BA808DE224D389D0318C8AB6952` |
+| Candidate CI | dev push run 49187068603 green; the preflight listed 21 pull requests, each green; nothing was waived. The test instance served the candidate |
+| Migration | additive: `AddDocumentVersionPreparationIndex`, `AddCaseDeclaredReportSends`, `AddFrozenAgreedFeeAndOccurrenceTypeIndex`, `AddFrozenAgreedFeeIndex` (head `20261211141230_AddFrozenAgreedFeeIndex`); restore point 2026-12-14T01:40:07Z, `earliestRestoreDate` 2026-12-07T01:40:07Z |
+| Deployment | a 2 minute shutdown countdown completed; Web OneDeploy `4fdfda7e-8aac-44cb-bcab-f7168f523936`, read back Running at the SHA on the first attempt; Worker `e15f2030-5df5-48a5-be74-e15e277208f6`; classifier `397c403b-c2d1-41dc-8559-47afcab3c188`; provision not run |
+| Smoke | passed at 01:48:03Z. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 01:45:01Z |
+| Setting written | on the operator's instruction, WhatsApp automatic image intake was set to off at 01:48:45Z by one approved SQL statement (`WorkflowConfigurations` version 3 to 4, with its History row); read back off after the release. Production has no WhatsApp reader |
+| Query Store | before window `artifacts/performance/query-store-before-1.23.0-20261214T0125Z.tsv`; the after window is a row on #2668 |
+| Evidence | `artifacts/releases/release-1.23.0-e0084d09` on `cemattypc-1`; the run's logs in `artifacts/releases/prep-20261214/` |
+| Owed | the released changes' production checks are rows on #2668 |
 
 ## Retained evidence and recovery basis
 
@@ -183,13 +184,7 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2657](https://github.com/collisionengineers/pegasus/issues/2657) | Release 1.22.0's Query Store after window and its comparison, Glass's vehicle picker seen working on production, and two paths not yet proved: importing an estimate with lines for a picked vehicle, reopening after a refused return |
-| [#2639](https://github.com/collisionengineers/pegasus/issues/2639) | Release 1.21.0's Query Store after window and its comparison, with the after-release readings owed on #2500, #2501, #2503, #2504 and #2612 |
-| [#2640](https://github.com/collisionengineers/pegasus/issues/2640) | The release script: provision's restart overlaps the Web package deploy |
-| [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
-| [#2539](https://github.com/collisionengineers/pegasus/issues/2539) | The intake stranded while the holding folder was missing: every receipt's files seen held or filed |
+| [#2668](https://github.com/collisionengineers/pegasus/issues/2668) | Every check owed after a release or a merge, one row each, ticked when made |
+| [#2669](https://github.com/collisionengineers/pegasus/issues/2669) | Every open question for the operator, one row each |
 | [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
-| [#1846](https://github.com/collisionengineers/pegasus/issues/1846) | A second alert recipient outside Exchange: `PEGASUS_ALERT_EMAIL_SECOND` is unset |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |
-| [#2177](https://github.com/collisionengineers/pegasus/issues/2177) | The 14 integration login secrets retired from Key Vault, their `*_SECRET_URI` keys unset in the azd environment, and `authentication-ring/brego-session.json` deleted |
-| [#2163](https://github.com/collisionengineers/pegasus/issues/2163) | The four old `experian-*` Key Vault secrets retired |
