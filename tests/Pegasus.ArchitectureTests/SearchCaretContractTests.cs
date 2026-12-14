@@ -99,6 +99,61 @@ public sealed class SearchCaretContractTests
         Assert.Equal(2, Count(photos, "@if (Model.Rows.Count == 0)"));
     }
 
+    [Fact]
+    public void TopSearchUsesSharedCasePickerAndLeavesCommandPaletteOnCtrlK()
+    {
+        var site = Source("src", "Pegasus.Web", "wwwroot", "js", "site.js");
+        var layout = Source("src", "Pegasus.Web", "Pages", "Shared", "_Layout.cshtml");
+        var css = Source("src", "Pegasus.Web", "wwwroot", "css", "site.css");
+        var standalonePicker = Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-picker.js");
+
+        Assert.False(File.Exists(standalonePicker), "case-picker.js is folded into site.js.");
+        Assert.DoesNotContain("data-command-input", site, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-command-input", layout, StringComparison.Ordinal);
+        Assert.Contains("window.pegasusOpenCommandPalette = open;", site, StringComparison.Ordinal);
+        Assert.Contains("if (control && key === 'k')", site, StringComparison.Ordinal);
+
+        // Locate the folded picker IIFE by its own export rather than comment text.
+        var exportAt = site.IndexOf("window.pegasusBindCasePickers = bindAll;", StringComparison.Ordinal);
+        Assert.True(exportAt >= 0, "The folded picker must expose pegasusBindCasePickers.");
+        var pickerStart = site.LastIndexOf("(function () {", exportAt, StringComparison.Ordinal);
+        var pickerEnd = site.IndexOf("})();", exportAt, StringComparison.Ordinal);
+        Assert.True(pickerStart >= 0 && pickerEnd > exportAt);
+        var picker = site[pickerStart..pickerEnd];
+
+        // Top search input cancels pending work, clears highlight and marks visible rows stale.
+        var inputStart = picker.IndexOf("input.addEventListener('input'", StringComparison.Ordinal);
+        var keydownStart = picker.IndexOf("input.addEventListener('keydown'", inputStart, StringComparison.Ordinal);
+        Assert.True(inputStart >= 0 && keydownStart > inputStart);
+        var inputHandler = picker[inputStart..keydownStart];
+        Assert.Contains("cancelPending();", inputHandler, StringComparison.Ordinal);
+        Assert.Contains("clearHighlight();", inputHandler, StringComparison.Ordinal);
+        Assert.Contains("stale = !options.hidden;", inputHandler, StringComparison.Ordinal);
+
+        // Enter branch: never prevents default unconditionally; top search prevents default
+        // only for a fresh highlighted option and lets unhighlighted/stale Enter submit /Search.
+        var enterStart = picker.IndexOf("event.key === 'Enter'", keydownStart, StringComparison.Ordinal);
+        var escapeStart = picker.IndexOf("event.key === 'Escape'", enterStart, StringComparison.Ordinal);
+        Assert.True(enterStart >= 0 && escapeStart > enterStart);
+        var enterBranch = picker[enterStart..escapeStart];
+        var nonSubmit = enterBranch.IndexOf("if (!submitOnEnter)", StringComparison.Ordinal);
+        var freshHighlighted = enterBranch.IndexOf("else if (!options.hidden && !stale && list[index])", nonSubmit, StringComparison.Ordinal);
+        var submitFallback = enterBranch.IndexOf("} else {", freshHighlighted, StringComparison.Ordinal);
+        Assert.True(nonSubmit >= 0 && freshHighlighted > nonSubmit && submitFallback > freshHighlighted);
+        Assert.DoesNotContain("preventDefault", enterBranch[..nonSubmit], StringComparison.Ordinal);
+        Assert.Contains("event.preventDefault();", enterBranch[nonSubmit..freshHighlighted], StringComparison.Ordinal);
+        Assert.Contains("event.preventDefault();", enterBranch[freshHighlighted..submitFallback], StringComparison.Ordinal);
+        Assert.Contains("list[index].click();", enterBranch[freshHighlighted..submitFallback], StringComparison.Ordinal);
+        Assert.DoesNotContain("preventDefault", enterBranch[submitFallback..], StringComparison.Ordinal);
+        Assert.Contains("close();", enterBranch[submitFallback..], StringComparison.Ordinal);
+
+        // Forced-colours selection matches utility-search specificity with paired system colours.
+        var forcedColors = css[css.IndexOf("@media(forced-colors:active)", StringComparison.Ordinal)..];
+        Assert.Contains(".utility-search .case-picker-options .command-result[aria-selected=\"true\"]", forcedColors, StringComparison.Ordinal);
+        Assert.Contains("background:Highlight;color:HighlightText;", forcedColors, StringComparison.Ordinal);
+    }
+
     private static int Count(string source, string value) =>
         (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
 

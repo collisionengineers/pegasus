@@ -2278,6 +2278,98 @@ public sealed class EfImageIntakeStore(
     }
 
     /// <summary>
+    /// Bounded narrow read for type-ahead suggestions: selects identity,
+    /// reference, registration and lifecycle state only, returning an exact
+    /// reference match first and then registration matches newest first, taking
+    /// at most <paramref name="limit"/> rows without reading groups,
+    /// associations or asset metadata.
+    /// </summary>
+    public async Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
+        string? exactReference,
+        string? normalizedVehicleRegistration,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+
+        var reference = string.IsNullOrWhiteSpace(exactReference)
+            ? null
+            : exactReference.Trim().ToUpperInvariant();
+        var vrm = string.IsNullOrWhiteSpace(normalizedVehicleRegistration)
+            ? null
+            : normalizedVehicleRegistration.Trim().ToUpperInvariant();
+        if (reference is null && vrm is null)
+        {
+            return [];
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var results = new List<ImageIntakeQuickMatch>(limit);
+        var seen = new HashSet<Guid>();
+
+        if (reference is not null)
+        {
+            var byRef = await context.ImageIntakes
+                .AsNoTracking()
+                .Where(item => item.ImageIntakeReference == reference)
+                .Select(item => new
+                {
+                    item.Id,
+                    item.ImageIntakeReference,
+                    item.NormalizedVehicleRegistration,
+                    item.LifecycleState
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (byRef is not null && seen.Add(byRef.Id))
+            {
+                results.Add(new(
+                    byRef.Id,
+                    byRef.ImageIntakeReference,
+                    byRef.NormalizedVehicleRegistration,
+                    ParseState(byRef.LifecycleState)));
+            }
+        }
+
+        var remaining = limit - results.Count;
+        if (remaining > 0 && vrm is not null)
+        {
+            var byVrm = await context.ImageIntakes
+                .AsNoTracking()
+                .Where(item => item.NormalizedVehicleRegistration == vrm)
+                .OrderByDescending(item => item.CreatedAtUtc)
+                .Take(remaining + (results.Count > 0 ? 1 : 0))
+                .Select(item => new
+                {
+                    item.Id,
+                    item.ImageIntakeReference,
+                    item.NormalizedVehicleRegistration,
+                    item.LifecycleState
+                })
+                .ToArrayAsync(cancellationToken);
+            foreach (var row in byVrm)
+            {
+                if (seen.Add(row.Id))
+                {
+                    results.Add(new(
+                        row.Id,
+                        row.ImageIntakeReference,
+                        row.NormalizedVehicleRegistration,
+                        ParseState(row.LifecycleState)));
+                    if (results.Count >= limit)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
     /// The principal code comes out of the same read as a LEFT JOIN through the
     /// navigation rather than a follow-up lookup, so a detail read stays one
     /// round trip whether or not a principal is recorded.

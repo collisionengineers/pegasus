@@ -579,6 +579,15 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .case-picker-options{position:absolute;left:0;right:0;top:100%;z-index:5;margin-top:2px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 18px rgba(19,20,21,.14)}
 .case-picker-options .command-results{max-height:240px;padding:4px}
 .case-picker-options .command-result{grid-template-columns:minmax(0,1fr);font-size:12px}
+.utility-search .case-picker-options{color:var(--ink)}
+.utility-search .case-picker-options .command-results{list-style:none;margin:0;max-height:360px}
+.utility-search .case-picker-options .command-result{grid-template-columns:minmax(0,1fr) auto;color:inherit;text-decoration:none}
+.utility-search .case-picker-options .command-result:hover{text-decoration:none}
+.utility-search .case-picker-options .command-result[aria-selected="true"]{outline:2px solid var(--focus);outline-offset:-2px}
+.utility-search .case-picker-options .command-result strong{font-size:inherit}
+.utility-search .case-picker-options .command-result--all{grid-template-columns:23px minmax(0,1fr) auto;border-top:1px solid var(--line);margin-top:2px}
+.utility-search .case-picker-options .command-result--all>span:first-of-type{min-width:0;overflow-wrap:anywhere}
+.quick-search-option__text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mail-compose-form-fields .case-picker{margin:0}
 .mail-compose-addresses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .mail-compose-addresses .field,.mail-compose-subject,.mail-compose-message{margin:0}
@@ -1231,7 +1240,9 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
   .app-rail::before,.brand::after,.record-head::after,.page-title h1::after{display:none}
   .app-rail,.brand,.utility-bar,.record-head,.toast,.utility-search input,.utility-bar .btn,.btn--primary,.btn--dark,.nav-link,.nav-link[aria-current="page"],.rail-health,.avatar,.shortcut-hint{background:Canvas;color:CanvasText;text-shadow:none}
   .brand-copy span,.nav-label,.rail-health,.rail-user small,.shortcut-hint,.record-identity,.record-identity b{color:CanvasText}
-  .app-rail,.utility-bar,.nav-link[aria-current="page"],.rail-health,.utility-search input{border-color:CanvasText}
+  .app-rail,.utility-bar,.nav-link[aria-current="page"],.rail-health,.utility-search input,.utility-search .case-picker-options{border-color:CanvasText}
+  .utility-search .case-picker-options{background:Canvas;color:CanvasText}
+  .command-result[aria-selected="true"],.utility-search .case-picker-options .command-result[aria-selected="true"]{background:Highlight;color:HighlightText;outline:2px solid CanvasText;outline-offset:-2px}
   .utility-search:focus-within>.icon{color:CanvasText}
   .nav-link .icon,.scope-visual-icon,.admin-nav a .icon{border:1px solid CanvasText;background:Canvas;color:CanvasText}
   .nav-link[aria-current="page"] .icon,.scope-button[aria-pressed="true"] .scope-visual-icon,.admin-nav a[aria-current="page"] .icon{background:Highlight;color:HighlightText}

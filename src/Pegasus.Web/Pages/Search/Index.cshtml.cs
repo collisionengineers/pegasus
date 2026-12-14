@@ -41,6 +41,9 @@ public sealed partial class IndexModel(
     ILogger<IndexModel> logger) : StaffPageModel
 {
     private const int ResultsPerPage = 25;
+    private const int QuickOptionsMinLength = 2;
+    private const int QuickOptionsMaxLength = 300;
+    private const int QuickOptionsLimit = 8;
 
     // The Case page view the created Audit's entry opens; the primary entry's
     // is the Case type's own (DetailsModel.PrimaryViewKeyOf).
@@ -154,6 +157,22 @@ public sealed partial class IndexModel(
         IReadOnlyList<OperatorLabels.CaseRequirement> Outstanding,
         string? Circumstances,
         string? CircumstancesHref);
+
+    /// <summary>One suggestion row in the utility bar's type-ahead list.</summary>
+    public sealed record QuickOption(
+        string Reference,
+        string Detail,
+        string Chip,
+        string Href);
+
+    /// <summary>The utility bar's type-ahead suggestion list.</summary>
+    public sealed record QuickSearchOptions(
+        string Query,
+        string SearchHref,
+        IReadOnlyList<QuickOption> Items)
+    {
+        public static QuickSearchOptions Empty { get; } = new(string.Empty, "/Search", []);
+    }
 
     public async Task<IActionResult> OnGetAsync(
         [FromQuery(Name = "page")] int? pageNumber,
@@ -295,6 +314,181 @@ public sealed partial class IndexModel(
             engineers.Add(new CaseEngineerChoice(filtering, filtering.ToString("D")));
         }
         EngineerOptions = engineers;
+    }
+
+    /// <summary>
+    /// The utility bar search box's type-ahead suggestions: matching Cases
+    /// (including Triage and Closed, expanding Audit entries in Search order)
+    /// then exact-reference or exact-registration vehicle-images records, cut
+    /// at eight rows. Named handler returning a partial, so
+    /// <see cref="ShellPageFilter"/> runs no shell reads.
+    /// </summary>
+    public async Task<IActionResult> OnGetQuickOptionsAsync(
+        string? q,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        var term = q?.Trim();
+        if (string.IsNullOrEmpty(term)
+            || term.Length < QuickOptionsMinLength
+            || term.Length > QuickOptionsMaxLength)
+        {
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+
+        try
+        {
+            var caseSearchTask = searchCases.ExecuteAsync(
+                new(
+                    actor,
+                    new CaseSearchFilters(Query: term, IncludeTriage: true),
+                    Page: 1,
+                    PageSize: QuickOptionsLimit),
+                cancellationToken);
+
+            var exactReference = ImageIntakeReferenceFormat.LooksLikeReference(term)
+                ? term.ToUpperInvariant()
+                : null;
+            var compactVrm = CompactRegistration(term);
+            var registration = compactVrm.Length is >= QuickOptionsMinLength and <= 20
+                ? compactVrm
+                : null;
+            var imageMatchesTask = LoadQuickImageMatchesAsync(exactReference, registration, cancellationToken);
+
+            await Task.WhenAll(caseSearchTask, imageMatchesTask);
+
+            var caseOptions = ComposeQuickCaseOptions((await caseSearchTask).Items);
+            var imageOptions = ComposeQuickImageOptions(await imageMatchesTask);
+            var combined = CombineQuickOptions(caseOptions, imageOptions);
+            var searchHref = QueryHelpers.AddQueryString("/Search", "query", term);
+
+            return Partial("_QuickOptions", new QuickSearchOptions(term, searchHref, combined));
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (ArgumentException)
+        {
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+        catch (Exception exception) when (ShellPageFilter.IsUnavailable(exception, cancellationToken))
+        {
+            LogCaseSearchFailed(logger, exception);
+            return Partial("_QuickOptions", QuickSearchOptions.Empty);
+        }
+    }
+
+    private async Task<IReadOnlyList<ImageIntakeQuickMatch>> LoadQuickImageMatchesAsync(
+        string? exactReference,
+        string? normalizedRegistration,
+        CancellationToken cancellationToken)
+    {
+        if (exactReference is null && normalizedRegistration is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await imageIntakeQueries.SearchQuickMatchesAsync(
+                exactReference,
+                normalizedRegistration,
+                QuickOptionsLimit,
+                cancellationToken);
+        }
+        catch (Exception exception) when (ShellPageFilter.IsUnavailable(exception, cancellationToken))
+        {
+            // A failing vehicle-images read still lets Case suggestions display.
+            LogImageQuickSearchFailed(logger, exception);
+            return [];
+        }
+    }
+
+    private static string CompactRegistration(string raw) =>
+        new(raw.ToUpperInvariant()
+            .Where(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
+            .ToArray());
+
+    private static List<QuickOption> ComposeQuickCaseOptions(IReadOnlyList<CaseSearchItem> items)
+    {
+        var options = new List<QuickOption>(items.Count);
+        foreach (var item in items)
+        {
+            var detail = Join(item.Registration, item.Claimant);
+            var chip = StateLabel(item);
+            if (item.AuditReference is { } auditReference)
+            {
+                var primaryView = Cases.DetailsModel.PrimaryViewKeyOf(item.CaseType);
+                options.Add(new QuickOption(
+                    item.Reference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}?view={primaryView}"));
+                options.Add(new QuickOption(
+                    auditReference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}?view={AuditView}"));
+            }
+            else
+            {
+                options.Add(new QuickOption(
+                    item.Reference,
+                    detail,
+                    chip,
+                    $"/Cases/{item.CaseId:D}"));
+            }
+        }
+
+        return options;
+    }
+
+    private List<QuickOption> ComposeQuickImageOptions(IReadOnlyList<ImageIntakeQuickMatch> matches)
+    {
+        var options = new List<QuickOption>(matches.Count);
+        foreach (var item in matches)
+        {
+            options.Add(new QuickOption(
+                item.ImageIntakeReference,
+                item.NormalizedVehicleRegistration,
+                OperatorLabels.ImageIntakeLifecycleState(item.State),
+                Url.Page("/ImageIntake/Details", new { id = item.Id }) ?? $"/VehicleImages/{item.Id:D}"));
+        }
+
+        return options;
+    }
+
+    private static List<QuickOption> CombineQuickOptions(
+        List<QuickOption> caseOptions,
+        List<QuickOption> imageOptions)
+    {
+        var combined = new List<QuickOption>(QuickOptionsLimit);
+        foreach (var option in caseOptions)
+        {
+            if (combined.Count >= QuickOptionsLimit)
+            {
+                return combined;
+            }
+
+            combined.Add(option);
+        }
+
+        foreach (var option in imageOptions)
+        {
+            if (combined.Count >= QuickOptionsLimit)
+            {
+                return combined;
+            }
+
+            combined.Add(option);
+        }
+
+        return combined;
     }
 
     /// <summary>
@@ -579,4 +773,9 @@ public sealed partial class IndexModel(
         Level = LogLevel.Error,
         Message = "The authorized case search query failed.")]
     private static partial void LogCaseSearchFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The vehicle-images quick search query failed.")]
+    private static partial void LogImageQuickSearchFailed(ILogger logger, Exception exception);
 }

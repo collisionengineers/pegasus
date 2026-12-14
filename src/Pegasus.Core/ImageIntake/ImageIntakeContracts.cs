@@ -65,6 +65,50 @@ public static class ImageIntakeReferenceFormat
 
         return $"{normalizedVehicleRegistration}-{sequence:00}";
     }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> has the shape of an Image Intake
+    /// Reference (<c>{1..20 ASCII letters/digits}-{2+ ASCII digits}</c>), so
+    /// type-ahead searches skip impossible exact-reference lookups.
+    /// </summary>
+    public static bool LooksLikeReference(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        var hyphen = trimmed.IndexOf('-', StringComparison.Ordinal);
+        if (hyphen is < 1 or > 20 || hyphen > trimmed.Length - 3)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < hyphen; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(trimmed[i]))
+            {
+                return false;
+            }
+        }
+
+        var nonZero = false;
+        for (var i = hyphen + 1; i < trimmed.Length; i++)
+        {
+            if (!char.IsAsciiDigit(trimmed[i]))
+            {
+                return false;
+            }
+
+            if (trimmed[i] != '0')
+            {
+                nonZero = true;
+            }
+        }
+
+        return nonZero;
+    }
 }
 
 public sealed class ImageIntakeOperationConflictException(Guid originReceiptId, string operationKey)
@@ -302,6 +346,17 @@ public sealed record ImageIntakeImage(
     public PreCaseImagePreparation? Preparation { get; init; }
 }
 
+/// <summary>
+/// Narrow vehicle-images suggestion row: identity, reference, normalised
+/// registration and lifecycle state alone, without reading associations,
+/// groups or asset metadata.
+/// </summary>
+public sealed record ImageIntakeQuickMatch(
+    Guid Id,
+    string ImageIntakeReference,
+    string NormalizedVehicleRegistration,
+    ImageInitiatedCaseState State);
+
 public interface IImageIntakeQueries
 {
     /// <summary>
@@ -371,6 +426,21 @@ public interface IImageIntakeQueries
     Task<ImageIntakeDetail?> GetByReferenceAsync(
         string imageIntakeReference,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Bounded exact-reference and exact-registration lookup for type-ahead
+    /// suggestions: reads only identity, reference, registration and lifecycle
+    /// state, returning an exact reference match first and then registration
+    /// matches newest first, capped at <paramref name="limit"/> rows, without
+    /// resolving groups, associations or asset metadata. Default: unsupported.
+    /// </summary>
+    Task<IReadOnlyList<ImageIntakeQuickMatch>> SearchQuickMatchesAsync(
+        string? exactReference,
+        string? normalizedVehicleRegistration,
+        int limit,
+        CancellationToken cancellationToken) =>
+        Task.FromException<IReadOnlyList<ImageIntakeQuickMatch>>(
+            new NotSupportedException("Image intake quick matches are not available."));
 
     Task<ImageIntakeDetail?> GetByOriginReceiptAsync(
         Guid intakeReceiptId,

@@ -124,11 +124,16 @@
         </header>
         <div class="app-column">
             <section class="utility-bar" aria-label="Utility bar">
-                <form class="utility-search" role="search" method="get" action="/Search">
+                <form class="utility-search case-picker" role="search" method="get" action="/Search"
+                      data-case-picker data-case-picker-submit data-case-picker-max-length="300"
+                      data-case-picker-url="@Url.Page("/Search/Index", "QuickOptions")">
                     <label class="sr-only" for="global-search">Search Pegasus</label>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-search")" /></svg>
-                    <input id="global-search" type="search" name="query" data-command-input aria-label="Search Pegasus" placeholder="Search cases, references or people" autocomplete="off" />
+                    <input id="global-search" type="search" name="query" aria-label="Search Pegasus"
+                           placeholder="Search cases, references or people" autocomplete="off"
+                           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="global-search-results" />
                     <span class="shortcut-hint" aria-hidden="true">Ctrl K</span>
+                    <div id="global-search-options" class="case-picker-options" data-case-picker-options hidden></div>
                 </form>
                 <div class="utility-actions">
                     <a class="btn btn--primary" asp-page="/Cases/Create">
