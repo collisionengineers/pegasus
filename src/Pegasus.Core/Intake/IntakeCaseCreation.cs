@@ -1,5 +1,6 @@
 using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Intake;
 
@@ -22,6 +23,33 @@ public sealed class IntakeCaseCreation(
 
     private readonly IInspectionAddressResolutionStore addressResolutions =
         addressResolutions ?? throw new ArgumentNullException(nameof(addressResolutions));
+
+    /// <summary>Staff may choose Audit on a PCH receipt even when the instruction says Inspection.</summary>
+    public static bool CanChooseAudit(IntakeReceipt receipt) =>
+        receipt.MailClassificationDecision?.CaseType == CaseType.Audit
+        || IsPch(EstablishedIntakePrincipal.CodeFor(receipt));
+
+    /// <summary>
+    /// PCH's instructions start as Inspections whichever automated route
+    /// creates them. Triage is a request before an instruction. A declaration
+    /// by the Principal and a choice by staff stand on their own.
+    /// </summary>
+    public static CaseType AutomatedType(string? principalCode, CaseType requested) =>
+        requested is (CaseType.Audit or CaseType.InspectionAndAudit) && IsPch(principalCode)
+            ? CaseType.Inspection
+            : requested;
+
+    // A connector can act as a member of staff. Its required mcp: key
+    // distinguishes the route even on a retry, when the original attempt
+    // retains the staff identity but not the grant. The page generates its
+    // own key. Neither the person's identity nor the fingerprint changes.
+    internal static bool IsAutomatedCreation(ActionActor actor, string operationKey) =>
+        actor.Kind is ActorKind.SystemWorker or ActorKind.Automation
+        || actor.ViaConnector
+        || operationKey.StartsWith("mcp:", StringComparison.Ordinal);
+
+    internal static bool IsPch(string? principalCode) =>
+        string.Equals(principalCode, PchInstructionExtractionPolicy.SupportedPrincipalCode, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether a person may create a Case on an item with this decision: one

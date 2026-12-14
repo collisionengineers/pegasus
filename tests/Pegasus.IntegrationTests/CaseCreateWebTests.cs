@@ -1315,6 +1315,29 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task AnInspectionOnAPchReceiptOffersAndAcceptsStaffsChoiceOfAudit()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Inspection, "PCH");
+
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        Assert.Contains(">Audit</option>", form.Html, StringComparison.Ordinal);
+        Assert.Contains("value=\"Inspection\" selected=\"selected\"", form.Html, StringComparison.Ordinal);
+        var fields = KeyedFields();
+        fields["PrincipalCode"] = "PCH";
+        fields["CaseType"] = CaseType.Audit.ToString();
+
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var created = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+        Assert.Equal("audit", created.Type);
+        Assert.Null(created.StandaloneAuditEvidenceId);
+    }
+
+    [Fact]
     public async Task ClassifiedAuditWithoutOriginalReportCanBeAcceptedManually()
     {
         using var factory = new IntakeWebApplicationFactory();

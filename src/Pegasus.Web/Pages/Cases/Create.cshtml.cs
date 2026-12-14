@@ -469,7 +469,7 @@ public sealed partial class CreateModel(
                     CaseType,
                     principalCode,
                     completeness,
-                    StandaloneAuditEvidenceId,
+                    CaseType == CaseType.Audit ? StandaloneAuditEvidenceId : null,
                     postedDraft.InspectionDate),
                 cancellationToken);
 
@@ -796,13 +796,12 @@ public sealed partial class CreateModel(
                 OperatorLabels.TooLong(OperatorLabels.PrincipalAdministration.CodeField, CasePrincipalCode.MaximumLength));
         }
 
-        if (!Enum.IsDefined(CaseType))
+        if (!Enum.IsDefined(CaseType) || CaseType == CaseType.Audit && !CanChooseAudit)
         {
-            ModelState.AddModelError(nameof(CaseType), "Choose a valid case type.");
+            ModelState.AddModelError(nameof(CaseType), OperatorLabels.Inbox.ChooseCaseType);
         }
 
         ValidateAddressChoice();
-        ValidateAuditCannotBeManuallyCreated();
 
         var draft = new InstructionDraft(
             Optional(SuggestedPrincipalCode) ?? Optional(PrincipalCode),
@@ -871,14 +870,6 @@ public sealed partial class CreateModel(
             ModelState.AddModelError(
                 string.Empty,
                 "The address evidence on this page is stale. Reload and try again.");
-        }
-    }
-
-    private void ValidateAuditCannotBeManuallyCreated()
-    {
-        if (CaseType == CaseType.Audit && !IsRetainedClassifiedAudit)
-        {
-            ModelState.AddModelError(nameof(CaseType), "Choose a valid case type.");
         }
     }
 
@@ -981,8 +972,7 @@ public sealed partial class CreateModel(
         return RedirectToPage("/Cases/Details", new { id = acceptedCaseId });
     }
 
-    public bool IsRetainedClassifiedAudit =>
-        Receipt.MailClassificationDecision?.CaseType == CaseType.Audit;
+    public bool CanChooseAudit => IntakeCaseCreation.CanChooseAudit(Receipt);
 
     private async Task<bool> IsImageBasedAsync(
         string? principalCode,

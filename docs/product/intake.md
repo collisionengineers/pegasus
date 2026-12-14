@@ -166,14 +166,22 @@ the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.
 
-**Case type.** An e-mail instruction's type comes from its Principal's tells
-([principals](principals.md#work-type)). Every PCH inspection request is
-Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
-Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
-with the original report or without it. A third-party engineer's report that
-arrives with an Audit's instruction is the report being audited: it is filed
-as the Original report, or as Other when there are two or more for staff to
-choose between, never as an Instruction ([documents](documents.md#type-at-filing)).
+**Case type.** The [Principal's instruction](principals.md#work-type)
+determines the initial work. PCH requests, including a Connexus Audit Report,
+and both forms of QDOS `ENGINEER NOTIFICATION` start with Inspection. One
+plain and one marked engineer letter in a single QDOS message count once.
+QDOS `AUDIT REPORT NOTIFICATION` still starts a standalone Audit.
+
+Automatic allocation and the connector start a PCH instruction with Inspection
+on both mail and upload, including when given an older Audit classification.
+Staff can choose Audit on the Create case page. The Principal API keeps the
+declared type. A [recognised report](documents.md#type-at-filing) sent with
+a PCH instruction is kept for reference. It never holds up an Inspection.
+
+The same operation key covers the work asked for. A pending attempt finishes
+with the work it recorded. Redelivery of a settled attempt returns its result.
+A fresh retry uses the rule for the route that first chose the work, however
+many retries have failed or whoever retries it now.
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original

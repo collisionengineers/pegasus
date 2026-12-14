@@ -1003,14 +1003,18 @@ plate read of its photographs.
 5. **Cancellation** only once linked to the Case it cancels; with no Case,
    a Pre-Pegasus case if other mail about the job exists or an old-system
    folder holds it, else correspondence.
-6. **New instruction with no Case**: it creates the Case as **Create case**
-   does on the received item, with its work type (`Inspection` for Collision
-   Engineers' own report—asking for it at a desk or from images does not make
-   it an Audit; `Audit` when asked to audit or review another engineering
-   firm's original report, attached or not, or auditing a garage's repair for a
-   Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both, for every PCH inspection
-   request, and for every QDOS `ENGINEER NOTIFICATION`).
+6. **New instruction with no Case.** The agent creates the Case with the
+   initial work in the [Principal's instruction](principals.md#work-type).
+   `Inspection` is our own report, including desktop or image work.
+   `Audit` covers review of another firm's original report and ULA's garage
+   repair Audit. Other Principals can request both with `InspectionAndAudit`.
+   - PCH always starts with `Inspection`, including a Connexus Audit Report.
+     This applies on `pegasus_intake_action` accept and `pegasus_case_create`
+     even when a staff member uses the connector. A staff member choosing
+     Audit on the Create case page keeps that choice.
+   - QDOS `ENGINEER NOTIFICATION` starts with `Inspection` with or without
+     `REPORT + AUDIT REPORT`. The two together count once.
+     `AUDIT REPORT NOTIFICATION` starts with `Audit`.
    - Before it creates a Case the agent looks for an existing job: it reads
      each attached document that is not an image and runs both of step 3's
      lookups for the e-mail, and the create tool refuses until it has

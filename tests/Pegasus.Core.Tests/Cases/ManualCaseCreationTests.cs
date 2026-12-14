@@ -274,6 +274,23 @@ public sealed class ManualCaseCreationTests
         Assert.Equal(expected, ManualCaseCreationPolicy.MissingFieldNames(caseType, privateCustomer, empty));
     }
 
+    [Fact]
+    public void PchDirectCreationFollowsTheRouteAndKeepsTheRequestedTypeForReplay()
+    {
+        var page = Request("manual-case:one") with { PrincipalCode = "PCH", CaseType = CaseType.Audit };
+        var connector = page with
+        {
+            Actor = ActionActor.StaffViaConnector(Guid.NewGuid(), [StaffRole.User], "grant:1"),
+            OperationKey = "mcp:one"
+        };
+
+        Assert.Equal(CaseType.Audit, page.TypeToCreate);
+        Assert.Equal(CaseType.Audit, connector.CaseType);
+        Assert.Equal(CaseType.Inspection, connector.TypeToCreate);
+        Assert.Equal(CaseType.Triage, (connector with { CaseType = CaseType.Triage }).TypeToCreate);
+        Assert.Equal(CaseType.Audit, (connector with { PrincipalCode = "QDOS" }).TypeToCreate);
+    }
+
     private static CreateManualCaseRequest Request(string operationKey) => new(
         Staff,
         operationKey,

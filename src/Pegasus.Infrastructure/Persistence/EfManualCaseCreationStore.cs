@@ -38,6 +38,7 @@ public sealed class EfManualCaseCreationStore(
         CancellationToken cancellationToken)
     {
         var fingerprint = Fingerprint(request);
+        request = request with { CaseType = request.TypeToCreate };
         return await StoreConcurrencyRetry.ExecuteAsync(
             token => CreateOnceAsync(request, fingerprint, token),
             cancellationToken,

@@ -47,8 +47,8 @@ public enum IntakeAllocationProjectionStatus
 /// <summary>
 /// The immutable business command that an allocation attempt executes. A staff
 /// retry reuses these values and adds only its own actor, reason and operation
-/// identity; its one change is the PCH or QDOS work type of an automated e-mail
-/// command (<see cref="AllocateIntake"/>).
+/// identity. The original chooser determines the work type for a fresh
+/// attempt (<see cref="AllocateIntake"/>).
 /// </summary>
 public sealed record IntakeAllocationCommand(
     Guid ReceiptId,
@@ -323,7 +323,7 @@ public sealed class AllocateIntake(
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
             asked,
-            WithPrincipalWorkType(asked, actor, receipt),
+            WithPrincipalWorkType(asked, receipt, automated: true),
             actor,
             $"intake-allocation:{evaluationId:N}",
             "Created automatically from a definitive authorised instruction.",
@@ -436,7 +436,8 @@ public sealed class AllocateIntake(
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
             asked,
-            receipt is null ? asked : WithPrincipalWorkType(asked, request.Actor, receipt),
+            receipt is null ? asked : WithPrincipalWorkType(
+                asked, receipt, IntakeCaseCreation.IsAutomatedCreation(request.Actor, request.OperationKey)),
             request.Actor,
             request.OperationKey,
             StaffCreationReason,
@@ -514,13 +515,14 @@ public sealed class AllocateIntake(
 
         // The work type is whoever chose it, not who retries. A retry carries
         // only a reason, so however many have failed, the choice is still that
-        // of the first attempt: an automated route's is held to the Principal rule
-        // and a member of staff's stands.
+        // of the first attempt. The staff page keeps its choice. Automatic
+        // allocation and the connector take the Principal rule.
         var original = current.Kind == IntakeAllocationAttemptKind.StaffRetry
             ? await allocationStore.GetOriginalAsync(request.ReceiptId, cancellationToken)
                 ?? throw new IntakeAllocationConcurrencyException()
             : current;
-        var retryCommand = WithPrincipalWorkType(current.Command, original.Actor, receipt);
+        var retryCommand = WithPrincipalWorkType(
+            current.Command, receipt, IntakeCaseCreation.IsAutomatedCreation(original.Actor, original.OperationKey));
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffRetry,
             retryCommand,
@@ -534,31 +536,24 @@ public sealed class AllocateIntake(
         return result;
     }
 
-    /// <summary>
-    /// Operator, 7 December 2026: "Automated routes only". A PCH inspection
-    /// from e-mail is Inspection + Audit: neither automatic allocation nor the
-    /// Automation Actor creates it as a plain Inspection. A member of staff's
-    /// own choice stands, as does the type the Principal API declares ("Keep
-    /// PCH's declared type"). The same guard applies to QDOS e-mail.
-    /// An existing Case is never retyped.
-    /// </summary>
     private static IntakeAllocationCommand WithPrincipalWorkType(
         IntakeAllocationCommand command,
-        ActionActor chosenBy,
-        IntakeReceipt receipt) =>
-        command.CaseType == CaseType.Inspection
-        && chosenBy.Kind is ActorKind.SystemWorker or ActorKind.Automation
-        && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-        && (string.Equals(
-            command.PrincipalCode,
-            PchInstructionExtractionPolicy.SupportedPrincipalCode,
-            StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                command.PrincipalCode,
-                QdosInstructionExtractionPolicy.SupportedPrincipalCode,
-                StringComparison.OrdinalIgnoreCase))
-            ? command with { CaseType = CaseType.InspectionAndAudit }
+        IntakeReceipt receipt,
+        bool automated)
+    {
+        if (!automated || receipt.SourceIdentity.Channel == IntakeSourceChannel.PrincipalApi
+            || command.CaseType is not { } requested)
+        {
+            return command;
+        }
+
+        var type = IntakeCaseCreation.AutomatedType(command.PrincipalCode, requested);
+        // A receipt classified before the switch can still carry evidence
+        // of a standalone Audit, even if the caller already chose Inspection.
+        return type == CaseType.Inspection && IntakeCaseCreation.IsPch(command.PrincipalCode)
+            ? command with { CaseType = type, StandaloneAuditEvidenceId = null }
             : command;
+    }
 
     /// <param name="asked">
     /// What the caller asked for, which the operation key stands for: a
@@ -604,6 +599,9 @@ public sealed class AllocateIntake(
                 begun.IsSuppressed);
         }
 
+        // A pending operation may predate the current Principal rule. Resume
+        // its recorded choice, keeping the request hash tied to what was asked.
+        command = begun.Attempt.Command;
         if (command.CaseType is null)
         {
             return await CompleteFailureAsync(

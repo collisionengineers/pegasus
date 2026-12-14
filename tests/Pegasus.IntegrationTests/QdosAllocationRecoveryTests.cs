@@ -347,7 +347,7 @@ public sealed class QdosAllocationRecoveryTests
                     new(IntakeEvidenceSource.DocumentContent, "instruction", "ENGINEER NOTIFICATION"),
                     new(IntakeEvidenceSource.DocumentContent, "other attachment", "REPORT + AUDIT REPORT")
                 ],
-                Expected: (CaseType?)CaseType.InspectionAndAudit),
+                Expected: (CaseType?)CaseType.Inspection),
             (
                 Name: "nested-combined",
                 Content: (IReadOnlyList<IntakeContentFragment>)
@@ -355,7 +355,7 @@ public sealed class QdosAllocationRecoveryTests
                     new(IntakeEvidenceSource.DocumentContent, "instruction", "ENGINEER NOTIFICATION"),
                     new(IntakeEvidenceSource.DocumentContent, "message body, attached email 1, attached letter", "ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)")
                 ],
-                Expected: (CaseType?)CaseType.InspectionAndAudit),
+                Expected: (CaseType?)CaseType.Inspection),
             (
                 Name: "simultaneous-titles",
                 Content: (IReadOnlyList<IntakeContentFragment>)
@@ -595,15 +595,10 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(1, await AllocationTestData.AllocationEventCountAsync(factory.Services));
     }
 
-    /// <summary>
-    /// Operator, 7 December 2026: "Automated routes only". A stored PCH e-mail
-    /// classified Inspection is created as Inspection + Audit, and its attempt
-    /// records the type the Case was created with.
-    /// </summary>
     [Theory]
     [InlineData("PCH")]
     [InlineData("QDOS")]
-    public async Task PrincipalInspectionFromEmailIsCreatedAsInspectionAndAudit(string principalCode)
+    public async Task PrincipalInspectionFromEmailIsCreatedAsInspection(string principalCode)
     {
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
@@ -619,14 +614,14 @@ public sealed class QdosAllocationRecoveryTests
         }
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
-        Assert.Equal(CaseType.InspectionAndAudit, result?.State.AttemptedCaseType);
-        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal(CaseType.Inspection, result?.State.AttemptedCaseType);
+        Assert.Equal("inspection", await AllocationTestData.CaseTypeAsync(factory.Services));
     }
 
     [Theory]
     [InlineData("plain")]
     [InlineData("combined")]
-    public async Task QdosEngineerLetterClassificationCreatesInspectionAndAudit(string letter)
+    public async Task QdosEngineerLetterClassificationCreatesInspection(string letter)
     {
         using var factory = new IntakeWebApplicationFactory();
         var title = letter == "plain"
@@ -646,26 +641,25 @@ public sealed class QdosAllocationRecoveryTests
             .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
-        Assert.Equal(CaseType.InspectionAndAudit, result?.State.AttemptedCaseType);
-        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal(CaseType.Inspection, result?.State.AttemptedCaseType);
+        Assert.Equal("inspection", await AllocationTestData.CaseTypeAsync(factory.Services));
     }
 
     /// <summary>
-    /// An attempt made before the PCH rule recorded a plain Inspection under its
-    /// evaluation's key. Redelivery replays it, and a retry after another failed
-    /// retry still creates Inspection + Audit: an automated route chose.
+    /// Redelivery preserves the original PCH Audit. A new retry after a failed
+    /// retry starts an Inspection because the original chooser was automatic.
     /// </summary>
     [Fact]
-    public async Task APchAttemptFromBeforeTheRuleReplaysAndRetriesAsInspectionAndAudit()
+    public async Task APchAuditFromBeforeTheRuleReplaysAsAuditAndRetriesAsInspection()
     {
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            CaseType.Inspection,
+            CaseType.Audit,
             "PCH");
         var evaluationId = Guid.NewGuid();
         var staff = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-        var first = await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.Inspection);
+        var first = await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.Audit);
         await FailAttemptAsync(factory.Services, first);
 
         await using var scope = factory.Services.CreateAsyncScope();
@@ -674,7 +668,7 @@ public sealed class QdosAllocationRecoveryTests
 
         Assert.True(redelivered?.IsReplay);
         Assert.Equal(first, redelivered?.State.AttemptId);
-        Assert.Equal(CaseType.Inspection, redelivered?.State.AttemptedCaseType);
+        Assert.Equal(CaseType.Audit, redelivered?.State.AttemptedCaseType);
         Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "Cases"));
 
         var store = scope.ServiceProvider.GetRequiredService<IIntakeAllocationStore>();
@@ -699,7 +693,7 @@ public sealed class QdosAllocationRecoveryTests
             receipt.Id, receipt.Version, failedRetry.Attempt.Id, staff, "allocation-retry:after-the-rule", "Retry."));
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
-        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal("inspection", await AllocationTestData.CaseTypeAsync(factory.Services));
     }
 
     [Fact]
@@ -713,7 +707,7 @@ public sealed class QdosAllocationRecoveryTests
         var evaluationId = Guid.NewGuid();
         await FailAttemptAsync(
             factory.Services,
-            await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.InspectionAndAudit));
+            await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.Audit));
 
         await using var scope = factory.Services.CreateAsyncScope();
         await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(() =>
@@ -722,8 +716,8 @@ public sealed class QdosAllocationRecoveryTests
     }
 
     /// <summary>
-    /// The key stands for what was asked, not for the Inspection + Audit the
-    /// attempt records, so a redelivery after a failure replays.
+    /// The key still stands for the Audit asked for when an attempt recorded
+    /// an Inspection. Redelivery after failure replays that attempt.
     /// </summary>
     [Fact]
     public async Task AFailedPchAllocationReplaysOnRedelivery()
@@ -731,7 +725,7 @@ public sealed class QdosAllocationRecoveryTests
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            CaseType.Inspection,
+            CaseType.Audit,
             "PCH");
         var evaluationId = Guid.NewGuid();
         await using var scope = factory.Services.CreateAsyncScope();
@@ -746,44 +740,37 @@ public sealed class QdosAllocationRecoveryTests
         var failed = await allocate.AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, evaluationId);
         var redelivered = await allocate.AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, evaluationId);
 
-        Assert.Equal(CaseType.InspectionAndAudit, failed?.State.AttemptedCaseType);
+        Assert.Equal(CaseType.Inspection, failed?.State.AttemptedCaseType);
         Assert.True(redelivered?.IsReplay);
         Assert.Equal(failed?.State.AttemptId, redelivered?.State.AttemptId);
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "IntakeAllocationAttempts"));
     }
 
     /// <summary>
-    /// An attempt a stopped process left pending before the rule is not finished
-    /// as a plain Inspection: it fails, and its retry is Inspection + Audit.
+    /// The command a stopped process left pending before the rule finishes
+    /// once with its recorded work, including an earlier PCH Audit.
     /// </summary>
     [Fact]
-    public async Task APendingPchAttemptFromBeforeTheRuleCreatesNoPlainInspection()
+    public async Task APendingPchAuditFromBeforeTheRuleFinishesOnceAsAnAudit()
     {
         using var factory = new IntakeWebApplicationFactory();
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            CaseType.Inspection,
+            CaseType.Audit,
             "PCH");
         var evaluationId = Guid.NewGuid();
-        var pending = await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.Inspection);
+        var pending = await BeginPchAttemptAsync(factory.Services, receipt, evaluationId, CaseType.Audit);
 
         await using var scope = factory.Services.CreateAsyncScope();
         var allocate = scope.ServiceProvider.GetRequiredService<IAllocateIntake>();
         var resumed = await allocate.AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, evaluationId);
 
-        Assert.Equal(IntakeAllocationProjectionStatus.FailedRecoverable, resumed?.State.Status);
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "Cases"));
-
-        var retried = await allocate.RetryAsync(new(
-            receipt.Id,
-            receipt.Version,
-            pending,
-            ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
-            "allocation-retry:pending",
-            "Retry."));
-
-        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
-        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, resumed?.State.Status);
+        Assert.Equal(pending, resumed?.State.AttemptId);
+        Assert.Equal(CaseType.Audit, resumed?.State.AttemptedCaseType);
+        Assert.Equal("audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "IntakeAllocationAttempts"));
     }
 
     /// <summary>The automatic route's own attempt for a stored PCH e-mail, left pending.</summary>

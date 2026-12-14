@@ -203,8 +203,10 @@ received item; creation from a received item is [intake](intake.md)'s.
   code, withdraws Triage and makes the claim number optional. The name field
   stays **Claimant** and a **Claimant address** box appears.
 - A hand-made standalone Audit starts with Original report missing; the
-  files chosen may include the report. Create case on a received item offers
-  Audit only for an item classified as one.
+  files chosen may include the report. On a received item Create case offers
+  Audit for an item classified as one or a PCH receipt. The connector
+  starts PCH instructions with Inspection even on direct creation. A Triage
+  keeps its own type.
 - A **Files** panel takes files, each with a document type; one press
   creates the Case, then files them through the declared-Case upload.
 - A hand-made Case starts with its images incomplete.

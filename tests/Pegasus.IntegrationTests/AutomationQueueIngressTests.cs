@@ -702,6 +702,52 @@ public sealed class AutomationQueueIngressTests
     }
 
     [Fact]
+    public async Task AnAutomatedPchAuditRequestCreatesAnInspectionOnAcceptanceAndDirectEntry()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        _ = await SeedAcceptedCaseAsync(mcpFactory);
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(mcpFactory.Services, CaseType.Inspection, "PCH");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+
+        // The work PCH starts with is decided before the receipt Audit guard.
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_action", new
+        {
+            receiptId = receipt.Id,
+            action = "accept",
+            expectedReceiptVersion = receipt.Version,
+            caseType = "Audit",
+            operationKey = "mcp:pch-accept"
+        }));
+        var accepted = await ReadStructuredContentAsync(response);
+        Assert.Equal("Succeeded", accepted.GetProperty("allocationStatus").GetString());
+        var acceptedId = accepted.GetProperty("caseId").GetGuid();
+
+        var request = new
+        {
+            principalCode = "PCH",
+            caseType = "Audit",
+            vehicleRegistration = "ZX12ABC",
+            claimantName = "Automation Claimant",
+            claimNumber = "AUTO-PCH-1",
+            operationKey = "mcp:pch-create"
+        };
+        using var created = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_create", request));
+        var directId = (await ReadStructuredContentAsync(created)).GetProperty("caseId").GetGuid();
+        using var replay = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_create", request));
+        Assert.Equal(directId, (await ReadStructuredContentAsync(replay)).GetProperty("caseId").GetGuid());
+        using var conflict = await PostMcpAsync(client, token, ToolCallPayload(
+            4, "pegasus_case_create", request with { caseType = "Inspection" }));
+        Assert.Contains("already used with different details", await ReadErrorTextAsync(conflict), StringComparison.Ordinal);
+
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.Equal(2, await context.Cases.CountAsync(item =>
+            (item.Id == acceptedId || item.Id == directId) && item.Type == "inspection" && item.StandaloneAuditEvidenceId == null));
+    }
+
+    [Fact]
     public async Task TheActorCreatesACaseDirectlyAndATriageCaseTakesOnlyItsRegistration()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

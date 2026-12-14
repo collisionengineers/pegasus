@@ -17,6 +17,11 @@ public sealed record CreateManualCaseRequest(
     CaseEditableData Data)
 {
     public bool IsPrivateCustomer => PrincipalCode is null;
+
+    /// <summary>The caller's type stays in the operation fingerprint even if the instruction needs another.</summary>
+    public CaseType TypeToCreate => IntakeCaseCreation.IsAutomatedCreation(Actor, OperationKey)
+        ? IntakeCaseCreation.AutomatedType(PrincipalCode, CaseType)
+        : CaseType;
 }
 
 /// <summary>
