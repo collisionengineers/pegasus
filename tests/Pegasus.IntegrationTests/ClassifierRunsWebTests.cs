@@ -66,7 +66,7 @@ public sealed partial class ClassifierRunsWebTests
             services.RemoveAll<IClassifierSweepStarter>();
             services.AddSingleton<IClassifierSweepStarter>(starter);
         }));
-        using var client = CreateClient(factory);
+        using var client = IntakeWebDriver.CreateClient(factory);
         factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
         var page = await GetHtmlAsync(client, Page);
         Assert.Contains(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
@@ -91,7 +91,7 @@ public sealed partial class ClassifierRunsWebTests
             services.RemoveAll<IClassifierSweepStarter>();
             services.AddSingleton<IClassifierSweepStarter>(new FakeSweepStarter(ClassifierSweepStartResult.Failed) { IsConfigured = false });
         }));
-        using var client = CreateClient(factory);
+        using var client = IntakeWebDriver.CreateClient(factory);
         factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
         var page = await GetHtmlAsync(client, Page);
         Assert.DoesNotContain(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
