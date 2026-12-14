@@ -21,6 +21,20 @@ the Automation Actor all file and read documents through the same rules.
   when it arrives again, even after removal. Staff can override on Upload.
 - A regenerated document is the next Box version of the same file.
 
+## Missing Case folder
+
+When Box confirms that the Case's recorded folder is absent or in the trash,
+and the approved root can still be read, filing for that Case waits and Files
+and Health show the hold. Pending material remains kept; Pegasus does not make
+a new Case folder. An operations alert e-mail asks for the original folder to be restored.
+Pegasus rechecks the same folder at most every ten minutes and filing resumes
+automatically once Box proves it is back. A permission refusal, timeout,
+throttling, service failure, absent recorded folder ID or missing child folder
+is not proof that the Case folder is missing and keeps its existing path. A
+renamed folder or one moved within the approved root continues to accept
+ordinary document filing; a folder outside the approved root is refused as
+before.
+
 ## Readable files and extraction
 
 Pegasus reads PDF, DOC, DOCX, ODT, EML and MSG files, keeps attached and inline

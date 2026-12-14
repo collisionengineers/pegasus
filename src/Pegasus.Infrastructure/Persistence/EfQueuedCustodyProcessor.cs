@@ -20,7 +20,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
     TimeProvider timeProvider,
     IDocumentContentCachePublisher? cachePublisher = null,
     PrefetchedExternalWork? prefetched = null,
-    ICommittedExternalWorkPublisher? committedPublisher = null) : IProcessQueuedCustody
+    ICommittedExternalWorkPublisher? committedPublisher = null,
+    EfCaseFolderHold? caseFolderHold = null) : IProcessQueuedCustody
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
@@ -33,6 +34,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
         var leaseToken = Guid.NewGuid().ToString("N");
         CustodyWorkPayload payload;
+        Guid? payloadCaseId = null;
         while (true)
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -54,6 +56,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 return;
             }
 
+            var holdKey = work.CaseId is { } heldCase ? EfCaseFolderHold.OperationKey(heldCase) : null;
             var now = timeProvider.GetUtcNow();
             if (string.Equals(work.State, "processing", StringComparison.Ordinal)
                 && work.LeaseExpiresAtUtc > now)
@@ -66,12 +69,27 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 throw new InvalidDataException(
                     $"The custody work item has unknown state '{work.State}'.");
             }
+            if (caseFolderHold is not null && work.CaseId is { } ownerId
+                && !await caseFolderHold.MayFileAsync(ownerId, cancellationToken))
+            {
+                var parked = await context.ExternalWorkItems.Where(value => value.Id == work.Id
+                        && value.State == work.State && value.LeaseToken == work.LeaseToken
+                        && context.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed"))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+                if (parked != 0) return;
+                continue;
+            }
 
             var claimed = await context.ExternalWorkItems
                 .Where(value => value.Id == work.Id
                     && value.State == work.State
                     && value.LeaseToken == work.LeaseToken
-                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc)
+                    && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc
+                    && (value.CaseId == null || !context.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed")))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(value => value.State, "processing")
                     .SetProperty(value => value.AttemptCount, value => value.AttemptCount + 1)
@@ -87,6 +105,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
             try
             {
+                payloadCaseId = work.CaseId;
                 payload = work.Kind switch
                 {
                     ExternalWorkKinds.CreateImageCaseCustody => await LoadImageCreatePayloadAsync(
@@ -128,8 +147,10 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
         try
         {
-            var leaseGuard = new CustodyEffectLeaseGuard(
-                token => workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token));
+            var leaseGuard = new CustodyEffectLeaseGuard(async token =>
+                await workStore.HoldsProcessingLeaseAsync(workId, leaseToken, token)
+                && (caseFolderHold is null || payloadCaseId is null
+                    || !await caseFolderHold.IsHeldAsync(payloadCaseId.Value, token)));
             if (payload is ImageMergePayload imageMerge)
             {
                 // The fold reads its lease just before its Box work: a wait,
@@ -271,6 +292,24 @@ internal sealed partial class EfQueuedCustodyProcessor(
         {
             await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
         }
+        catch (CaseFolderMissingException exception) when (caseFolderHold is not null && payloadCaseId is not null)
+        {
+            if (!await caseFolderHold.HoldAsync(payloadCaseId.GetValueOrDefault(), exception.FolderId, CancellationToken.None))
+            {
+                await workStore.FailProcessingAsync(workId, leaseToken, timeProvider.GetUtcNow(),
+                    GetFailureCode(exception), GetFailureReason(exception), CancellationToken.None);
+                throw;
+            }
+            await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
+            await context.ExternalWorkItems.Where(value => value.Id == workId
+                    && value.State == "processing" && value.LeaseToken == leaseToken)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(value => value.State, "pending")
+                    .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                    .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                    .SetProperty(value => value.LeaseToken, (string?)null)
+                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             await workStore.FailProcessingAsync(
@@ -284,6 +323,20 @@ internal sealed partial class EfQueuedCustodyProcessor(
         }
         catch (Exception exception)
         {
+            if (caseFolderHold is not null && payloadCaseId is { } ownerId
+                && await caseFolderHold.IsHeldAsync(ownerId, CancellationToken.None))
+            {
+                await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
+                await context.ExternalWorkItems.Where(value => value.Id == workId
+                        && value.State == "processing" && value.LeaseToken == leaseToken)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(value => value.State, "pending")
+                        .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
+                        .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
+                        .SetProperty(value => value.LeaseToken, (string?)null)
+                        .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
+                return;
+            }
             await workStore.FailProcessingAsync(
                 workId,
                 leaseToken,

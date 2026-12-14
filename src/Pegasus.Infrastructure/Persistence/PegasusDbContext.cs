@@ -1571,9 +1571,10 @@ internal sealed class ExternalWorkItemEntity
 
     /// <summary>
     /// The work an automatic request was made for, set when the request
-    /// settles; null for any other kind of work and for a request settled
-    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
-    /// typed not-valued reason.
+    /// settles. A Case-folder hold uses this field for its owning Case ID,
+    /// without taking a Case foreign-key lock in the hold transaction. Other
+    /// kinds leave it null. With <see cref="FailureReason"/> an automatic
+    /// request holds a guide's typed not-valued reason.
     /// </summary>
     public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }

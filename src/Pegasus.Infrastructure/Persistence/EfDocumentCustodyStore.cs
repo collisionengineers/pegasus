@@ -167,7 +167,7 @@ internal sealed partial class EfDocumentCustodyStore(
         }
         var pending = await PrepareAddAsync(
             context, contentStore, workflow, command, hash, now,
-            cancellationToken, quarantineArtifactStore);
+            cancellationToken, quarantineArtifactStore, dbContextFactory);
         if (filing is not null)
         {
             filing.VersionId = pending.Version.Id;
@@ -304,7 +304,7 @@ internal sealed partial class EfDocumentCustodyStore(
             workflow.Version,
             string.Empty);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore);
+            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore, dbContextFactory);
         try
         {
             var beforeVersion = workflow.Version;
@@ -2490,7 +2490,8 @@ internal sealed partial class EfDocumentCustodyStore(
         string contentHash,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null)
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null,
+        IDbContextFactory<PegasusDbContext>? dbContextFactory = null)
     {
         var staged = await StageAddAsync(
             context,
@@ -2510,13 +2511,33 @@ internal sealed partial class EfDocumentCustodyStore(
             return staged.Deferred(pendingStorageKey);
         }
 
-        await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
-            context, command.CaseId, command.OperationKey, now, cancellationToken);
-        return staged.Written(await contentStore.StoreVersionAsync(
-            staged.Address, command.Content, contentHash, cancellationToken));
+        var write = await contentStore.StoreVersionAsync(
+            staged.Address, command.Content, contentHash, cancellationToken);
+        if (write.Disposition == DocumentContentWriteDisposition.Deferred)
+        {
+            var pendingStorageKey = await StagePendingContentAsync(
+                quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            return staged.Deferred(pendingStorageKey);
+        }
+        try
+        {
+            await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
+                context, command.CaseId, command.OperationKey, now, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            if (write.Disposition == DocumentContentWriteDisposition.Created && dbContextFactory is not null)
+            {
+                if (context.Database.CurrentTransaction is { } transaction) await transaction.RollbackAsync(CancellationToken.None);
+                await DocumentContentRollback.RemoveOrphanAsync(dbContextFactory, contentStore,
+                    command.CaseId, workflow.Case.Reference, staged.Version.Id, exception);
+            }
+            throw;
+        }
+        return staged.Written(write);
     }
 
-    private static async Task<string> StagePendingContentAsync(
+    internal static async Task<string> StagePendingContentAsync(
         IIntakeQuarantineArtifactStore? quarantineArtifactStore,
         ReadOnlyMemory<byte> content,
         string contentHash,

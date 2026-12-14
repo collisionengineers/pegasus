@@ -92,6 +92,19 @@ public sealed class ServiceHealthTests
     }
 
     [Fact]
+    public void ACaseFolderHoldAppearsAsWaitingAlongsideFailedWork()
+    {
+        var held = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.CaseFolderHold, RequestOperationState.Pending, 0, false, FixedUtcNow);
+        var failed = ExternalWork(Guid.NewGuid(), ExternalWorkKinds.CreateCaseCustody, RequestOperationState.Failed, 1, true, FixedUtcNow);
+        var rows = ServiceHealthPolicy.ExternalWorkRows([held, failed]);
+        var hold = Assert.Single(rows, row => row.Service == ExternalWorkKinds.CaseFolderHold);
+        Assert.Equal(ServiceHealthState.Partial, hold.State);
+        Assert.Equal(ServiceHealthDependency.Box, hold.Dependency);
+        Assert.Equal(held.CaseReference, hold.CaseReference);
+        Assert.Contains(rows, row => row.State == ServiceHealthState.Failed);
+    }
+
+    [Fact]
     public void ExternalWorkWithoutFailuresIsOneRowNamingTheNewestEvidence()
     {
         var rows = ServiceHealthPolicy.ExternalWorkRows(

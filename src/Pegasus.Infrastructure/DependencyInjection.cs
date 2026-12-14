@@ -1186,8 +1186,18 @@ public static class DependencyInjection
             provider.GetRequiredService<IIntakeArtifactStore>(),
             provider.GetRequiredService<BoxContentClient>(),
             provider.GetService<ILogger<BoxCaseCustody>>()));
+        // The timer can publish an existing hold without resolving Box secrets;
+        // a recheck resolves the Box adapter only when that work is due.
+        services.AddSingleton(provider => new EfCaseFolderHold(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            () => provider.GetRequiredService<ICaseCustody>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<ILogger<EfCaseFolderHold>>() ?? NullLogger<EfCaseFolderHold>.Instance,
+            provider.GetService<ICaseFolderHoldSignal>(),
+            async (folderId, token) => { await provider.GetRequiredService<BoxContentClient>().ProveFolderAsync(folderId, cancellationToken: token); }));
+        services.AddSingleton<IProcessCaseFolderHold>(provider => provider.GetRequiredService<EfCaseFolderHold>());
         services.AddSingleton<IDocumentContentStore>(provider => new BoxDocumentContentStore(
-            provider.GetRequiredService<BoxContentClient>()));
+            provider.GetRequiredService<BoxContentClient>(), provider.GetRequiredService<EfCaseFolderHold>()));
         // The old-system folder search behind pegasus_old_system_folder_search:
         // Unavailable until Box:OldSystemRootFolderId names the folder.
         services.Replace(ServiceDescriptor.Singleton<IOldSystemCaseFolderSearch>(provider =>

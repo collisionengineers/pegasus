@@ -983,6 +983,52 @@ resource staleInboxAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
   }
 }
 
+// One unsampled observation per active Case hold, repeated every minute
+// by the Worker. The dimension makes Azure open and resolve an alert per Case.
+resource caseFolderHoldAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
+  name: '${prefix}-case-folder-hold'
+  location: location
+  tags: tags
+  properties: {
+    displayName: 'Pegasus Case folder filing paused'
+    description: 'Case filing is paused until its Box folder is restored.'
+    severity: 1
+    enabled: true
+    evaluationFrequency: 'PT5M'
+    scopes: [logAnalytics.id]
+    targetResourceTypes: ['Microsoft.OperationalInsights/workspaces']
+    windowSize: 'PT15M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            AppMetrics
+              | where Name == "Pegasus.CaseFolderHold.Active"
+              | extend CaseId = tostring(Properties.CaseId)
+              | where isnotempty(CaseId)
+              | summarize ActiveCount=count() by CaseId
+            '''
+          timeAggregation: 'Total'
+          metricMeasureColumn: 'ActiveCount'
+          dimensions: [
+            { name: 'CaseId', operator: 'Include', values: ['*'] }
+          ]
+          operator: 'GreaterThanOrEqual'
+          threshold: 1
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+  }
+}
+
 output webAppName string = webActivationApproved ? webApp!.name : ''
 output webAppHostName string = webActivationApproved ? webApp!.properties.defaultHostName : ''
 output webPublicOrigin string = webPublicOrigin

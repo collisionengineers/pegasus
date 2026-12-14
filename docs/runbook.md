@@ -773,6 +773,22 @@ dotnet run --project ./scripts/reference-data-loader -- apply `
    correlation id starts `ref04:<batch>:`, which equal the apply report's
    writes.
 
+## Case folder missing in Box
+
+A Case-folder hold means Box confirmed that the recorded Case folder is
+missing or trashed and the approved custody root remains readable. The
+Case's Files section and Health show it; the operations action group receives
+an alert. A 403, timeout, throttling or service error alone is not that proof.
+The hold's committed Case read requires the database's read-committed snapshot
+setting; verify it with the database check in this runbook.
+
+Find the original folder by the Case's recorded Box identity and restore it
+from the trash or move it back beneath the approved root, keeping its name and
+identity. Do not create a replacement. Pegasus checks that same folder at most
+once every ten minutes; after a successful proof it clears the hold and its
+pending filing resumes automatically. There is no manual retry for the hold.
+See [operations](operations.md#monitoring-and-alerts) for alert delivery limits.
+
 ## Approved mailbox estate
 
 Mailbox onboarding is `/Administration/Mailboxes`. Adding a mailbox there is

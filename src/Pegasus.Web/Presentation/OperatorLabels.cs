@@ -4,6 +4,7 @@ using Pegasus.Core;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -65,6 +66,7 @@ public static partial class OperatorLabels
     /// Not ready queue and the Next action name what holds the Case.
     /// </summary>
     public const string DocumentStorageFailed = "Document storage failed";
+    public const string CaseFolderFilingPaused = "Case filing paused: the Case folder is missing in Box.";
 
     /// <summary>
     /// The known principal on a pre-case record — an Image Intake or a Triage.
@@ -826,6 +828,7 @@ public static partial class OperatorLabels
         ServiceHealthPolicy.AutomationService => "Automation clients",
         null or "" => "Unknown",
         ServiceHealthPolicy.ExternalWorkService => ServiceHealthPolicy.ExternalWorkService,
+        ExternalWorkKinds.CaseFolderHold => CaseFolderFilingPaused,
         _ => area == ServiceHealthArea.Custody ? Humanise(service) : service
     };
 

@@ -17,6 +17,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Transport;
 using Pegasus.Infrastructure.Custody;
+using Pegasus.Infrastructure.Persistence;
 using System.Runtime.ExceptionServices;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
@@ -66,7 +67,8 @@ public sealed partial class PendingWorkRecoveryFunction(
     TimeProvider timeProvider,
     ILogger<PendingWorkRecoveryFunction> logger,
     PhotoCaptureWorkerGate? photoCaptureGate = null,
-    SettlePhotoCaptures? settlePhotoCaptures = null)
+    SettlePhotoCaptures? settlePhotoCaptures = null,
+    EfCaseFolderHold? caseFolderHold = null)
 {
     /// <summary>The folded jobs run on every minute that divides by this.</summary>
     private const int FoldedJobMinuteInterval = 5;
@@ -105,6 +107,10 @@ public sealed partial class PendingWorkRecoveryFunction(
         var foldedFailures = new List<ExceptionDispatchInfo>();
         try
         {
+            if (caseFolderHold is not null)
+            {
+                await RunFoldedJobAsync("case-folder holds", caseFolderHold.PublishActiveAsync, foldedFailures, cancellationToken);
+            }
             if (photoCaptureGate is { Enabled: true } && settlePhotoCaptures is not null)
             {
                 // A photo link's capture settles here on every minute:

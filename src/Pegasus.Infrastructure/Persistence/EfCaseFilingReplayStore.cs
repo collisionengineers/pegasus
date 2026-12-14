@@ -106,6 +106,10 @@ internal sealed class EfCaseFilingReplayStore(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var automaticStates = IntakePromotionTarget.AutomaticPromotionEligibleStates;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // A failed intake linked by staff waits without consuming a replay attempt or page slot.
+        var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
+            .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value)
+            .ToArrayAsync(cancellationToken);
         // Each work item beside the receipt it files for. A completed item
         // names its receipt; a failed mailbox item is matched to the receipt
         // of the same message. The two are separate reads joined to the
@@ -140,6 +144,7 @@ internal sealed class EfCaseFilingReplayStore(
                 on association.CaseId equals workflowRow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             where association.IsActive
+                && (work.State != "failed" || !heldCases.Contains(association.CaseId))
                 && (stagedReceiptId == null || (work.StagedReceiptId == stagedReceiptId && work.State == "failed"))
                 && (work.State == "completed"
                     || (work.State == "failed"

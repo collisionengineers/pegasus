@@ -338,6 +338,7 @@ internal sealed class EfAutomaticRequestStore(
         var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
         var settled = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.OperationKey == operationKey
+                && WorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Completed
                 && item.WorkId != null
                 && selectedWorkIds.Contains(item.WorkId.Value))
@@ -530,7 +531,7 @@ internal sealed class EfAutomaticRequestStore(
 
         var operationKey = OperationKey(kind, workflow.CaseId);
         var request = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.OperationKey == operationKey)
+            .Where(item => item.OperationKey == operationKey && WorkKinds.Contains(item.Kind))
             .Select(item => new { item.AttemptCount, item.FailureCode, item.WorkId })
             .SingleOrDefaultAsync(cancellationToken);
         // A request asked again is for the work its first ask began on, so

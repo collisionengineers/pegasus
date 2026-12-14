@@ -66,19 +66,26 @@ beneath the configured root; what custody writes is in
 
 ## Monitoring and alerts
 
-All seven rules page the action group `pegasus-prod-operations`, which has one
-e-mail receiver, the release input `PEGASUS_ALERT_EMAIL`
+All eight rules page the action group `pegasus-prod-operations`, which has the
+release input `PEGASUS_ALERT_EMAIL` and optional `PEGASUS_ALERT_EMAIL_SECOND`
 (`infra/modules/platform.bicep`).
 
 | Rule | Severity | Fires when | Auto-resolves |
 | --- | --- | --- | --- |
 | `pegasus-prod-web-http5xx` | 1 | The Web App returns more than one HTTP 5xx in five minutes | Yes |
 | `pegasus-prod-web-readiness` | 1 | Three or more failed `/health/ready` probes in 15 minutes | Yes |
+| `pegasus-prod-case-folder-hold` | 1 | A Case's recorded Box folder is confirmed absent or trashed and its approved root is readable | Yes, after the hold signal stops |
 | `pegasus-prod-stale-inbox` | 1 | Three or more failed `PendingWorkRecoveryFunction` runs in 15 minutes | Yes |
 | `pegasus-prod-application-exceptions` | 2 | Every 15 minutes over 30: a correlated Web or Worker exception on a failed operation, one exception signature on three or more operations, or an uncorrelated signature in three or more minutes | Yes |
 | `pegasus-prod-matching-failures` | 2 | Three or more image or Triage pairing step failures in 15 minutes | Yes |
 | `pegasus-prod-chasing-failures` | 2 | One or more due-work sweep failures, or sweeps over their 60-second budget, in an hour | Yes |
 | `pegasus-prod-telemetry-daily-cap` | 3 | Billable ingestion since 00:00Z reaches 80 % of the 0.5 GB daily cap (`telemetryDailyCapGb`, set on the component and the workspace) | No |
+
+The Case-folder rule uses an unsampled metric for each active hold, split by
+Case. The Worker repeats it while the durable hold exists; the alert uses the
+existing operations action group. Delivery is best effort: the daily telemetry
+cap or an outage can prevent e-mail, while the hold remains visible on Files
+and Health. Provisioning the rule requires a provisioning release.
 
 Log Analytics keeps 31 days, and the portal's own 90 % cap warning e-mail
 stays. The budget `pegasus-prod-monthly` is 75 a month on the resource group,

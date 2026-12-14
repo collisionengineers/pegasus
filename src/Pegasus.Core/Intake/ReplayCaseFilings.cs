@@ -67,8 +67,8 @@ public interface ICaseFilingReplayStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// One page, in one statement, of up to <paramref name="maximumItems"/>
-    /// receipts strictly after <paramref name="after"/> in
+    /// One page of up to <paramref name="maximumItems"/> receipts, excluding
+    /// failed intakes linked to Cases whose filing is held, strictly after <paramref name="after"/> in
     /// (<c>LinkedAtUtc</c>, receipt) order: each actively associated with a
     /// Case <see cref="CaseFilingTargetRule"/> answers Current for, with a
     /// completed evaluation and a retained source the filer can file, not a
@@ -339,8 +339,8 @@ public sealed class ReplayCaseFilings(
 
     /// <summary>
     /// Pages from the oldest association until <paramref name="maximumItems"/>
-    /// candidates are due or the listing ends; one page is two statements at
-    /// most whatever the backlog.
+    /// candidates are due or the listing ends; one page has a bounded number
+    /// of statements whatever the backlog.
     /// </summary>
     private async Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         int maximumItems,
