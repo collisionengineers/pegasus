@@ -78,8 +78,8 @@ public sealed record LogicalDocumentVersionRead(
 /// <summary>
 /// The derived copies kept in the content cache beside one authorised
 /// version: read one by its variant name (<c>null</c> when none is held), or
-/// keep one. The bytes are never the version's own content, and losing one
-/// only means it is made again.
+/// keep one, which throws when it could not be kept. The bytes are never the
+/// version's own content, and losing one only means it is made again.
 /// </summary>
 public sealed record VersionDerivedCopies(
     Func<string, CancellationToken, Task<byte[]?>> ReadAsync,
@@ -628,10 +628,13 @@ public sealed record ManagedDocumentContentRead(
 public interface IReadCachedDocumentVersions
 {
     /// <summary>
-    /// The derived copies of one version of a Case the caller has already
-    /// authorised, or <c>null</c> when the reader keeps none.
+    /// The derived copies of versions of a Case the caller has already
+    /// authorised, by version. What is kept for all of them is looked up
+    /// together, on the first read. Empty when the reader keeps none.
     /// </summary>
-    VersionDerivedCopies? DerivedCopiesOf(ActionActor actor, Guid versionId) => null;
+    IReadOnlyDictionary<Guid, VersionDerivedCopies> DerivedCopiesOf(
+        ActionActor actor, IReadOnlyList<Guid> versionIds) =>
+        new Dictionary<Guid, VersionDerivedCopies>();
 
     /// <summary>
     /// The version's content, verified against its custody hash and length,

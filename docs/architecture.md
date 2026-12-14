@@ -385,7 +385,8 @@ Where a change belongs:
   reads only its range, pinned to the ETag verified at publication. A report's
   print picture of a photograph is kept there too, beside its version, under its
   rotation, crop, size and the build that made it; a render that finds it reads
-  no source, writes what it made after it has printed, and an unused picture
+  no source and writes what it made after it has printed (one writer at a time;
+  a render that finds it busy keeps nothing), and an unused picture
   goes after 24 hours, as a prepared thumbnail does. **Why.** The cache never
   fails or stalls a filing, a slice cannot be checked against the whole file's
   hash, and a repeat render need not decode the same photograph again.

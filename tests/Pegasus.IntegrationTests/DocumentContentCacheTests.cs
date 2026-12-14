@@ -2375,7 +2375,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     /// A prepared handle reads a cached original into memory, and offers
     /// derived copies of its own version only: none where the version is not
     /// served under the identity asked for. A kept copy is read back under its
-    /// own version and name, and lives a day unread.
+    /// own version and name, and lives a day unread. What is kept is loaded
+    /// with the other lookups, so a copy that is not held costs no call.
     /// </summary>
     [Fact]
     public async Task APreparedHandleReadsACachedOriginalIntoMemoryAndKeepsCopiesForItsOwnVersion()
@@ -2385,8 +2386,13 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         {
             var images = await AddVersionsAsync(estate, "second pinned image");
             await using var scope = estate.Database.CreateAsyncScope();
+            var commands = new SqlStatementCounter();
             var store = new CachedDocumentContentStore(
-                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
                 new NamedCacheContainer(),
                 new BoxContentClient(BoxOptions(), new HttpClient(estate.Box), new Header(), estate.Clock, TimeProviderMemoryCache.Create(estate.Clock)),
                 estate.Clock);
@@ -2416,14 +2422,31 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             }
             Assert.Null(prepared[2].DerivedCopies);
             Assert.Null(prepared[3].DerivedCopies);
-            var copies = prepared[0].DerivedCopies!;
             var picture = "a print picture"u8.ToArray();
-            Assert.Null(await copies.ReadAsync("print-one", CancellationToken.None));
-            await copies.KeepAsync("print-one", picture, CancellationToken.None);
-
-            Assert.Equal(picture, await copies.ReadAsync("print-one", CancellationToken.None));
-            Assert.Null(await copies.ReadAsync("print-two", CancellationToken.None));
+            commands.Reset();
+            Assert.Null(await prepared[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
             Assert.Null(await prepared[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count == 0, commands.Describe());
+            await prepared[0].DerivedCopies!.KeepAsync("print-one", picture, CancellationToken.None);
+
+            commands.Reset();
+            var again = await store.PrepareAsync(
+                first.Actor, first.CaseId!.Value, versions, CancellationToken.None);
+            Assert.Equal(picture, await again[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await again[0].DerivedCopies!.ReadAsync("print-two", CancellationToken.None));
+            Assert.Null(await again[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 2, commands.Describe());
+            // The same for versions the caller authorised itself (a preview):
+            // one lookup for all of them.
+            commands.Reset();
+            var byVersion = store.DerivedCopiesOf(
+                first.Actor, [first.VersionId!.Value, second.VersionId!.Value]);
+            Assert.Equal(0, commands.Count);
+            Assert.Equal(
+                picture,
+                await byVersion[first.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await byVersion[second.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
             await using (var db = await estate.Database.CreateContextAsync())
             {
                 var entry = await db.Set<DocumentContentCacheEntryEntity>()

@@ -124,23 +124,57 @@ internal sealed partial class CachedDocumentContentStore(
     /// <summary>The derived entries of this same cache, over the same container.</summary>
     private DocumentThumbnailCache Derived => new(dbContextFactory, container, timeProvider);
 
+    public IReadOnlyDictionary<Guid, VersionDerivedCopies> DerivedCopiesOf(
+        ActionActor actor, IReadOnlyList<Guid> versionIds)
+    {
+        ArgumentNullException.ThrowIfNull(versionIds);
+        var ids = versionIds.Distinct().ToArray();
+        // One lookup for all of them, shared, and made by the first read. It
+        // runs without any one caller's token; each read waits with its own.
+        var entries = new Lazy<Task<ILookup<Guid, DocumentContentCacheEntryEntity>>>(async () =>
+            (await LoadReportEntriesAsync(ids, CancellationToken.None))
+                .ToLookup(entry => entry.DocumentVersionId!.Value));
+        return ids.ToDictionary(
+            id => id,
+            id => DerivedCopies(actor, id, async token => (await entries.Value.WaitAsync(token))[id]));
+    }
+
     /// <summary>
-    /// A cached copy that cannot be read is a miss, as a cached original is:
-    /// the caller makes the picture again from the version itself.
+    /// One version's derived copies, read from entries the caller loads with
+    /// its other versions', so a copy that is not held costs no call of its own.
     /// </summary>
-    public VersionDerivedCopies DerivedCopiesOf(ActionActor actor, Guid versionId) => new(
+    private VersionDerivedCopies DerivedCopies(
+        ActionActor actor,
+        Guid versionId,
+        Func<CancellationToken, Task<IEnumerable<DocumentContentCacheEntryEntity>>> entries) => new(
         async (variant, token) =>
+            (await entries(token)).FirstOrDefault(entry => entry.Variant == variant) is { } entry
+                ? await Derived.TryReadLoadedAsync(actor, entry, token)
+                : null,
+        async (variant, content, token) =>
         {
-            try
+            if (!await Derived.WriteAsync(versionId, variant, content, token))
             {
-                return await Derived.TryReadAsync(actor, versionId, variant, token);
+                throw new IOException("The print picture could not be kept in the content cache.");
             }
-            catch (Exception exception) when (exception is RequestFailedException or IOException)
-            {
-                return null;
-            }
-        },
-        (variant, content, token) => Derived.WriteAsync(versionId, variant, content, token));
+        });
+
+    /// <summary>
+    /// The entries a report's photographs are served from, in one query: the
+    /// content itself and the print pictures kept beside it.
+    /// </summary>
+    private async Task<DocumentContentCacheEntryEntity[]> LoadReportEntriesAsync(
+        Guid[] versionIds,
+        CancellationToken cancellationToken)
+    {
+        var printPrefix = Reports.ReportPhotoPreparation.KeptPrefix;
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Set<DocumentContentCacheEntryEntity>().AsNoTracking()
+            .Where(value => (value.Variant == OriginalVariant || value.Variant.StartsWith(printPrefix))
+                && value.DocumentVersionId != null
+                && versionIds.Contains(value.DocumentVersionId.Value))
+            .ToArrayAsync(cancellationToken);
+    }
 
     public async Task<LogicalDocumentContent> OpenAsync(
         ReadLogicalDocumentVersionRequest request,
@@ -229,7 +263,11 @@ internal sealed partial class CachedDocumentContentStore(
 
         var versionIds = requests.Select(request => request.VersionId!.Value).Distinct().ToArray();
         var authorized = await ResolveAuthorizedVersionsAsync(caseId, versionIds, cancellationToken);
-        var entries = await LoadOriginalEntriesAsync(versionIds, cancellationToken);
+        var loaded = await LoadReportEntriesAsync(versionIds, cancellationToken);
+        var entries = loaded.Where(value => value.Variant == OriginalVariant)
+            .ToDictionary(value => value.DocumentVersionId!.Value);
+        var kept = loaded.Where(value => value.Variant != OriginalVariant)
+            .ToLookup(value => value.DocumentVersionId!.Value);
 
         var prepared = new PreparedLogicalDocumentRead[requests.Length];
         for (var index = 0; index < requests.Length; index++)
@@ -263,7 +301,7 @@ internal sealed partial class CachedDocumentContentStore(
                 && row.Version.DocumentId == request.DocumentId
                 && row.Version.ContentLength == request.ExpectedContentLength
                 && FixedHashEquals(row.Version.Sha256, request.ExpectedSha256)
-                    ? DerivedCopiesOf(actor, row.Version.Id)
+                    ? DerivedCopies(actor, row.Version.Id, _ => Task.FromResult(kept[row.Version.Id]))
                     : null);
         }
         return prepared;
@@ -1607,15 +1645,37 @@ internal sealed class DocumentThumbnailCache(
         string variant,
         CancellationToken cancellationToken)
     {
-        using var cacheRead = TimedAsThumbnail(variant, "document.thumbnail.cache.read");
+        using var cacheRead = DocumentReadTelemetry.Start("document.thumbnail.cache.read");
         CachedDocumentContentStore.RequireStaffRight(actor);
         var now = timeProvider.GetUtcNow();
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         var entry = await Query(db, versionId, variant).AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
-        if (entry is null
-            || !await CachedDocumentContentStore.TryTouchAsync(
-                db, entry, IdleLifetimeOf(variant), now, cancellationToken))
+        return entry is null ? null : await ReadEntryAsync(db, entry, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// A copy by an entry the caller loaded with its others. It reads no row of
+    /// its own, and is part of the caller's own stage rather than a timed one.
+    /// </summary>
+    public async Task<byte[]?> TryReadLoadedAsync(
+        ActionActor actor,
+        DocumentContentCacheEntryEntity entry,
+        CancellationToken cancellationToken)
+    {
+        CachedDocumentContentStore.RequireStaffRight(actor);
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadEntryAsync(db, entry, timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    private async Task<byte[]?> ReadEntryAsync(
+        PegasusDbContext db,
+        DocumentContentCacheEntryEntity entry,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!await CachedDocumentContentStore.TryTouchAsync(
+                db, entry, IdleLifetimeOf(entry.Variant), now, cancellationToken))
         {
             return null;
         }
@@ -1646,15 +1706,20 @@ internal sealed class DocumentThumbnailCache(
 
     /// <summary>
     /// Records one rendering. Best effort: the caller already holds the bytes,
-    /// so a lost race writes nothing rather than failing the preview.
+    /// so a lost race writes nothing rather than failing the preview. False
+    /// when the store or the database refused it.
     /// </summary>
-    public async Task WriteAsync(
+    public async Task<bool> WriteAsync(
         Guid versionId,
         string variant,
         byte[] content,
         CancellationToken cancellationToken)
     {
-        using var cacheWrite = TimedAsThumbnail(variant, "document.thumbnail.cache.write");
+        // A report's print picture is no thumbnail, and is written after the
+        // render, so it is not timed as one.
+        using var cacheWrite = variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
+            ? null
+            : DocumentReadTelemetry.Start("document.thumbnail.cache.write");
         var now = timeProvider.GetUtcNow();
         var identity = $"{CachedDocumentContentStore.CachePrefix}document-versions/{versionId:D}/{variant}";
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -1663,7 +1728,7 @@ internal sealed class DocumentThumbnailCache(
         {
             // A cleanup pass holds this entry and is about to remove the object
             // its row names, so publishing now would leave an orphan behind it.
-            return;
+            return true;
         }
         var hash = Sha256Hex(content);
         try
@@ -1704,28 +1769,22 @@ internal sealed class DocumentThumbnailCache(
                 entry.ConcurrencyToken = Guid.NewGuid();
             }
             await db.SaveChangesAsync(cancellationToken);
+            return true;
         }
         catch (DbUpdateException)
         {
             // A concurrent derivation recorded the same variant first. It named
             // the same object and the same bytes, so there is nothing to fix.
             db.ChangeTracker.Clear();
+            return false;
         }
         catch (RequestFailedException)
         {
             // The rendering is served from memory either way, and the next read
             // derives it again.
+            return false;
         }
     }
-
-    /// <summary>
-    /// A report's print picture is no thumbnail, and is read and written
-    /// around report.photos.prepare, so it is not timed as one.
-    /// </summary>
-    private static System.Diagnostics.Activity? TimedAsThumbnail(string variant, string span) =>
-        variant.StartsWith(Reports.ReportPhotoPreparation.KeptPrefix, StringComparison.Ordinal)
-            ? null
-            : DocumentReadTelemetry.Start(span);
 
     private static IQueryable<DocumentContentCacheEntryEntity> Query(
         PegasusDbContext db,

@@ -21,6 +21,9 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
     IMemoryCache cache,
     ILogger<QuestPdfAssessmentReportRenderer>? logger = null) : IAssessmentReportRenderer
 {
+    // 1 while the process's one writer of kept print pictures is running.
+    private int keeping;
+
     /// <summary>How many prepared signatures are kept: the most recently prepared.</summary>
     internal const int SignatureCapacity = 16;
 
@@ -33,7 +36,9 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
     /// 12 MP source decoded at half scale for a 2000 px page is 12 MB; a tight
     /// crop forces the whole 48 MB) and the output bitmap (up to 16 MB): about
     /// 60 MB for two ordinary photos and about 150 MB at worst. The gate admits
-    /// one render at a time, so that is the process's whole image memory.
+    /// one render at a time, so that is the image memory of the render in
+    /// progress. Beyond it, the process holds at most one earlier report's
+    /// finished pictures while they are written to the content cache.
     /// </summary>
     internal const int ImagesPreparedAtOnce = 2;
 
@@ -208,10 +213,12 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
                 }
                 photos[index] = new PreparedReportPhoto(page, photo.FullPage);
             }).ConfigureAwait(false);
-        if (!made.IsEmpty)
+        // Not awaited: the render has its pictures, and only a later one reads
+        // these. One writer at a time in the process, so no more than one
+        // report's pictures are ever held beyond the render in progress; a
+        // render that finds it busy keeps nothing.
+        if (!made.IsEmpty && Interlocked.CompareExchange(ref keeping, 1, 0) == 0)
         {
-            // Not awaited: the render has its pictures, and the next one is
-            // the only thing that reads these.
             _ = KeepAsync([.. made]);
         }
         return new(leadImage, photos, SignatureFor(snapshot.Signatory), ReportResources.Logo());
@@ -219,13 +226,32 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
 
     private sealed record MadePicture(VersionDerivedCopies Copies, string Variant, byte[] Content);
 
-    private static async Task<byte[]?> ReadKeptAsync(
-        ReportImageEvidence photo, float? slotHeight, CancellationToken cancellationToken) =>
-        photo.Content.DerivedCopies is { } copies
-            ? await copies.ReadAsync(
+    /// <summary>
+    /// The kept picture, or <c>null</c> to make it from the image: a copy that
+    /// cannot be read, whatever the reason, never fails a report.
+    /// </summary>
+    private async Task<byte[]?> ReadKeptAsync(
+        ReportImageEvidence photo, float? slotHeight, CancellationToken cancellationToken)
+    {
+        if (photo.Content.DerivedCopies is not { } copies)
+        {
+            return null;
+        }
+        try
+        {
+            return await copies.ReadAsync(
                 ReportPhotoPreparation.KeptVariant(photo.Sha256, photo.Rotation, photo.AppliedCrop, slotHeight),
-                cancellationToken).ConfigureAwait(false)
-            : null;
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            if (logger is not null)
+            {
+                LogPictureNotRead(logger, exception);
+            }
+            return null;
+        }
+    }
 
     private static byte[] Prepare(
         byte[] content,
@@ -253,24 +279,32 @@ internal sealed partial class QuestPdfAssessmentReportRenderer(
     /// </summary>
     private async Task KeepAsync(IReadOnlyList<MadePicture> made)
     {
-        foreach (var picture in made)
+        try
         {
-            try
+            foreach (var picture in made)
             {
                 using var bounded = new CancellationTokenSource(CachedDocumentContentStore.FilingPublishTimeout);
                 await picture.Copies.KeepAsync(picture.Variant, picture.Content, bounded.Token)
                     .ConfigureAwait(false);
             }
-            catch (Exception exception)
+        }
+        catch (Exception exception)
+        {
+            if (logger is not null)
             {
-                if (logger is not null)
-                {
-                    LogPictureNotKept(logger, exception);
-                }
-                return;
+                LogPictureNotKept(logger, exception);
             }
         }
+        finally
+        {
+            Interlocked.Exchange(ref keeping, 0);
+        }
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "A kept print picture could not be read from the content cache, so it is prepared again.")]
+    private static partial void LogPictureNotRead(ILogger logger, Exception exception);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
