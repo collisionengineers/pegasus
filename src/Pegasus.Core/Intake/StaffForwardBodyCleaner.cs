@@ -184,7 +184,7 @@ public static partial class StaffForwardBodyCleaner
         SenderHeaderLineRegex().Matches(body).Any(line =>
             !blocks.Any(block => line.Index >= block.Index && line.Index < block.Index + block.Length));
 
-    [GeneratedRegex(@"(?im)^[ \t]*(?:>[ \t]*)*(?:from|von|de):", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?im)^[^\S\r\n>*]*(?:[>*][^\S\r\n]*)*(?:(?:from|von|de)[^\S\r\n]*:|on[^\r\n]*\bwrote[^\S\r\n]*:)", RegexOptions.CultureInvariant)]
     private static partial Regex SenderHeaderLineRegex();
 
     /// <summary>
