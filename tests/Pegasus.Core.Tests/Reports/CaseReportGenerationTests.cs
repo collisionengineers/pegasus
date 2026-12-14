@@ -1070,7 +1070,23 @@ public sealed class CaseReportGenerationTests
         var spans = new List<System.Diagnostics.Activity>();
         using var scope = new System.Diagnostics.Activity(nameof(AnAlreadyConfirmedArtifactIsReplayedWithoutRendering))
             .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
-        using var listener = new System.Diagnostics.ActivityListener
+        using var listener = ListenToReport(scope, spans);
+
+        var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
+
+        Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+        Assert.Equal(["report.freeze", "report.artifact"], spans.Select(item => item.DisplayName));
+        Assert.Equal("AssessmentReport", spans[1].GetTagItem("artifact.kind"));
+        Assert.Same(spans[1], spans[0].Parent);
+        Assert.Same(spans[0], store.FreezeActivity);
+    }
+
+    private static System.Diagnostics.ActivityListener ListenToReport(
+        System.Diagnostics.Activity scope, List<System.Diagnostics.Activity> spans)
+    {
+        var listener = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
             Sample = static (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
@@ -1081,16 +1097,7 @@ public sealed class CaseReportGenerationTests
             },
         };
         System.Diagnostics.ActivitySource.AddActivityListener(listener);
-
-        var result = await Use(store, renderer, custody).ExecuteAsync(Request(), default);
-
-        Assert.Equal(CaseReportGenerationOutcome.Generated, result.Outcome);
-        Assert.Empty(renderer.Kinds);
-        Assert.Equal(0, custody.Calls);
-        var artifact = Assert.Single(spans);
-        Assert.Equal("report.artifact", artifact.DisplayName);
-        Assert.Equal("AssessmentReport", artifact.GetTagItem("artifact.kind"));
-        Assert.Same(artifact, store.FreezeActivity);
+        return listener;
     }
 
     [Fact]
@@ -1126,6 +1133,11 @@ public sealed class CaseReportGenerationTests
         var custody = new RecordingCustody();
         var generate = Use(store, new RecordingRenderer(), custody);
 
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(BeginBatchIsCustodysDocumentBatch))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+        using var resource = DocumentReadTelemetry.Start("web.case.resource");
         await using (generate.BeginBatch())
         {
             await generate.ExecuteAsync(Request(), default);
@@ -1137,6 +1149,66 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(1, custody.BatchesBegun);
         Assert.Equal([1, 1], custody.BatchDepthAtRetain);
         Assert.Equal(0, custody.OpenBatches);
+        Assert.Same(resource, System.Diagnostics.Activity.Current);
+        var disposal = Assert.Single(spans, item => item.DisplayName == "report.batch.dispose");
+        Assert.Same(scope, disposal.Parent);
+        Assert.Empty(disposal.TagObjects);
+        foreach (var kind in new[] { "AssessmentReport", "FeeNote" })
+        {
+            var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact"
+                && item.GetTagItem("artifact.kind") as string == kind);
+            var phases = spans.Where(item => item.Parent == artifact).ToArray();
+            Assert.Equal(["report.freeze", "report.custody.lookup", "report.compose", "report.confirm"],
+                phases.Select(item => item.DisplayName));
+            Assert.All(phases, phase => Assert.Equal(kind, phase.GetTagItem("artifact.kind")));
+        }
+    }
+
+    [Fact]
+    public async Task AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException()
+    {
+        var failure = new InvalidOperationException("Version changed.");
+        var store = new FakeStore { FreezeException = failure };
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AThrowingFreezeEndsReportFreezeOnceWithErrorStatusAndRethrowsTheSameException))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Use(store, new RecordingRenderer(), new RecordingCustody()).ExecuteAsync(Request(), default));
+
+        Assert.Same(failure, thrown);
+        var freeze = Assert.Single(spans, item => item.DisplayName == "report.freeze");
+        var artifact = Assert.Single(spans, item => item.DisplayName == "report.artifact");
+        Assert.Same(artifact, freeze.Parent);
+        Assert.Equal("AssessmentReport", freeze.GetTagItem("artifact.kind"));
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, freeze.Status);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, artifact.Status);
+    }
+
+    [Fact]
+    public async Task AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus()
+    {
+        var failure = new IOException("Cache publish failed.");
+        var custody = new RecordingCustody { DisposeBatchException = failure };
+        var generate = Use(new FakeStore(), new RecordingRenderer(), custody);
+        var spans = new List<System.Diagnostics.Activity>();
+        using var scope = new System.Diagnostics.Activity(nameof(AFailingBatchDisposeStillThrowsAndRecordsTheTimedPhaseWithErrorStatus))
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var listener = ListenToReport(scope, spans);
+
+        var thrown = await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            await using (generate.BeginBatch())
+            {
+            }
+        });
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(0, custody.OpenBatches);
+        var disposal = Assert.Single(spans, item => item.DisplayName == "report.batch.dispose");
+        Assert.Same(scope, disposal.Parent);
+        Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, disposal.Status);
     }
 
     /// <summary>
@@ -1842,6 +1914,8 @@ public sealed class CaseReportGenerationTests
 
         public CaseReportFreezeResult? Freeze { get; init; }
 
+        public Exception? FreezeException { get; init; }
+
         public Guid? PendingDocumentId { get; init; }
 
         public Guid? PendingVersionId { get; init; }
@@ -1861,6 +1935,10 @@ public sealed class CaseReportGenerationTests
             Sequence.Add("freeze");
             FreezeActivity = System.Diagnostics.Activity.Current;
             Freezes.Add(request);
+            if (FreezeException is { } failure)
+            {
+                return Task.FromException<CaseReportFreezeResult>(failure);
+            }
             if (Freeze is not null)
             {
                 return Task.FromResult(Freeze);
@@ -2018,6 +2096,8 @@ public sealed class CaseReportGenerationTests
         /// <summary>How many batches were open when each retain ran.</summary>
         public List<int> BatchDepthAtRetain { get; } = [];
 
+        public Exception? DisposeBatchException { get; init; }
+
         public Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
@@ -2040,7 +2120,9 @@ public sealed class CaseReportGenerationTests
             public ValueTask DisposeAsync()
             {
                 custody.OpenBatches--;
-                return ValueTask.CompletedTask;
+                return custody.DisposeBatchException is { } failure
+                    ? ValueTask.FromException(failure)
+                    : ValueTask.CompletedTask;
             }
         }
     }

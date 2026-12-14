@@ -1222,9 +1222,22 @@ read counts as lower bounds.
   including Entity Framework's own service provider) and `first connection`
   (the managed-identity token and the SQL login). Query:
   `AppTraces | where Message startswith "Startup warm-up step model" | project TimeGenerated, Message`.
-- **Report phases.** Generate records `report.artifact`, `report.gate.wait`,
-  `report.photos.prepare`, `report.pdf.generate`, `report.estimate.render`,
-  `report.custody.stage` and `report.custody.box` as dependencies. Query:
+- **Report phases.** Generate records one `report.artifact` per document.
+  Its dependencies time `report.freeze`, `report.custody.lookup`,
+  `report.compose`, `report.gate.wait`, `report.photos.prepare`,
+  `report.pdf.generate`, `report.estimate.render`, `report.custody.stage`,
+  `report.custody.record`, `report.custody.box`, `report.custody.confirm`,
+  `report.custody.publish` and `report.confirm` when reached.
+  Within freeze, `report.freeze.lookup` and `report.freeze.replay` are the
+  operation checks before and after locking. `report.freeze.inputs` reads
+  the projection, `report.freeze.sources` and `report.freeze.signatory`
+  recheck it and `report.freeze.record` reads back the committed generation.
+  `report.freeze.lock`, `report.custody.lock` and `report.confirm.lock`
+  include the SQL round trip per lock attempt within their parent. Avoid
+  adding nested durations to their parents. Publish measures the time the
+  caller spends starting or awaiting the cache copy. `report.batch.dispose`
+  measures the final wait once per request batch outside the artifacts,
+  with no artifact kind. Read the weekly groups with
   `AppDependencies | where DependencyType == "Pegasus.Report" | summarize n=count(), p50=percentile(DurationMs,50), p95=percentile(DurationMs,95) by Name, tostring(Properties["artifact.kind"])`.
   Photo preparation properties include `photo.count`, `photo.cache_hits` and
   `photo.cache_misses`; a miss is a cache outcome, not a count of Box requests.
