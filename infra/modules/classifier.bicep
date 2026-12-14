@@ -73,6 +73,8 @@ resource classifierPackageContainer 'Microsoft.Storage/storageAccounts/blobServi
   properties: { publicAccess: 'None' }
 }
 
+// The Web writes sweep-requested; the classifier records last-scheduled-sweep.
+// Its existing Storage Blob Data Owner role also covers this container.
 resource classifierRequestsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: classifierBlobService
   name: 'classifier-requests'

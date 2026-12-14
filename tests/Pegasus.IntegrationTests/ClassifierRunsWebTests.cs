@@ -121,6 +121,17 @@ public sealed partial class ClassifierRunsWebTests
     }
 
     [Fact]
+    public async Task TestInstanceAdministratorCannotPostAStartRequest()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", token)]));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
     public async Task AdministratorPostNeedsAntiforgery()
     {
         using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);

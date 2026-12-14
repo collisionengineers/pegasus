@@ -904,8 +904,10 @@ categories are [mailbox](mailbox.md)'s. Source:
   If request storage is unavailable, scheduled sweeps still run. A lost
   delete response or an unavailable Pegasus can consume a request without a
   completed sweep; the next scheduled sweep still runs. A tick
-  without a request or scheduled sweep reads the marker and makes no Pegasus
-  call; the Functions host also persists timer status. The test instance's
+  without a request or scheduled sweep reads the request marker and the last
+  scheduled sweep slot, and makes no Pegasus call; the Functions host also
+  persists timer status. The classifier records the current slot before a
+  scheduled sweep and uses its in-process slot if storage cannot be reached. The test instance's
   local timer does not read request markers, so its page has no start control. The first press is in the production release
   smoke. Activation and dry run are deployment parameters;
   activation is off unless approved. Production runs in write mode; dry run
