@@ -3,20 +3,28 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Notifications;
 using Pegasus.Core.ReleaseNotes;
+using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web;
+using Pegasus.Web.Authentication;
 using Pegasus.Web.Pages;
 using Pegasus.Web.PhotoCapture;
 using Pegasus.Web.Presentation;
@@ -882,6 +890,193 @@ public sealed class ShellAndStatusPageWebTests
             $"<a class=\"btn btn--primary\" href=\"/\">Return to {OperatorLabels.Nav.WorkCentre}</a>",
             html,
             StringComparison.Ordinal);
+    }
+
+    private static readonly StaffRole[] BannerTestAdministratorRoles = [StaffRole.Administrator];
+
+    [Fact]
+    public async Task DevelopmentOfflineRendersTheTestEnvironmentBannerOnceOnShellSignInAndImagesWindow()
+    {
+        var expectedBanner =
+            $"<div class=\"env-banner\" data-test-environment-banner>{OperatorLabels.Shell.TestEnvironment}</div>";
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await CreateCaseForImagesWindowAsync(
+            factory.Services,
+            DevelopmentOfflineIdentity.AdministratorId,
+            "banner-dev-images-window");
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var shellResponse = await client.GetAsync("/");
+        shellResponse.EnsureSuccessStatusCode();
+        var shellHtml = await shellResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("data-app-shell", shellHtml, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Count(shellHtml, Regex.Escape(expectedBanner), RegexOptions.CultureInvariant));
+        Assert.Equal(1, Regex.Count(shellHtml, Regex.Escape(OperatorLabels.Shell.TestEnvironment), RegexOptions.CultureInvariant));
+
+        using var signInRequest = new HttpRequestMessage(HttpMethod.Get, "/Account/SignIn");
+        signInRequest.Headers.Add("X-Test-Anonymous", "1");
+        using var signInResponse = await client.SendAsync(signInRequest);
+        Assert.Equal(HttpStatusCode.OK, signInResponse.StatusCode);
+        var signInHtml = await signInResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("class=\"external-shell\"", signInHtml, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Count(signInHtml, Regex.Escape(expectedBanner), RegexOptions.CultureInvariant));
+        Assert.Equal(1, Regex.Count(signInHtml, Regex.Escape(OperatorLabels.Shell.TestEnvironment), RegexOptions.CultureInvariant));
+
+        using var imagesResponse = await client.GetAsync($"/Cases/{caseId:D}/Images");
+        Assert.Equal(HttpStatusCode.OK, imagesResponse.StatusCode);
+        var imagesHtml = await imagesResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("class=\"case-images-window\"", imagesHtml, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Count(imagesHtml, Regex.Escape(expectedBanner), RegexOptions.CultureInvariant));
+        Assert.Equal(1, Regex.Count(imagesHtml, Regex.Escape(OperatorLabels.Shell.TestEnvironment), RegexOptions.CultureInvariant));
+    }
+
+    [Fact]
+    public async Task ProductionProfileRendersNoTestEnvironmentBannerOnShellSignInOrImagesWindow()
+    {
+        const string userName = "production-banner-check-user";
+        const string password = "correct horse battery staple";
+        var userId = Guid.NewGuid();
+        await using var testDatabase = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        using var factory = new ConfiguredWebApplicationFactory(
+            "Production",
+            new Dictionary<string, string?>
+            {
+                [WebRuntimeProfile.ConfigurationKey] = WebRuntimeProfile.Production,
+                ["ConnectionStrings:Pegasus"] = testDatabase.ConnectionString,
+                ["Features:LocalIntake"] = "false",
+                ["Features:LocalDocumentCustody"] = "false"
+            });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            await context.Database.MigrateAsync();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser
+            {
+                Id = userId,
+                UserName = userName,
+                IsEnabled = true,
+                MustChangePassword = false,
+                LockoutEnabled = false,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
+                ConcurrencyStamp = Guid.NewGuid().ToString("N")
+            };
+            var created = await userManager.CreateAsync(user, password);
+            Assert.True(created.Succeeded, string.Join(", ", created.Errors.Select(error => error.Description)));
+            Assert.True((await userManager.AddToRoleAsync(user, StaffRoleNames.User)).Succeeded);
+        }
+
+        var caseId = await CreateCaseForImagesWindowAsync(
+            factory.Services,
+            userId,
+            "banner-prod-images-window");
+
+        using var client = factory.CreateClient(
+            new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+            {
+                AllowAutoRedirect = false,
+                BaseAddress = new Uri("https://localhost:7139")
+            });
+
+        using var signInResponse = await client.GetAsync("/Account/SignIn");
+        Assert.Equal(HttpStatusCode.OK, signInResponse.StatusCode);
+        var signInHtml = await signInResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("class=\"external-shell\"", signInHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-test-environment-banner", signInHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("env-banner", signInHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.Shell.TestEnvironment, signInHtml, StringComparison.Ordinal);
+
+        using var signInForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = WebUtility.HtmlDecode(AntiforgeryValue(signInHtml)),
+            ["UserName"] = userName,
+            ["Password"] = password,
+            ["ReturnUrl"] = "/Search"
+        });
+        using var signedIn = await client.PostAsync("/Account/SignIn", signInForm);
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+
+        using var shellResponse = await client.GetAsync("/Search");
+        Assert.Equal(HttpStatusCode.OK, shellResponse.StatusCode);
+        var shellHtml = await shellResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("data-app-shell", shellHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-test-environment-banner", shellHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("env-banner", shellHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.Shell.TestEnvironment, shellHtml, StringComparison.Ordinal);
+
+        using var imagesResponse = await client.GetAsync($"/Cases/{caseId:D}/Images");
+        Assert.Equal(HttpStatusCode.OK, imagesResponse.StatusCode);
+        var imagesHtml = await imagesResponse.Content.ReadAsStringAsync();
+
+        Assert.Contains("class=\"case-images-window\"", imagesHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-test-environment-banner", imagesHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("env-banner", imagesHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.Shell.TestEnvironment, imagesHtml, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development", "DevelopmentOffline", true)]
+    [InlineData("Production", "Production", false)]
+    [InlineData("Production", "DevelopmentOffline", false)]
+    [InlineData("Development", "Production", false)]
+    [InlineData("Development", "developmentoffline", false)]
+    [InlineData("Staging", "DevelopmentOffline", false)]
+    [InlineData("Development", null, false)]
+    public void TestEnvironmentBannerRequiresBothDevelopmentEnvironmentAndDevelopmentOfflineProfile(
+        string environmentName,
+        string? runtimeProfile,
+        bool expected)
+    {
+        var values = runtimeProfile is null
+            ? new Dictionary<string, string?>(StringComparer.Ordinal)
+            : new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [WebRuntimeProfile.ConfigurationKey] = runtimeProfile
+            };
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(values)
+            .Build();
+        var hostEnvironment = new StubWebHostEnvironment(environmentName);
+
+        Assert.Equal(expected, WebRuntimeProfile.IsDevelopmentOffline(hostEnvironment, configuration));
+        Assert.Equal(expected, ShellRail.ShowTestEnvironmentBanner(hostEnvironment, configuration));
+    }
+
+    private static async Task<Guid> CreateCaseForImagesWindowAsync(
+        IServiceProvider services,
+        Guid staffId,
+        string operationKey)
+    {
+        await AllocationTestData.SeedPrincipalAsync(services, "QDOS");
+        await using var scope = services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IManualCaseCreationStore>();
+        var outcome = await store.CreateAsync(
+            new CreateManualCaseRequest(
+                ActionActor.Staff(staffId, BannerTestAdministratorRoles),
+                operationKey,
+                "QDOS",
+                CaseType.Inspection,
+                new CaseEditableData(
+                    ClaimantName: "Banner Check",
+                    ClaimNumber: "BANNER-1",
+                    VehicleRegistration: "AB12CDE")),
+            CancellationToken.None);
+        return outcome.Identity.CaseId;
+    }
+
+    private sealed class StubWebHostEnvironment(string environmentName) : IWebHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "Pegasus.Web";
+        public string ContentRootPath { get; set; } = string.Empty;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public string WebRootPath { get; set; } = string.Empty;
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     /// <summary>The markup between two markers; the end marker's position must follow the start's.</summary>

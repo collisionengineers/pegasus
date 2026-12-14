@@ -36,4 +36,13 @@ public static class ShellRail
         ArgumentNullException.ThrowIfNull(configuration);
         return configuration.GetValue<bool>(Pegasus.Web.PhotoCapture.PhotoCaptureSurface.FeatureFlag);
     }
+
+    /// <summary>
+    /// Whether this host is running the <c>DevelopmentOffline</c> runtime
+    /// profile in the Development environment, and so renders the
+    /// test-environment banner. Delegates to <see cref="WebRuntimeProfile"/>
+    /// without introducing a new switch.
+    /// </summary>
+    public static bool ShowTestEnvironmentBanner(IWebHostEnvironment environment, IConfiguration configuration) =>
+        WebRuntimeProfile.IsDevelopmentOffline(environment, configuration);
 }

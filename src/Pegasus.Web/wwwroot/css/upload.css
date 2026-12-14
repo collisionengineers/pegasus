@@ -78,7 +78,7 @@
    selected files and their one action bar appear under it once files are
    chosen, so nothing is stated twice and revealing them moves nothing.
    upload.js toggles has-files on the sheet as it shows the roster. */
-.up-sheet { display: flex; flex-direction: column; height: calc(100vh - var(--utility-h) - var(--page-pad) - 50px); min-height: 480px; }
+.up-sheet { display: flex; flex-direction: column; height: calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--page-pad) - 50px); min-height: 480px; }
 .up-sheet > form { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .up-sheet .record-head { padding: 18px 26px; }
 .up-sheet-title { min-width: 0; }
@@ -195,7 +195,7 @@
 .up-confirm-check { display: flex; gap: 9px; align-items: flex-start; font-size: 12px; line-height: 1.7; }
 .up-confirm-check input { margin-top: 4px; accent-color: var(--red); }
 .up-preview .dialog-body { display: grid; gap: 12px; }
-.up-preview-image { max-width: min(690px, calc(100vh - 290px)); aspect-ratio: 1.32; margin: auto; background: var(--nav); overflow: hidden; width: 100%; display: grid; place-items: center; }
+.up-preview-image { max-width: min(690px, calc(100vh - var(--env-banner-h) - 290px)); aspect-ratio: 1.32; margin: auto; background: var(--nav); overflow: hidden; width: 100%; display: grid; place-items: center; }
 .up-preview-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .up-preview-image .up-file-icon { min-height: 240px; background: var(--nav-2); color: var(--nav-muted); }
 .up-preview-image .up-file-icon .icon { width: 28px; height: 28px; }
