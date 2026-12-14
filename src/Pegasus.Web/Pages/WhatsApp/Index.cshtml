@@ -759,7 +759,7 @@
                                     && threadItem.Messages.Any(x =>
                                         x.Message.FileKept
                                         && !string.IsNullOrWhiteSpace(x.Message.MimeType)
-                                        && x.Message.Cases.Any(c => !c.IsFiledOnCase));
+                                        && x.Message.Cases.Any(c => c.PromotedCaseDocumentId is null));
                                 var unchasedCases = !msg.Revoked && group.IsOutbound
                                     ? msg.Cases.Where(c => c.CaseManualChaseId is null && Model.CanRecordChase(c.CaseId)).ToList()
                                     : [];
@@ -838,7 +838,7 @@
                                                         var pName = string.IsNullOrWhiteSpace(pm.FileName) ? "Image" : pm.FileName;
                                                         if (pm.FileKept)
                                                         {
-                                                            var pFiled = pm.Cases.Any(c => c.IsFiledOnCase);
+                                                            var pFiled = pm.Cases.Any(c => c.PromotedCaseDocumentId is not null);
                                                             var viewHref = Url.Page("/WhatsApp/Media", new { messageId = pm.MessageId })!;
                                                             var dlHref = Url.Page("/WhatsApp/Media", new { messageId = pm.MessageId, download = true })!;
                                                             var mediaType = string.IsNullOrWhiteSpace(pm.MimeType) ? "image/jpeg" : pm.MimeType;

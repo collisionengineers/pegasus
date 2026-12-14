@@ -86,7 +86,7 @@
                         <div class="wa-msg-actions">
                             @if (!current.IsTriage && !current.IsArchived && !msg.Revoked && caseChip is not null)
                             {
-                                if (current.CanEditCase && msg.FileKept && !caseChip.IsFiledOnCase)
+                                if (current.CanEditCase && msg.FileKept && caseChip.PromotedCaseDocumentId is null)
                                 {
                                     var fileTarget = InstructionEvidenceImages.IsImage(msg.MimeType)
                                         ? WhatsAppFileTarget.Image

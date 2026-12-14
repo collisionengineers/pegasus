@@ -85,7 +85,7 @@ public sealed partial class DetailsModel(
         : EvidenceImages.Count + RetainedFiles.Count;
     public override bool IsOpen => Item.State == UnidentifiedState.Open;
 
-    /// <summary>The dialog to open on load: a no-script search round trip or a refused post keeps its dialog open.</summary>
+    /// <summary>The dialog to open on load: a no-script search round trip keeps its dialog open.</summary>
     [BindProperty(SupportsGet = true, Name = "dialog")]
     public string? OpenDialog { get; set; }
 
