@@ -12,7 +12,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `1.23.0`, tag `v1.23.0`, source `e0084d090bad180425792bf5c8345f912fef5ba5`, which `main` holds |
+| Release | `1.24.0`, tag `v1.24.0`, source `d5cca289a24ccc2449759123e112bd0b95b9ad75`, which `main` holds |
 | Migration head | `20261211141230_AddFrozenAgreedFeeIndex` |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
@@ -148,22 +148,22 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.23.0 - 14 December 2026 (deployment live)
+## Release 1.24.0 - 14 December 2026 (deployment live)
 
-Release 1.23.0 deployed `dev` at the merge of #2701: the 21 pull requests since `v1.22.1` (#2632, #2662 to #2667, #2675, #2676, #2680, #2683, #2685, #2686, #2688, #2692 to #2696, #2698, #2699, #2701). Normal route after four additive migrations; no provision; one Web restart at about 01:41Z.
+Release 1.24.0 deployed `dev` at the merge of #2703: an Administrator can start a classifier sweep from the Mail classifier page (#2670). Normal route with provision; no migration; the Web was stopped from 02:10:10Z until it read back Running at the release, about four minutes.
 
 | Observation | Value |
 | --- | --- |
-| Source | `e0084d090bad180425792bf5c8345f912fef5ba5`, promoted from `2d1e9c7dc17e321e61bf785212bb1f7fa74eb5fa` after the smoke; `main` and the annotated tag `v1.23.0` read it back |
-| Packages | manifest `9EE1D42E393D07694E0346CB8AC818AF093904A7A38FC7A5E977E1821645D52B`; `web.zip` `2FBA42C869F4EB1F5AE0500420E47D40A758B1D9D0E1F282391061159E6A3B9F`; `worker.zip` `13A5F9B5E4B024B5D72FE79DE01376CE7568652CD0FBBFD8E84AC2771BD16481`; `classifier.zip` `D98876BBE4987488AF42083C3BA55C66B2A9AF69F9A707E0A88FF07BB2ED8270`; `efbundle` `D5EB1D82D0B6BD210BE9E09D325798204F093BA808DE224D389D0318C8AB6952` |
-| Candidate CI | dev push run 49187068603 green; the preflight listed 21 pull requests, each green; nothing was waived. The test instance served the candidate |
-| Migration | additive: `AddDocumentVersionPreparationIndex`, `AddCaseDeclaredReportSends`, `AddFrozenAgreedFeeAndOccurrenceTypeIndex`, `AddFrozenAgreedFeeIndex` (head `20261211141230_AddFrozenAgreedFeeIndex`); restore point 2026-12-14T01:40:07Z, `earliestRestoreDate` 2026-12-07T01:40:07Z |
-| Deployment | a 2 minute shutdown countdown completed; Web OneDeploy `4fdfda7e-8aac-44cb-bcab-f7168f523936`, read back Running at the SHA on the first attempt; Worker `e15f2030-5df5-48a5-be74-e15e277208f6`; classifier `397c403b-c2d1-41dc-8559-47afcab3c188`; provision not run |
-| Smoke | passed at 01:48:03Z. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 01:45:01Z |
-| Setting written | on the operator's instruction, WhatsApp automatic image intake was set to off at 01:48:45Z by one approved SQL statement (`WorkflowConfigurations` version 3 to 4, with its History row); read back off after the release. Production has no WhatsApp reader |
-| Query Store | before window `artifacts/performance/query-store-before-1.23.0-20261214T0125Z.tsv`; the after window is a row on #2668 |
-| Evidence | `artifacts/releases/release-1.23.0-e0084d09` on `cemattypc-1`; the run's logs in `artifacts/releases/prep-20261214/` |
-| Owed | the released changes' production checks are rows on #2668 |
+| Source | `d5cca289a24ccc2449759123e112bd0b95b9ad75`, promoted from `e0084d090bad180425792bf5c8345f912fef5ba5` after the smoke; `main` and the annotated tag `v1.24.0` read it back |
+| Packages | manifest `EAA8DA6C8EBFB676CB9D8AFA53598F3B1AB487FDAAD2C60A341712E71A380867`; `web.zip` `69E1CC706F1491D30E804437AA8F30BF57EA5F8A8746DB20BCCE77E1A15F8049`; `worker.zip` `522CE5D07E4D682DA815472E1F9DA51DAA020B6D9740B24C2BDEB06679DA097B` |
+| Candidate CI | dev push run 49194396835 green; the preflight listed one pull request (#2703), green; nothing was waived. The test instance served the candidate and its Smoke passed |
+| Migration | none (head `20261211141230_AddFrozenAgreedFeeIndex`) |
+| Deployment | on the operator's grant of 14 December 2026 to go straight through after 1.23.0; a 2 minute shutdown countdown completed; Web stopped and read back unserved, `web.zip` deployed to the stopped site (OneDeploy `eb362ddc-d9b9-4c4b-ac92-9098192a71ec`), `azd provision` succeeded in 95 s, Web read back Running at the SHA on the first attempt; Worker `caf236c0-fe7c-4736-8839-6c7aeec4c4f0`; classifier `32b5fcd7-219a-46f2-bc51-88796edd7565` |
+| Provision | read back afterwards: the classifier's storage account holds the private `classifier-requests` container, the Web has `ClassifierSweep__ContainerUri`, and the classifier has `CLASSIFIER_TICK_CRON` `0 * * * * *` and `CLASSIFIER_SWEEP_INTERVAL_MINUTES` `15` |
+| Smoke | passed at 02:19:30Z. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 02:15:00Z |
+| Focused check | the classifier's one-minute tick ran from 02:15Z and its scheduled sweep started at 02:19:00Z with no failed request; WhatsApp automatic image intake read back off; no shutdown schedule row was left. No exception was logged from 02:05Z to 02:21Z, and no alert fired |
+| Evidence | `artifacts/releases/release-1.24.0-d5cca289` on `cemattypc-1`; the run's logs in `artifacts/releases/prep-20261214/` |
+| Owed | Start sweep pressed once on production by an Administrator, and release 1.23.0's checks: rows on #2668 |
 
 ## Retained evidence and recovery basis
 
