@@ -18,6 +18,8 @@ namespace Pegasus.IntegrationTests;
 
 public sealed class ProductionBoxCustodyTests
 {
+    private static readonly long[] ThreePageOffsets = [0L, 1000L, 2000L];
+
     private const string BoxConfigJson = """
         {"boxAppSettings":{"clientID":"client-id","appAuth":{"publicKeyID":"key-id","privateKey":"private-key","passphrase":"passphrase"}},"enterpriseID":"enterprise-id"}
         """;
@@ -1825,7 +1827,7 @@ public sealed class ProductionBoxCustodyTests
         shortMiddle.Moving(last.RemoteId);
         shortMiddle.Moving("missing");
         await custody.LocateImageCaseFilesAsync(source, destination, shortMiddle, default);
-        Assert.Equal(new[] { 0L, 1000L, 2000L }, shortPageOffsets);
+        Assert.Equal(ThreePageOffsets, shortPageOffsets);
         Assert.Contains(first.RemoteId, shortMiddle.AtSource);
         Assert.Contains(middle.RemoteId, shortMiddle.AtSource);
         Assert.Contains(last.RemoteId, shortMiddle.AtSource);
@@ -1856,7 +1858,7 @@ public sealed class ProductionBoxCustodyTests
         emptyMiddle.Moving(last.RemoteId);
         emptyMiddle.Moving("missing");
         await custody.LocateImageCaseFilesAsync(source, destination, emptyMiddle, default);
-        Assert.Equal(new[] { 0L, 1000L, 2000L }, emptyPageOffsets);
+        Assert.Equal(ThreePageOffsets, emptyPageOffsets);
         Assert.Contains(first.RemoteId, emptyMiddle.AtSource);
         Assert.Contains(last.RemoteId, emptyMiddle.AtSource);
         Assert.Empty(emptyMiddle.Unproved);

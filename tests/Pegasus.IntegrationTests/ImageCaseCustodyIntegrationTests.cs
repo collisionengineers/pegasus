@@ -2617,7 +2617,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
             ImageCaseFold files, CancellationToken cancellationToken)
         {
-            files.Locate([locatedFileId], atDestination: true);
+            files.Locate([locatedFileId], inCase: true);
             await Task.Delay(Timeout.Infinite, cancellationToken);
         }
 
