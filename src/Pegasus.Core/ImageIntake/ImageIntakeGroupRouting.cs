@@ -6,7 +6,8 @@ namespace Pegasus.Core.ImageIntake;
 
 /// <summary>
 /// The one decision table for an image submission group: a manual upload of
-/// more than one image, or a photo link's batch that settled with no Case.
+/// more than one image, a WhatsApp burst or a photo link's batch that
+/// settled with no Case.
 /// Recognition is evaluated across the whole group, so a close-up that
 /// has no plate cannot detach itself from an overview that identifies the
 /// vehicle. No group associates a Case while it routes.
@@ -58,7 +59,8 @@ public static class ImageIntakeGroupRoutingPolicy
 
     public static ImageIntakeGroupRoutingResult Evaluate(
         IReadOnlyList<ImageIntakeGroupMemberRecognition> members,
-        int expectedMemberCount)
+        int expectedMemberCount,
+        IReadOnlyList<string>? linkedRegistrations = null)
     {
         ArgumentNullException.ThrowIfNull(members);
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedMemberCount, 1);
@@ -99,7 +101,7 @@ public static class ImageIntakeGroupRoutingPolicy
                 "group_recognition_failure");
         }
 
-        var registrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(readable);
+        var registrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(readable, linkedRegistrations);
 
         // One accepted registration hands the group to Image intake whatever
         // Cases carry it: no group associates while it routes.

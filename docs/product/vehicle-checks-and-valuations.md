@@ -35,8 +35,9 @@ when it passes the MOT check.
   mileage, and again at an earlier mileage once the card has moved on to a
   later answer; Glass's, Brego and Cazana also file their own
   PDF report and fill an empty VIN, CAP files neither.
-- A plate read from a photograph is a suggestion until a person confirms
-  it, except a confident unambiguous read at the 0.80 bar.
+- A photograph's largest readable plate supplies its suggestion. A person
+  can confirm it. An unambiguous read counts automatically at or above
+  0.80 or with confirmation from a WhatsApp chat's linked Case.
 
 ## Vehicle lookup (DVLA and DVSA)
 
@@ -812,9 +813,9 @@ database on every call ([administration](administration.md)).
 
 Pegasus reads registrations from ordinary vehicle photographs inside its own
 process, with vendored, hash-pinned plate detection and reading models. No
-image leaves Pegasus and no external service is called. Reading a plate is
-not associating a record: what a confident read does to images and Cases is
-in [image-intake](image-intake.md).
+image leaves Pegasus and no external service is called.
+[Image intake](image-intake.md) describes how Pegasus uses a read when
+filing photographs.
 
 **Outcomes.** Each read is one of: a suggestion with its candidates and
 confidence; no readable result (no plate found, or a plate found but
@@ -832,14 +833,16 @@ image content or raw candidate text.
 
 - A read that is digits alone (a taxi licence plate, for example) is never a
   registration.
-- The automatic bar is a confidence of **0.80**. Below it a read is only a
-  suggestion for staff.
-- Where one image's accepted reads disagree, the read from the largest plate
-  area wins and confidence breaks a tie; otherwise the most confident read.
+- The largest plate with a usable read speaks for each photograph. A plate
+  without bounds has zero area. Confidence breaks an area tie.
+- Apply the **0.80** bar to that read alone. Below it the read remains a
+  suggestion unless a [WhatsApp burst](image-intake.md#whatsapp-bursts)
+  has exactly one matching registration among the unarchived Cases linked
+  to messages in its chat. In that burst the confirmed registration counts.
 - A confident read contained in a longer confident read of the same receipt
   or group (`AK24` beside `AK24UYD`) is not a distinct registration.
 - Automatic action needs exactly one distinct registration across every
-  confident read of the receipt or group.
+  accepted read of the receipt or group.
 
 **Matching a read to a confirmed registration.**
 
@@ -851,7 +854,7 @@ image content or raw candidate text.
   often read as an inserted `1`); a match this way assumes the confirmed
   registration is right.
 - A substituted character never matches.
-- Among several candidate Cases, exactly one exact match wins; otherwise only
+- When choosing a Case, exactly one exact match wins. Otherwise only
   a lone candidate may complete a near-miss read, and any other ambiguity
   matches nothing. A registration printed on a capture document matches only
   exactly.

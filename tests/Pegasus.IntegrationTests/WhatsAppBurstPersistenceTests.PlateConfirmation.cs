@@ -1,0 +1,220 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Infrastructure.Persistence;
+
+namespace Pegasus.IntegrationTests;
+
+public sealed partial class WhatsAppBurstPersistenceTests
+{
+    [Theory]
+    [InlineData("AB12CDE", "linked", true)]
+    [InlineData("AB12CD", "linked", true)]
+    [InlineData("AB12CDF", "linked", false)]
+    [InlineData("AB12CDE", "system", true)]
+    [InlineData("AB12CDE", "other-chat", false)]
+    [InlineData("AB12CDE", "unlinked", false)]
+    [InlineData("AB12CDE", "ended-link", false)]
+    [InlineData("AB12CDE", "future-link", false)]
+    [InlineData("AB12CDE", "suggestion-only", false)]
+    [InlineData("AB12CDE", "archived", false)]
+    [InlineData("AB12CD", "ambiguous", false)]
+    public async Task OnlyOneMatchingChatRegistrationCanConfirmTheLargestPlate(
+        string read, string link, bool identifies)
+    {
+        var statements = new SqlStatementCounter();
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock,
+            recognitionEngine: new ForegroundPlate(read), commandInterceptor: statements);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "AB12CDE");
+        await EarlierRequestAsync(database);
+        if (link != "unlinked")
+        {
+            await LinkAsync(database, target, "request", ended: link == "ended-link");
+        }
+        await using var db = await database.CreateContextAsync();
+        if (link == "archived")
+        {
+            var workflow = await db.CaseWorkflows.SingleAsync(row => row.CaseId == target);
+            workflow.ArchivedAtUtc = At;
+            workflow.ArchivedByKind = nameof(ActorKind.Staff);
+            workflow.ArchivedBySubjectId = "staff-1";
+            workflow.ArchivedByRolesJson = "[]";
+            workflow.ArchiveReason = "test";
+            await db.SaveChangesAsync();
+        }
+        else if (link == "system")
+        {
+            var automatic = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
+            automatic.LinkedByActor = "system";
+            automatic.LinkReason = "image_correspondence";
+            await db.SaveChangesAsync();
+        }
+        else if (link == "other-chat")
+        {
+            // The burst arrives in the usual chat. Put the linked request
+            // in a separate one before the burst is retained.
+            var other = await db.Set<WhatsAppChatEntity>().SingleAsync();
+            other.ChatJid = "447700900301@s.whatsapp.net";
+            await db.SaveChangesAsync();
+        }
+        else if (link == "future-link")
+        {
+            var future = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
+            future.LinkedAtUtc = clock.GetUtcNow().AddMinutes(1);
+            await db.SaveChangesAsync();
+        }
+        else if (link == "suggestion-only")
+        {
+            // A matching index row by itself is insufficient evidence.
+            var field = await db.CaseDataFields.SingleAsync(row => row.WorkId == target
+                && row.FieldName == CaseDataFieldNames.VehicleRegistration);
+            db.CaseDataFields.Remove(field);
+            await db.SaveChangesAsync();
+            field.ValueKind = CaseDataCodes.Suggestion;
+            field.ConfirmedByActor = null;
+            field.ConfirmedAtUtc = null;
+            db.CaseDataFields.Add(field);
+            await db.SaveChangesAsync();
+        }
+        else if (link == "ambiguous")
+        {
+            var second = await CreateDestinationAsync(services, "AB12CDF");
+            await LinkAsync(database, second, "request", operationKey: "second-case");
+        }
+
+        statements.Reset();
+        await SettlePicturesAsync(database, services);
+        Assert.Equal(1, ChatRegistrationReads(statements));
+        var suggestion = await db.ImageVrmSuggestions.SingleAsync(row => row.SuggestedRegistration != null);
+        Assert.Equal(read, suggestion.SuggestedRegistration);
+        Assert.Equal(0.705, suggestion.Confidence);
+        Assert.Null(await db.Set<WhatsAppBurstClaimEntity>().Select(row => row.DeclaredCaseId).SingleAsync());
+        if (identifies)
+        {
+            Assert.Empty(await db.UnidentifiedItems.ToListAsync());
+            var images = await db.ImageIntakes.AsNoTracking().SingleAsync();
+            Assert.Equal("AB12CDE", images.NormalizedVehicleRegistration);
+            // A stale pass that saw the chat before the link cannot add
+            // an Unidentified item after this registration has won.
+            var groupId = images.SubmissionGroupId!.Value;
+            var attempt = await services.GetRequiredService<IRegisterUnidentified>().ExecuteIfEligibleAsync(
+                new(UnidentifiedOrigin.SubmissionGroup(groupId), UnidentifiedReasonCode.NoUsableIdentification,
+                    "group_no_accepted_vrm", ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                    $"unidentified:image-group:{groupId:N}", At), default);
+            Assert.True(attempt.Suppressed);
+            Assert.Empty(await db.UnidentifiedItems.ToListAsync());
+            var pairing = await services.GetRequiredService<IImageIntakeCasePairing>().ReconcileAsync(10, default);
+            Assert.Equal(0, pairing.Failures);
+            Assert.Equal(target, await db.ImageIntakes.Select(row => row.MergedIntoCaseId).SingleAsync());
+        }
+        else
+        {
+            Assert.Empty(await db.ImageIntakes.ToListAsync());
+            var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+            Assert.Equal(nameof(UnidentifiedReasonCode.NoUsableIdentification), item.ReasonCode);
+            if (link == "unlinked")
+            {
+                // A pass with two new confirmations would see a conflict.
+                var stale = await services.GetRequiredService<IRegisterUnidentified>().ExecuteIfEligibleAsync(
+                    new(UnidentifiedOrigin.SubmissionGroup(item.OriginId), UnidentifiedReasonCode.ConflictingIdentification,
+                        "conflicting_vrms", ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                        $"unidentified:image-group:{item.OriginId:N}", At), default);
+                Assert.True(stale.Suppressed);
+                // A late link to the earlier request cannot change the
+                // burst's first outcome when a completed member is redelivered.
+                await LinkAsync(database, target, "request");
+                await IntakeWebDriver.ReplayCompletedWorkAsync(services, suggestion.IntakeReceiptId);
+                Assert.Empty(await db.ImageIntakes.ToListAsync());
+                Assert.Equal(item.Id, await db.UnidentifiedItems.Select(row => row.Id).SingleAsync());
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0.70, 1)]
+    [InlineData(0.80, 0)]
+    public async Task TheChatIsReadOnceForSeveralUnsurePhotographsAndNeverForConfidentOnes(
+        double confidence, int reads)
+    {
+        var statements = new SqlStatementCounter();
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence), commandInterceptor: statements);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "XY34ZZZ");
+        await EarlierRequestAsync(database);
+        await LinkAsync(database, target, "request");
+        statements.Reset();
+        await SettlePicturesAsync(database, services);
+        Assert.Equal(reads, ChatRegistrationReads(statements));
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal(2, await db.ImageVrmSuggestions.CountAsync(row => row.SuggestedRegistration == "AB12CDE"));
+        if (reads == 0)
+        {
+            Assert.Equal("AB12CDE", await db.ImageIntakes.Select(row => row.NormalizedVehicleRegistration).SingleAsync());
+        }
+        else
+        {
+            Assert.Empty(await db.ImageIntakes.ToListAsync());
+        }
+    }
+
+    [Fact]
+    public async Task ALinkedChatCannotConfirmTheSameUnsureReadInMailedPhotographs()
+    {
+        var statements = new SqlStatementCounter();
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new ForegroundPlate("AB12CDE"), commandInterceptor: statements);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "AB12CDE");
+        await EarlierRequestAsync(database);
+        await LinkAsync(database, target, "request");
+        var email = IntakeTestEvidence.CreateEmail("photos.eml", "Vehicle photographs attached.",
+            senderAddress: "unknown@example.invalid", subject: "Vehicle photographs",
+            attachments: [
+                ("vehicle-1.jpg", "image/jpeg", MultiFormatFixture.Photograph(1)),
+                ("vehicle-2.jpg", "image/jpeg", MultiFormatFixture.Photograph(2))
+            ]);
+        statements.Reset();
+        var id = await MailboxIntakeTestData.SubmitAndProcessAsync(services, email);
+        Assert.Equal(0, ChatRegistrationReads(statements));
+        await using var db = await database.CreateContextAsync();
+        var suggestion = await db.ImageVrmSuggestions.SingleAsync(row => row.IntakeReceiptId == id
+            && row.SuggestedRegistration != null);
+        Assert.Equal("AB12CDE", suggestion.SuggestedRegistration);
+        Assert.Equal(0.705, suggestion.Confidence);
+        Assert.Empty(await db.ImageIntakes.ToListAsync());
+        Assert.False(await db.IntakeManualAssociations.AnyAsync(row => row.IntakeReceiptId == id));
+        Assert.False(await db.CaseIntakeLinks.AnyAsync(row => row.IntakeReceiptId == id));
+    }
+
+    private static int ChatRegistrationReads(SqlStatementCounter statements) =>
+        statements.CountContaining("[WhatsAppBurstClaims]", "[WhatsAppMessageCaseLinks]", "[CaseDataFields]");
+
+    private static Task EarlierRequestAsync(LocalDbTestDatabase database) =>
+        ApplyAtAsync(database, At.AddDays(-3), Image("request", At.AddDays(-3)) with
+        {
+            MessageType = "chat", MimeType = null, FileSize = null, Body = "Pictures please."
+        });
+
+    private sealed class ForegroundPlate(string read) : IVrmRecognitionEngine
+    {
+        public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
+            imageBytes.Span.SequenceEqual(MultiFormatFixture.Photograph(1))
+                ? Task.FromResult(new VrmRecognitionResult(VrmRecognitionOutcomeKind.Suggested,
+                    [new("ZZ99ZZZ", "ZZ99ZZZ", 0.828, new(0, 0, 73, 43)), new(read, read, 0.705, new(0, 0, 240, 104))],
+                    "fake-engine", "1", "fake"))
+                : new FakeVrmRecognitionEngine().RecognizeAsync(imageBytes, cancellationToken);
+    }
+}

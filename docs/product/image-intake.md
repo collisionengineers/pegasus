@@ -159,8 +159,10 @@ of digits alone does not count.
 - Eligible formal Cases are pre-report instructed Cases
   ([intake](intake.md)). A Triage Case never takes photographs before they
   register; it can take a registered record through the merge.
-- One image's plate candidates that disagree resolve to the accepted read
-  from the largest plate area, with confidence breaking a tie.
+- For every source, each photograph offers the usable read from the
+  largest plate before the 0.80 bar is applied. Confidence breaks an area
+  tie. A plate without bounds has zero area. A more confident read of a
+  smaller plate cannot replace an unsure read of the largest one.
 - A confident read contained in a longer confident read of the same receipt
   or group is not a distinct registration: `AK24` beside `AK24UYD` is
   `AK24UYD`.
@@ -170,9 +172,9 @@ of digits alone does not count.
 
 ## Image submission groups
 
-A multi-file manual upload, and a photo link's batch that settles without one
-eligible Case, are each one **submission group**. An e-mail is one receipt,
-never a group. A damage close-up with no visible plate stays with the
+A multi-file manual upload, a WhatsApp burst and a photo link's batch that
+settles without one eligible Case are each one **submission group**.
+An e-mail is one receipt, never a group. A damage close-up with no visible plate stays with the
 overview photographed beside it: the group, never one image, reaches an
 association, a registration or an Unidentified outcome.
 
@@ -313,12 +315,26 @@ filed by the Worker's minute step as one submission per burst, channel
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves
   the pictures on the Case.
-- Any other burst is identified from its photographs as a staff upload's
-  batch is: one registration registers Vehicle images (which pair with the one
-  eligible Case that carries it); none, or conflicting readings, make one
-  Unidentified item. Nothing creates a Case, and a one-image burst routes as a
-  group. Its reason is "WhatsApp image: identified from its photographs; no
-  instruction was read."
+- Pegasus identifies a burst without a declared Case from its photographs.
+  A read at or above 0.80 counts as usual. For a lower read of a photograph's
+  largest plate, Pegasus checks the confirmed registrations of unarchived
+  Cases with a standing message link in that chat at identification. As
+  for a photo link, the current work's confirmed value takes precedence
+  over the instruction fact. A suggestion alone cannot confirm a plate.
+  A Triage Case supplies its own registration. Any link reason counts,
+  including a link on an earlier request for pictures.
+  The [usual match rules](vehicle-checks-and-valuations.md#number-plate-reading-vrm-recognition)
+  apply. A Case can supply a missing character. It cannot replace a different
+  one. If the matching Cases all have the same registration, that registration
+  counts. Otherwise the unsure read adds nothing. Its recorded text and
+  confidence stay as read.
+- One distinct registration registers Vehicle images, which pair with the
+  one eligible Case that carries it. The chat confirms a read without
+  choosing a destination. No registration or conflicting registrations make
+  one Unidentified item. A later link leaves this identification in place
+  and follows the separate linking rules above. Nothing creates a Case,
+  and a one-image burst routes as a group. Its reason is "WhatsApp image:
+  identified from its photographs; no instruction was read."
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.

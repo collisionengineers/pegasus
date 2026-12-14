@@ -10,6 +10,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Triage;
@@ -176,11 +177,28 @@ public sealed partial class EfImageIntakeStore(
             return new(Map(existing));
         }
 
-        var lockedGroup = lockedGroupId is { } groupIdToRead
+        // A chat link can arrive between two passes. Recheck the first
+        // committed outcome in the existing group read, after the group
+        // lock, so a later pass cannot give the same burst two records.
+        var identifyingBurst = request.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+            && request.Actor.Kind == ActorKind.SystemWorker && request.Actor.SubjectId == ImageIntakeAutomation.ActorId;
+        var locked = lockedGroupId is { } groupIdToRead
             ? await context.IntakeSubmissionGroups
                 .Include(item => item.Members)
-                .SingleOrDefaultAsync(item => item.Id == groupIdToRead, cancellationToken)
+                .Where(item => item.Id == groupIdToRead)
+                .Select(item => new
+                {
+                    Group = item,
+                    AlreadyUnidentified = identifyingBurst && context.UnidentifiedItems.Any(u =>
+                        u.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup) && u.OriginId == item.Id)
+                })
+                .SingleOrDefaultAsync(cancellationToken)
             : null;
+        if (locked is { AlreadyUnidentified: true })
+        {
+            return new(null, Suppressed: true);
+        }
+        var lockedGroup = locked?.Group;
         if (lockedGroup?.DiscardedAtUtc is not null)
         {
             if (request.AllowManualDuplicateSettlement)

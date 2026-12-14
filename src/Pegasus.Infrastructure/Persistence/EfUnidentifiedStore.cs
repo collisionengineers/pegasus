@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 
@@ -45,10 +46,43 @@ public sealed class EfUnidentifiedStore(
         Guid? originReceiptId = null;
         if (request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup)
         {
-            manualGroupId = await context.IntakeSubmissionGroups.AsNoTracking()
-                .Where(item => item.Id == request.Origin.Id && item.SourceChannel == manualChannel)
-                .Select(item => (Guid?)item.Id)
+            var channel = await context.IntakeSubmissionGroups.AsNoTracking()
+                .Where(item => item.Id == request.Origin.Id).Select(item => item.SourceChannel)
                 .SingleOrDefaultAsync(cancellationToken);
+            if (channel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp)
+                && request.Actor.Kind == ActorKind.SystemWorker && request.Actor.SubjectId == ImageIntakeAutomation.ActorId)
+            {
+                // Identification uses the chat as it stands at that instant.
+                // A competing pass may have seen different links. Queue on
+                // the same group as Vehicle images and read after the lock.
+                await using var burst = await context.Database.BeginReadCommittedAsync(cancellationToken);
+                await context.Database.ExecuteSqlAsync(
+                    $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {request.Origin.Id}",
+                    cancellationToken);
+                // Even two Unidentified outcomes can disagree, for example
+                // no accepted read on one pass and conflicting reads on the
+                // next. Keep the reason the first pass recorded. An unchanged
+                // decision still goes through the normal replay check.
+                var reason = request.ReasonCode.ToString();
+                if (await context.IntakeSubmissionGroups.AnyAsync(group => group.Id == request.Origin.Id
+                    && (context.ImageIntakes.Any(image => image.SubmissionGroupId == group.Id)
+                        || context.UnidentifiedItems.Any(item =>
+                            item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
+                            && item.OriginId == group.Id && item.RegistrationOperationKey == operationKey
+                            && item.ReasonCode != reason)), cancellationToken))
+                {
+                    return new(null, Suppressed: true);
+                }
+                var registered = await RegisterInTransactionAsync(
+                    context, request, operationKey, fingerprint, cancellationToken);
+                if (!registered.IsReplay)
+                {
+                    await context.SaveChangesAsync(cancellationToken);
+                    await burst.CommitAsync(cancellationToken);
+                }
+                return new(registered);
+            }
+            manualGroupId = channel == manualChannel ? request.Origin.Id : null;
         }
         else if (request.Origin.Kind == UnidentifiedOriginKind.Receipt)
         {
@@ -155,36 +189,23 @@ public sealed class EfUnidentifiedStore(
         string fingerprint,
         CancellationToken cancellationToken)
     {
-        // The sequence row is the first lock, so registrations queue on it and
-        // each reads the one before it (pattern CaseIdentityAllocator).
-        await context.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [UnidentifiedSequences] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = 1",
-            cancellationToken);
-
-        var byOperation = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
-            item => item.RegistrationOperationKey == operationKey, cancellationToken);
-        if (byOperation is not null)
-        {
-            EnsureRegistrationReplay(byOperation, request);
-            return new(Map(byOperation), true);
-        }
-
+        // Read the sequence under the allocation lock. Both replay keys
+        // are unique. Check them together while the lock is held.
+        var sequence = await context.UnidentifiedSequences
+            .FromSqlRaw("SELECT * FROM [UnidentifiedSequences] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = 1")
+            .SingleOrDefaultAsync(cancellationToken);
         var originKind = request.Origin.Kind.ToString();
-        var existing = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
-            item => item.OriginKind == originKind && item.OriginId == request.Origin.Id,
-            cancellationToken);
+        var existing = await context.UnidentifiedItems
+            .Where(item => item.RegistrationOperationKey == operationKey
+                || (item.OriginKind == originKind && item.OriginId == request.Origin.Id))
+            .OrderByDescending(item => item.RegistrationOperationKey == operationKey)
+            .FirstOrDefaultAsync(cancellationToken);
         if (existing is not null)
         {
-            if (!string.Equals(existing.RegistrationFingerprint, fingerprint, StringComparison.Ordinal))
-            {
-                throw new UnidentifiedOperationConflictException();
-            }
-
+            EnsureRegistrationReplay(existing, request);
             return new(Map(existing), true);
         }
 
-        var sequence = await context.Set<UnidentifiedSequenceEntity>().SingleOrDefaultAsync(
-            item => item.Id == 1, cancellationToken);
         if (sequence is null)
         {
             sequence = new UnidentifiedSequenceEntity { Id = 1, LastAllocatedSequence = 0 };

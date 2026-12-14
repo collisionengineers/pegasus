@@ -319,7 +319,8 @@ public interface IUnidentifiedStore
     /// submission group that is already discarded, staff-touched, or superseded
     /// by an existing non-archived Case (discarding the group when fully
     /// covered and returning <c>Suppressed: true</c> without allocating a
-    /// U-reference).
+    /// U-reference). A WhatsApp burst also suppresses a competing outcome
+    /// if an earlier pass already identified the group.
     /// </summary>
     async Task<UnidentifiedRegistrationAttempt> RegisterIfEligibleAsync(
         RegisterUnidentifiedRequest request,
