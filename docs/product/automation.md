@@ -247,6 +247,17 @@ and other Case work.
   year, mileage, inspection dates, and the Case-local contact and note values.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
+  What the Case is missing is listed by the names staff see
+  ([cases](cases.md#readiness-not-ready-to-review)), with two flags of its
+  own for failed document storage and a missing original report.
+- `retry_custody` retries a failed `case_source` on a closed Case that is not
+  archived, and `audit_reference` on an open Case only
+  ([documents](documents.md#a-new-cases-files)).
+- `pegasus_case_get` returns each marked original report with its values and
+  printed adjustments (`originalReports`), and `pegasus_case_update_details`
+  saves one report's values by its `occurrenceId`, as the
+  [Original report](case-workspace.md#original-report) box does.
+  `pegasus_vocabulary_get` lists those fields.
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
@@ -288,13 +299,16 @@ and other Case work.
   source's contact, while one named when the Case has no Claim source is
   refused (the Case page ignores its contact boxes in both situations,
   because they belong to the previous source).
-- `create_audit` in `pegasus_case_action` is the staff Create audit under
-  Core's one rule ([cases](cases.md#create-audit)); the result's
-  `auditReference` is the new report's reference and the Case/PO is
-  unchanged. `pegasus_report_list`,
+- `create_audit` in `pegasus_case_action` uses the staff [Create audit
+  rules](cases.md#create-audit) on every instructed Case. It returns
+  `auditReference` and `auditWorkId`. The Case/PO stays unchanged.
+  `undo_audit` requires the active `auditWorkId` from `pegasus_case_get`,
+  a reason and the expected Case version. It follows [Undo audit](cases.md#undo-audit)
+  including the Held and send checks. A replacement gets a new work id.
+  `pegasus_report_list`,
   `pegasus_report_action`, `pegasus_report_send` and the two report wording
   tools take `work`: `current` (the default, the Audit once a Case has one),
-  or the first report's own key, `inspection` on an Inspection + Audit Case
+  or the first report's own key, `inspection` on an Inspection
   and `primary` on a standalone Audit Case that has its second Audit. Any
   other value is refused, naming the Case's own two. `unlink_sent_evidence`
   removes linked evidence on `current`; a `declarationId` from the selected
@@ -390,6 +404,12 @@ content is read. A download returns native MCP content:
   right; no Case or receipt membership is rechecked). Both need the bearer
   token, give the SHA-256 as ETag and support ranges. There are no public or
   signed links and no fetching of arbitrary URLs.
+
+`pegasus_document_add` and `pegasus_document_action` (`set_type`) use the
+[current document types](documents.md#document-types). An earlier
+`EngineerReport` can still be read. Repeating its original add returns the
+same filing, including after staff mark it as an original report. Reusing
+the key with a different type conflicts.
 
 **Large documents** are staged in parts.
 
@@ -530,6 +550,9 @@ reason.
 | `pegasus_glass_catalogue_search` | Read-only: the open session's part list and special operations, or with `list` one list a person opens; each row with the value an add takes it by. |
 | `pegasus_glass_position_act` | One `action`: `add`, `change`, `remove` or `preview`. |
 
+- The connector's Glass's tools address the current work. A session
+  stays with the work on which it started. A replacement Audit cannot
+  resume it or receive its estimate.
 - `start` makes a new Glass's estimate for the Case's vehicle, as a first
   press of **Glass's** does, and opens the estimate in Glass's editor, which
   stays open between calls. It never reopens a spec already on the Case. While
@@ -986,14 +1009,30 @@ plate read of its photographs.
 5. **Cancellation** only once linked to the Case it cancels; with no Case,
    a Pre-Pegasus case if other mail about the job exists or an old-system
    folder holds it, else correspondence.
-6. **New instruction with no Case**: it creates the Case as **Create case**
-   does on the received item, with its work type (`Inspection` for Collision
-   Engineers' own report—asking for it at a desk or from images does not make
-   it an Audit; `Audit` when asked to audit or review another engineering
-   firm's original report, attached or not, or auditing a garage's repair for a
-   Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both, for every PCH inspection
-   request, and for every QDOS `ENGINEER NOTIFICATION`).
+6. **New instruction with no Case.** The agent creates the Case with the
+   initial work in the [Principal's instruction](principals.md#work-type).
+   `Inspection` is our own report, including desktop or image work.
+   `Audit` covers review of another firm's original report and ULA's garage
+   repair Audit. A request for our own report and a later Audit of it starts
+   with `Inspection`.
+   - The two names apply to a mail correction, whether in
+     `new-instruction:Inspection` or `new-instruction:Audit` or separately
+     as `workType`. Other mail categories take no work type. A repeat of
+     `pegasus_mail_correct_classification` returns the decision and history
+     at that correction, even after a later edit. The same actor's key
+     cannot change the message, expected version, choice or reason.
+   - For `pegasus_intake_action` accept, omitting `caseType` takes the
+     classification's type, then `Inspection` if there is none.
+     `pegasus_case_create` also accepts `Triage` except on a one-off.
+     Both tools check the type even on a repeated key. A valid repeat of
+     the same request returns the existing Case.
+   - PCH always starts with `Inspection`, including a Connexus Audit Report.
+     This applies on `pegasus_intake_action` accept and `pegasus_case_create`
+     even when a staff member uses the connector. A staff member choosing
+     Audit on the Create case page keeps that choice.
+   - QDOS `ENGINEER NOTIFICATION` starts with `Inspection` with or without
+     `REPORT + AUDIT REPORT`. The two together count once.
+     `AUDIT REPORT NOTIFICATION` starts with `Audit`.
    - Before it creates a Case the agent looks for an existing job: it reads
      each attached document that is not an image and runs both of step 3's
      lookups for the e-mail, and the create tool refuses until it has
@@ -1113,14 +1152,17 @@ Quoted exactly:
 - "dismiss_reading is not offered on this reading; pegasus_unidentified_get
   lists the readings that offer it.", "leave is not offered on this upload;
   pegasus_upload_group_get says whether it is."
-- "An original report can be recorded only for an Audit of an original
-  engineer report.", "Authorise garage is not offered on this Case.",
-  "Undo garage authorisation is not offered on this Case."; history reasons
+- "An original report can be recorded only for an open case.", "The field
+  '{path}' belongs to a marked original report; save it with that report."
+  (an `original_report.*` value sent among the Case's own assessment fields),
+  "The field path '{path}' is not one an original report is saved with.",
+  "Name the original report the values belong to:
+  originalReportOccurrenceId.", and on a value `pegasus_vocabulary_get` lists
+  that nobody may change, "Shown as the report printed it."; "Authorise garage
+  is not offered on this Case.", "Undo garage authorisation is not offered on this Case."; history reasons
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."
-- `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
-  an Inspection + Audit or Audit case can have an audit created from it."
-  and "A garage audit cannot have an audit created from it." On a standalone
-  Audit Case, saving an original report field on the second Audit is refused
-  with "Original report fields can be saved only on the first audit."
+- `create_audit` on a garage Audit before its final report is sent returns
+  "Send the final report first." The primary Claim Source's rule applies
+  to every [Create audit](cases.md#create-audit).

@@ -51,7 +51,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
         // (EF.Parameter) so the count of Cases never meets SQL Server's cap on
         // parameters in one command.
         var caseIds = rows.Select(row => row.CaseId).ToHashSet();
-        var auditWorks = await db.CaseWorks.AsNoTracking()
+        var auditWorks = await db.ActiveCaseWorks.AsNoTracking()
             .Where(work => work.Kind == CaseWorkKinds.Audit && EF.Parameter(caseIds).Contains(work.CaseId))
             .ToDictionaryAsync(work => work.CaseId, work => work.Id, cancellationToken);
 
@@ -165,7 +165,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
         var paths = assessmentPaths.ToArray();
         var fields = await db.CaseAssessmentFields.AsNoTracking()
             .Where(field => paths.Contains(field.FieldPath)
-                && db.CaseWorks.Any(work => work.Id == field.WorkId && EF.Parameter(caseIds).Contains(work.CaseId)))
+                && db.ActiveCaseWorks.Any(work => work.Id == field.WorkId && EF.Parameter(caseIds).Contains(work.CaseId)))
             .Select(field => new { field.WorkId, field.FieldPath, field.Value })
             .ToListAsync(cancellationToken);
         return fields
@@ -191,7 +191,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 on generation.Id equals artifact.GenerationId
             join version in db.Set<DocumentVersionEntity>().AsNoTracking()
                 on artifact.VersionId equals (Guid?)version.Id
-            where EF.Parameter(caseIds).Contains(generation.CaseId)
+            where generation.Work.UndoneAtUtc == null && EF.Parameter(caseIds).Contains(generation.CaseId)
                 && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
                 && artifact.Sha256 != null
                 && artifact.Sha256 == version.Sha256

@@ -22,9 +22,8 @@ namespace Pegasus.Web.Presentation;
 /// </summary>
 /// <remarks>
 /// Raw <c>enum.ToString()</c>, snake_case event codes and PascalCase compounds
-/// never reach markup: "NotReady", "ReportSent", "case_created" and
-/// "InspectionAndAudit" are all things the codebase calls itself, not things
-/// the business calls anything.
+/// never reach markup. Staff see the business terms for "NotReady",
+/// "ReportSent" and "case_created".
 ///
 /// Two of these maps are settled business vocabulary and must not drift:
 /// <see cref="CaseStage"/> carries the case lifecycle stage names, and the
@@ -55,14 +54,8 @@ public static partial class OperatorLabels
         string.Format(CultureInfo.InvariantCulture, TooLongComposite, field, maximum);
 
     /// <summary>
-    /// The Case requirement an Audit lists first until its original report is
-    /// filed: the Case page's aside and the Cases quick detail name it.
-    /// </summary>
-    public const string OriginalReportMissing = "Original report missing";
-
-    /// <summary>
-    /// A Case's failed document storage, as its history names it and as the
-    /// Not ready queue and the Next action name what holds the Case.
+    /// A Case's failed document storage, as its history and its Files head
+    /// name it: the words <see cref="Pegasus.Core.Cases.CaseReadinessItemKey.DocumentStorage"/> is listed by.
     /// </summary>
     public const string DocumentStorageFailed = "Document storage failed";
 
@@ -389,41 +382,6 @@ public static partial class OperatorLabels
                 ?? throw new InvalidOperationException("A Case destination has no lifecycle state."));
     }
 
-    /// <summary>
-    /// A Not ready case's outstanding requirement as the operator reads it:
-    /// the requirement and the action that resolves it. Both come from the
-    /// case's recorded completeness facts, never from a sentence written here.
-    /// </summary>
-    public sealed record CaseRequirement(string Requirement, string Resolve);
-
-    /// <summary>A missing completeness requirement as the Next action names it.</summary>
-    public static string RequirementIncomplete(string requirement) => $"{requirement} incomplete";
-
-    public static IReadOnlyList<CaseRequirement> CaseRequirements(bool instructionsMissing, bool imagesMissing)
-    {
-        var items = new List<CaseRequirement>(2);
-        if (instructionsMissing)
-        {
-            items.Add(new("Instructions", "Receive the instruction"));
-        }
-        if (imagesMissing)
-        {
-            items.Add(new("Images", "Receive the vehicle images"));
-        }
-        return items;
-    }
-
-    /// <summary>
-    /// Maps the current workflow-policy evaluation to the two operator actions.
-    /// Raw completeness facts are evidence; the evaluation decides which facts
-    /// are actually required under the persisted configuration.
-    /// </summary>
-    public static IReadOnlyList<CaseRequirement> CaseRequirements(
-        IReadOnlyList<string> missingRequirements) =>
-        CaseRequirements(
-            missingRequirements.Contains("Instructions", StringComparer.Ordinal),
-            missingRequirements.Contains("Images", StringComparer.Ordinal));
-
     public static string ProblemReportStatus(Pegasus.Core.Support.ProblemReportStatus status) => status switch
     {
         Pegasus.Core.Support.ProblemReportStatus.Sent => ProblemReports.Sent,
@@ -586,7 +544,6 @@ public static partial class OperatorLabels
     {
         CaseType.Inspection => "Inspection",
         CaseType.Audit => "Audit",
-        CaseType.InspectionAndAudit => "Inspection and audit",
         CaseType.Triage => "Triage",
         _ => Humanise(type.ToString())
     };
@@ -756,6 +713,9 @@ public static partial class OperatorLabels
         _ => Humanise(status.ToString())
     };
 
+    /// <summary>The button beside a folder whose storage failed.</summary>
+    public const string RetryStorage = "Retry storage";
+
     /// <summary>
     /// The case's Box folder state, in the operator's words, for the cases
     /// where there is no live folder to open. A confirmed folder with a remote
@@ -765,6 +725,7 @@ public static partial class OperatorLabels
     public static string CustodyFolderState(CaseCustodyState state) => state switch
     {
         CaseCustodyState.Pending => "Box case folder: preparing",
+        CaseCustodyState.Failed => DocumentStorageFailed,
         _ => "Box case folder: unavailable"
     };
 
@@ -940,6 +901,7 @@ public static partial class OperatorLabels
         "case_document_type_set" => "Document type changed",
         "custody_confirmed" => "Document stored",
         "custody_failed" => DocumentStorageFailed,
+        "custody_retry_requested" => Pegasus.Core.Custody.RetryCaseCustody.StaffReason,
         "principal_inspection_mode_applied" => "Inspection mode taken from the principal",
         "principal_guidance_applied" => "Principal guidance applied",
         "case_guidance_applied" => "Guidance applied",
@@ -1033,14 +995,6 @@ public static partial class OperatorLabels
         ApprovedMailboxRouteScope.Outgoing => "Sending",
         _ => Humanise(routeScope.ToString())
     };
-
-    /// <summary>
-    /// A stored chase reason for display. Maps the pre-release-15 wording
-    /// (which used a banned word) without a data migration; anything else is
-    /// already operator text.
-    /// </summary>
-    public static string ChaseReason(string? reason) =>
-        reason == "Accepted intake is incomplete" ? "Details are incomplete" : reason ?? string.Empty;
 
     /// <summary>The operator words for a recorded inspection mode.</summary>
     public static string InspectionMode(CaseInspectionMode value) => value switch
@@ -1364,8 +1318,7 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The source tag of a recorded assessment value: the vehicle lookup's
-    /// writes read Lookup, an Original report cell filled from the filed report
-    /// and a VIN filled from a capture document Extracted, the agreed fee a new Case took from its Principal Principal,
+    /// writes read Lookup, a VIN filled from a capture document Extracted, the agreed fee a new Case took from its Principal Principal,
     /// the findings a linked Triage filled Triage, the Vehicle history text the
     /// automatic Experian check recorded Automatic, any other Automation
     /// actor's AI, a Pegasus worker's Automatic; a staff
@@ -1376,7 +1329,6 @@ public static partial class OperatorLabels
     {
         ActorKind.Automation when field.RecordedBy == VehicleConditionDefault.RecorderId => null,
         ActorKind.Automation when field.RecordedBy == VehicleLookupFillPolicy.RecorderId => SourceTagWord.Lookup,
-        ActorKind.Automation when field.RecordedBy == OriginalReportPrefillPolicy.RecorderId => SourceTagWord.Extracted,
         ActorKind.Automation when field.RecordedBy == Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureFill.RecorderId => SourceTagWord.Extracted,
         ActorKind.Automation when field.RecordedBy == PrincipalDefaultFeePolicy.RecorderId => SourceTagWord.Principal,
         ActorKind.Automation when field.RecordedBy == Pegasus.Core.Triage.TriageFindingFill.RecorderId => SourceTagWord.Triage,

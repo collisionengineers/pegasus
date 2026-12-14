@@ -242,7 +242,7 @@ category. Unidentified is not a category, and a query is not one either.
 
 | Category | Means | Set by | What follows |
 | --- | --- | --- | --- |
-| New instruction | Accepted Principal Audit, diminution or Inspection instruction evidence; initial work from a client with no accepted route; a website enquiry asking for work. A body keyword or a quoted old instruction is not enough | Route predicate, staff, Automation Actor or classifier agent | Carries a work type (Inspection, Audit, or Inspection and Audit). Offers Create case, and automatic allocation goes by the work type ([intake](intake.md)) |
+| New instruction | Accepted Principal Audit, diminution or Inspection instruction evidence; initial work from a client with no accepted route; a website enquiry asking for work. A body keyword or a quoted old instruction is not enough | Route predicate, staff, Automation Actor or classifier agent | Carries a work type (Inspection or Audit). An Inspection followed by an Audit of that work starts as Inspection. Offers Create case, and automatic allocation goes by the work type ([intake](intake.md)) |
 | Triage request | An accepted Triage request. Never a request for a report (reports come only from standard Cases) and never a website enquiry | Same | Opens the Triage workflow on its accepted Triage match ([intake](intake.md)); never an Unidentified item |
 | Cancellation | An explicit cancellation; it wins over quoted old instructions | Same | The Case's Cancellation received row and staff notice ([cases](cases.md)) |
 | Pre-Pegasus case | Mail about a job still run in the old system, which has no Case in Pegasus; other mail about it in the approved mailboxes, or an old-system folder for the job, is evidence enough | Staff, the Automation Actor or the classifier agent; no predicate assigns it | Leaves No Case Found and lists in All; Link to case, Create case and Register images are unchanged |
@@ -258,6 +258,9 @@ category. Unidentified is not a category, and a query is not one either.
 - One classification policy per Principal route decides mail from every
   approved mailbox ([principals](principals.md) owns the route predicates).
   A deterministic decision names its policy, version and predicates.
+  PCH instructions and both QDOS engineer letter formats start with
+  Inspection. A message with both QDOS formats is one instruction. An
+  Audit notification alongside them is a competing request.
 - `In-Reply-To` and `References` establish reply context; a `RE:` subject is
   only a fallback. A `RE:` subject on a message with neither header does not
   stop a selected instruction that proves its work; with either header, or
@@ -303,6 +306,8 @@ type in the same choice, which Create case preselects and allocation reads. A
 removed code is refused. A correction to or from Triage request writes or
 removes the receipt's accepted Triage match. A later re-evaluation reads the
 corrected classification in place of the policy and never overwrites it.
+A repeated [connector correction](automation.md) reads the original history
+entry. It creates no further version or notification.
 
 **History.** Every decision keeps the source identity, policy key and
 version, outcome, evidence references, ambiguity facts, actor and time. A
@@ -430,8 +435,8 @@ line. The menu holds no Case / PO field.
 
 - **Type** applies at once and records the fixed reason "Corrected from the
   Inbox"; no reason is typed. The New instruction options carry their work
-  type (`new-instruction:Inspection` and the same for Audit and for
-  Inspection and Audit); the select also offers Triage request, Cancellation,
+  type (`new-instruction:Inspection` or `new-instruction:Audit`).
+  The select also offers Triage request, Cancellation,
   Pre-Pegasus case and the no-category option.
 - Once a type is saved the dialog offers **Create case** for a New
   instruction or **Open the Triage** for a Triage request, each only while

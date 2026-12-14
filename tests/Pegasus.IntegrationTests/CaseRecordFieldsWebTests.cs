@@ -369,80 +369,13 @@ public sealed class CaseRecordFieldsWebTests
             Assert.Single(store.Saves).Report!.AssessmentFields![AssessmentVocabulary.ReportValuationCommentaryText]);
     }
 
+    /// <summary>
+    /// A page opened while the original report's details were the Case's own
+    /// fields still posts them: they reach the save, which replays one it has
+    /// recorded and refuses any other, and are never dropped in silence.
+    /// </summary>
     [Fact]
-    public async Task AuditOriginalReportFieldsPassTheCaseEditorAllowListAndPersist()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            SummaryCaseType = CaseType.Audit,
-            State = CaseLifecycleState.NotReady,
-            CaseState = CaseLifecycleState.NotReady
-        };
-        var ports = new RecordGapPorts(store);
-        using var workspace = await EnterEditModeAsync(store, ports.Register);
-
-        var originalReport = SectionHtml(await workspace.GetWorkspaceAsync(), "original-report");
-        var values = new[]
-        {
-            (AssessmentVocabulary.OriginalReportAssessor, "Northside Assessors"),
-            (AssessmentVocabulary.OriginalReportDate, "2031-05-06"),
-            (AssessmentVocabulary.OriginalReportRoadworthiness, "roadworthy"),
-            (AssessmentVocabulary.OriginalReportOutcome, "repairable")
-        };
-        foreach (var (path, _) in values)
-        {
-            Assert.Contains(
-                $"name=\"{CaseWorkspaceLabels.Editors.FormName(path)}\" form=\"case-edit-form\"",
-                originalReport,
-                StringComparison.Ordinal);
-        }
-
-        using var response = await SaveAsync(
-            workspace,
-            values.Select(item => (CaseWorkspaceLabels.Editors.FormName(item.Item1), item.Item2)).ToArray());
-
-        AssertPrg(response, store.CaseId);
-        var fields = Assert.Single(store.Saves).Settlement!.AssessmentFields!;
-        Assert.Equal(4, fields.Count);
-        foreach (var (path, value) in values)
-        {
-            Assert.Equal(value, fields[path]);
-        }
-    }
-
-    [Fact]
-    public async Task AnOriginalReportCellFilledFromTheFiledReportIsTaggedExtracted()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            SummaryCaseType = CaseType.Audit,
-            State = CaseLifecycleState.NotReady,
-            CaseState = CaseLifecycleState.NotReady
-        };
-        var ports = new RecordGapPorts(store);
-        ports.Fields.Add(new(
-            AssessmentVocabulary.OriginalReportAssessor, "Laird Assessors", ActorKind.Automation,
-            OriginalReportPrefillPolicy.RecorderId, DateTimeOffset.UnixEpoch));
-        ports.Staff(AssessmentVocabulary.OriginalReportRoadworthiness, "roadworthy");
-        using var workspace = await EnterEditModeAsync(store, ports.Register);
-
-        var originalReport = SectionHtml(await workspace.GetWorkspaceAsync(), "original-report");
-
-        string Cell(string path)
-        {
-            var start = originalReport.IndexOf($"data-field=\"{path}\"", StringComparison.Ordinal);
-            Assert.True(start >= 0, path);
-            var end = originalReport.IndexOf("data-field=\"", start + 1, StringComparison.Ordinal);
-            return end < 0 ? originalReport[start..] : originalReport[start..end];
-        }
-
-        Assert.Contains("data-provenance-word=\"Extracted\"", Cell(AssessmentVocabulary.OriginalReportAssessor), StringComparison.Ordinal);
-        Assert.Contains("Laird Assessors", Cell(AssessmentVocabulary.OriginalReportAssessor), StringComparison.Ordinal);
-        Assert.DoesNotContain("data-provenance-word", Cell(AssessmentVocabulary.OriginalReportRoadworthiness), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ForgedOriginalReportFieldIsRefusedOnANonAuditCase()
+    public async Task AnOriginalReportsDetailPostedAsACaseFieldReachesTheSave()
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -454,10 +387,12 @@ public sealed class CaseRecordFieldsWebTests
 
         using var response = await SaveAsync(
             workspace,
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.OriginalReportAssessor), "Forged"));
+            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.OriginalReportAssessor), "Laird Assessors"));
 
         AssertPrg(response, store.CaseId);
-        Assert.Empty(store.Saves);
+        Assert.Equal(
+            "Laird Assessors",
+            Assert.Single(store.Saves).Settlement!.AssessmentFields![AssessmentVocabulary.OriginalReportAssessor]);
     }
 
     /// <summary>
@@ -826,6 +761,37 @@ public sealed class CaseRecordFieldsWebTests
         Assert.True(start >= 0, $"The {key} section must render.");
         var next = html.IndexOf("<section class=\"record-section", start, StringComparison.Ordinal);
         return next < 0 ? html[start..] : html[start..next];
+    }
+
+    /// <summary>
+    /// Every item a field clears links to a cell its section draws, reading and
+    /// editing, with a control there to focus while editing; the mileage's
+    /// cell sits in the sub-panel a link to it unfolds.
+    /// </summary>
+    [Fact]
+    public async Task EveryMissingItemsLinkFindsItsField()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var ports = new RecordGapPorts(store);
+        var reading = await ReadCaseAsync(store, ports.Register, section: "vehicle");
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+        var editing = await workspace.GetWorkspaceAsync();
+
+        var fields = CaseRequirement
+            .Of(new([.. CaseReadiness.Items], "test", 1), CaseType.Inspection, hasAudit: false)
+            .Where(requirement => requirement.Field is not null)
+            .ToArray();
+        Assert.Equal(8, fields.Length);
+        Assert.All(fields, requirement =>
+        {
+            var cell = $"data-field=\"(?:[^\"]* )?{requirement.Field}(?: [^\"]*)?\"";
+            Assert.Matches(cell, SectionHtml(reading, requirement.SectionKey));
+            Assert.Matches(
+                cell + "(?:(?!data-field=)[\\s\\S])*?class=\"fi[ \"]", SectionHtml(editing, requirement.SectionKey));
+        });
+        Assert.Matches(
+            $"data-collapse=\"case\\.vehicle\\.mileage\"(?:(?!data-collapse=\"case\\.)[\\s\\S])*?data-field=\"{CaseDataFieldNames.VehicleMileage}\"",
+            reading);
     }
 
     /// <summary>One report switch's checkbox in Report wording's settings, as one tag.</summary>

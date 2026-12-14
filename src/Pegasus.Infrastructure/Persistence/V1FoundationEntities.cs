@@ -230,6 +230,7 @@ internal sealed class GlassRepairEstimateSessionEntity : IApplicationManagedConc
 {
     public Guid Id { get; set; }
     public Guid CaseId { get; set; }
+    public Guid WorkId { get; set; }
     public Guid UserId { get; set; }
     public long CredentialGeneration { get; set; }
     public required string NormalizedAccountKey { get; set; }

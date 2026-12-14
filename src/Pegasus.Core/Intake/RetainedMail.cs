@@ -298,6 +298,9 @@ public sealed record MailClassificationHistoryEntry(
     string Reason,
     DateTimeOffset CorrectedAtUtc)
 {
+    /// <summary>The immutable correction identity. The connector derives it from the actor and key.</summary>
+    public Guid Id { get; init; }
+
     /// <summary>
     /// The operator-facing name for <see cref="Actor"/> — a persisted
     /// <c>"{kind}:{subjectId}"</c> pair, see <see cref="MailClassificationActor"/> —
@@ -328,7 +331,8 @@ public sealed record CorrectMailClassificationRequest(
     int ExpectedVersion,
     MailCategory? Category,
     string Reason,
-    CaseType? CaseType = null);
+    CaseType? CaseType = null,
+    Guid? OperationId = null);
 
 /// <summary>
 /// What one correction did: the dossier it produced and the Case the message is
@@ -358,6 +362,7 @@ public interface IRetainedMailClassificationStore
         ActionActor actor,
         string reason,
         DateTimeOffset correctedAtUtc,
+        Guid correctionId,
         CancellationToken cancellationToken);
 }
 
@@ -475,6 +480,33 @@ public sealed class CorrectRetainedMailClassification(
         {
             return null;
         }
+
+        // The choice must be valid even when this is a repeat. Return
+        // exactly the history the first call saw, before any later edit.
+        MailClassificationDossier? Replay(MailClassificationDossier? dossier)
+        {
+            if (request.OperationId is not { } id || dossier is null
+                || dossier.History.SingleOrDefault(entry => entry.Id == id) is not { } saved)
+            {
+                return null;
+            }
+
+            if (saved.Version - 1 != request.ExpectedVersion
+                || saved.After.Category != request.Category || saved.After.CaseType != caseType
+                || !string.Equals(saved.Reason, reason, StringComparison.Ordinal)
+                || !string.Equals(saved.Actor, MailClassificationActor.Format(actor), StringComparison.Ordinal))
+            {
+                throw new IntakeOperationConflictException();
+            }
+
+            return new(saved.Version, saved.After, saved.Actor, saved.CorrectedAtUtc,
+                [.. dossier.History.Where(entry => entry.Version <= saved.Version)]);
+        }
+
+        if (Replay(current) is { } replay)
+        {
+            return replay;
+        }
         if (current.Version != request.ExpectedVersion)
         {
             throw new MailClassificationConcurrencyException();
@@ -495,17 +527,34 @@ public sealed class CorrectRetainedMailClassification(
                 reason,
                 current.Current.PolicyKey,
                 current.Current.PolicyVersion);
-        var result = await store.AppendCorrectionAsync(
-            request.MessageId,
-            request.ExpectedVersion,
-            current.Current,
-            after,
-            actor,
-            reason,
-            timeProvider.GetUtcNow(),
-            cancellationToken);
+        MailClassificationCorrectionResult result;
+        try
+        {
+            result = await store.AppendCorrectionAsync(
+                request.MessageId,
+                request.ExpectedVersion,
+                current.Current,
+                after,
+                actor,
+                reason,
+                timeProvider.GetUtcNow(),
+                request.OperationId ?? Guid.NewGuid(),
+                cancellationToken);
+        }
+        catch (Exception exception) when (request.OperationId.HasValue
+            && exception is MailClassificationConcurrencyException or IntakeOperationConflictException)
+        {
+            // Another delivery may have committed between the read and
+            // append. Only its matching history row can settle this call.
+            if (Replay(await store.GetClassificationAsync(request.MessageId, cancellationToken)) is { } winner)
+            {
+                return winner;
+            }
+            throw;
+        }
+
         await NotifyAsync(result, current.Current, after, actor, cancellationToken);
-        return result.Dossier;
+        return Replay(result.Dossier) ?? result.Dossier;
     }
 
     // Raised after the correction committed: the Case's engineer
@@ -539,9 +588,9 @@ public sealed class CorrectRetainedMailClassification(
         }
         return request.CaseType switch
         {
-            CaseType.Inspection or CaseType.Audit or CaseType.InspectionAndAudit => request.CaseType,
+            CaseType.Inspection or CaseType.Audit => request.CaseType,
             null => throw new ArgumentException(
-                "A New instruction classification requires a case type: Inspection, Audit or Inspection and Audit.",
+                "A New instruction classification requires a case type: Inspection or Audit.",
                 nameof(request)),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(request), "A Triage is not a case type a New instruction can carry.")

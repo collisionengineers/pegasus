@@ -47,26 +47,24 @@ namespace Pegasus.Core.Intake;
 /// Version 10 adds Parkers Solicitors' tell, its letter's instructing sentence
 /// to prepare a Desktop Report.
 ///
-/// Version 11 types every PCH inspection request Inspection + Audit; PCH's
-/// Connexus Audit Report request stays a standalone Audit.
-///
-/// Version 12 types QDOS ENGINEER NOTIFICATION instructions Inspection + Audit.
-///
 /// Version 13 names a standalone Audit's original report only as the report
 /// catalogue would: not beside a second recognised report, nor while an
 /// attachment's scanned pages wait for OCR, and not an outcome-only attachment
 /// beside a recognised report.
+///
+/// Version 14 starts PCH instructions and both QDOS Engineer Notification
+/// formats as Inspections. The two QDOS formats together count once.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 13;
+    public const int Version = 14;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
     private const string AuditNotificationTitle = "AUDIT REPORT NOTIFICATION";
 
-    /// <summary>The heading of PCH's Connexus Audit Report request, a standalone Audit's instruction.</summary>
+    /// <summary>The heading of PCH's Connexus Audit Report request.</summary>
     private const string PchAuditRequestTitle = "NEW INSTRUCTION (Connexus Audit Report)";
     private const string EngineerNotificationTitle = "ENGINEER NOTIFICATION";
     private const string ReportPlusAuditMarker = "REPORT + AUDIT REPORT";
@@ -128,13 +126,10 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var isTriageRequest = hasTriagePhrase || hasTriageSubject;
         var hasAuditTitle = documentTexts.Any(text =>
             text.Contains(AuditNotificationTitle, StringComparison.Ordinal));
+        var hasEngineerTitle = documentTexts.Any(text => text.Contains(EngineerNotificationTitle, StringComparison.Ordinal));
         var hasReportPlusAudit = documentTexts.Any(text =>
             text.Contains(EngineerNotificationTitle, StringComparison.Ordinal)
             && text.Contains(ReportPlusAuditMarker, StringComparison.Ordinal));
-        var hasPlainEngineerTitle = documentTexts.Any(text =>
-            text.Contains(EngineerNotificationTitle, StringComparison.Ordinal)
-            && !text.Contains(ReportPlusAuditMarker, StringComparison.Ordinal));
-        var hasEngineerTitle = hasPlainEngineerTitle || hasReportPlusAudit;
         // The dispute tell is matched case-exactly with only line wrapping tolerated, on the
         // current body alone: a notice quoted under a later reply is not fresh work.
         var hasPavDispute = bodyTexts.Any(text => PavDisputeLetterRegex().IsMatch(text));
@@ -223,15 +218,10 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             candidates.Add(new(MailCategory.NewInstruction, CaseType.Audit));
         }
 
-        if (hasPlainEngineerTitle)
+        // The same QDOS instruction can arrive in both letter formats.
+        if (hasEngineerTitle)
         {
-            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit, EngineerNotificationTitle));
-        }
-
-        if (hasReportPlusAudit)
-        {
-            candidates.Add(new(MailCategory.NewInstruction, CaseType.InspectionAndAudit,
-                $"{EngineerNotificationTitle} ({ReportPlusAuditMarker})"));
+            candidates.Add(new(MailCategory.NewInstruction, CaseType.Inspection));
         }
 
         if (candidates.Count == 0)
@@ -284,12 +274,6 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         if (sameCategoryCount <= 1)
         {
             return name;
-        }
-
-        if (candidate.Identity is not null && candidate.CaseType is not null
-            && candidates.Count(item => item.Category == candidate.Category && item.CaseType == candidate.CaseType) > 1)
-        {
-            return $"{name}/{candidate.CaseType} ({candidate.Identity})";
         }
 
         return candidate.CaseType is not null
@@ -366,26 +350,17 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             new("instruction.explicit-inspection", inspection, "The selected instruction contains an evidenced inspection request."),
             new("subject.reply-context", isReplyContext, "The subject identifies correspondence in a reply thread.")
         ];
-        if (AutomaticReplyRegex().IsMatch(subject) || isReplyContext
-            || (!audit && !inspection))
+        if (AutomaticReplyRegex().IsMatch(subject) || isReplyContext || audit == inspection)
         {
             return MailClassificationResult.Unclassified(predicates,
                 "No unambiguous current inspection or Audit request was proved by the selected instruction.", Key, Version);
         }
-        if (audit && inspection)
-        {
-            return MailClassificationResult.Unclassified(predicates,
-                "Separate Audit and inspection requests compete; no work type is selected. Candidates: audit, inspection_and_audit.", Key, Version);
-        }
         return MailClassificationResult.Classified(
             MailCategory.NewInstruction,
             predicates, "The selected instruction explicitly identifies the requested work.", Key, Version,
-            // Every PCH inspection request is Inspection + Audit. Its Audit
-            // request is a standalone Audit, with the original report or not.
-            audit ? CaseType.Audit : isPch ? CaseType.InspectionAndAudit : CaseType.Inspection,
-            // A ULA Audit has no original engineer's report to evaluate: its
-            // work waits for the garage's estimate instead.
-            audit && !standaloneUlaAudit ? EvaluateStandaloneAuditReport(readResult, instructionContent) : null);
+            // Distinct PCH requests still compete. Either alone asks us to
+            // inspect, even when the Connexus heading calls it an Audit.
+            standaloneUlaAudit ? CaseType.Audit : CaseType.Inspection);
     }
 
     private sealed record ClassificationCandidate(
@@ -401,9 +376,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         && InitialAssessmentRequestRegex().IsMatch(text)
         && OfficialInspectionWillFollowRegex().IsMatch(text);
 
-    private static StandaloneAuditReportEvaluation? EvaluateStandaloneAuditReport(
-        IntakeSourceReadResult readResult,
-        IReadOnlyList<IntakeContentFragment>? instructionContent = null)
+    private static StandaloneAuditReportEvaluation? EvaluateStandaloneAuditReport(IntakeSourceReadResult readResult)
     {
         var attachments = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult)
             .Where(fragment => fragment.Source is IntakeEvidenceSource.DocumentContent or IntakeEvidenceSource.PdfContent)
@@ -412,11 +385,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             .Select(group => new
             {
                 AssetSourceLabel = group.Key,
-                HasInstruction = instructionContent is null
-                    ? group.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal))
-                    : instructionContent.Any(fragment => string.Equals(
-                        InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), group.Key,
-                        StringComparison.Ordinal)),
+                HasInstruction = group.Any(fragment => fragment.Text.Contains(AuditNotificationTitle, StringComparison.Ordinal)),
                 Fragments = group.ToArray()
             })
             .ToArray();
@@ -499,8 +468,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     /// <summary>
     /// The outcome one filed file states by itself, read the way
     /// <see cref="StatedOutcome"/> reads an attachment of an Audit's message;
-    /// null for a standalone Audit's instruction, which intake never counts:
-    /// QDOS's notification and PCH's Connexus Audit Report request. The
+    /// null for an instruction such as QDOS's notification or PCH's
+    /// Connexus Audit Report request, which intake never counts. The
     /// original report's recognition asks it once a scan's OCR completes, so
     /// intake's rule for an Audit's one outcome-stating attachment is applied
     /// when its facts are complete.

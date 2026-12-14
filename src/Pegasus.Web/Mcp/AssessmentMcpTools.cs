@@ -519,7 +519,7 @@ internal sealed class AssessmentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns the recorded assessment surface for one case: every recorded field value with its provenance, the ordered estimate lines, the case-owned fields the assessment reads (registration, make, model, mileage, incident, received and inspection dates, inspection mode and address; receivedDate is the Case's received date, which the report prints as the date instructions were received), and the readiness list naming what is still outstanding.")]
+    [Description("Returns the recorded assessment surface for one case: every recorded field value with its provenance (the original_report.* values are those of a standalone Audit's first marked original report; pegasus_case_get returns every marked report's), the ordered estimate lines, the case-owned fields the assessment reads (registration, make, model, mileage, incident, received and inspection dates, inspection mode and address; receivedDate is the Case's received date, which the report prints as the date instructions were received), and the readiness list naming what is still outstanding.")]
     public async Task<AssessmentGetToolResult> GetAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         CancellationToken cancellationToken = default)
@@ -632,13 +632,16 @@ internal sealed class AssessmentMcpTools(
     /// the Case, the one rule only the Web can answer because it owns
     /// the editor list. An unknown, case-owned, lookup-derived or
     /// guide-card-derived path falls through to Core's
-    /// NormalizeWritableField, which names each.
+    /// NormalizeWritableField, which names each, and an original report's
+    /// detail to the save, which replays one it has recorded and refuses any
+    /// other.
     /// </summary>
     internal static void RequireGenericWrite(string path)
     {
         if (!AssessmentVocabulary.Definitions.ContainsKey(path)
             || AssessmentVocabulary.LookupDerivedPaths.Contains(path)
-            || AssessmentVocabulary.GuideCardDerivedPaths.Contains(path))
+            || AssessmentVocabulary.GuideCardDerivedPaths.Contains(path)
+            || AssessmentVocabulary.IsOriginalReportPath(path))
         {
             return;
         }
@@ -659,9 +662,11 @@ internal sealed class AssessmentMcpTools(
             ? "Filled by the DVLA/DVSA vehicle lookup."
             : AssessmentVocabulary.GuideCardDerivedPaths.Contains(path)
                 ? "The chosen guide card's figure: written by pegasus_valuation_save with a calculation."
-                : !CaseWorkspaceLabels.Editors.HasStaffEditor(path)
-                    ? "No staff editor on the Case."
-                    : null;
+                : AssessmentVocabulary.IsOriginalReportPath(path)
+                    ? AssessmentPolicy.OriginalReportRefusal(path)
+                    : !CaseWorkspaceLabels.Editors.HasStaffEditor(path)
+                        ? "No staff editor on the Case."
+                        : null;
 
     private async Task<RepairSpecificationVersion> FindEstimateAsync(
         Guid caseId, Guid estimateId, CancellationToken cancellationToken) =>

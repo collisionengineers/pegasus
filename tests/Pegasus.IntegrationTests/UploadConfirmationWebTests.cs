@@ -228,6 +228,9 @@ public sealed class UploadConfirmationWebTests
             workflow.Case.ImagesComplete = true;
             workflow.State = nameof(CaseLifecycleState.NotReady);
             workflow.AssignedEngineerId = null;
+            // It has never been past Not ready.
+            (await context.CaseDataSnapshots.SingleAsync(item => item.WorkId == caseId))
+                .CompletenessPolicySatisfied = false;
             // The Case folder exists, so the upload is filed, not left pending.
             workflow.Case.CustodyState = "confirmed";
             workflow.Case.CustodyRootRemoteId = "case-root";
@@ -385,6 +388,7 @@ public sealed class UploadConfirmationWebTests
         {
             Assert.Contains($"<option value=\"{role}\"", picker, StringComparison.Ordinal);
         }
+        Assert.DoesNotContain("<option value=\"EngineerReport\"", picker, StringComparison.Ordinal);
         Assert.DoesNotContain($"<option value=\"{Pegasus.Core.Documents.DocumentSemanticRole.AuditReport}\"", picker, StringComparison.Ordinal);
         Assert.DoesNotContain($"<option value=\"{Pegasus.Core.Documents.DocumentSemanticRole.Image}\"", picker, StringComparison.Ordinal);
         Assert.Contains($"<option value=\"{Pegasus.Core.Documents.DocumentSemanticRole.Other}\" selected", picker, StringComparison.Ordinal);
@@ -392,6 +396,12 @@ public sealed class UploadConfirmationWebTests
         Assert.DoesNotContain("data-upload-type-template", ordinary, StringComparison.Ordinal);
 
         var bytes = IntakeTestEvidence.CreatePhotographPdf(1);
+        var refused = await IntakeWebDriver.UploadAsync(
+            client, "report.pdf", "application/pdf", bytes,
+            declaredCaseId: caseId, documentType: Pegasus.Core.Documents.DocumentSemanticRole.EngineerReport);
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("File 1 has a type that is not offered.", refused.ResponseBody, StringComparison.Ordinal);
+
         var upload = await IntakeWebDriver.UploadAsync(
             client,
             "estimate.pdf",
@@ -432,6 +442,49 @@ public sealed class UploadConfirmationWebTests
                 .GetAsync(receiptId, CancellationToken.None);
             Assert.Equal(Pegasus.Core.Documents.DocumentSemanticRole.ExternalEstimate, receipt!.DeclaredDocumentType);
         }
+    }
+
+    [Fact]
+    public async Task TheWorkerKeepsAnEarlierEngineerReportDeclarationButCannotFileItAsANewDocument()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "DECLARED-RETIRED-01");
+        var upload = await IntakeWebDriver.UploadAsync(
+            client, "report.pdf", "application/pdf", IntakeTestEvidence.CreatePhotographPdf(1),
+            declaredCaseId: caseId, documentType: Pegasus.Core.Documents.DocumentSemanticRole.Other);
+        Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
+
+        // The upload was staged when staff could still choose Engineer report.
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var staged = await db.IntakeStagedReceipts.SingleAsync(item => item.DeclaredCaseId == caseId);
+        staged.DeclaredDocumentType = nameof(Pegasus.Core.Documents.DocumentSemanticRole.EngineerReport);
+        await db.SaveChangesAsync();
+
+        var dispatcher = new DispatchPendingIntakeWork(
+            services.GetRequiredService<IIntakeWorkStore>(),
+            new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+            services.GetRequiredService<TimeProvider>());
+        Assert.Equal(1, await dispatcher.ExecuteAsync(1));
+        var result = await IntakeWebDriver.CreateProcessor(services).ExecuteAsync(staged.Id);
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, result);
+
+        var receiptId = await db.IntakeReceipts
+            .Where(item => item.SourceChannel == staged.SourceChannel
+                && item.ExternalReceiptToken == staged.ExternalReceiptToken)
+            .Select(item => item.Id).SingleAsync();
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        Assert.NotNull(receipt);
+        Assert.Equal(caseId, receipt.CurrentCaseId);
+        Assert.Equal(Pegasus.Core.Documents.DocumentSemanticRole.EngineerReport, receipt.DeclaredDocumentType);
+        var source = Assert.IsType<IntakeAssetRecord>(IntakeFileIdentity.SourceAsset(receipt));
+        var sourceKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, source.Id);
+        Assert.DoesNotContain(await FiledDocumentsAsync(factory, receiptId, caseId), file => file.OperationKey == sourceKey);
     }
 
     /// <summary>

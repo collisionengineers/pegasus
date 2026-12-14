@@ -1,0 +1,156 @@
+@*
+    The Original report box: the reports it can show, each a row at the top,
+    and the figures of the one shown. The shown report is plain and the others
+    are links that name it in the page address. In the edit session each value
+    of a marked report is changed in its own row and saved by the Case form;
+    our own report is never edited here. The section fragment serves the box
+    alone when staff change which report it shows.
+*@
+@model Pegasus.Web.Pages.Cases.DetailsModel
+@using Pegasus.Core.Assessment
+@using Pegasus.Core.Intake.ThirdPartyReports
+@using Pegasus.Web.Pages.Cases
+@using Pegasus.Web.Presentation
+@using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
+@using BoxLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.OriginalReportBox
+@using PinLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.PinnedNotes
+@if (Model.OriginalReport is { } box)
+{
+    var caseId = Model.CurrentWorkflow!.CaseId;
+    <section class="panel context-card original-report-box" data-original-report-box data-original-report-shown="@box.Shown.Key">
+        <div class="panel-head"><h2>@Frame.OriginalReport</h2></div>
+        <div class="panel-body">
+            <div class="original-report-list">
+                @foreach (var report in box.Reports)
+                {
+                    <div class="next-row" data-original-report-row="@report.Key">
+                        @if (report == box.Shown)
+                        {
+                            <span aria-current="true" tabindex="-1">@report.Name</span>
+                        }
+                        else
+                        {
+                            <a asp-page="/Cases/Details" asp-route-id="@caseId" asp-route-section="@Model.Section" asp-route-view="@Model.ViewRoute" asp-route-original="@report.Key" data-original-report-pick>@report.Name</a>
+                        }
+                        @if (report.CouldNotBeRead)
+                        {
+                            <span class="status status--red" data-original-report-unread>@OperatorLabels.Upload.StateCouldNotBeRead</span>
+                        }
+                    </div>
+                }
+            </div>
+            @if (box.IsEditable)
+            {
+                <input type="hidden" name="originalReportId" form="case-edit-form" value="@box.OccurrenceId" />
+            }
+            @{ await Figures(box.Figures); }
+            @if (box.More.Count > 0)
+            {
+                // While its values are edited, every one of them is in reach.
+                var fold = box.IsEditable ? null : Model.FoldedUntilOpened("case.aside.original-report");
+                if (fold is null)
+                {
+                    <div class="original-report-more">
+                        @{ await Figures(box.More); }
+                    </div>
+                }
+                else
+                {
+                    <div class="original-report-more @(fold.Collapsed ? "is-collapsed" : null)" data-collapse="@fold.Key" data-collapse-folded data-original-report-more>
+                        @{ await Figures(box.More); }
+                        <button type="button" class="pin-more" data-collapse-toggle aria-expanded="@(fold.Collapsed ? "false" : "true")"
+                                data-label-collapse="@PinLabels.ShowLess" data-label-expand="@PinLabels.ShowMore">
+                            <span class="when-folded">@PinLabels.ShowMore</span><span class="when-open">@PinLabels.ShowLess</span>
+                        </button>
+                    </div>
+                }
+            }
+            @if (box.IsEditable)
+            {
+                @* The assessors Core's third-party report profiles know, offered
+                   as completions; any other name is typed. *@
+                <datalist id="@AssessorList">
+                    @foreach (var issuer in ThirdPartyReportProfiles.KnownIssuers)
+                    {
+                        <option value="@issuer"></option>
+                    }
+                </datalist>
+            }
+        </div>
+    </section>
+}
+
+@functions {
+    private const string AssessorList = "original-report-assessors";
+
+    private async Task Figures(IReadOnlyList<OriginalReportFigureView> rows)
+    {
+        <dl class="figures">
+            @foreach (var row in rows)
+            {
+                await Figure(row);
+            }
+        </dl>
+    }
+
+    // One figure, with its control in the same row where staff change it.
+    private async Task Figure(OriginalReportFigureView row)
+    {
+        var id = "f-" + row.Key.Replace('.', '-').Replace('_', '-');
+        <div class="figure @(row.Key == OriginalReportFields.RepairCostIncVat ? "figure--big" : null) @(row.Editor is null ? "ro" : null)" data-original-report-field="@row.Key">
+            <dt>@if (row.Editor is null)
+                {
+                    @row.Label
+                }
+                else
+                {
+                    <label for="@id">@row.Label</label>
+                }</dt>
+            <dd class="@(row.IsNumeric ? "mono" : null) @(row.Text is null ? "absent" : null)">@(row.Text ?? "—")</dd>
+            @if (row.Editor is { } editor)
+            {
+                var name = BoxLabels.FormName(row.Key);
+                <dd class="figure-edit @(row.Unit is null ? null : "figure-edit--unit")">
+                    <input type="hidden" name="@BoxLabels.OpenedName(row.Key)" form="case-edit-form" value="@row.Value" />
+                    @switch (editor.Type)
+                    {
+                        case AssessmentFieldType.Enumerated:
+                            <select id="@id" class="fi" name="@name" form="case-edit-form">
+                                <option value="" selected="@(row.Value is null)"></option>
+                                @foreach (var code in editor.Codes ?? [])
+                                {
+                                    <option value="@code" selected="@(row.Value == code)">@DetailsModel.CodeWords(code)</option>
+                                }
+                            </select>
+                            break;
+                        case AssessmentFieldType.Date:
+                            <input id="@id" class="fi" type="date" name="@name" form="case-edit-form" value="@row.Value" />
+                            break;
+                        case AssessmentFieldType.Money:
+                        case AssessmentFieldType.Number:
+                            <input id="@id" class="fi mono" type="number" min="0" step="0.01" inputmode="decimal" name="@name" form="case-edit-form" value="@row.Value" />
+                            break;
+                        case AssessmentFieldType.WholeNumber:
+                            <input id="@id" class="fi mono" type="number" min="0" step="1" inputmode="numeric" name="@name" form="case-edit-form" value="@row.Value" />
+                            break;
+                        default:
+                            <input id="@id" class="fi" name="@name" form="case-edit-form" maxlength="@editor.MaximumLength" value="@row.Value" list="@(row.Key == AssessmentVocabulary.OriginalReportAssessor ? AssessorList : null)" />
+                            break;
+                    }
+                    @if (row.Unit is { Editor: { } units } unit)
+                    {
+                        @* Saved with the mileage, never alone, as the Vehicle section's is. *@
+                        <input type="hidden" name="@BoxLabels.OpenedName(unit.Key)" form="case-edit-form" value="@unit.Value" />
+                        <select id="@(id)-unit" class="fi" name="@BoxLabels.FormName(unit.Key)" form="case-edit-form" aria-label="@unit.Label" data-typed-with="@id">
+                            @foreach (var code in units.Codes ?? [])
+                            {
+                                <option value="@code" selected="@(unit.Value == code)">@OriginalReportBoxView.UnitWord(code)</option>
+                            }
+                        </select>
+                    }
+                </dd>
+            }
+        </div>
+        await Task.CompletedTask;
+    }
+}

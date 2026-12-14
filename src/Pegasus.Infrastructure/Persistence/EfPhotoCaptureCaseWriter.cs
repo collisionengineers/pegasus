@@ -193,6 +193,18 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Advance(workflow);
+        // The sender's name, date or mileage can be the last item the Case waits
+        // for, or the last its instruction lacks in any state.
+        if (workId == caseId)
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+            if (snapshot is not null)
+            {
+                await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+            }
+        }
+
         var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
         var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
         var resultJson = JsonSerializer.Serialize(new { Facts = filled, MileageChange = mileageChange }, JsonOptions);

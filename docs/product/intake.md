@@ -166,14 +166,29 @@ the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.
 
-**Case type.** An e-mail instruction's type comes from its Principal's tells
-([principals](principals.md#work-type)). Every PCH inspection request is
-Inspection + Audit. Every QDOS `ENGINEER NOTIFICATION` instruction is
-Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
-with the original report or without it. A third-party engineer's report that
-arrives with an Audit's instruction is the report being audited: it is filed
-as the Original report, or as Other when there are two or more for staff to
-choose between, never as an Instruction ([documents](documents.md#type-at-filing)).
+**Case type.** The [Principal's instruction](principals.md#work-type)
+determines the initial work. PCH requests, including a Connexus Audit Report,
+and both forms of QDOS `ENGINEER NOTIFICATION` start with Inspection. One
+plain and one marked engineer letter in a single QDOS message count once.
+QDOS `AUDIT REPORT NOTIFICATION` still starts a standalone Audit.
+
+Automatic allocation and the connector start a PCH instruction with Inspection
+on both mail and upload, including when given an older Audit classification.
+Staff can choose Audit on the Create case page. The Principal API keeps the
+declared type. A [recognised report](documents.md#type-at-filing) sent with
+a PCH instruction is kept for reference. It never holds up an Inspection.
+
+The same operation key covers the work asked for, before a Principal rule
+is applied. A pending attempt finishes with the work it recorded. A valid
+redelivery of a settled attempt returns its result. A fresh retry uses the
+rule for the route that first chose the work, however many retries have
+failed or whoever retries it now. A retry specifies no work type. The
+recorded key, reason and actor identify that retry on its receipt.
+
+When converting earlier instructions to Inspection, keep the original
+allocation hashes, acceptance commands, Principal declarations and staff
+correction history. A correction still controls the active choice on
+re-evaluation. An uncorrected message takes the current classification.
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
@@ -205,7 +220,7 @@ match, and several are Ambiguous, recorded with the candidates.
 - A `Created in error` survivor is replaced by its replacement Case, judged
   on its own keys.
 - Keys use each Case's current value: Confirmed, else Suggestion, else Fact.
-  An Inspection + Audit Case is matched on its Inspection values. A Triage
+  An Inspection with a further Audit is matched on its Inspection values. A Triage
   Case is never a match target.
 - The route chain and profiles are [principals](principals.md)'s: sender and
   selected profile must agree, and document identity alone never allocates.
@@ -458,7 +473,9 @@ action posts once.
   documents, merged vehicle images included. A Triage takes no crop and no
   tag.
 - **Files** offers Add evidence (the declared upload), the documents with
-  view and download and no type change, and the Correspondence: the request
+  view and download and no type change, **Retry storage** beside "Document
+  storage failed" when its first filing failed
+  ([documents](documents.md#a-new-cases-files)), and the Correspondence: the request
   e-mail and every retained e-mail associated with the Triage. While the
   Triage is open, staff may link an approved-mailbox reply as its exact
   response evidence, or unlink one, with a reason.

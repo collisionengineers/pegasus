@@ -1234,6 +1234,10 @@ public sealed record SaveEstimateRequest(
     /// <summary>The work whose specification this writes (operator, 2 October 2026).</summary>
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 
+    /// <summary>A Glass's return must still name the exact work selected at launch.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ExpectedWorkId { get; init; }
+
     /// <summary>
     /// A new specification that waits for Use repair spec whoever recorded it:
     /// what the assistant in Pegasus Desktop files under a member of staff's

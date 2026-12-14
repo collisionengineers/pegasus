@@ -506,6 +506,10 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfWorkflowConfigurationStore>());
         services.AddScoped<GetWorkflowConfiguration>();
         services.AddScoped<UpdateWorkflowConfiguration>();
+        services.AddScoped<IWorkflowProfileStore, EfWorkflowProfileStore>();
+        services.AddScoped<ListWorkflowProfiles>();
+        services.AddScoped<SaveWorkflowProfile>();
+        services.AddScoped<RemoveWorkflowProfile>();
         services.AddScoped<ILabourRateCardStore, EfLabourRateCardStore>();
         services.AddScoped<LabourRateCardAdministration>();
         services.AddScoped<EfEditScopeStore>();
@@ -599,7 +603,7 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfCaseQueryStore>());
         services.AddScoped<ICaseDocumentQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());
-        services.AddScoped<INotReadyCaseQueries>(
+        services.AddScoped<ICaseReadinessQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());
         services.AddScoped<IAvailableReportSentEvidenceQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());
@@ -671,6 +675,8 @@ public static class DependencyInjection
         services.AddScoped<IListCaseEstimates, ListCaseEstimates>();
         services.AddScoped<IListCaseEstimatesByCursor, ListCaseEstimatesByCursor>();
         services.AddScoped<EfCaseAssetPreparationStore>();
+        services.AddScoped<IMarkedOriginalReportQueries>(provider => new EfMarkedOriginalReportQueries(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()));
         services.AddScoped<ICaseAssetPreparationQueries>(provider =>
             provider.GetRequiredService<EfCaseAssetPreparationStore>());
         // The tag vocabulary is a read of the database alone, so the Case
@@ -759,6 +765,8 @@ public static class DependencyInjection
         services.AddScoped<ICreateLinkedReplacement, CreateLinkedReplacement>();
         services.AddScoped<ICreateAuditStore, EfCreateAuditStore>();
         services.AddScoped<ICreateAudit, CreateAudit>();
+        services.AddScoped<IUndoAuditStore, EfCreateAuditStore>();
+        services.AddScoped<UndoAudit>();
         services.AddScoped<IPutCaseOnHold, PutCaseOnHold>();
         services.AddScoped<ReleaseCaseHold>();
         services.AddScoped<ReturnCaseToReview>();
@@ -851,8 +859,9 @@ public static class DependencyInjection
                 provider.GetRequiredService<EfCaseExportStore>());
 
             services.AddScoped<EfDocumentCustodyStore>();
-            services.AddScoped<IAddCaseDocument>(provider =>
+            services.AddScoped<IAddCaseDocumentStore>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
+            services.AddScoped<IAddCaseDocument, AddCaseDocument>();
             services.AddScoped<ReadWhatsAppMedia>();
             services.AddScoped<FileWhatsAppMediaToCase>();
             services.AddScoped<LinkWhatsAppMessagesAndFileReadyMedia>();
@@ -897,6 +906,13 @@ public static class DependencyInjection
                     provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
                     provider.GetRequiredService<TimeProvider>()));
             services.AddScoped<RecogniseFiledEstimates>();
+            // The Worker reads the figures of each marked original report
+            // nobody has read. One list per process, for its deferrals too.
+            services.AddSingleton<IUnreadOriginalReports>(provider =>
+                new EfUnreadOriginalReports(
+                    provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                    provider.GetRequiredService<TimeProvider>()));
+            services.AddScoped<ReadMarkedOriginalReports>();
             services.AddScoped<ILogicallyRemoveDocument>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IMarkAsOriginalReportStore>(provider =>

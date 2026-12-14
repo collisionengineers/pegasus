@@ -632,6 +632,33 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task ManualCreationRefusesTheRetiredNameAndNumberEvenWithAnAcceptedKey()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        Assert.DoesNotContain("InspectionAndAudit", form.Html, StringComparison.Ordinal);
+        var fields = KeyedFields();
+        fields["VehicleMileageUnit"] = "miles";
+        using var first = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(first);
+
+        foreach (var retired in new[] { "InspectionAndAudit", "2" })
+        {
+            fields["CaseType"] = retired;
+            using var refused = await PostCreateAsync(client, form, fields);
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        }
+
+        fields["CaseType"] = nameof(CaseType.Inspection);
+        using var replay = await PostCreateAsync(client, form, fields);
+        Assert.Equal(caseId, AssertCaseRedirect(replay));
+        Assert.Equal(1, await CountAsync(factory.Services, "Cases"));
+    }
+
+    [Fact]
     public async Task ManualCreateMakesAReceiptlessCaseWithStaffConfirmedFacts()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -669,7 +696,7 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
-    public async Task ManualCustodyReloadsWhenAnotherWriterAdvancesTheCase()
+    public async Task ManualCustodyHoldsTheCaseWhileItConfirms()
     {
         var collision = new CustodyConfirmationCollision();
         using var factory = new IntakeWebApplicationFactory("Development", true, saveChangesInterceptor: collision);
@@ -696,7 +723,7 @@ public sealed partial class CaseCreateWebTests
             await scope.ServiceProvider.GetRequiredService<IProcessQueuedCustody>()
                 .ExecuteAsync(workId, CancellationToken.None);
         }
-        Assert.True(collision.Advanced);
+        Assert.True(collision.Refused);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
@@ -706,7 +733,7 @@ public sealed partial class CaseCreateWebTests
             Assert.Equal("confirmed", created.CustodyState);
             Assert.False(string.IsNullOrWhiteSpace(created.CustodyRootRemoteId));
             Assert.Equal("completed", work.State);
-            Assert.Equal(version + 2, workflow.Version);
+            Assert.Equal(version + 1, workflow.Version);
             Assert.Equal(1, await db.CaseHistory.CountAsync(item => item.CaseId == caseId
                 && item.EventType == "manual_case_folder_created"));
             Assert.False(await db.CaseHistory.AnyAsync(item => item.CaseId == caseId
@@ -717,7 +744,7 @@ public sealed partial class CaseCreateWebTests
     private sealed class CustodyConfirmationCollision : SaveChangesInterceptor
     {
         public bool Armed { get; set; }
-        public bool Advanced { get; private set; }
+        public bool Refused { get; private set; }
 
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData, InterceptionResult<int> result,
@@ -733,9 +760,16 @@ public sealed partial class CaseCreateWebTests
                 await using var connection = new SqlConnection(context.Database.GetConnectionString());
                 await connection.OpenAsync(cancellationToken);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "UPDATE CaseWorkflows SET Version = Version + 1, ConcurrencyToken = NEWID() WHERE CaseId = @caseId";
+                command.CommandText = "SET LOCK_TIMEOUT 0; UPDATE CaseWorkflows SET Version = Version + 1, ConcurrencyToken = NEWID() WHERE CaseId = @caseId";
                 command.Parameters.AddWithValue("@caseId", history.Entity.CaseId);
-                Advanced = await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+                try
+                {
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (SqlException exception) when (exception.Number == 1222)
+                {
+                    Refused = true;
+                }
             }
             return result;
         }
@@ -905,8 +939,7 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Date of incident<", html, StringComparison.Ordinal);
+            Assert.Matches("data-section-field=\"incident_date\"[^>]*>Date of incident incomplete</a>", html);
             Assert.DoesNotContain("Case completeness is not confirmed", html, StringComparison.Ordinal);
         }
 
@@ -948,7 +981,7 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("Date of incident incomplete", html, StringComparison.Ordinal);
             Assert.Contains("Images incomplete", html, StringComparison.Ordinal);
         }
 
@@ -999,9 +1032,13 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(html, "<li class=\"blocker\" data-case-requirement"));
+            Assert.Contains("Images incomplete", html, StringComparison.Ordinal);
         }
 
+        // The photographs arrive, by any route.
+        await context.Cases.Where(item => item.Id == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, true));
         var workflowVersion = await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .Select(item => item.Version)
@@ -1012,7 +1049,16 @@ public sealed partial class CaseCreateWebTests
         var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
             new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "no-circumstances-images", null, lease.Token)
             {
-                Completeness = new(null, true)
+                Overview = new(
+                    fields["ClaimantName"],
+                    null,
+                    null,
+                    fields["ClaimNumber"],
+                    new DateOnly(2031, 3, 4),
+                    null,
+                    null,
+                    null,
+                    null)
             },
             CancellationToken.None);
 
@@ -1054,10 +1100,12 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
+            Assert.Matches("data-section-field=\"claim_number\"[^>]*>Claim number incomplete</a>", html);
         }
 
+        // The photographs arrive, by any route.
+        await context.Cases.Where(item => item.Id == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, true));
         var workflowVersion = await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .Select(item => item.Version)
@@ -1077,8 +1125,7 @@ public sealed partial class CaseCreateWebTests
                     null,
                     null,
                     null,
-                    null),
-                Completeness = new(null, true)
+                    null)
             },
             CancellationToken.None);
 
@@ -1295,6 +1342,29 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task AnInspectionOnAPchReceiptOffersAndAcceptsStaffsChoiceOfAudit()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Inspection, "PCH");
+
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        Assert.Contains(">Audit</option>", form.Html, StringComparison.Ordinal);
+        Assert.Contains("value=\"Inspection\" selected=\"selected\"", form.Html, StringComparison.Ordinal);
+        var fields = KeyedFields();
+        fields["PrincipalCode"] = "PCH";
+        fields["CaseType"] = CaseType.Audit.ToString();
+
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var created = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+        Assert.Equal("audit", created.Type);
+        Assert.Null(created.StandaloneAuditEvidenceId);
+    }
+
+    [Fact]
     public async Task ClassifiedAuditWithoutOriginalReportCanBeAcceptedManually()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -1333,7 +1403,7 @@ public sealed partial class CaseCreateWebTests
     /// A standalone Audit takes its Principal's Audit workflow when it is
     /// created and keeps it when the Principal's setting changes later.
     /// On the Garage authorisation and
-    /// invoice workflow it has no original report, so none is missing.
+    /// invoice workflow it waits for no original report, so none is missing.
     /// </summary>
     [Fact]
     public async Task AStandaloneAuditTakesItsPrincipalsAuditWorkflowAndKeepsIt()
@@ -1372,7 +1442,7 @@ public sealed partial class CaseCreateWebTests
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.DoesNotContain(
-            Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing, html, StringComparison.Ordinal);
+            "Original report missing", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-section-link=\"original-report\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"section-original-report\"", html, StringComparison.Ordinal);
     }
@@ -1420,7 +1490,7 @@ public sealed partial class CaseCreateWebTests
         using var record = await client.GetAsync($"/Cases/{caseId:D}");
         Assert.Equal(HttpStatusCode.OK, record.StatusCode);
         Assert.Contains(
-            Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing,
+            "Original report missing",
             await record.Content.ReadAsStringAsync(),
             StringComparison.Ordinal);
     }
@@ -1731,8 +1801,8 @@ public sealed partial class CaseCreateWebTests
             .SingleAsync());
         using var record = await client.GetAsync($"/Cases/{caseId:D}");
         var html = await record.Content.ReadAsStringAsync();
-        Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-        Assert.Contains("Claimant name", html, StringComparison.Ordinal);
+        Assert.Contains("Claimant name incomplete", html, StringComparison.Ordinal);
+        Assert.Contains("Claim number incomplete", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1879,13 +1949,13 @@ public sealed partial class CaseCreateWebTests
         _ = AssertCaseRedirect(first);
 
         var changed = KeyedFields();
-        changed["CaseType"] = CaseType.InspectionAndAudit.ToString();
+        changed["ClaimNumber"] = "HK-2031-002";
         using var replay = await PostCreateAsync(client, form, changed);
         var html = await replay.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Contains(
-            "This item was already turned into a case using different details. Reload the page.",
+            "This item changed while you were working. Reload and try again.",
             html,
             StringComparison.Ordinal);
         Assert.Equal(1, await CountAsync(factory.Services, "Cases"));

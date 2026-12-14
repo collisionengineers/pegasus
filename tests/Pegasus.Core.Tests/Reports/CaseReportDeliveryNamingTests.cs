@@ -456,8 +456,7 @@ public sealed class CaseReportDeliveryNamingTests
     /// <summary>A standalone Audit's report and the Audit work's report take the Audit names; every other report the Inspection names.</summary>
     [Theory]
     [InlineData(CaseType.Inspection, CaseWorkKind.Primary, "PK12TMZ Initial")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, "PK12TMZ Initial")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, "PK12TMZ_QDOS26001_AUDIT")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Audit, "PK12TMZ_QDOS26001_AUDIT")]
     [InlineData(CaseType.Audit, CaseWorkKind.Primary, "PK12TMZ_QDOS26001_AUDIT")]
     public void EachWorksReportTakesItsOwnName(CaseType caseType, CaseWorkKind workKind, string expected) =>
         Assert.Equal(
@@ -477,8 +476,8 @@ public sealed class CaseReportDeliveryNamingTests
         Assert.Equal("{REG}_{CASE REF}_SECOND", names.For(CaseType.Audit, CaseWorkKind.Audit, 0));
         Assert.Equal("{REG}_{CASE REF}_SECOND.", names.For(CaseType.Audit, CaseWorkKind.Audit, 2));
         Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
-        // An Inspection + Audit Case's Audit is no second Audit.
-        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0));
+        // An Inspection Case's Audit is no second Audit.
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Inspection, CaseWorkKind.Audit, 0));
         Assert.Equal(
             "AB12CDE_ap.QDOS26101-p_SECOND",
             CaseReportDeliveryNaming.ReportName(

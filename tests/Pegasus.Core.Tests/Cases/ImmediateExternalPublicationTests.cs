@@ -402,8 +402,12 @@ public sealed class ImmediateExternalPublicationTests
             return Task.FromResult(reading);
         }
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
@@ -578,13 +582,14 @@ public sealed class ImmediateExternalPublicationTests
     {
         public bool Created { get; private set; }
 
-        public Task<IntakeSourceChannel?> GetOriginChannelAsync(
+        public Task<LinkedReplacementOrigin?> GetOriginAsync(
             Guid caseId,
             CancellationToken cancellationToken) =>
-            Task.FromResult(originChannel);
+            Task.FromResult<LinkedReplacementOrigin?>(new(originChannel, Guid.NewGuid(), null));
 
         public Task<CaseAcceptanceOutcome> CreateAsync(
             CreateLinkedReplacementRequest request,
+            OriginalReportReading? originalReport,
             CancellationToken cancellationToken)
         {
             Created = true;

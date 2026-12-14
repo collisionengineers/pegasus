@@ -8,10 +8,10 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Core.Documents;
 
 /// <summary>
-/// Marks a filed document as the Audit's original report and fills the
-/// Original report cells from its own reading (v28 P51). The document is read
+/// Marks a filed document as an original report of its Case and keeps what it
+/// printed. Any Case may have one, and more than one. The document is read
 /// before the store's transaction opens; a document that cannot be read is
-/// still marked, and its cells stay hand-entered.
+/// still marked, and its values stay hand-entered.
 /// </summary>
 public sealed class MarkAsOriginalReport(IMarkAsOriginalReportStore store, IReadOriginalReport originalReport)
 {
@@ -26,13 +26,13 @@ public sealed class MarkAsOriginalReport(IMarkAsOriginalReportStore store, IRead
         CancellationToken cancellationToken = default)
     {
         OriginalReportPolicy.ValidateRequest(command);
-        var reading = await _originalReport.ForDocumentAsync(
+        var read = await _originalReport.ForDocumentAsync(
             command.Actor,
             command.CaseId,
             command.DocumentOccurrenceId,
             command.DocumentVersionId,
             cancellationToken);
-        return await _store.MarkAsOriginalReportAsync(command, reading, cancellationToken);
+        return await _store.MarkAsOriginalReportAsync(command, read, cancellationToken);
     }
 }
 
@@ -55,21 +55,31 @@ public static class OriginalReportPolicy
     /// Whether <see cref="IsMissing"/> turns on the Case's filed documents: an
     /// Audit with no standalone-Audit evidence kept at intake. Any other Case
     /// is never missing its original report, so a caller that has not read its
-    /// documents need not. A Garage authorisation and invoice Audit has no
-    /// original report to file or to recognise.
+    /// documents need not. A Garage authorisation and invoice Audit waits for
+    /// no original report, though staff may mark one.
     /// </summary>
     public static bool ReadsTheDocuments(
         CaseType caseType,
         AuditWorkflowKind auditWorkflow,
         Guid? standaloneAuditEvidenceId) =>
-        caseType == CaseType.Audit
-        && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport
+        RecognisesReports(caseType, auditWorkflow, instructionPrincipal: null)
         && standaloneAuditEvidenceId is null;
 
     /// <summary>
-    /// Whether a report filed on the Case now is recognised as its original
-    /// report: the report is missing and the Audit is still open,
-    /// the same Cases staff may mark one on.
+    /// Recognise an original on an Audit of another firm's work and among the
+    /// files that brought a PCH instruction. A PCH Inspection may have a report
+    /// for reference without ever needing one for Review.
+    /// </summary>
+    public static bool RecognisesReports(
+        CaseType caseType,
+        AuditWorkflowKind auditWorkflow,
+        string? instructionPrincipal) =>
+        caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport
+        || caseType == CaseType.Inspection && IntakeCaseCreation.IsPch(instructionPrincipal);
+
+    /// <summary>
+    /// The instruction's Principal is supplied only for the receipt the Case
+    /// was created from. A later PCH document is still staff's to mark.
     /// </summary>
     public static bool AwaitsRecognition(
         CaseType caseType,
@@ -77,8 +87,10 @@ public static class OriginalReportPolicy
         CaseLifecycleState state,
         bool isArchived,
         Guid? standaloneAuditEvidenceId,
-        bool hasCurrentAuditReport) =>
-        IsMissing(caseType, auditWorkflow, standaloneAuditEvidenceId, hasCurrentAuditReport)
+        bool hasCurrentAuditReport,
+        string? instructionPrincipal = null) =>
+        RecognisesReports(caseType, auditWorkflow, instructionPrincipal)
+        && standaloneAuditEvidenceId is null && !hasCurrentAuditReport
         && !isArchived
         && !CaseLifecycleRules.IsTerminal(state);
 
@@ -128,25 +140,28 @@ public static class OriginalReportPolicy
         ArgumentException.ThrowIfNullOrWhiteSpace(command.EditLeaseToken);
     }
 
-    public static void RequireEligible(
-        CaseType caseType,
-        AuditWorkflowKind auditWorkflow,
-        CaseLifecycleState state,
-        DocumentSemanticRole currentRole)
+    /// <summary>
+    /// Whether the four Original report details of the Case's first marked
+    /// report are the Case's own assessment fields: a standalone Audit's are,
+    /// whichever workflow it follows. Every other marked report keeps its
+    /// details with its figures.
+    /// </summary>
+    public static bool KeepsFirstReportsDetails(CaseType caseType) => caseType == CaseType.Audit;
+
+    /// <summary>
+    /// Whether the first marked report also gives the Case its mileage and its
+    /// Inspection date: only on an Audit of an original engineer's report.
+    /// </summary>
+    public static bool GivesMileageAndInspectionDate(CaseType caseType, AuditWorkflowKind auditWorkflow) =>
+        caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport;
+
+    /// <summary>Any open Case may have an original report marked, from any file but an image.</summary>
+    public static void RequireEligible(CaseLifecycleState state, DocumentSemanticRole currentRole)
     {
-        if (caseType != CaseType.Audit)
-        {
-            throw new InvalidOperationException(
-                "An original report can be recorded only for an Audit case.");
-        }
-        if (auditWorkflow != AuditWorkflowKind.OriginalEngineerReport)
-        {
-            throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.NoOriginalReport);
-        }
         if (CaseLifecycleRules.IsTerminal(state))
         {
             throw new InvalidOperationException(
-                "An original report can be recorded only for an open Audit case.");
+                "An original report can be recorded only for an open case.");
         }
         if (currentRole == DocumentSemanticRole.Image)
         {

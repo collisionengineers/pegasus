@@ -139,6 +139,7 @@ internal sealed class IntakeMcpTools(
     IGetIntake getIntake,
     ResolveIntake resolveIntake,
     IAllocateIntake allocateIntake,
+    IIntakeAllocationStore allocations,
     IntakeCaseCreation caseCreation,
     IInspectionAddressResolutionStore addressResolutions,
     IPrincipalInspectionModeStore principalInspectionModes,
@@ -388,14 +389,14 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff intake act on a received item. accept turns the item into a Case, as Create case on a received item does: the reviewed draft is recorded (the draft fields named here replace the item's; an omitted field keeps its value and an empty string clears it), then the Case is allocated for principalCode (default: the Principal the item established, pegasus_intake_get's establishedPrincipalCode) and caseType (default: the classified type; Audit only for an item classified as an Audit). It is refused while the vehicle registration is missing. A missing claimant name or claim number does not refuse it, nor does an unsettled inspection address: the Case then starts Not ready with them among its missing instruction items (a Principal that inspects by images needs none). resolve_inspection_address settles the address as the Create case page does: omit inspectionAddress to accept the suggested address, or give it to correct the suggestion (both need addressSuggestionFingerprint from pegasus_intake_get); where nothing was suggested, give inspectionAddress to supply it, with no fingerprint. Image Based Assessment is never typed. The settlement is recorded under whom this connection acts as and advances the item version by one. allocate retries a failed allocation with a reason, naming the attempt it retries. open_triage opens the Triage Case from an item classified, or corrected to, Triage request, as Open the Triage on its message does, for vehicleRegistration, which it requires; it is refused where the message does not offer Open the Triage. register_images registers the item's images as an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason, as Register images on its message does; it is refused where the message does not offer Register images. Each needs the item version from pegasus_intake_get; the result names the allocation status and, once allocated, the Case, or the opened Triage Case, or the registered Image Intake record, or the settled address and the item's new version.")]
+    [Description("One staff intake act on a received item. accept turns the item into a Case, as Create case on a received item does: the reviewed draft is recorded (the draft fields named here replace the item's; an omitted field keeps its value and an empty string clears it), then the Case is allocated for principalCode (default: the Principal the item established, pegasus_intake_get's establishedPrincipalCode) and caseType (default: the classified type). PCH instructions start with Inspection regardless of caseType. Other Principals require an Audit classification to start with Audit. It is refused while the vehicle registration is missing. A missing claimant name or claim number does not refuse it, nor does an unsettled inspection address: the Case then starts Not ready with them among its missing instruction items (a Principal that inspects by images needs none). resolve_inspection_address settles the address as the Create case page does: omit inspectionAddress to accept the suggested address, or give it to correct the suggestion (both need addressSuggestionFingerprint from pegasus_intake_get); where nothing was suggested, give inspectionAddress to supply it, with no fingerprint. Image Based Assessment is never typed. The settlement is recorded under whom this connection acts as and advances the item version by one. allocate retries a failed allocation with a reason, naming the attempt it retries. open_triage opens the Triage Case from an item classified, or corrected to, Triage request, as Open the Triage on its message does, for vehicleRegistration, which it requires; it is refused where the message does not offer Open the Triage. register_images registers the item's images as an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason, as Register images on its message does; it is refused where the message does not offer Register images. Each needs the item version from pegasus_intake_get; the result names the allocation status and, once allocated, the Case, or the opened Triage Case, or the registered Image Intake record, or the settled address and the item's new version.")]
     public async Task<IntakeActionToolResult> ActAsync(
         [Description(ReceiptIdDescription)] Guid receiptId,
         [Description("accept, resolve_inspection_address, allocate, open_triage or register_images.")] string action,
         [Description("The item version from pegasus_intake_get; a stale value fails closed.")] long expectedReceiptVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key resumes the same act rather than starting another.")] string operationKey,
         [Description("accept only: the Principal code the Case is allocated for, at most 20 characters; omit to use the Principal the item established. For an item that established none whose sender the directory ties to several Principals, one of senderDirectoryPrincipalChoices only; Pegasus refuses any other, and Accident Specialists' own Principal unless the e-mail asks for a \"private report\", and Claim Specialists' always.")] string? principalCode = null,
-        [Description("accept only: Inspection, Audit or InspectionAndAudit; omit to use the classified case type, or Inspection when there is none.")] string? caseType = null,
+        [Description("accept only: Inspection or Audit; omit to use the classified case type, or Inspection when there is none.")] string? caseType = null,
         [Description("accept only: claimant name.")] string? claimantName = null,
         [Description("accept only: claim number.")] string? claimNumber = null,
         [Description("accept, open_triage and register_images: vehicle registration; open_triage and register_images require it and take no other draft field.")] string? vehicleRegistration = null,
@@ -609,9 +610,9 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Creates a Case directly from entered facts, as the staff New case does, with no received item or source document. An Inspection, Audit or Inspection and Audit Case needs the vehicle registration; a missing claimant name or claim number does not refuse it, and the Case starts Not ready with them among its missing instruction items. A Triage Case takes only its Principal and the vehicle registration. A one-off Case for a private customer (privateCustomer true, no principalCode) is an Inspection, Audit or Inspection and Audit Case: it needs the claimant's name and the registration, takes claimantAddress and no claim number, and its Case/PO is the registration (a.-prefixed for an Audit). An Audit created here starts with its original report missing until a filed document is recorded as the report. A Case reference is allocated once and never reused. Requires a mcp:-prefixed operation key; replaying the same key with the same facts returns the same Case.")]
+    [Description("Creates a Case directly from entered facts, as the staff New case does, with no received item or source document. A PCH instruction starts with Inspection regardless of caseType. An Inspection or Audit Case needs the vehicle registration; a missing claimant name or claim number does not refuse it, and the Case starts Not ready with them among its missing instruction items. A Triage Case takes only its Principal and the vehicle registration. A one-off Case for a private customer (privateCustomer true, no principalCode) is an Inspection or Audit Case: it needs the claimant's name and the registration, takes claimantAddress and no claim number, and its Case/PO is the registration (a.-prefixed for an Audit). An Audit created here starts with its original report missing until a filed document is recorded as the report. A Case reference is allocated once and never reused. Requires a mcp:-prefixed operation key; replaying the same key with the same facts returns the same Case.")]
     public async Task<CaseCreateToolResult> CreateCaseAsync(
-        [Description("Inspection, Audit, InspectionAndAudit or Triage.")] string caseType,
+        [Description("Inspection, Audit or Triage.")] string caseType,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The Principal code, at most 20 characters; omitted for a one-off Case for a private customer.")] string? principalCode = null,
         [Description("True for a one-off Case for a private customer, which names no principalCode and is not a Triage.")] bool privateCustomer = false,
@@ -638,7 +639,7 @@ internal sealed class IntakeMcpTools(
             {
                 var type = AutomationMcpErrors.ParseName<CaseType>(
                     caseType,
-                    "caseType must be Inspection, Audit, InspectionAndAudit or Triage.");
+                    "caseType must be Inspection, Audit or Triage.");
                 // A one-off for a private customer names no Principal and is
                 // never a Triage; every other Case names one.
                 if (privateCustomer == !string.IsNullOrWhiteSpace(principalCode))
@@ -647,7 +648,7 @@ internal sealed class IntakeMcpTools(
                 }
                 if (privateCustomer && type == CaseType.Triage)
                 {
-                    throw new McpException("A one-off Case for a private customer is Inspection, Audit or InspectionAndAudit.");
+                    throw new McpException("A one-off Case for a private customer is Inspection or Audit.");
                 }
                 if (!privateCustomer && claimantAddress is not null)
                 {
@@ -774,10 +775,26 @@ internal sealed class IntakeMcpTools(
         DraftChanges changes,
         CancellationToken cancellationToken)
     {
+        // Parse even on a settled receipt. A key cannot make an invalid type valid.
+        CaseType? requested = caseType is null
+            ? null
+            : AutomationMcpErrors.TryParseName<CaseType>(caseType, out var parsedType)
+                && parsedType != CaseType.Triage
+                    ? parsedType
+                    : throw new McpException("caseType must be Inspection or Audit.");
         var receipt = await RequireReceiptAsync(receiptId, actor, cancellationToken);
         if ((receipt.AcceptedCaseId ?? receipt.CurrentCaseId) is not null)
         {
-            throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
+            // Only the original acceptance can replay. The draft and allocation
+            // still have to match their recorded actor and request fingerprints.
+            if (receipt.AcceptedCaseId is not { } accepted
+                || await allocations.GetOriginalAsync(receipt.Id, cancellationToken) is not
+                    { Kind: IntakeAllocationAttemptKind.StaffCreate, Status: IntakeAllocationAttemptStatus.Succeeded } original
+                || original.CaseId != accepted
+                || !string.Equals(original.OperationKey, key, StringComparison.Ordinal))
+            {
+                throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
+            }
         }
         if (!IntakeCaseCreation.AcceptsByHand(receipt.Decision))
         {
@@ -785,22 +802,19 @@ internal sealed class IntakeMcpTools(
         }
 
         var classifiedType = receipt.MailClassificationDecision?.CaseType;
-        var type = caseType is null
-            ? classifiedType ?? CaseType.Inspection
-            : AutomationMcpErrors.TryParseName<CaseType>(caseType, out var parsedType)
-                && parsedType != CaseType.Triage
-                    ? parsedType
-                    : throw new McpException("caseType must be Inspection, Audit or InspectionAndAudit.");
-        if (type == CaseType.Audit && classifiedType != CaseType.Audit)
-        {
-            throw new McpException("Only an item classified as an Audit becomes an Audit case.");
-        }
-
+        var type = requested ?? classifiedType ?? CaseType.Inspection;
         var current = receipt.InstructionDraft
             ?? new InstructionDraft(null, null, null, null, null, null, null, null, null, null);
         // Omitted, the Principal is the one the item established: the draft's
         // suggestion, else its accepted mail route's.
         var principal = RequirePrincipalCode(principalCode ?? EstablishedIntakePrincipal.CodeFor(receipt));
+        // The guard applies to the work we would create. Pass the requested
+        // type through so the allocation key still distinguishes Audit from Inspection.
+        if (IntakeCaseCreation.AutomatedType(principal, type) == CaseType.Audit && classifiedType != CaseType.Audit)
+        {
+            throw new McpException("Only an item classified as an Audit becomes an Audit case.");
+        }
+
         await RequireDirectoryChoiceAsync(receipt, principalCode, principal, cancellationToken);
         var principalIsImageBased = await principalInspectionModes.GetForPrincipalAsync(principal, cancellationToken)
             == CaseInspectionMode.ImageBasedAssessment;

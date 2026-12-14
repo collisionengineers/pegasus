@@ -2512,6 +2512,52 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     [Fact]
+    public async Task UndoBetweenTheAuditFreezeAndItsFilingKeepsTheBytesWithoutMakingTheReportReady()
+    {
+        await using var harness = await Harness.CreateIsolatedAsync();
+        var caseId = harness.CaseId;
+        var actor = harness.StaffActor;
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            var workflow = await seed.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            workflow.AssignedEngineerId = harness.SignatoryId;
+            seed.CaseDataSnapshots.Add(new()
+            {
+                WorkId = caseId, OriginReceivedAtUtc = Harness.StartUtc,
+                CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1, AcceptedAtUtc = Harness.StartUtc
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        var audits = new EfCreateAuditStore(harness.Factory, Harness.Clock);
+        var created = await audits.CreateAsync(
+            new(caseId, 1, actor, harness.Key("create"), harness.Lease.Token), default);
+        var lease = await new CaseEditLeases(
+            new EfCaseWorkflowStore(harness.Factory, Harness.Clock), new InProcessCaseEditSignal())
+            .ClaimAsync(new(caseId, 2, actor, harness.Key("edit-audit")), default);
+        var auditId = created.Result.AuditWorkId;
+        harness.UseAuditWork(auditId, lease.Version);
+        var renderer = new RecordingRenderer(harness)
+        {
+            // Freeze has committed. The renderer has not yet returned any bytes to custody.
+            Before = () => new UndoAudit(audits).ExecuteAsync(new(
+                caseId, lease.Version, actor, harness.Key("undo"),
+                "Created in error", lease.Token, auditId), default)
+        };
+        var generated = await harness.Generate(new RecordingCustody(harness), renderer).ExecuteAsync(
+            harness.Request() with { ExpectedCaseVersion = lease.Version, LeaseToken = lease.Token }, default);
+
+        var generation = Assert.IsType<CaseReportGenerationRecord>(generated.Generation);
+        Assert.Equal(auditId, generation.WorkId);
+        Assert.Equal(CaseReportArtifactStatus.Confirmed, Assert.Single(generation.Artifacts).Status);
+        Assert.Equal(CaseReportGenerationState.Stale, generation.State);
+        Assert.Empty(await harness.ReadyEventsAsync());
+        Assert.Null(await harness.Store.GetCurrentAsync(actor, caseId, CaseWorkSelector.Current, default));
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(caseId, await CaseWorkScope.CurrentIdAsync(read, caseId, default));
+    }
+
+    [Fact]
     public async Task AMaterialChangeBetweenFreezeAndConfirmLeavesTheGenerationConfirmedButStale()
     {
         await using var harness = await Harness.CreateAsync(database);
@@ -3102,9 +3148,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             var store = new EfDocumentCustodyStore(Factory,
                 scope.ServiceProvider.GetRequiredService<IDocumentContentStore>(), Clock,
                 scope.ServiceProvider.GetRequiredService<IMemoryCache>());
-            await store.ExecuteAsync(new(CaseId, "instruction.pdf", "application/pdf", Source.Content,
+            await store.AddAsync(new(CaseId, "instruction.pdf", "application/pdf", Source.Content,
                 DocumentSemanticRole.Instruction, DocumentSource.Generated, "source-change",
-                StaffActor, Key("add-source"), 1, Lease.Token), default);
+                StaffActor, Key("add-source"), 1, Lease.Token), read: null, default);
         }
 
         public async Task RemoveSourceAsync()
@@ -3309,7 +3355,11 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         public void AcceptEngineerValue(decimal value) => snapshotSource.AcceptEngineerValue(value);
 
         /// <summary>The current work's inputs are read from the Audit's work from now on.</summary>
-        public void UseAuditWork(Guid auditWorkId) => snapshotSource.AuditWorkId = auditWorkId;
+        public void UseAuditWork(Guid auditWorkId, long caseVersion = 1)
+        {
+            snapshotSource.AuditWorkId = auditWorkId;
+            snapshotSource.CaseVersion = caseVersion;
+        }
 
         /// <summary>Types the three boxes with no basis card, so no applied valuation row exists.</summary>
         public void TypeValues(decimal retail, decimal trade, decimal engineer) =>
@@ -3896,6 +3946,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         /// <summary>The Audit work, once the test gives the Case one; the current work is then the Audit's.</summary>
         public Guid? AuditWorkId { get; set; }
+        public long CaseVersion { get; set; } = 1;
 
         /// <summary>The Principal's images rule, as the real source reads it with the Principal.</summary>
         public bool IncludeVehicleImages { get; set; } = true;
@@ -3920,7 +3971,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                             VatNumber = VatNumber,
                             PrincipalInvoice = PrincipalInvoice,
                         },
-                        Readiness(current), reference, 1)
+                        Readiness(current), reference, CaseVersion)
                     {
                         WorkId = workId,
                         // The work's kind, as the real source reads it with the work.

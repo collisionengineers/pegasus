@@ -35,7 +35,6 @@ A Triage Case at the same address renders the Triage Case page instead
 | --- | --- |
 | Case details: Case, Claim source and Principal cards, Accident circumstances | here |
 | Claim: the Claimant card | here |
-| Original report | here |
 | Inspection details | here |
 | Vehicle, with Damage and Valuation inside it | [vehicle-checks-and-valuations](vehicle-checks-and-valuations.md), [findings-and-settlement](findings-and-settlement.md) |
 | Repair Spec | [estimates](estimates.md) |
@@ -46,11 +45,7 @@ A Triage Case at the same address renders the Triage Case page instead
 | Queries | here; query lifecycle in [cases](cases.md) |
 
 - Damage and Valuation have no section-row link of their own; Vehicle's
-  covers them. Original report appears only on a standalone Audit of an
-  original engineer's report, never on a Garage authorisation & invoice
-  Audit; once that Case has its second Audit it is on the
-  [primary view](#inspection-and-audit-views) only. Tasks is a dialog, not a
-  section ([Tasks](#tasks)).
+  covers them. Tasks is a dialog, not a section ([Tasks](#tasks)).
 - `?section=` jumps to a section in one movement, made at once, with the
   section under the section row. A jump to a blocker's field outlines the
   field and centres it only when it lies more than half a screen down its
@@ -89,13 +84,12 @@ and the Actions menu.
   closed Case "Not recorded"; the Cases list's quick detail reads "Not
   assigned".
 
-The aside holds **Pinned notes** first while a note is pinned
-([Notes](#notes)); **Views** once an Inspection + Audit or standalone
-Audit Case has its Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
-state and current finding); **Figures** (Repair cost inc VAT, Engineer's
-Value, Repair cost of value); **Original report** on the created Audit's
-view;
-**Next action**; and **Report not ready** while anything is outstanding.
+The aside starts with **Pinned notes** while a note is pinned
+([Notes](#notes)). **Views** appears while a further Audit stands.
+**Linked cases** shows a linked Triage Case's `t.` Case/PO, state and
+current finding. Then come **Figures** (Repair cost inc VAT, Engineer's
+Value, Repair cost of value), the [**Original report** box](#original-report),
+**Next action** and, while anything is outstanding, **Report not ready**.
 
 ### Next action
 
@@ -113,7 +107,8 @@ report's own, a Held Case included; otherwise the first that applies:
 3. Review, or With Engineer with no Engineer: Assign Engineer, opening the
    Actions menu's dialog, with Take beside it while Unassigned; named with
    no control where the menu does not offer it.
-4. Not ready: the first outstanding Case requirement, else the state's
+4. Not ready: the first thing the Case is missing
+   ([cases](cases.md#readiness-not-ready-to-review)), else the state's
    own step. Held: the hold, whatever requirement is outstanding: the state
    chip's text with its review date ("Held · review on 24 Sep"), the reason
    the hold was placed with beneath it, and Release Hold, opening the
@@ -132,23 +127,21 @@ report's own, a Held Case included; otherwise the first that applies:
    be stored" while it files to Box. It reads Generate initial report while
    the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Stored, not sent: on an Inspection + Audit Case with no Audit, or an
-   unpaired PCH standalone Audit Case on the Original engineer report
-   workflow whose primary original report or Collision Engineers' outcome is
-   Total loss ([cases](cases.md#create-audit)), Create audit with Send report
-   beside it; otherwise Send report, which reads Send initial report while
-   the stored report is one. While editing
+8. Once stored, **Send report** or **Send initial report**. Where the
+   [Create audit prompt](cases.md#create-audit) applies, **Create audit**
+   is the step with Send report beside it. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
    "Audit not produced — {Claim Source} rule (no audit on Total loss)." or
    "(no audit on any Case).".
-9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
-   none.
+9. An accepted send or a current report-sent mark ends that delivery
+   step. Actions still offers Create audit under the Case rules.
 
-- A requirement or blocker step shows what is missing, its source and why,
-  with one control to where it is cleared. A blocker naming one field
-  outlines it and focuses it while editing.
+- A requirement step names the item and its one control goes to where it is
+  cleared; a blocker step shows what is missing, its source and why, with one
+  control the same. One that names a field outlines it and focuses it while
+  editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
 - Once Report sent is recorded, open tasks follow the step, oldest first,
@@ -161,24 +154,30 @@ report's own, a Held Case included; otherwise the first that applies:
 
 ### Report not ready
 
-- Lists everything outstanding, the step's item included: every outstanding
-  Case requirement, then every report blocker under the section that clears
-  it, each as a link with its source and why. Never a count or percentage.
+- Lists everything outstanding, the step's item included: everything the
+  Case is missing, a link each with its section's name under it, then every
+  report blocker under the section that clears it, each as a link with its
+  source and why. Never a count or percentage. Past Not ready the Case's
+  missing items are listed the same way. They never send it back, but some
+  still refuse an assignment ([cases](cases.md#what-review-needs)).
 - Headed "Report not ready" while a blocker remains, else "Outstanding
   requirements".
 - Rows run in page order, section by section, then by where the clearing
   field sits; a blocker no section clears comes last under Accounts (a link
   only for an Administrator).
-- Original report missing and External estimate incomplete link to Files; Vehicle registration and mileage incomplete to
-  Vehicle; other Case requirements to Case details. A missing Overview or
-  report image opens Files on Images; the fee lines open Report on Fee.
+- Document storage failed, Original report missing and External estimate
+  incomplete link to Files, and Images incomplete to its Images tab; each
+  other item to its own field, in the section that records it: on a Case with
+  two reports, in the first report's
+  [view](#inspection-and-audit-views). A missing
+  Overview or report image opens Files on Images; the fee lines open Report on Fee.
 
 ## Actions menu
 
 - Offers only what Core permits for the state and viewer, in and out of a
-  session. Create audit alone is always listed on an Inspection + Audit or
-  Audit Case, greyed with Core's refusal on hover when refused (the Claim Source's
-  rule reads as that same line).
+  session. Create audit is listed on every instructed Case, greyed with
+  Core's refusal on hover when refused. Undo audit is offered only on an
+  eligible further Audit, with the same Case authority.
 - Inside a session an item keeps it: the page holds the next lease and stays
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
@@ -205,7 +204,8 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
+| Create audit | Instructed Case. Opens the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
+| Undo audit | [Unsent further Audit](cases.md#undo-audit) while the Case is open and outside Held. Returns to the primary work | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving
@@ -267,7 +267,8 @@ report's own, a Held Case included; otherwise the first that applies:
 - It redraws the ribbon, notices, aside, closed dialogs and every section
   holding no unsent value, keeping the place, focus, typing, open menus and
   the aside's scroll. If a colleague now holds the Case, every section stays
-  as it is so typing can be copied.
+  as it is so typing can be copied, and so does the Original report box where
+  it holds typing.
 - A guide card's notice survives a redraw. It goes when Get valuation is
   pressed again, a calculation succeeds or editing ends, or when the redrawn
   card holds figures or the save recorded the calculation.
@@ -353,25 +354,80 @@ else uses it: no report prints it and no workflow depends on it.
 
 ### Original report
 
-- Author, date, roadworthiness and repairable status of the original report,
-  edited in the session. Authors are offered from Core's third-party report
-  profiles, others typed; a new firm is a code change.
-- A filed report fills them, read from the file, never the e-mail: at
-  acceptance from intake's reading of the retained report; when files reach
-  an open Audit listing Original report missing and exactly one is a
-  recognised report (none, several or an unreadable one records nothing);
-  for a scan once its OCR completes; and on Mark as original report.
-- A fill is tagged Extracted, lands only on a cell nobody recorded on
-  purpose and never clears one. A cell stays blank when the report prints
-  nothing, two values, or a word its list lacks. Repairable status never
-  reads Cash in lieu or Contract repair, and alone falls back to the intake
-  verdict (literal wording or the Principal API's declared verdict) when the
-  report prints no outcome; when the two disagree a later report fills
-  nothing.
-- The report's date is also the Audit's
-  [Inspection date](cases.md#inspection-date), tagged Extracted: the same
-  readings fill it, in place of a date the instruction or an earlier report
-  gave, never one staff typed, set or cleared.
+One box in the aside holds the figures of the Case's original reports. It is
+on every Case, of any type, with a document marked as an original report
+([documents](documents.md#original-report)) or with a created Audit, and is
+the same on both [views](#inspection-and-audit-views).
+
+- **Reports.** Each marked report is a row, in the order they were marked,
+  named by its firm and reference, or by its file name where either is
+  missing or two would read the same. Once the Case has a created Audit our
+  own primary report is a row after them, under the name the Views card gives
+  it. The box shows one report: ours once the Audit exists, else the first
+  marked. The other names are links that show theirs; the choice is in the
+  page address and stays through the session.
+- A marked report with no values is listed only in the edit session, or when
+  no report has any. One Pegasus could not read and nobody has filled carries
+  "Could not be read".
+- **Figures.** Assessor, date, outcome, roadworthiness, repair cost inc VAT,
+  labour hours and rate, Engineer's Value and mileage; on a Total loss also
+  the salvage category, salvage value and the settlement, which is the
+  Engineer's Value less the salvage. Show more holds what else the report
+  printed: the cost parts, VAT, reserve, repair duration, guide, guide
+  values, each printed valuation adjustment with its label, inspection date
+  and their reference.
+- The repair cost is the report's agreed costs, else its assessed ones, never
+  a supplement, an initial estimate or a contract repair sum. The Engineer's
+  Value is its final value, else its pre-accident value. A figure the report
+  prints twice with different values, or does not print, is blank.
+- A report that prints a contract repair sum (sPrint's layout) has a line of
+  its own, Contract repair, under the repair cost, with neither inc nor ex
+  VAT, since the report states neither. Where it prints its ordinary totals as
+  £0.00 beside that sum, Repair cost inc VAT is blank and its other £0.00
+  costs are left out; its outcome stays what it prints. A contract repair sum
+  printed as £0.00 counts as none: it has no line, and the repair cost stays
+  as printed. In the edit session the line is there on every marked report, as
+  the others are.
+- Roadworthiness and Outcome take only a word their list holds. Outcome never
+  reads Cash in lieu or Contract repair.
+- **Our own report's** figures are read from the newest primary generation's
+  frozen snapshot, with the Engineer's Value's guide in brackets when it came
+  from a card; until that report exists every one is the absent glyph. They
+  are never edited in the box.
+- **Editing.** In the session staff correct a marked report's values in their
+  rows and Done saves them with the Case. A mileage has its own unit beside it,
+  miles where the report states none, saved with the mileage and never alone;
+  it is not the Case's own odometer. Settlement, repair duration, the
+  guide's name and the printed adjustments are shown as printed. Assessors
+  are offered from Core's third-party report profiles, others typed; a new
+  firm is a code change.
+- On a PCH Inspection the recognised report that came with the instruction
+  is here for reference. Its details stay with that report, separate from
+  our own findings.
+- Every value belongs to its own report. A second report never changes the
+  first one's. A value somebody typed or cleared is never replaced by a later
+  reading.
+
+On a standalone Audit the first marked report's assessor, date, outcome and
+roadworthiness are also the Audit's own:
+
+- The Case list's original firm and outcome and the Outcomes report
+  ([administration](administration.md)) read them, as corrected.
+- The intake verdict (literal wording or the Principal API's declared
+  verdict) settles Outcome with the report it came with and, when it was
+  declared without a report, with one marked while no other is. Where that
+  report prints no outcome the verdict fills it; when the two disagree, or
+  the report's outcome cannot be read, it is blank.
+- When the first report is unmarked, removed or replaced, its values go with
+  it and the next marked report is first, with its own outcome or none. With
+  no report left, only a verdict declared without a report fills Outcome
+  again.
+- On an Audit of an original engineer's report the first report's date, as
+  corrected, is the [Inspection date](cases.md#inspection-date), until staff
+  type or clear one. Its mileage is placed by the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)
+  when it is marked. On a Garage authorisation & invoice Audit it changes
+  neither, at the Case's creation or later.
 
 ### Inspection details
 
@@ -473,9 +529,15 @@ else uses it: no report prints it and no workflow depends on it.
   closed or Held Case; omitted on Triage;
   [whatsapp](whatsapp.md)). Add evidence
   opens Upload for this Case ([intake](intake.md)).
+- **Retry storage** stands beside the folder chip "Document storage failed",
+  and beside the Audit folder's own chip when that failed, with no reason
+  asked. While the retry runs the chip reads "Box case folder: preparing"
+  and the button goes. It is not offered on an archived Case or while a
+  colleague is editing; a closed Case offers it for the Case folder only
+  ([documents](documents.md#a-new-cases-files)).
 - Documents, while editing: remove; Change type (type and reason, posted at
-  once under the session's lease); Mark as original report on an Audit
-  listing Original report missing; Import as repair spec on a confirmed file
+  once under the session's lease); Mark as original report on every document
+  not marked already, while the Case is open; Import as repair spec on a confirmed file
   read as an estimate.
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
@@ -623,9 +685,8 @@ has an **Urgent** filter.
 
 ## Inspection and Audit views
 
-An Inspection + Audit or standalone Audit Case whose Audit exists has two
-views; no other Case has any. The primary view is the first report's: the
-Inspection, or a standalone Audit Case's first Audit.
+A Case has two views while a further Audit stands. The primary view shows
+the Inspection or a standalone Audit Case's first Audit.
 
 - The Views card's rows are "Inspection · {Case/PO}", or on a standalone
   Audit Case "Audit · {Case/PO}", with a "Report sent" chip (dot included)
@@ -633,25 +694,25 @@ Inspection, or a standalone Audit Case's first Audit.
   ([cases](cases.md#create-audit)) with the Case's state chip ("Report sent"
   with the dot too).
 - `?view=audit` (the default) addresses the Audit. The primary view is
-  `?view=inspection` on an Inspection + Audit Case and `?view=primary` on a
+  `?view=inspection` on an Inspection and `?view=primary` on a
   standalone Audit Case. A read naming the other type's key opens the default
   view; a write naming it is not found and changes neither report.
 - Every write names its view, writes that view's work and returns to it.
   One lease and one version serialise both.
-- The Audit view edits the Audit; Actions, Next action, readiness and Report
-  follow it.
+- The Audit view edits the Audit; Actions, Next action, the Audit's own
+  report readiness and Report follow it. What the Case is missing is read from
+  its first report: an answer entered on the Audit clears none of it.
 - The primary view edits the primary report's own values before and after it
   is sent, changing nothing of the Case's state, due date, completeness or
   matching. Its Report generates and sends that report, and Mark report sent
   records the primary report on its own work without moving the Case; a sent
   report may be sent again. Its Next action is that report's step, gone once
   a send is accepted unless the report goes stale.
-- Files, Notes and Tasks are shared.
-- The Original report card, on the created Audit's view, reads the newest
-  primary generation's frozen snapshot: Repair cost inc VAT; Salvage value
-  and Settlement (pre-accident value less salvage) only for a Total loss;
-  Engineer's Value with, when it came from a card, its guide in brackets.
-  Until the primary report exists every figure is the absent glyph.
+- Files, Notes and Tasks are shared. [Glass's](estimates.md#audits) opens
+  and returns to the selected work. A login already in use on the other
+  work can be closed here or opened on that work while it stands.
+- The [Original report](#original-report) box is the same on both views and
+  shows the primary report first.
 
 ## Edit leases
 

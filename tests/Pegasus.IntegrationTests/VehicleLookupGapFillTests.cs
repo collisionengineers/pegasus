@@ -14,6 +14,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -2191,39 +2192,125 @@ public sealed class VehicleLookupGapFillTests
     /// <summary>
     /// A Case whose instruction lacked only its vehicle make, model and mileage
     /// is complete once the lookup fills them, and with its images present it
-    /// moves from Not ready to Review on its own.
+    /// moves from Not ready to Review on its own. One staff had returned to
+    /// Not ready is left there for them.
     /// </summary>
-    [Fact]
-    public async Task ALookupThatAnswersTheLastRequiredItemsCompletesTheInstruction()
+    [Theory]
+    [InlineData(false, CaseLifecycleState.Review)]
+    [InlineData(true, CaseLifecycleState.NotReady)]
+    public async Task ALookupThatAnswersTheLastRequiredItemsCompletesTheInstruction(
+        bool returnedByStaff, CaseLifecycleState expected)
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
-        await using (var context = await database.CreateContextAsync())
+        await WaitAtNotReadyAsync(database, caseId, snapshot =>
         {
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE Cases SET InstructionComplete = {false} WHERE Id = {caseId}");
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE CaseWorkflows SET State = {CaseLifecycleState.NotReady.ToString()} WHERE CaseId = {caseId}");
-            foreach (var (field, valueType, value) in new[]
-            {
-                (CaseDataFieldNames.ClaimantName, "text", "Gap Fill Claimant"),
-                (CaseDataFieldNames.ClaimNumber, "text", "GAP-2026-001"),
-                (CaseDataFieldNames.AccidentCircumstances, "text", "Gap fill circumstances"),
-                (CaseDataFieldNames.IncidentDate, "date", "2026-08-01"),
-                (CaseDataFieldNames.InspectionAddress, "text", "1 Example Street, Exampleton")
-            })
-            {
-                await context.Database.ExecuteSqlInterpolatedAsync(
-                    $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {field}, {"fact"}, {valueType}, {value}, {"intake_evidence"}, {"instruction.pdf"}, {"page 1"}, {"extraction"}, {1})");
-            }
-        }
+            snapshot.CompletenessPolicySatisfied = returnedByStaff;
+            CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.IncidentDate, CaseDataCodes.Fact, "2026-08-01");
+        });
 
         await RecordLookupAsync(database, caseId);
 
         Assert.True(await database.ScalarAsync<bool>(
             $"SELECT InstructionComplete FROM Cases WHERE Id = '{caseId:D}'"));
-        Assert.Equal(CaseLifecycleState.Review.ToString(), await database.ScalarAsync<string>(
+        Assert.Equal(expected.ToString(), await database.ScalarAsync<string>(
             $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+    }
+
+    /// <summary>
+    /// The write that fills the last item a Case waits for moves it, whichever
+    /// item it is. Neither brings a mileage, which this profile does not ask
+    /// for: a photo link fills the date, and a lookup fills the model while its
+    /// history refutes the mileage the Case had.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheLastItemMovesTheCaseInItsOwnWrite(bool photoLink)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile => profile.RequireVehicleMileage = false);
+            context.CaseDueWork.Add(new()
+            {
+                CaseId = caseId,
+                MissingMaterialReason = "Waiting for the last item",
+                State = nameof(CaseDueWorkState.Scheduled),
+                NextChaseAtUtc = FixedUtcNow.AddDays(7)
+            });
+            await context.SaveChangesAsync();
+        }
+        await WaitAtNotReadyAsync(database, caseId, snapshot =>
+        {
+            CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.VehicleMake, CaseDataCodes.Fact, "RENAULT");
+            var (field, value) = photoLink
+                ? (CaseDataFieldNames.VehicleModel, "CAPTUR")
+                : (CaseDataFieldNames.IncidentDate, "2026-08-01");
+            CaseReadinessTestData.Set(snapshot, field, CaseDataCodes.Fact, value);
+        });
+
+        if (photoLink)
+        {
+            await FillFromPhotoLinkAsync(CaseDataFieldNames.IncidentDate, "2026-08-01");
+        }
+        else
+        {
+            await FillFromPhotoLinkAsync(CaseDataFieldNames.VehicleMileage, "50000");
+            Assert.Equal(nameof(CaseLifecycleState.NotReady), await database.ScalarAsync<string>(
+                $"SELECT State FROM CaseWorkflows WHERE CaseId = '{caseId:D}'"));
+            await RecordLookupAsync(database, caseId, motHistory:
+                [new(new DateOnly(2026, 8, 1), "PASSED", null, 100_000, VehicleMileageUnit.Miles)]);
+        }
+
+        await using var after = await database.CreateContextAsync();
+        var workflow = await after.CaseWorkflows.AsNoTracking()
+            .Include(item => item.Case).Include(item => item.DueWork)
+            .SingleAsync(item => item.CaseId == caseId);
+        Assert.Equal(nameof(CaseLifecycleState.Review), workflow.State);
+        Assert.Equal(nameof(CaseDueWorkState.Stopped), workflow.DueWork!.State);
+        Assert.False(workflow.Case.InstructionComplete);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(after, tracking: false).SingleAsync(item => item.WorkId == caseId);
+        Assert.True(snapshot.CompletenessPolicySatisfied);
+        Assert.Equal("Vehicle mileage", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+
+        async Task FillFromPhotoLinkAsync(string field, string value)
+        {
+            await using var scope = database.CreateAsyncScope();
+            var filled = await new EfPhotoCaptureCaseWriter(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), new PhotoTestClock())
+                .FillEmptyFieldsAsync(
+                    caseId,
+                    new Dictionary<string, string>(StringComparer.Ordinal) { [field] = value },
+                    Guid.NewGuid(),
+                    "photo link",
+                    CancellationToken.None);
+            Assert.Contains(field, filled);
+        }
+    }
+
+    /// <summary>
+    /// Puts the Case at Not ready for the first time, its instruction
+    /// incomplete: it has its claimant, claim number, registration and
+    /// address, and what <paramref name="change"/> adds.
+    /// </summary>
+    private static async Task WaitAtNotReadyAsync(
+        LocalDbTestDatabase database, Guid caseId, Action<CaseDataSnapshotEntity> change)
+    {
+        await using var context = await database.CreateContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleAsync(item => item.WorkId == caseId);
+        snapshot.Work.Case.InstructionComplete = false;
+        snapshot.CompletenessPolicySatisfied = false;
+        CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.ClaimantName, CaseDataCodes.Fact, "Gap Fill Claimant");
+        CaseReadinessTestData.Set(snapshot, CaseDataFieldNames.ClaimNumber, CaseDataCodes.Fact, "GAP-2026-001");
+        CaseReadinessTestData.Set(
+            snapshot, CaseDataFieldNames.InspectionAddress, CaseDataCodes.Fact, "1 Example Street, Exampleton");
+        change(snapshot);
+        (await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State =
+            nameof(CaseLifecycleState.NotReady);
+        await context.SaveChangesAsync();
     }
 
     [Fact]

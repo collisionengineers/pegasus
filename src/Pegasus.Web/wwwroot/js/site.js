@@ -4001,7 +4001,7 @@ window.pegasusPreferences = (function () {
         showCircumstances();
         var url = new URL(window.location.href);
         url.searchParams.set('selected', row.getAttribute('data-select-id') || row.getAttribute('data-select-href'));
-        // Two rows of one record (an Inspection + Audit Case's two Search
+        // Two rows of one record (a Case with two reports has two Search
         // entries) are told apart by data-select-view.
         var view = row.getAttribute('data-select-view');
         if (view) {

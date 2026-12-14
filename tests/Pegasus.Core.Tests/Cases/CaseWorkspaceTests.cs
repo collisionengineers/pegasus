@@ -14,25 +14,20 @@ public sealed class CaseWorkspaceTests
     [Fact]
     public void PostedReadinessIsNotPartOfTheWorkspacePayload()
     {
-        // The Case save carries the two factual controls and nothing
-        // that claims what they mean. There is no member on the request, on the
-        // completeness section, or anywhere it composes, that a client could
-        // use to assert the case is ready for Review.
+        // Readiness is decided from what the Case stores: the save has no
+        // member a client could use to state that the instruction or the
+        // images are complete, or that the Case is ready for Review.
         var members = typeof(SaveCaseWorkspaceRequest).GetProperties()
             .Select(property => property.Name)
-            .Concat(typeof(CaseWorkspaceCompleteness).GetProperties().Select(property => property.Name))
             .ToArray();
 
         Assert.DoesNotContain("Readiness", members);
         Assert.DoesNotContain("EvidenceReference", members);
-        Assert.DoesNotContain("InstructionsComplete", members);
+        Assert.DoesNotContain("Completeness", members);
+        Assert.DoesNotContain("InstructionComplete", members);
+        Assert.DoesNotContain("ImagesComplete", members);
         Assert.DoesNotContain("InstructionConfirmedByStaff", members);
         Assert.DoesNotContain("ImagesConfirmedByStaff", members);
-        Assert.Equal(
-            ["ImagesComplete", "InstructionComplete"],
-            typeof(CaseWorkspaceCompleteness).GetProperties()
-                .Select(property => property.Name)
-                .OrderBy(name => name, StringComparer.Ordinal));
     }
 
     [Fact]
@@ -483,7 +478,7 @@ public sealed class CaseWorkspaceTests
             persisted,
             Request(request => request with
             {
-                Completeness = new(true, null)
+                Damage = new([], null)
             }));
         Assert.Equal(persisted, untouched);
 
@@ -633,6 +628,41 @@ public sealed class CaseWorkspaceTests
         null,
         null,
         null);
+
+    [Fact]
+    public void AnOriginalReportsChangedValuesAreOneRequestWhateverTheirOrder()
+    {
+        var occurrenceId = Guid.NewGuid();
+        var request = CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
+        {
+            OriginalReport = new(occurrenceId, new Dictionary<string, string?>
+            {
+                [OriginalReportFields.RepairCostIncVat] = "120",
+                [AssessmentVocabulary.OriginalReportAssessor] = " "
+            })
+        }));
+
+        Assert.NotNull(request.OriginalReport);
+        Assert.Equal(occurrenceId, request.OriginalReport.OccurrenceId);
+        Assert.Collection(
+            request.OriginalReport.Values,
+            value => Assert.Equal((AssessmentVocabulary.OriginalReportAssessor, (string?)null), (value.Key, value.Value)),
+            value => Assert.Equal((OriginalReportFields.RepairCostIncVat, "120.00"), (value.Key, value.Value)));
+    }
+
+    [Theory]
+    [InlineData(OriginalReportFields.MinimumRepairDays, "4")]
+    [InlineData(OriginalReportFields.Guide, "Glass's")]
+    [InlineData(OriginalReportFields.ValuationAdjustment, "100")]
+    [InlineData(AssessmentVocabulary.ValueEngineer, "100")]
+    [InlineData(OriginalReportFields.RepairCostIncVat, "-1")]
+    public void AnOriginalReportIsNotSavedWithAValueNobodyMayType(string path, string value)
+    {
+        Assert.ThrowsAny<ArgumentException>(() => CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
+        {
+            OriginalReport = new(Guid.NewGuid(), new Dictionary<string, string?> { [path] = value })
+        })));
+    }
 
     private static SaveCaseWorkspaceRequest Request(
         Func<SaveCaseWorkspaceRequest, SaveCaseWorkspaceRequest>? configure = null,

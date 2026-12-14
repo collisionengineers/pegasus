@@ -222,6 +222,7 @@ internal static partial class CaseWebTestSupport
             SetDocumentTypeCommand command,
             CancellationToken cancellationToken)
         {
+            DocumentTypePolicy.Validate(command);
             ThrowNextFailure();
             DocumentTypeChanges.Add(command);
             ConsumeLease();
@@ -271,7 +272,7 @@ internal static partial class CaseWebTestSupport
 
         Task<OriginalReportRecorded> IMarkAsOriginalReportStore.MarkAsOriginalReportAsync(
             MarkAsOriginalReportCommand command,
-            OriginalReportReading? reading,
+            OriginalReportRead read,
             CancellationToken cancellationToken)
         {
             ThrowNextFailure();
@@ -501,6 +502,8 @@ internal static partial class CaseWebTestSupport
 
         /// <summary>The Claim Source rule the Case's frame carries, when a test names one.</summary>
         public CaseAuditLimit? AuditLimit { get; init; }
+        public CreateAuditPrompt CreateAuditPrompt { get; init; }
+        public bool FinalReportSent { get; init; }
 
         /// <summary>The hold's review date the workflow reports.</summary>
         public DateOnly? HoldReviewOn { get; set; }
@@ -539,6 +542,22 @@ internal static partial class CaseWebTestSupport
                 VehicleLookupWorkState.Pending,
                 CaseVersion + 1,
                 IsReplay: false));
+        }
+    }
+
+    internal sealed partial class RecordingCaseDetailsStore : Pegasus.Core.Custody.IRetryCaseCustody
+    {
+        public List<Pegasus.Core.Custody.RetryCaseCustodyRequest> StorageRetries { get; } = [];
+
+        Task<Pegasus.Core.Custody.RetryCaseCustodyResult> Pegasus.Core.Custody.IRetryCaseCustody.ExecuteAsync(
+            Pegasus.Core.Custody.RetryCaseCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            ThrowNextFailure();
+            StorageRetries.Add(request);
+            ConsumeLease();
+            return Task.FromResult(new Pegasus.Core.Custody.RetryCaseCustodyResult(
+                Pegasus.Core.Custody.RetryCaseCustodyOutcome.Pending, CaseVersion, "Custody retry is pending."));
         }
     }
 

@@ -51,9 +51,8 @@ public sealed class PrincipalInstructionValidationException(string field, string
 
 /// <summary>
 /// The wire vocabulary, in one place. The values are the operator's own words
-/// (2026-08-28) and are matched case-insensitively. Inspection and Audit is
-/// <c>auditreport</c> on the wire: Collision Engineers inspects, then audits
-/// its own report. A declared verdict records the assessment and never changes
+/// and are matched case-insensitively. A declaration gives the first
+/// work. A declared verdict records the assessment and never changes
 /// the Case reference.
 /// </summary>
 public static class PrincipalInstructionVocabulary
@@ -63,7 +62,6 @@ public static class PrincipalInstructionVocabulary
         {
             ["inspection"] = CaseType.Inspection,
             ["audit"] = CaseType.Audit,
-            ["auditreport"] = CaseType.InspectionAndAudit,
             ["triage"] = CaseType.Triage
         };
 

@@ -42,7 +42,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Core/Identity/StaffAuthorization.cs", 1, "Casework for both kinds; the management rights are a staff Administrator's alone."),
         ("Pegasus.Core/Intake/AcceptIntake.cs", 1, "Admits both kinds."),
         ("Pegasus.Core/Intake/AnalyzeRetainedInstruction.cs", 1, "Names a system recorder, not a caller."),
-        ("Pegasus.Core/Intake/IntakeAllocation.cs", 1, "Automatic allocation and the Automation Actor make a PCH e-mail Inspection an Inspection + Audit; a member of staff's own choice stands, through their connector too."),
+        ("Pegasus.Core/Intake/IntakeCaseCreation.cs", 1, "Automatic allocation and the connector start PCH instructions with Inspection, including a member of staff acting through the connector. The staff page keeps their choice."),
         ("Pegasus.Core/Intake/ReconcileUnidentifiedDestinations.cs", 1, "Names a system recorder, not a caller."),
         ("Pegasus.Core/Intake/RetainedMail.cs", 1, "The kind's prefix in a recorded actor string; a member of staff is written staff."),
         ("Pegasus.Core/Intake/Unidentified/UnidentifiedContracts.cs", 2, "Admits both kinds."),
@@ -76,6 +76,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/InspectionAddressResolutionStore.cs", 2, "Reads a recorded settler back by kind."),
         ("Pegasus.Infrastructure/Persistence/NewCaseAssessmentDefaults.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/OriginalReportPrefillWriter.cs", 1, "Names a system fill's recorder."),
+        ("Pegasus.Infrastructure/Persistence/OriginalReportValueStore.cs", 2, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/TriageFindingFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/VehicleCaptureFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/V1FoundationEntities.cs", 1, "The stored name of the Automation owner kind on a Glass's session.")

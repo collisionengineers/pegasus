@@ -33,12 +33,12 @@ public interface ISetDocumentTypeStore
     /// <summary>
     /// Sets the type under the Case's guards in one transaction and records it
     /// on the Case's timeline. A change to Audit report records the original
-    /// report as Mark as original report does, filling the Original report
-    /// cells from <paramref name="reading"/>; any other change ignores it.
+    /// report as Mark as original report does, recording the
+    /// report's values from <paramref name="read"/>; any other change gives null.
     /// </summary>
     Task SetDocumentTypeAsync(
         SetDocumentTypeCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead? read,
         CancellationToken cancellationToken = default);
 }
 
@@ -61,7 +61,7 @@ public sealed class SetDocumentType(ISetDocumentTypeStore store, IReadOriginalRe
         CancellationToken cancellationToken = default)
     {
         DocumentTypePolicy.Validate(command);
-        var reading = command.NewRole == DocumentSemanticRole.AuditReport
+        var read = command.NewRole == DocumentSemanticRole.AuditReport
             ? await _originalReport.ForDocumentAsync(
                 command.Actor,
                 command.CaseId,
@@ -69,13 +69,13 @@ public sealed class SetDocumentType(ISetDocumentTypeStore store, IReadOriginalRe
                 command.VersionId,
                 cancellationToken)
             : null;
-        await _store.SetDocumentTypeAsync(command, reading, cancellationToken);
+        await _store.SetDocumentTypeAsync(command, read, cancellationToken);
     }
 }
 
 /// <summary>
 /// Which types a document may be given and the refusals of a change: every
-/// type except Original source, Audit report included as a second route to
+/// current type except Original source, Audit report included as a second route to
 /// Mark as original report for the Automation Actor; a typed reason of up to
 /// 500 characters; an issued report's documents and an Audit report document
 /// may be retyped. On the Documents tab Audit
@@ -86,11 +86,26 @@ public static class DocumentTypePolicy
     /// <summary>The reason's bound: what the Case history's reason holds.</summary>
     public const int MaximumReasonLength = 500;
 
-    /// <summary>Every type staff and the Automation Actor may choose: all but Original source.</summary>
+    public const string TypeCannotBeChosen = "The document type cannot be chosen.";
+
+    /// <summary>A new filing can be Original source. The retired type is only read on existing records.</summary>
+    public static bool CanFile(DocumentSemanticRole role) =>
+        Enum.IsDefined(role) && role != DocumentSemanticRole.EngineerReport;
+
+    /// <summary>Applied to a new filing or type assignment, after checking for an earlier filing.</summary>
+    public static void RequireFilingType(DocumentSemanticRole role)
+    {
+        if (!CanFile(role))
+        {
+            throw new ArgumentOutOfRangeException(nameof(role), TypeCannotBeChosen);
+        }
+    }
+
+    /// <summary>Every current filing type staff and the Automation Actor may choose on a change.</summary>
     public static IReadOnlyList<DocumentSemanticRole> StaffMayChoose { get; } =
     [
         .. Enum.GetValues<DocumentSemanticRole>()
-            .Where(role => role != DocumentSemanticRole.OriginalSource)
+            .Where(role => CanFile(role) && role != DocumentSemanticRole.OriginalSource)
     ];
 
     /// <summary>
@@ -152,9 +167,7 @@ public static class DocumentTypePolicy
         }
         if (!StaffMayChoose.Contains(command.NewRole))
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(command),
-                "The document type cannot be chosen.");
+            throw new ArgumentOutOfRangeException(nameof(command), TypeCannotBeChosen);
         }
         if (command.ExpectedCaseVersion < 0)
         {

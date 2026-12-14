@@ -18,6 +18,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Glass;
 using Pegasus.Infrastructure.Persistence;
@@ -830,6 +831,67 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.True(updated.IsCurrent);
         Assert.NotEqual(spec.Source.Sha256, updated.Source.Sha256);
         Assert.NotEmpty(updated.Lines);
+    }
+
+    [Fact]
+    public async Task AfterCreateAuditAnInspectionCanReopenItsGlassEstimateAndOnlyItsOwnSpecChanges()
+    {
+        await using var workspace = await Workspace.CreateAsync(role: StaffRoleNames.Administrator);
+        await workspace.SetStandardRateAsync(80m);
+        var caseId = workspace.CaseId;
+        var engineer = await workspace.SeedColleagueAsync("glass-paired-engineer");
+        await using var scope = workspace.CreateScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.AssignedEngineerId, engineer));
+        await workspace.ClaimLeaseAsync();
+        using (var first = await workspace.ReturnAsync(await workspace.LaunchAndReadCorrelationAsync()))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(first, caseId);
+        }
+        var original = Assert.Single(await workspace.EstimatesAsync());
+        var lease = FormFor(await workspace.CaseHtmlAsync(), "ReleaseLease")["editLeaseToken"];
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var audit = await scope.ServiceProvider.GetRequiredService<ICreateAudit>().ExecuteAsync(
+            new(caseId, await workspace.CaseVersionAsync(), actor, "create-with-glass", lease), default);
+        var copy = Assert.Single(await workspace.EstimatesAsync());
+        Assert.NotEqual(original.SpecificationId, copy.SpecificationId);
+        Assert.Equal(original.Source.Sha256, copy.Source.Sha256);
+
+        await workspace.ClaimLeaseAsync();
+        var url = $"/Cases/{caseId:D}?section=estimate&view=inspection";
+        var form = FormFor(await workspace.Client.GetStringAsync(url), "LaunchGlass");
+        Assert.Equal("inspection", form["view"]);
+        Assert.Equal(original.SpecificationId.ToString("D"), form["estimate"]);
+        using var launched = await workspace.PostGlassAsync("LaunchGlass", form);
+        var estimator = ReadEstimator(launched);
+        var correlation = new Uri(Query(estimator.Query)["caller"], UriKind.Absolute).Segments[^1];
+        Assert.Equal(1, workspace.Mva.Count("GET /index/create-new-vehicle"));
+        var auditHtml = await workspace.CaseHtmlAsync();
+        Assert.DoesNotContain("handler=LaunchGlass", auditHtml, StringComparison.Ordinal);
+        Assert.Contains("view=inspection", auditHtml, StringComparison.Ordinal);
+        workspace.Mva.Set("GET /ndp_download/", new(
+            HttpStatusCode.OK, GlassEstimateXmlParserTests.GlassExport.BuildXml() + "\n", ContentType: "application/xml"));
+        using var second = await workspace.ReturnAsync(correlation);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Contains($"data-glass-return=\"/Cases/{caseId:D}?section=estimate&view=inspection\"",
+            WebUtility.HtmlDecode(await second.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+
+        var updated = Assert.Single(await workspace.EstimatesAsync(CaseWorkSelector.Primary));
+        Assert.Equal(original.SpecificationId, updated.SpecificationId);
+        Assert.NotEqual(original.Source.Sha256, updated.Source.Sha256);
+        var unchanged = Assert.Single(await workspace.EstimatesAsync());
+        Assert.Equal(copy.SpecificationId, unchanged.SpecificationId);
+        Assert.Equal(copy.Source.Sha256, unchanged.Source.Sha256);
+        Assert.All(await workspace.SessionsAsync(), session => Assert.Equal(caseId, session.WorkId));
+        var auditLaunch = await workspace.LaunchFormAsync();
+        Assert.Equal(unchanged.SpecificationId.ToString("D"), auditLaunch["estimate"]);
+        using var own = await workspace.PostGlassAsync("LaunchGlass", auditLaunch);
+        _ = ReadEstimator(own);
+        Assert.Equal(audit.AuditWorkId, Assert.Single(await workspace.SessionsAsync(),
+            session => session.State == GlassRepairEstimateSessionState.Active).WorkId);
+        Assert.Equal(1, workspace.Mva.Count("GET /index/create-new-vehicle"));
     }
 
     /// <summary>
@@ -2180,6 +2242,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
                     CaseId,
                     expectedVersion,
                     leaseToken,
+                    CaseWorkSelector.Current,
                     CancellationToken.None);
         }
 
@@ -2513,12 +2576,13 @@ public sealed class GlassRepairEstimateCallbackWebTests
             return specification.Id;
         }
 
-        public async Task<IReadOnlyList<RepairSpecificationVersion>> EstimatesAsync()
+        public async Task<IReadOnlyList<RepairSpecificationVersion>> EstimatesAsync(
+            CaseWorkSelector work = CaseWorkSelector.Current)
         {
             await using var scope = factory.Services.CreateAsyncScope();
             return await scope.ServiceProvider
                 .GetRequiredService<IListCaseEstimates>()
-                .ExecuteAsync(CaseId, CaseWorkSelector.Current, CancellationToken.None);
+                .ExecuteAsync(CaseId, work, CancellationToken.None);
         }
 
         public async Task<System.Text.Json.JsonElement> ProviderStateAsync(Guid sessionId)

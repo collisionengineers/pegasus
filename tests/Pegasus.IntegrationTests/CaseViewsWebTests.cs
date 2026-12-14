@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -19,7 +20,7 @@ using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The two views of an Inspection + Audit Case once it has its Audit (v29
+/// The two views of an Inspection Case once it has its Audit (v29
 /// option 4, Stage 2 slice 7): the Views card heading the aside, the Audit
 /// view by default, the Inspection view that reads and edits the primary work
 /// (operator, 2 October 2026), the Report of each view, the Audit folder chip
@@ -34,23 +35,23 @@ public sealed class CaseViewsWebTests
 
     private static readonly DateTimeOffset InspectionSentAtUtc = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
-    /// <summary>An Inspection + Audit Case after Create audit: With Engineer on its Audit.</summary>
+    /// <summary>An Inspection Case after Create audit: With Engineer on its Audit.</summary>
     private static RecordingCaseDetailsStore AuditedCase()
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc);
         return store;
     }
 
-    /// <summary>An Inspection + Audit Case whose Inspection report is sent, with its Engineer.</summary>
+    /// <summary>An Inspection Case whose Inspection report is sent, with its Engineer.</summary>
     private static RecordingCaseDetailsStore SentCase(Guid engineerId) => new()
     {
         State = CaseLifecycleState.ReportSent,
-        SummaryCaseType = CaseType.InspectionAndAudit,
+        SummaryCaseType = CaseType.Inspection,
         AssignedEngineerId = engineerId,
         ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
     };
@@ -69,7 +70,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task ACaseWithoutAnAuditHasNoViewsCardAndIgnoresTheView()
     {
-        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using var host = new ReadingHost(store);
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
@@ -92,7 +93,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task LinkedTriageCasesAreListedInTheirOwnAsideCard()
     {
-        var unlinked = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var unlinked = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using (var unlinkedHost = new ReadingHost(unlinked))
         {
             Assert.DoesNotContain(
@@ -131,7 +132,7 @@ public sealed class CaseViewsWebTests
     }
 
     [Fact]
-    public async Task AStandaloneAuditHasOneViewAndKeepsItsOriginalReport()
+    public async Task AStandaloneAuditHasOneView()
     {
         var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Audit };
         using var host = new ReadingHost(store);
@@ -139,7 +140,6 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
 
         Assert.DoesNotContain("data-case-views", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", html, StringComparison.Ordinal);
         Assert.Contains("data-section-edit=", html, StringComparison.Ordinal);
     }
 
@@ -192,7 +192,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         using var host = new ReadingHost(store);
@@ -264,6 +264,53 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
+    /// What a Case is missing is read from its first report, so on the second
+    /// report's view an item a field clears opens the first report at that
+    /// field, and an item cleared in Files, which both share, jumps there. A
+    /// Case with one report names no view.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseType.Inspection, "inspection")]
+    [InlineData(CaseType.Audit, "primary")]
+    public async Task AMissingFieldOpensTheFirstReportFromTheSecond(CaseType caseType, string view)
+    {
+        var store = caseType == CaseType.Audit ? PairedStandaloneAudit() : AuditedCase();
+        store.State = CaseLifecycleState.NotReady;
+        var missing = new CaseReadinessEvaluation(
+            [.. CaseReadiness.Items.Where(item => item.Key is CaseReadinessItemKey.VehicleMileage or CaseReadinessItemKey.Images)],
+            "test",
+            1);
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        store.DataOverride = data with { Completeness = data.Completeness with { Evaluation = missing } };
+        using var host = new ReadingHost(store);
+
+        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+
+        var place = $"/Cases/{store.CaseId:D}?section=vehicle&view={view}&field={CaseDataFieldNames.VehicleMileage}";
+        Assert.Contains($"<a class=\"btn next-step-go\" href=\"{place}\">", html, StringComparison.Ordinal);
+        Assert.Contains($"<a class=\"blocker-name\" href=\"{place}\">Vehicle mileage incomplete</a>", html, StringComparison.Ordinal);
+        Assert.Matches(
+            "<a class=\"blocker-name\"[^>]*data-section-jump=\"files\"[^>]*>Images incomplete</a>", html);
+
+        var original = Guid.NewGuid().ToString("D");
+        var mileage = CaseRequirement.Of(missing, caseType, hasAudit: true).Single(item => item.Field is not null);
+        Assert.Equal($"/Cases/{store.CaseId:D}?section=vehicle&original={original}&view={view}&field={CaseDataFieldNames.VehicleMileage}",
+            mileage.Href(store.CaseId, original));
+
+        var first = await host.ReadAsync(place);
+        Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
+        Assert.Contains($"data-field=\"{CaseDataFieldNames.VehicleMileage}\"", first, StringComparison.Ordinal);
+
+        Assert.Equal(
+            new[]
+            {
+                $"/Cases/{store.CaseId:D}?section=vehicle&field={CaseDataFieldNames.VehicleMileage}",
+                $"/Cases/{store.CaseId:D}?section=files#case-files-images"
+            },
+            CaseRequirement.Of(missing, caseType, hasAudit: false).Select(item => item.Href(store.CaseId)));
+    }
+
+    /// <summary>
     /// The lease is Case-wide (Decisions answer 3), and its holder at
     /// <c>?view=inspection</c> edits the Inspection there (operator, 2 October
     /// 2026): the Case form names the view, and a save posted from it writes
@@ -275,7 +322,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AcceptWorkspaceSaves = true
         };
         store.GiveAudit(InspectionSentAtUtc);
@@ -420,7 +467,7 @@ public sealed class CaseViewsWebTests
     [Fact]
     public async Task FilesHasNoAuditFolderChipWithoutAnAudit()
     {
-        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         using var host = new ReadingHost(store);
 
         var files = Section(await host.ReadAsync($"/Cases/{store.CaseId:D}?section=files"), "section-files-title");
@@ -494,6 +541,60 @@ public sealed class CaseViewsWebTests
         Assert.Equal(0, staff.SummaryReads);
     }
 
+    [Fact]
+    public async Task UndoAuditUsesTheReasonDialogAndNamesTheWorkThatWasShown()
+    {
+        var store = AuditedCase();
+        var work = store.Works!.Audit!;
+        var undo = new RecordingUndoAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IUndoAuditStore>(services, undo));
+        var page = await workspace.GetWorkspaceAsync();
+        Assert.Contains("data-dialog-open=\"case-undo-audit-dialog\"", page, StringComparison.Ordinal);
+        Assert.Contains($"name=\"auditWorkId\" value=\"{work.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains("case-undo-audit-dialog_reason", page, StringComparison.Ordinal);
+        Assert.Contains("handler=UndoAudit", page, StringComparison.Ordinal);
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=UndoAudit",
+            Form(workspace.AntiforgeryToken,
+                ("id", store.CaseId.ToString("D")),
+                ("auditWorkId", work.Id.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "6b6b6c6d6e6f60616263646566676869"),
+                ("reason", "  Created in error  "),
+                ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        var request = Assert.Single(undo.Requests);
+        Assert.Equal("Created in error", request.Reason);
+        Assert.Equal(work.Id, request.AuditWorkId);
+        AssertClaimant(workspace, request.Actor);
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.Held)]
+    [InlineData(CaseLifecycleState.ReportSent)]
+    public async Task AHoldOrASentAuditRemovesUndo(CaseLifecycleState state)
+    {
+        var store = AuditedCase();
+        store.State = state;
+        using var host = new ReadingHost(store);
+        Assert.DoesNotContain("case-undo-audit-dialog", await host.ReadAsync($"/Cases/{store.CaseId:D}"),
+            StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingUndoAudit : IUndoAuditStore
+    {
+        public List<UndoAuditRequest> Requests { get; } = [];
+
+        public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new UndoAuditResult(request.CaseId, request.AuditWorkId,
+                AuditReference, CaseLifecycleState.ReportSent, request.ExpectedVersion + 1, false));
+        }
+    }
+
     /// <summary>
     /// The dialog's one primary posts the session's envelope to the use case
     /// and lands back on this Case's default view with no notice; a refusal
@@ -553,7 +654,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
+            SummaryCaseType = CaseType.Inspection
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
         var reports = new ReportsPerWork(store.CaseId);
@@ -600,7 +701,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -667,7 +768,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             AcceptWorkspaceSaves = true
         };
@@ -730,7 +831,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.Held,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
             HoldReason = "Awaiting the claimant"
         };
@@ -767,28 +868,24 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Once the Inspection report is stored and until it is sent, the Next
-    /// action of an Inspection + Audit Case that has no Audit yet is Create
-    /// audit with the Actions menu's own control (operator, 2 and 12 October
-    /// 2026), and Send report beside it for a Case that needs no Audit
-    /// (operator, 5 November 2026); without an Engineer the Case is handed on
-    /// first (#1213). Any other Case sends its stored report. Once the report
-    /// is sent and the Case has no open query, neither has a step (operator,
-    /// 11 October and 5 November 2026).
+    /// After the Inspection report is stored, the Principal's profile
+    /// determines whether Create audit is suggested beside Send report.
+    /// An unassigned Case must first be handed on. An accepted send
+    /// leaves neither action as the next step.
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, true, true)]
-    [InlineData(CaseType.InspectionAndAudit, false, true)]
-    [InlineData(CaseType.InspectionAndAudit, false, false)]
-    [InlineData(CaseType.Inspection, true, true)]
-    [InlineData(CaseType.Inspection, false, true)]
+    [InlineData(CaseType.Inspection, true, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Always)]
+    [InlineData(CaseType.Inspection, false, true, CreateAuditPrompt.Never)]
+    [InlineData(CaseType.Inspection, false, false, CreateAuditPrompt.Always)]
     public async Task CreateAuditBesideSendReportIsTheNextActionUntilTheInspectionReportIsSent(
-        CaseType caseType, bool sent, bool engineerAssigned)
+        CaseType caseType, bool sent, bool engineerAssigned, CreateAuditPrompt prompt)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = sent ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
             SummaryCaseType = caseType,
+            CreateAuditPrompt = prompt,
             AssignedEngineerId = engineerAssigned ? Guid.NewGuid() : null,
             ReportSentEvidence = sent ? SentEvidence(InspectionSentAtUtc) : null
         };
@@ -815,7 +912,7 @@ public sealed class CaseViewsWebTests
             Assert.DoesNotContain("data-next-create-audit", next, StringComparison.Ordinal);
             return;
         }
-        if (caseType != CaseType.InspectionAndAudit)
+        if (prompt == CreateAuditPrompt.Never)
         {
             Assert.Contains(
                 $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>",
@@ -858,8 +955,9 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid(),
+            CreateAuditPrompt = CreateAuditPrompt.Always,
             AuditLimit = limit
         };
         using var host = new ReadingHost(store, services =>
@@ -900,7 +998,7 @@ public sealed class CaseViewsWebTests
     [Theory]
     [InlineData(CaseQuerySource.Mail, true, CaseType.Inspection)]
     [InlineData(CaseQuerySource.Mail, false, CaseType.Inspection)]
-    [InlineData(CaseQuerySource.Staff, true, CaseType.InspectionAndAudit)]
+    [InlineData(CaseQuerySource.Staff, true, CaseType.Inspection)]
     public async Task ResolveQueryIsTheNextActionOfAReportSentCaseWithAnOpenQuery(
         CaseQuerySource source, bool staffMail, CaseType caseType)
     {
@@ -1116,7 +1214,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -1173,7 +1271,7 @@ public sealed class CaseViewsWebTests
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit,
+            SummaryCaseType = CaseType.Inspection,
             AssignedEngineerId = Guid.NewGuid()
         };
         store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
@@ -1269,8 +1367,8 @@ public sealed class CaseViewsWebTests
 
     /// <summary>
     /// A standalone Audit Case's two views are both Audits, each named by its
-    /// reference; the third party's report stays with the primary view and the
-    /// second Audit's view reads the first Audit's figures in the aside.
+    /// reference; both draw the Original report box on the first Audit's
+    /// report.
     /// </summary>
     [Fact]
     public async Task AStandaloneAuditWithItsSecondAuditHasTwoAuditViews()
@@ -1290,8 +1388,7 @@ public sealed class CaseViewsWebTests
             ViewRow(card, "audit"),
             StringComparison.Ordinal);
         Assert.DoesNotContain($"{Frame.InspectionView} · ", card, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"section-original-report\"", current, StringComparison.Ordinal);
-        Assert.Contains("data-original-report>", current, StringComparison.Ordinal);
+        Assert.Contains("data-original-report-shown=\"ours\"", current, StringComparison.Ordinal);
 
         var primary = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=primary");
 
@@ -1299,14 +1396,16 @@ public sealed class CaseViewsWebTests
             $"<span aria-current=\"page\">{Frame.AuditView} · a.PCH3100042</span>",
             ViewRow(ViewsCard(primary), "primary"),
             StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", primary, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-original-report>", primary, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span aria-current=\"true\" tabindex=\"-1\">{Frame.AuditView} · a.PCH3100042</span>",
+            OriginalReportBox(primary),
+            StringComparison.Ordinal);
         Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
     }
 
     [Theory]
     [InlineData(CaseType.Audit, "inspection")]
-    [InlineData(CaseType.InspectionAndAudit, "primary")]
+    [InlineData(CaseType.Inspection, "primary")]
     public async Task AReadNamingTheOtherTypesViewOpensTheDefaultView(CaseType caseType, string view)
     {
         var store = new RecordingCaseDetailsStore { SummaryCaseType = caseType };
@@ -1357,22 +1456,19 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// A PCH total-loss standalone Audit takes the exact Create audit Next
-    /// action step with Send report beside it once its first report is stored
-    /// and unsent (operator, 7 December 2026), just like Inspection + Audit
-    /// (QDOS or PCH), and Claim Source rules do not withhold it. A non-total-loss
-    /// or non-PCH standalone Audit sends its report alone. Once a send is
-    /// accepted (whether Sent evidence is linked or only a Submitted send
-    /// record exists), Next action leaves Create audit behind.
+    /// An unpaired PCH standalone Audit in the original engineer report
+    /// workflow uses the same Total loss test as an Inspection with that
+    /// prompt. A Claim Source can withhold the Audit. Once a send is
+    /// accepted, Next action leaves Create audit behind.
     /// </summary>
     [Theory]
     [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, false, true)]
     [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", null, "total_loss", false, true)]
-    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, true)]
+    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, false)]
     [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", null, false, false)]
     [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false, false)]
-    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false, true)]
-    [InlineData("pch-ia-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false, true)]
+    [InlineData("pch-inspection-repairable", CaseType.Inspection, "PCH", null, "repairable", false, false)]
+    [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false, true)]
     public async Task TheNextActionOffersCreateAuditBesideSendReportWhenPchStandaloneAuditTakesTheAuditStep(
         string scenario,
         CaseType caseType,
@@ -1392,6 +1488,7 @@ public sealed class CaseViewsWebTests
                 PrincipalCode = principal,
                 AssignedEngineerId = Guid.NewGuid(),
                 ReportSentEvidence = sentEvidence ? SentEvidence(InspectionSentAtUtc) : null,
+                CreateAuditPrompt = CreateAuditPrompt.OnTotalLoss,
                 AuditLimit = claimSourceNever
                     ? new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false)
                     : null,
@@ -1416,6 +1513,10 @@ public sealed class CaseViewsWebTests
 
         var unsent = NextAction(await ReadAsync(sentEvidence: false, acceptedSend: false));
 
+        if (claimSourceNever)
+        {
+            Assert.Contains("Hastings Insurance rule (no audit on any Case).", unsent, StringComparison.Ordinal);
+        }
         if (expectsAuditStep)
         {
             Assert.DoesNotContain("data-next-label", unsent, StringComparison.Ordinal);
@@ -1831,17 +1932,15 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// The Original report card (v48 items I–M; operator, 4 November 2026):
-    /// on the Audit view of an Inspection + Audit Case, after Figures, the
-    /// Inspection report as generated: its printed repair cost, its salvage
-    /// value as it was a Total loss, and its Engineer's Value with the guide
-    /// its basis card came from, money as Figures draws it. The guide is the
-    /// one the snapshot froze: a card re-applied since names
-    /// another guide, and the card still reads the frozen one and no
-    /// valuation. The Inspection view draws no card.
+    /// The Original report box's own-report figures, after Figures and the
+    /// same on both views: the Inspection report as generated, with its
+    /// salvage and settlement as it was a Total loss, and its Engineer's Value
+    /// with the guide its basis card came from. The guide is the one the
+    /// snapshot froze: a card re-applied since names another, and the box
+    /// still reads the frozen one and no valuation.
     /// </summary>
     [Fact]
-    public async Task TheAuditViewDrawsTheInspectionReportsFiguresAsTheOriginalReportCard()
+    public async Task BothViewsDrawOurOwnReportsFiguresInTheOriginalReportBox()
     {
         var store = AuditedCase();
         var reports = new ReportsPerWork(store.CaseId);
@@ -1875,27 +1974,49 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-original-report>", StringComparison.Ordinal);
-        Assert.True(cardAt > html.IndexOf("data-figures>", StringComparison.Ordinal), "Original report must follow Figures.");
-        var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", card, StringComparison.Ordinal);
-        var gross = string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}");
-        Assert.Contains($"<dt>{Frame.RepairCostIncVat}</dt><dd class=\"mono\" data-original-repair-cost>{gross}</dd>", card, StringComparison.Ordinal);
-        Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.SalvageValue}</dt><dd class=\"mono\" data-original-salvage-value>£1,250.00</dd>", card, StringComparison.Ordinal);
-        Assert.Contains($"<dt>{Frame.EngineersValue}</dt><dd class=\"mono\" data-original-engineers-value>£5,000.00 (Cazana)</dd>", card, StringComparison.Ordinal);
-        // The settlement the Total loss report printed: pre-accident value less salvage.
-        Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.RecommendedSettlement}</dt><dd class=\"mono\" data-original-settlement>£3,750.00</dd>", card, StringComparison.Ordinal);
         Assert.True(
-            card.IndexOf("data-original-engineers-value", StringComparison.Ordinal)
-                < card.IndexOf("data-original-settlement", StringComparison.Ordinal),
-            "Settlement follows the Engineer's Value.");
+            html.IndexOf("data-original-report-box", StringComparison.Ordinal)
+                > html.IndexOf("data-figures>", StringComparison.Ordinal),
+            "Original report must follow Figures.");
+        var box = OriginalReportBox(html);
+        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", box, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span aria-current=\"true\" tabindex=\"-1\">{Frame.InspectionView} · {Reference}</span>",
+            box,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}"),
+            OriginalReportFigure(box, OriginalReportFields.RepairCostIncVat));
+        Assert.Equal("Total loss", OriginalReportFigure(box, AssessmentVocabulary.OriginalReportOutcome));
+        Assert.Equal("S", OriginalReportFigure(box, OriginalReportFields.SalvageCategory));
+        Assert.Equal("£1,250.00", OriginalReportFigure(box, OriginalReportFields.SalvageValue));
+        Assert.Equal("£5,000.00 (Cazana)", OriginalReportFigure(box, OriginalReportFields.EngineersValue));
+        // The value less the salvage.
+        Assert.Equal("£3,750.00", OriginalReportFigure(box, "settlement"));
+        Assert.Null(OriginalReportFigure(box, AssessmentVocabulary.OriginalReportAssessor));
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.CardReads);
-        Assert.DoesNotContain("id=\"section-original-report\"", html, StringComparison.Ordinal);
 
-        var inspectionHtml = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
-        Assert.DoesNotContain("data-original-report", inspectionHtml, StringComparison.Ordinal);
+        var inspectionBox = OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection"));
+        Assert.Equal("£5,000.00 (Cazana)", OriginalReportFigure(inspectionBox, OriginalReportFields.EngineersValue));
     }
+
+    /// <summary>The Original report box's markup.</summary>
+    private static string OriginalReportBox(string html)
+    {
+        var start = html.IndexOf("data-original-report-box", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The Original report box is not rendered.");
+        return html[start..html.IndexOf("</section>", start, StringComparison.Ordinal)];
+    }
+
+    /// <summary>What a row of the box reads, or null when it has no such row.</summary>
+    private static string? OriginalReportFigure(string box, string key) =>
+        Regex.Match(
+            box,
+            $"data-original-report-field=\"{Regex.Escape(key)}\">.*?<dd[^>]*>([^<]*)</dd>",
+            RegexOptions.Singleline) is { Success: true } row
+                ? row.Groups[1].Value
+                : null;
 
     private static readonly ReportGuideSources CazanaOnly = new([Pegasus.Core.Assessment.ValuationSource.Cazana]);
 
@@ -1931,30 +2052,30 @@ public sealed class CaseViewsWebTests
         {
             Snapshot = snapshot with { Guides = CazanaOnly }
         };
-        Assert.Contains(
-            "data-original-engineers-value>£5,000.00 (Cazana)</dd>",
-            await host.ReadAsync($"/Cases/{store.CaseId:D}"),
-            StringComparison.Ordinal);
+        Assert.Equal(
+            "£5,000.00 (Cazana)",
+            OriginalReportFigure(
+                OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}")), OriginalReportFields.EngineersValue));
 
         reports.Inspection = inspection with
         {
             Snapshot = snapshot with { Guides = CazanaAndGlasses }
         };
-        Assert.Contains(
-            "data-original-engineers-value>£5,000.00</dd>",
-            await host.ReadAsync($"/Cases/{store.CaseId:D}"),
-            StringComparison.Ordinal);
+        Assert.Equal(
+            "£5,000.00",
+            OriginalReportFigure(
+                OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}")), OriginalReportFields.EngineersValue));
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
     }
 
     /// <summary>
-    /// The card's rows follow the report: a Repairable Inspection report has
-    /// no Salvage value row, and a typed Engineer's Value names no guide;
-    /// before any Inspection report exists the card draws the absent glyph.
-    /// A Case without its Audit has no card and reads no valuation.
+    /// The box's rows follow our report: a Repairable Inspection report has no
+    /// salvage or settlement row, and a typed Engineer's Value names no guide;
+    /// before any Inspection report exists the box draws the absent glyph.
+    /// A Case without its Audit or a marked report has no box.
     /// </summary>
     [Fact]
-    public async Task TheOriginalReportCardFollowsTheReportItReads()
+    public async Task TheOriginalReportBoxFollowsOurOwnReport()
     {
         var store = AuditedCase();
         var reports = new ReportsPerWork(store.CaseId);
@@ -1971,41 +2092,35 @@ public sealed class CaseViewsWebTests
         }))
         {
             var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-            var cardAt = html.IndexOf("data-original-report>", StringComparison.Ordinal);
-            Assert.True(cardAt >= 0, "The Audit view draws the Original report card.");
-            var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-            Assert.DoesNotContain("data-original-salvage-value", card, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-settlement", card, StringComparison.Ordinal);
-            Assert.Contains("data-original-engineers-value>£4,200.00</dd>", card, StringComparison.Ordinal);
+            var box = OriginalReportBox(html);
+            Assert.Null(OriginalReportFigure(box, OriginalReportFields.SalvageValue));
+            Assert.Null(OriginalReportFigure(box, "settlement"));
+            Assert.Equal("£4,200.00", OriginalReportFigure(box, OriginalReportFields.EngineersValue));
             // A typed value names no calculation row, so it names no guide.
             Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
 
             reports.Inspection = null;
-            var without = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-            var absentAt = without.IndexOf("data-original-report>", StringComparison.Ordinal);
-            Assert.True(absentAt >= 0, "The card is drawn before an Inspection report exists.");
-            var absent = without[absentAt..without.IndexOf("</section>", absentAt, StringComparison.Ordinal)];
-            Assert.Contains("<dd class=\"mono absent\" data-original-repair-cost>—</dd>", absent, StringComparison.Ordinal);
-            Assert.Contains("<dd class=\"mono absent\" data-original-engineers-value>—</dd>", absent, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-salvage-value", absent, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-settlement", absent, StringComparison.Ordinal);
+            var absent = OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
+            Assert.Equal("—", OriginalReportFigure(absent, OriginalReportFields.RepairCostIncVat));
+            Assert.Equal("—", OriginalReportFigure(absent, OriginalReportFields.EngineersValue));
+            Assert.Null(OriginalReportFigure(absent, OriginalReportFields.SalvageValue));
         }
 
-        var single = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
+        var single = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Inspection };
         var singleValuations = new ValuationLists(single.CaseId, Guid.NewGuid(), Guid.NewGuid(), Pegasus.Core.Assessment.ValuationSource.Glasses);
         using var singleHost = new ReadingHost(single, services =>
         {
             Substitute<Pegasus.Core.Assessment.IListAppliedValuations>(services, singleValuations);
             Substitute<Pegasus.Core.Assessment.IListCaseValuations>(services, singleValuations);
         });
-        Assert.DoesNotContain("data-original-report", await singleHost.ReadAsync($"/Cases/{single.CaseId:D}"), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-original-report-box", await singleHost.ReadAsync($"/Cases/{single.CaseId:D}"), StringComparison.Ordinal);
         Assert.Empty(singleValuations.AppliedReads);
         Assert.Empty(singleValuations.CardReads);
     }
 
     /// <summary>
     /// The primary work's one applied valuation and the guide card it was
-    /// calculated from, answering only the reads the card makes.
+    /// calculated from, answering only the reads the box makes.
     /// </summary>
     private sealed class ValuationLists(Guid caseId, Guid appliedId, Guid guideId, Pegasus.Core.Assessment.ValuationSource source)
         : Pegasus.Core.Assessment.IListAppliedValuations, Pegasus.Core.Assessment.IListCaseValuations

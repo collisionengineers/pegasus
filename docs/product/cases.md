@@ -10,12 +10,12 @@ Automation Actor takes the same acts through Core
 
 ## In short
 
-- Four Case types share one sequence per Principal per year. A Case/PO is
+- Three Case types share one sequence per Principal per year. A Case/PO is
   never reused and a Case is never deleted.
 - A Case moves Not ready → Review → With Engineer → Report sent. Held is a
   pause and Closed is one of four dispositions. Query is not a state.
 - Not ready becomes Review by itself from stored facts. Assign Engineer is
-  the only way out of Review; Report sent requires a confirmed report and a
+  the only way on from Review; Report sent requires a confirmed report and a
   recorded send mark or exact retained Sent evidence.
 - A Case under the wrong Principal is closed as Created in error and linked
   to a replacement Case.
@@ -24,32 +24,34 @@ Automation Actor takes the same acts through Core
 
 | Type | The work | Case/PO |
 | --- | --- | --- |
-| Inspection | Collision Engineers' Engineer assesses the vehicle and reports to the Principal. | `QDOS26001` |
-| Audit (standalone) | Another firm inspected the vehicle; Collision Engineers audits that work (and, on Original engineer report, may add a second Audit reviewing that Audit). | `a.QDOS26002`; second Audit `ap.QDOS26002` |
-| Inspection + Audit | An Inspection that may also be audited on the same Case, after Create audit. Not every one needs an Audit. | `QDOS26001`; Audit report `a.QDOS26001` |
+| Inspection | Collision Engineers assesses the vehicle and can add an Audit of its work. | `QDOS26001`, Audit report `a.QDOS26001` |
+| Audit (standalone) | Collision Engineers audits another firm's report or a garage's repair and may add a second Audit reviewing its own work. | `a.QDOS26002`, second Audit `ap.QDOS26002` |
 | Triage | An assessment asked for without a definitive instruction. | `t.QDOS26003` |
 
-- There is no other Case type and no generic one. A type never changes, and
-  the assessment outcome never changes a type or a reference.
+- A request for our own report and a later Audit starts as an Inspection.
+  Create audit adds work to that Case. A profile can suggest the action.
+  Only work that exists has a report row or reference. The assessment
+  outcome never changes a type or a reference.
 - A Triage Case needs an established Principal and a known registration.
   Its workflow is [intake](intake.md)'s; it has no Case state or Case data
   and never becomes an instructed Case. The rest of this doc is about the
-  other three types.
+  two instructed types.
 
 **Works.** A Case's working values (Case data, assessment, damage,
 estimates, valuations, decisions, report wording) belong to a work: its
-Inspection, or on a standalone Audit its primary Audit. Create audit gives
-an Inspection + Audit Case, or an Original engineer report standalone Audit
-Case, one second work, its Audit. Identity, state, Engineers, files,
+Inspection, or on a standalone Audit its primary Audit. Every instructed
+Case can have one active further Audit. Identity, state, Engineers, files,
 history, tasks and queries are held once for the Case. Once the second work
 exists it drives the Case's state, queues, Actions menu and report acts; the
 primary work is still edited, and its report generated and sent, from its
-own view (Inspection view on Inspection + Audit, primary view on a
+own view (Inspection view on an Inspection, primary view on a
 standalone Audit), which never moves the Case
 ([case-workspace](case-workspace.md)). Readiness, Due by, lists, queues and
 intake matching read the primary work's values; once the Audit work exists
-no save on either view moves them. Third-party original-report facts belong
-exclusively to a standalone Audit Case's primary work.
+no save on either view moves them. Third-party original-report facts are
+kept with each marked report; a standalone Audit's first marked report also
+gives its primary work its original firm, date, outcome and roadworthiness
+([case-workspace](case-workspace.md#original-report)).
 
 **Audit workflow.** A standalone Audit takes its Principal's Audit workflow
 when created and keeps it; a later change to the Principal's setting
@@ -62,10 +64,9 @@ type holds Original engineer report.
   report, the Original report document type
   ([documents](documents.md#original-report)). It is listed with the Case's
   requirements but does not hold the Case in Not ready.
-- **Garage authorisation & invoice**: the Audit of a garage's repair, with
-  no original report. Original report missing never applies, and recording
-  original report figures is refused with "An original report can be
-  recorded only for an Audit of an original engineer report." Its waits are
+- **Garage authorisation & invoice**: the Audit of a garage's repair. It
+  waits for no original report, so Original report missing never applies;
+  staff may still mark one, as on any open Case. Its waits are
   [below](#garage-authorisation--invoice-audits).
 
 ## References
@@ -77,9 +78,9 @@ type holds Original engineer report.
   next number of that Principal's sequence for the year, starting at `001`.
   A number never wraps and is never reused. One transactional allocator
   locks the sequence, so concurrent creators never share a number.
-- **Prefix**: none for Inspection and Inspection + Audit, `a.` for a
+- **Prefix**: none for Inspection, `a.` for a
   standalone Audit, `t.` for Triage.
-- **Audit reference.** An Inspection + Audit Case's Audit report is
+- **Audit reference.** An Inspection's further Audit report is
   `a.{Case/PO}`, and the second Audit created on a standalone Audit Case
   replaces its Case/PO's leading `a.` with `ap.` (`ap.PCH26012-p`,
   `ap.AB12CDE`), marking the second audit of an Audit Case whatever its
@@ -91,8 +92,9 @@ type holds Original engineer report.
   name too). Missing detail or images do not stop allocation; they keep the
   Case Not ready. A manual-upload proposal reserves nothing until accepted.
   Material that cannot become a Case is [intake](intake.md)'s.
-- **Fixed.** Pegasus never changes or reuses a Case/PO or an Audit
-  reference. A Created in error Case keeps its reference.
+- **Fixed.** Pegasus never changes or reuses a Case/PO. A Created in
+  error Case keeps its reference. An Audit reference belongs only to that
+  Case. Undo followed by Create audit gives the new work the same reference.
 - **Principal code replaced** ([principals](principals.md)): the new code
   continues the same sequence for the rest of that year; later years start
   at `001`. The old code is deactivated for good; both stay on record.
@@ -114,7 +116,7 @@ keep what they recorded.
   administered in Contacts like any Principal
   ([contacts-and-access](contacts-and-access.md)), holds every one-off Case
   for a private individual with no instructing organisation.
-- A one-off is an Inspection, Inspection + Audit or standalone Audit, never
+- A one-off is an Inspection or standalone Audit, never
   a Triage, and starts only from New case or `pegasus_case_create`. Receipt
   acceptance and Correct principal refuse `PRIVATE` with "A one-off case is
   created from New case."
@@ -130,8 +132,8 @@ keep what they recorded.
 
 ## What a Case holds
 
-- Identity (Principal, Case/PO, type, Audit reference), fixed at
-  allocation.
+- Its Principal, Case/PO and type, fixed at allocation, and the Audit
+  reference while a further Audit stands.
 - Source links, origin and, per work, typed Case data (Principal, claimant,
   claim, vehicle, accident, instruction with received date and VAT status,
   inspection) with provenance ([intake](intake.md)).
@@ -169,15 +171,16 @@ creation when staff create it directly.
 
 The date the report says the damage was assessed, held per work.
 
-- A new Inspection or Inspection + Audit Case's Inspection date is the date it
+- A new Inspection Case's Inspection date is the date it
   was received (its Received date, Europe/London), for every Principal and by
   every route, in place of any date its instruction gives.
-- A standalone Audit's is the date of its original report, never the Received
-  date. Where that report is read
+- A standalone Audit's is the date of its first marked original report, as
+  staff correct it, never the Received date. Where that report is read
   ([Original report](case-workspace.md#original-report)) its date replaces the
-  instruction's; until then it is the date the instruction states, or blank
-  where it states none. A Garage authorisation & invoice Audit has no original
-  report.
+  instruction's, tagged Extracted; until then it is the date the instruction states, or blank
+  where it states none. When another report becomes the first its date
+  follows; one with no date, or none left, leaves the date as it is. On a
+  Garage authorisation & invoice Audit a marked report never changes it.
 - A different date a person types while creating the Case stands instead.
 - Staff may change or clear it afterwards; nothing writes over what they set.
 - A Correct principal replacement copies the original's primary work, and
@@ -190,7 +193,7 @@ The date the report says the damage was assessed, held per work.
 New case (Create case) and `pegasus_case_create` create a Case with no
 received item; creation from a received item is [intake](intake.md)'s.
 
-- Types offered: Inspection, Audit, Inspection + Audit and Triage. A Triage
+- Types offered: Inspection, Audit and Triage. A Triage
   asks only for the Principal and the registration.
 - The registration is required, and for a one-off the claimant's name. A
   missing claimant name or claim number refuses nothing: the instruction
@@ -201,8 +204,10 @@ received item; creation from a received item is [intake](intake.md)'s.
   code, withdraws Triage and makes the claim number optional. The name field
   stays **Claimant** and a **Claimant address** box appears.
 - A hand-made standalone Audit starts with Original report missing; the
-  files chosen may include the report. Create case on a received item offers
-  Audit only for an item classified as one.
+  files chosen may include the report. On a received item Create case offers
+  Audit for an item classified as one or a PCH receipt. The connector
+  starts PCH instructions with Inspection even on direct creation. A Triage
+  keeps its own type.
 - A **Files** panel takes files, each with a document type; one press
   creates the Case, then files them through the declared-Case upload.
 - A hand-made Case starts with its images incomplete.
@@ -212,7 +217,7 @@ received item; creation from a received item is [intake](intake.md)'s.
 | Label | Stored state | Meaning |
 | --- | --- | --- |
 | Not ready | `NotReady` | Something required is missing; chasing runs. |
-| Review | `Review` | Everything required is present; waiting for an Engineer. |
+| Review | `Review` | Nothing missing holds it; waiting for an Engineer. |
 | With Engineer | `ReportPreparation` | An Engineer, or nobody (Unassigned), is preparing the report. |
 | Report sent | `ReportSent` | Last stage, still editable, never a closure. No Completed state exists. |
 | Held | `Held` | Paused by staff with a reason. |
@@ -235,68 +240,71 @@ received item; creation from a received item is [intake](intake.md)'s.
 
 ## Readiness: Not ready to Review
 
-**What is required.**
+**What is required.** Each Principal uses one **workflow profile**
+([principals](principals.md#workflow-profile)): nine switches, set on
+Workflow configuration ([administration](administration.md)). The Default
+profile starts with all nine on. A Case is decided by the profile its
+Principal uses now.
 
-- Workflow configuration has two switches, both on by default: require
-  instructions, require images ([administration](administration.md)).
-- Required instruction items, in asking order: Claimant name, Claim number
-  (not for a one-off), Vehicle registration, Vehicle make, Vehicle model,
-  Vehicle mileage, Date of incident, Inspection address. The instruction is
-  complete once the Case's own data answers each.
-- Images complete ([below](#when-images-become-complete)).
-- Whatever the switches say, the registration and the mileage (the vehicle
-  gate).
-- On a Garage authorisation & invoice Audit, a confirmed External estimate.
+| In asking order | Missing when | Switch | Holds the Case at Not ready |
+| --- | --- | --- | --- |
+| Document storage failed | The Case's first filing failed and is not confirmed since; one still running has not failed ([documents](documents.md#a-new-cases-files)) | None | Yes |
+| Original report missing | An Audit has no original report | None | No, it only informs |
+| Claimant name, Claim number (not for a one-off), Vehicle registration, Vehicle make, Vehicle model, Vehicle mileage, Date of incident, Inspection address | The Case's own data does not answer it | One each | Yes |
+| Images | They are not complete ([below](#when-images-become-complete)) | Yes | Yes |
+| External estimate | A Garage authorisation & invoice Audit has no confirmed one on its way in | None | Yes |
 
-**Cleared once.** The instruction is re-checked whenever its items are saved
-or a vehicle lookup fills them; once complete, clearing an item never blocks
-the Case again. Complete images never become incomplete; staff cannot mark
-them so.
+**Cleared once.** The instruction is complete once all eight of its items
+have been answered, whatever the profile asks for, and stays so: from then
+on only the registration and the mileage are asked for again when cleared.
+Complete images never become incomplete; staff cannot mark them so.
 
 **The automatic route.** A Case created automatically from a definitive
 instruction counts its instruction complete, except a missing claimant name
-or claim number ([intake](intake.md)) and the vehicle gate; its images are
-complete when the instruction carried photographs.
-
-**The vehicle gate.**
-
-- No mileage: the Case is created and stays Not ready on every route,
-  naming **Vehicle mileage incomplete**.
-- No registration: any Not ready Case stays Not ready, even with a mileage,
-  naming **Vehicle registration**. No route marker is stored.
-- While the instruction is incomplete, its Instructions row lists these
-  among its missing items instead of naming them on their own.
-- Neither: the Not ready queue names "Vehicle registration and vehicle
-  mileage"; the Next action names the registration first, then the mileage.
-- A mileage recorded by a lookup, a staff edit or a recognised original
-  report (for a Case with none) moves the Case on when nothing else is
-  missing.
-- The gate stands only on the way in: a Case in Review or later is never
-  sent back.
+or claim number ([intake](intake.md)); its registration and mileage are
+asked for like any other Case's, and its images are complete when the
+instruction carried photographs.
 
 **Inspection address.** With Inspect at empty, Inspection address is a
-missing instruction item, so the Case starts Not ready naming it (unless the
-automatic route created it), and the report is blocked until staff choose
-Inspect at ([reports-and-sending](reports-and-sending.md)).
+missing item, and the report is blocked until staff choose Inspect at
+([reports-and-sending](reports-and-sending.md)).
 
-**The move.** When every requirement is met, a Not ready Case with no
-Engineer moves to Review inside the write that completed it (a save, lookup,
-filing or release from hold), from stored facts only, recording the
-readiness policy and version. A Case held only by a requirement that a
-Workflow configuration save no longer asks for moves to Review on a later
-Worker run, with a history line by the system; one open for editing waits for
-the session to end, and one returned to Not ready after it had met its
-requirements is left there. A claim posted from a screen is never
-evidence; there is no staff act of reviewing and no line of its own. A Not
-ready Case that has an Engineer never moves to Review by itself. Saving unchanged or unrelated data never
-unlocks an action or resets readiness.
+**The move.**
 
-**Naming what is missing.** Each unmet requirement is named on its own,
-"{requirement} incomplete"; never a score, percentage or count. The
-Instructions row reads "Case requirements · " and the missing items' field
-labels, for example "Case requirements · Date of incident, Vehicle make".
-The Not ready queue names every unmet requirement, the Next action the first
+- A Not ready Case with no Engineer moves to Review inside the write that
+  supplied the last thing holding it (a save, a lookup, a filing, its
+  storage confirmed, a release from hold), from stored facts only, recording
+  the profile and its version. One with an Engineer never moves by itself.
+- A Case held only by an item its profile no longer asks for, after a
+  profile is saved or its Principal is given another, moves on a later
+  Worker run with the history line "Workflow configuration updated" by the
+  system. One open for editing waits for the session to end.
+- The items stand only on the way in. A profile that asks for more moves no
+  Case back: past Not ready what is missing is only listed.
+- A storage failure is the one thing that takes a Case back, and only one in
+  Review with no Engineer. Any other Case stays where it is and shows the
+  failure.
+- A Case that had been past Not ready, was closed and was returned to Not
+  ready by staff moves at the next staff save of its data, on the page or
+  through the connector, whatever the save changed, once nothing holds it.
+  Lookups, filings, a release from hold and the Worker leave it there.
+- A claim posted from a screen is never evidence; there is no staff act of
+  reviewing and no line of its own.
+
+**Naming what is missing.** Each item is named on its own, by its field's
+label; never a score, percentage or count. Where it stands alone it reads
+"{item} incomplete", except "Document storage failed" and "Original report
+missing". A list joins them in asking order, for example "Vehicle mileage,
+date of incident and images". The Case page, the Cases list, Search, the
+Work Centre and the connector name the same items
 ([work-centre](work-centre.md), [case-workspace](case-workspace.md)).
+
+### What Review needs
+
+A staff act that puts a Case in Review, or assigns one from it, is refused
+while images are asked for and not complete, or while the instruction was
+never complete and an item the profile asks for has no answer. A
+registration or a mileage cleared after that refuses neither act.
 
 ### When images become complete
 
@@ -322,9 +330,9 @@ clears another requirement, assigns an Engineer or skips Review.
   to the taker. No reason; the line reads "Taken by {name}", "Assigned to
   {name}" or "Set to Unassigned".
 - One operation sets the Engineer, resolves the Sign-off Engineer and moves
-  a Review Case to With Engineer. From Review it is refused unless the
-  instruction and images are complete, as the switches require.
-- It is the only route out of Review; the Automation start-work command can
+  a Review Case to With Engineer. From Review it is refused while the Case
+  lacks [what Review needs](#what-review-needs).
+- It is the only route on from Review; the Automation start-work command can
   also hand a Review Case to its already-assigned enabled Engineer.
 - The first entry into With Engineer records First sent to Engineer. The
   Case export never moves a Case.
@@ -359,7 +367,7 @@ issuing Engineer is not automatically the signatory
   clears the hold's reason and review date. Holding
   Not ready keeps the remaining chase interval; release resumes it.
 - A release to Not ready re-checks readiness in the same act. An ordinary
-  Case with everything met enters Review, shown by the release's own line
+  Case that nothing holds enters Review, shown by the release's own line
   (after-state Review, no new sentence). A garage Audit whose External
   estimate was filed while it was held enters Review in a line of its own
   after it, in the sweep's words.
@@ -415,13 +423,12 @@ Report sent Case urgent again.
   the future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit
   was created.
-- An Inspection + Audit Case or standalone Audit Case with no created Audit
-  work moves to Report sent on its primary report like any Case; Create
-  audit stays available (on eligible Cases) and returns it to With Engineer.
-- Once the created Audit work exists, the Case's Mark report sent takes the
-  Audit report's evidence; the primary work's view (Inspection view on
-  Inspection + Audit, primary view on a paired standalone Audit) takes the
-  primary report's, on its own work, with no change of state.
+- A Case with no further Audit moves to Report sent on its primary report.
+  Create audit stays available on eligible Cases and returns the Case to
+  With Engineer.
+- While the further Audit stands, the Case's Mark report sent takes that
+  Audit report's evidence. The primary view takes the primary report's
+  evidence on its own work, with no change of state.
 - **After-send tasks.** When Report sent is recorded from a Pegasus report
   send, one open, unassigned task per description in that send's after-send
   list (from the Principal's sending rules) is created in the same
@@ -433,8 +440,8 @@ Report sent Case urgent again.
   Engineer it returns Unassigned; an Engineer's account must exist and be
   enabled. It is not needed to receive or answer a query.
 - **Return to Review** (reason) runs from With Engineer or Report sent; it
-  is refused unless the instruction and images are complete, as the
-  switches require.
+  is refused while the Case lacks [what Review needs](#what-review-needs),
+  or its document storage has failed.
 - **Unlink report evidence** (reason) runs only on a With Engineer Case,
   and the Case page offers it only there: it removes the Sent link and
   moves no state. **Remove report sent mark** (reason) also requires With
@@ -490,69 +497,94 @@ classification correction neither opens nor withdraws one.
 
 ## Create audit
 
-Available on an Inspection + Audit Case, or a standalone Audit Case on the
-Original engineer report workflow, in Not ready, Review, With Engineer or
-Report sent, whether or not its primary report is sent. No reason or
-outcome. Core refuses, in this order: another Case type ("Only an
-Inspection + Audit or Audit case can have an audit created from it."); a
-Garage authorisation & invoice Audit ("A garage audit cannot have an audit
-created from it."); Created in error; archived; the Audit already exists;
-Held ("A held case cannot have an audit created from it."); closed ("A
-closed case cannot have an audit created from it."); no assigned Engineer
-("Report preparation requires an assigned Engineer."); then, on Inspection +
-Audit Cases only, the Claim Source's rule. The Engineer's account must exist
-and be enabled.
+**Actions** lists Create audit for every instructed Case, including an
+Inspection and a standalone Audit of either workflow. Triage has no work.
+Staff with authority
+to change the Case can act in Not ready, Review, With Engineer or Report
+sent. No reason is needed. The command checks the lease and version, the
+assigned Engineer's enabled account, and that no further Audit stands.
+Held, closed, Created in error and archived Cases cannot take the action.
 
-The Claim Source's rule is the **Audit reports** setting on the Claim Source
-the Case names ([contacts-and-access](contacts-and-access.md)), read when
-Create audit runs on an Inspection + Audit Case (never on a standalone
-Audit). Do not produce an audit report refuses every such Case; Do not
-produce an audit on Total loss refuses a Case whose Inspection outcome is
-Total loss, and not one with another or no outcome; Allow audit reports
-never refuses. The refusal reads "Audit not produced — {Claim Source} rule
-(no audit on any Case)." or "(no audit on Total loss).", for staff and the
-Automation alike. A Case with no Claim Source, or that already has its
-Audit, is not affected.
+On a Garage authorisation & invoice Audit, **Send the final report first.**
+The primary work needs a matched Sent e-mail carrying its non-initial
+generation or an active report-sent mark for that generation. A PDF, the
+stage, a filed invoice, an initial send, submission awaiting Sent or a
+withdrawn mark cannot meet that test.
 
-On an eligible, unpaired PCH standalone Audit Case (Original engineer
-report workflow) whose primary work records a Total loss in either the
-third-party original report's outcome or Collision Engineers' outcome,
-**Create audit** is the Next action at the same moment and in the same way
-as an Inspection + Audit Case — once the first report is stored and unsent,
-with **Send report** beside it ([case-workspace](case-workspace.md#next-action)).
-Before the first report is stored, Next action says nothing about Create
-audit, and once a send is accepted it leaves Next action. This rule never
-reads vehicle-history previous total loss. An Inspection + Audit Case
-already takes that step whatever its outcome.
+The primary work's Claim Source sets **Audit reports**
+([contacts-and-access](contacts-and-access.md)). Read the current setting
+for every Case, including a standalone Audit, when the action is offered
+and again under the Case lock. **Do not produce an audit report** withholds
+the Audit. **Do not produce an audit on Total loss** withholds it only on
+Collision Engineers' own Total loss outcome for that primary work. A
+third-party finding alone cannot withhold it. **Allow audit reports** or no
+Claim Source adds no restriction.
 
-In one operation, under the lease and current version, it:
+**Next action** suggests Create audit beside Send report once the primary
+report is stored, until an accepted send or an active mark. Inspections
+follow their Principal's current [workflow profile](administration.md).
+**Always** prompts for any outcome. **On Total loss** uses Collision
+Engineers' primary outcome or the first marked original report's outcome.
+A previous vehicle-history loss does not count. **Never** leaves the choice
+in Actions. The initial settings are Always for QDOS, On Total loss for
+PCH and Never for Default. A change reaches existing Inspections on their
+next read. Among standalone Audits, only PCH on Original engineer report
+takes the same Total loss step. Where the Claim Source withholds an
+otherwise suggested Audit, Send report carries the reason.
 
-- adds the Audit work under `a.{Case/PO}` (Inspection + Audit) or
-  `ap.{base}` (standalone Audit, replacing the leading `a.`) and copies the
-  primary work's values into it: Case data with provenance, assessment (fee,
-  damage, decisions), estimates with their lines, guide valuations, the
-  applied Engineer's Value and report wording, but not third-party
-  original-report fields, open AI proposals or estimate revision snapshots.
-  Files are shared; a late original-report mark, recognition or retype
-  writes only the primary work and stales only its generation;
-- leaves open what the Audit decides again, from Collision Engineers'
-  primary outcome: after Total loss no valuation is Selected (guide cards
-  keep their values; Retail, Trade and Engineer's Value start empty) and the
-  Salvage value is empty, the category kept; after Repairable, Cash in lieu
-  or Contract repair every repair spec is copied with none Current; with no
-  outcome nothing. The Audit's report readiness then names what is to be
-  made;
-- moves the Case to With Engineer, keeping its Engineer and Sign-off
+Create audit makes these changes together under the Case's edit lease.
+
+- It adds the Audit work under `a.{Case/PO}` for an Inspection or `ap.{base}`
+  for a standalone Audit, replacing the leading `a.`.
+- It copies Case data with provenance, the assessment (fee, damage and
+  decisions), estimates with their lines, guide valuations, the applied
+  Engineer's Value and report wording. It leaves third-party original-report
+  fields, open AI proposals and estimate revision snapshots on the primary
+  work. Files are shared. A later original-report mark, recognition or
+  retype changes only the primary work's values.
+- It leaves some decisions open according to Collision Engineers' own
+  primary outcome. After Total loss the guide cards keep their values and
+  the category stands. No valuation is Selected. Retail, Trade, Engineer's
+  Value and Salvage value start empty. After Repairable, Cash in lieu or
+  Contract repair it copies every repair spec with none Current. With no
+  outcome it resets nothing. Report readiness lists what the Audit needs.
+- It moves the Case to With Engineer, keeping its Engineer and Sign-off
   Engineer, and leaves the primary report's approval and Sent evidence with
-  the primary work;
-- starts the Audit's Box subfolder (`a.{Case/PO}` or `ap.{base}`,
-  [documents](documents.md));
-- writes one line, "Audit {Audit reference} created by {name}".
+  the primary work.
+- It starts or reuses the Audit's [Box subfolder](documents.md).
+- It writes one line, "Audit {Audit reference} created by {name}".
 
-A replay creates no second Audit; an edit prepared before it is refused as
-stale. Each Audit work bills its own fee.
+Each Audit work bills its own fee. A change prepared before Create audit
+or Undo audit is stale.
+
+### Undo audit
+
+Anyone who may change Case data can undo the active further Audit before
+its report is sent. Undo needs a reason, the work id from that view, the
+current Case version and its edit lease. It is unavailable while Held,
+closed or archived. A standing send, mark or operation that can still send
+that report, even as the second attachment, prevents Undo. A failed or
+cancelled send leaves the choice open.
+
+Undo records "Audit {reference} undone by {name}" and the reason. The
+primary work resumes its previous stage and, if Not ready, its chase
+standing. Its own Sent evidence or current mark, including one added since
+Create audit, puts it at Report sent. If its earlier mark or evidence no
+longer stands it returns from Report sent to With Engineer.
+
+The undone work leaves the views, queues, active fees, reports and sends.
+History, inactive work and filed bytes remain. Creating again starts a new
+work from the primary with the same reference and [folder](documents.md).
+A replay of any create or undo returns that operation's original result.
+An old dialog cannot undo a replacement.
 
 ## Garage authorisation & invoice Audits
+
+These steps belong to the primary work. A further Audit uses the ordinary
+Audit report, with its own fee and [ULA Invoice](reports-and-sending.md#the-ula-invoice)
+where due. It has no authorisation step, initial report or invoice hold.
+A delayed initial-send observation cannot hold it. Changing the Repair
+invoice type affects the primary report's invoice rule alone.
 
 1. **The garage's estimate.** Entering Review also needs a confirmed
    External estimate; until then **External estimate incomplete**. The gate
@@ -654,7 +686,9 @@ archived, naming an active, different Principal code.
   starts in the state the original was created in, with no Engineer, no
   second Audit work, no Audit reference and none of the original's findings,
   estimates or valuations; a standalone Audit takes the corrected
-  Principal's Audit workflow. The original stays Created in error with its
+  Principal's Audit workflow. An original report identified at intake is read
+  again for the replacement, so it starts with that report's own values and
+  none of staff's corrections to them. The original stays Created in error with its
   works and fields as they were.
 - Refused: `PRIVATE` ("A one-off case is created from New case."), a second
   correction, a Triage Case (its Principal is fixed with its `t.` Case/PO),
@@ -669,8 +703,8 @@ destination is required; Core refuses a request without one.
 
 | Destination | Rule |
 | --- | --- |
-| Not ready | A fresh chase is scheduled, the reason as what is missing. |
-| Review | Refused unless the instruction and images are complete, as the switches require. |
+| Not ready | A fresh chase is scheduled, the reason as what is missing. What moves it on is [Readiness](#readiness-not-ready-to-review)'s. |
+| Review | Refused while the Case lacks [what Review needs](#what-review-needs), or its document storage has failed. |
 | With Engineer | Keeps its Engineer; with none, Unassigned. |
 | Report sent | Only with retained report Sent evidence or an active report-sent mark; otherwise Core refuses. |
 
@@ -687,8 +721,8 @@ destination is required; Core refuses a request without one.
 
 - **Due by** is the accepted inspection deadline (the instruction's
   inspection date, not the Case's [Inspection date](#inspection-date)) unless
-  staff set one; clearing that restores it. On an Inspection + Audit Case it
-  follows the Inspection.
+  staff set one. Clearing that restores it. A further Audit keeps the
+  primary work's deadline.
 - **Overdue** shows beside Due by, by the Work Centre's rule
   ([work-centre](work-centre.md)), only while Not ready, Review, With
   Engineer or Held.
@@ -755,15 +789,17 @@ the Case, each file the reader passed over gets its own line, in the words
 
 | From | To | By |
 | --- | --- | --- |
-| Not ready | Review | Every requirement met, no Engineer (automatic) |
+| Not ready | Review | Nothing missing holds it, no Engineer (automatic) |
+| Review, no Engineer | Not ready | Its document storage failed (automatic) |
 | Review, With Engineer | With Engineer | Assign Engineer or Take; from Review also the start-work command |
 | Not ready, Review, With Engineer | Held | Place on Hold |
 | With Engineer (garage Audit) | Held, "Awaiting repair invoice" | Initial report's send accepted (automatic) |
-| Held | Previous state, or on from Not ready | Release Hold; for the repair invoice hold also a confirmed Repair invoice |
+| Held | Previous state, or on from Not ready; from Review with no Engineer, Not ready while its document storage is failed | Release Hold; for the repair invoice hold also a confirmed Repair invoice |
 | With Engineer | Report sent | Report Sent evidence linked or report marked sent |
 | Report sent | With Engineer | Return to Engineer |
 | With Engineer, Report sent | Review | Return to Review |
-| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit, once) |
+| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit on an eligible instructed Case |
+| Not ready, Review, With Engineer | Primary work's standing | Undo audit (reason), before the further report is sent |
 | Not ready, Review, With Engineer, Held | Principal cancelled, Collision Engineers rejected | Close case |
 | Any open state | Created in error; Source email unlinked | Correct principal; unlinking the e-mail that created the Case |
 | Closed (not Created in error), not archived | Chosen stage | Return to work |

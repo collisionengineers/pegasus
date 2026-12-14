@@ -81,7 +81,7 @@ public sealed class ReportSendPolicyTests
     }
 
     [Fact]
-    public void AnInspectionAndAuditCasesAuditCountsFromCreateAuditAndEveryOtherReportFromReceipt()
+    public void AnInspectionsFurtherAuditCountsFromCreateAuditAndEveryOtherReportFromReceipt()
     {
         var received = new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
         var created = received.AddDays(12);

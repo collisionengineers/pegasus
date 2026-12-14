@@ -401,6 +401,9 @@ public interface IRetryCaseCustody
 /// </summary>
 public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : IRetryCaseCustody
 {
+    /// <summary>The reason recorded where staff press Retry storage, which asks for none.</summary>
+    public const string StaffReason = "Document storage retried";
+
     public async Task<RetryCaseCustodyResult> ExecuteAsync(
         RetryCaseCustodyRequest request,
         CancellationToken cancellationToken = default)
@@ -699,7 +702,7 @@ public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown
 
 /// <summary>
 /// Which of a Case's Box folders a retained artifact is filed in: the Case
-/// folder, or the <c>a.</c> folder of an Inspection + Audit Case's Audit.
+/// folder, or the <c>a.</c> folder of an Inspection's Audit.
 /// </summary>
 public enum CaseCustodyFolder { Case, Audit }
 

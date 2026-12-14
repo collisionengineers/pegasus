@@ -326,8 +326,13 @@ only reference and provenance differ ([cases](cases.md) owns references).
   reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
   shared. Both print the Case's [Received date](cases.md#received-date), so
   changing it stales both.
+- A further Audit on a garage Audit is an ordinary Audit. Its own frozen
+  outcome and figures decide whether it makes a second ULA Invoice. Both
+  can print the same claim reference as Invoice No. Each generation has
+  its own invoice and filing operation, versioned within that work's series.
+  The garage steps and initial report belong to the primary work alone.
 - Once a created Audit work exists, the primary work's report (the
-  Inspection report on an Inspection + Audit Case, or the first Audit on a
+  Inspection report on an Inspection, or the first Audit on a
   paired standalone Audit Case) is generated and sent from its own view on
   its own work, without changing the Case's state, while the Case is Not
   ready, Review, Report preparation or Report sent.
@@ -339,11 +344,11 @@ only reference and provenance differ ([cases](cases.md) owns references).
   them without the report is refused with the "no longer available" sentence
   below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
-  reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
-  standalone Audit), and an "Original report" card shows the primary
-  report's repair cost, salvage value on a total loss and Engineer's Value
-  with its frozen guide in brackets (an older generation shows its one
-  guide, or no brackets).
+  reference (`a.{Case/PO}` on an Inspection, `ap.{base}` on a paired
+  standalone Audit). The aside's
+  [Original report](case-workspace.md#original-report) box shows the primary
+  report's figures, the Engineer's Value with its frozen guide in brackets (an
+  older generation shows its one guide, or no brackets).
 - Each report counts once, at its earliest send. An e-mail uses its Outlook
   Sent time; a report-sent mark uses the time it was marked. The e-mail is
   credited to its sender and a report-sent mark to the Engineer frozen on the
@@ -368,7 +373,7 @@ attachment.
   `{CASE REF}` (the report's Our Ref, `a.`, `ap.` and `-p` included) and
   `{OUTCOME}` in any case. The Second Audit name is the `ap.` report's, a
   standalone Audit's second Audit, which never takes the Audit name; the
-  first Audit (`a.`) and an Inspection + Audit Case's Audit take the Audit
+  first Audit (`a.`) and an Inspection's further Audit take the Audit
   name. An empty token leaves nothing; an empty pattern, or one whose tokens
   are all empty, gives the standard name (the standard initial name for
   Initial). A report made after its work was sent is filed under Re-send,
@@ -457,9 +462,10 @@ numbered rules, each "If … Then …". Send from,
   Yes, No or Not told).
   A Case where staff have not set In hire is Not told, so a condition "In
   hire is Not told" holds for it and "is not Yes" does too.
-- Case type Inspection or Audit reads the report being sent (on an
-  Inspection + Audit Case, the view sent from); Inspection and audit holds
-  for either.
+- Case type follows the report that starts the send, even when both reports
+  are attached. An Inspection's primary report uses Inspection. Any further
+  Audit and both reports on a paired standalone Audit use Audit. Without
+  a known Case type and initiating work neither choice matches.
 - Rules read only what the Case holds; the dialogue asks nothing. An unset
   fact fails "is" and meets "is not" (In hire is never unset: it reads Not
   told). There is no "Instruction mentions": the
@@ -581,8 +587,9 @@ draft or staff note never does.
 - Sent needs the item to match the send's Message-ID
   (`<operation id>@pegasus.invalid`), mailbox and attachment hashes. Evidence
   keeps Outlook's `sentDateTime` and who linked it, never the body.
-- The Sent item links to the Case named at send. On an Inspection + Audit
-  Case it belongs to the report carried; a send of both links to both works.
+- The Sent item links to the Case named at send and the report carried.
+  A send of both links to both works. A pending send of either attachment
+  prevents [Undo audit](cases.md#undo-audit) when it carries that Audit.
   What a link does to the Case is in [cases](cases.md). An initial report's
   Sent item marks its send Sent and is not kept or linked as evidence.
 - Pegasus records exact Sent evidence only for a report e-mail it detects in

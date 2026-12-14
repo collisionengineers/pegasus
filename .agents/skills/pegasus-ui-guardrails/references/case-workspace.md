@@ -14,7 +14,7 @@ Its stable frame is:
 2. sticky 56px Case ribbon;
 3. sticky 40px section row;
 4. Case sections;
-5. Figures (+ Original report on the created Audit's view) + Next action + Report not ready context aside.
+5. Figures (+ Original report while a report is marked or an Audit exists) + Next action + Report not ready context aside.
 
 The ribbon owns:
 
@@ -43,7 +43,7 @@ There is no working-set strip above the ribbon, and no strip of view tabs replac
 
 ## Inspection and Audit views
 
-An Inspection + Audit or standalone Audit Case whose Audit has been created has two views of
+A Case with a further Audit has two views of
 one record ([case-workspace](../../../../docs/product/case-workspace.md)). The primary view is the
 first report's: the Inspection, or a standalone Audit Case's first Audit.
 
@@ -68,19 +68,16 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
   (hidden `view`), whose handler writes the view's work (`WorkOf(view)`) and returns to that view.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
-  is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
-  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case on the
-  Original engineer report workflow where `AuditPolicy.TakesAuditStep` holds (primary original
-  report or Collision Engineers' outcome is Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
-  or the `.menu-gated` span with its reason) and Send report beside it; never decide the rule
-  in Razor, and never draw Create audit beside another step or before the report is stored.
+  is accepted; the Audit view states the Audit's. Once the primary report is stored
+  and unsent, follow [Create audit](../../../../docs/product/cases.md#create-audit)
+  for the prompt, Claim Source and garage rules. Use the Actions menu's own
+  control (`data-dialog-open` or the `.menu-gated` span with its reason) beside
+  Send report only where Core offers that step.
   Any other standalone Audit's step stays Send report. Send report ends at the accepted send
   (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
-  card is the route to the primary report, and the aside's Original report card after
-  Figures holds the primary report's own figures as generated. A standalone Audit Case's
-  Original report section, the third party's report, is drawn on its primary view only once the
-  Audit exists. Only the Send
+  card is the route to the primary report, and the aside's Original report box after
+  Figures shows the primary report's own figures as generated first. Only the Send
   report dialog names the other work's report: Files rows (`data-report-attach-other`) whose
   first tick is that report under its delivery file name, unticked, then its own documents,
   each "Inspection · {kind}" ("Audit · {kind}" on a standalone Audit Case); reading shows no
@@ -101,14 +98,13 @@ Preserve this order:
 
 1. Case details
 2. Claim
-3. Original report on Audit Cases
-4. Inspection details
-5. Vehicle, with Damage and Valuation nested inside
-6. Repair Spec
-7. Decisions
-8. Report
-9. Files
-10. Notes
+3. Inspection details
+4. Vehicle, with Damage and Valuation nested inside
+5. Repair Spec
+6. Decisions
+7. Report
+8. Files
+9. Notes
 
 Each section is the owner of its domain. Do not duplicate its full content elsewhere.
 
@@ -116,7 +112,7 @@ Important ownership decisions:
 
 - Case details contains the Case and Claim source cards, the Principal notes panel and the accident
   band, not a second Notes timeline.
-- Claim contains claimant and claim facts; Original report belongs only to Audit Cases.
+- Claim contains claimant and claim facts. Original report is no section: the aside's box owns it.
 - Inspection owns inspection and storage-location details; Storage per day and Recovery charge are
   Engineer figures recorded in Decisions. Decisions has no Costs, hire & delays or Salvage
   sub-panel, and no temporary repair rows: the facts no document printed are not recorded.
@@ -214,7 +210,7 @@ offered while a colleague holds it. Typical entries include:
   opens and acting through its own posts, which return with `?dialog=alerts`; no lease, no reason;
 - Place on Hold / Release Hold;
 - Correct principal;
-- Create audit, the one item always listed (on an Inspection + Audit or Audit Case, in every state): when
+- Create audit, the one item always listed (on every instructed Case, in every state): when
   Core refuses it, or a colleague holds the lease, it renders disabled inside a `.menu-gated`
   span whose `title` states the reason on hover. Do not extend this
   treatment to other items, beyond Archive above, without the same explicit instruction.
@@ -399,10 +395,15 @@ Viewer controls must not overlap the image stage. Keep the crop toolbar coherent
 The context aside contains the Pinned notes card (first, only while a note is pinned: navy edge and pale
 navy heading, each note's writer and written time beside the filled pin that unpins it, then its text; never
 amber or a warning triangle), the Views card (only once an Audit exists), the Linked cases card (only
-while a Triage Case is linked), then Figures, the Original report card
-(only on the created Audit's view), Next action and Report
-not ready. The Original report card never reuses the standalone Audit section's
-`section-original-report` id.
+while a Triage Case is linked), then Figures, the Original report box
+(`_CaseOriginalReportBox.cshtml`; only while a report is marked or an Audit exists, the same on
+both views), Next action and Report not ready.
+
+The Original report box lists its reports as rows at the top: the shown one plain, the others
+links that name it in the address (`original`). Its figures are Figures rows; what else the report
+printed is behind Show more, which is open and has no control while the report is edited. Staff
+edit a marked report's value in its own row, in the Case form. Our own report is never edited
+there. Never add a tab, a section or a second card for a report.
 
 Next action is one step: an open task that takes over Next action (never on a Held Case;
 its description with Complete, when tasks may change, and a Tasks link), else
@@ -411,9 +412,9 @@ the state's step, else the report's first blocker, drawn in full with one full-w
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
 tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
-until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every
-report blocker under its section's name, the requirement as its link to the section that owns the
-fact rather than repeating it. A stale generation's warning notice sits at the top of Next action;
+until opened and remembered per browser (`data-collapse-folded`): everything the Case is missing (in any state), each
+a link to the field or tab that clears it with its section's name under it, then every
+report blocker under its section's name. A stale generation's warning notice sits at the top of Next action;
 there is no page-wide stale bar and no second stale notice in Report.
 Beside the sections the sticky aside is capped at the viewport and scrolls on its own; folded above
 them, the card's list scrolls inside it. Do not let a long list push the sections down or hide below

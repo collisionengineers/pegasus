@@ -1287,11 +1287,15 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         var visibleHistoryBeforeBinding = await new EfCaseQueryStore(harness.Factory, harness.Clock)
             .ListHistoryAsync(caseId, default);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            harness.RepairSpecifications.BindSourceHashReplayAsync(
+                caseId, "wrong-work-return", hash, imported.SpecificationId, Guid.NewGuid(), engineer, default));
         var bound = await harness.RepairSpecifications.BindSourceHashReplayAsync(
             caseId,
             "import-store-source-replay",
             hash,
             imported.SpecificationId,
+            caseId,
             engineer,
             default);
         Assert.Equal(imported.SpecificationId, bound.EstimateId);
@@ -1374,11 +1378,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             default);
 
         var creationReplay = await harness.RepairSpecifications.BindSourceHashReplayAsync(
-            caseId, request.OperationKey, hash, imported.SpecificationId, engineer, default);
+            caseId, request.OperationKey, hash, imported.SpecificationId, caseId, engineer, default);
         Assert.Equal(imported.SpecificationId, creationReplay.EstimateId);
         await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
             harness.RepairSpecifications.BindSourceHashReplayAsync(
-                caseId, collisionKey, hash, imported.SpecificationId, engineer, default));
+                caseId, collisionKey, hash, imported.SpecificationId, caseId, engineer, default));
 
         await using var verify = await harness.Factory.CreateDbContextAsync();
         Assert.False(await verify.ActionHistory.AnyAsync(item =>

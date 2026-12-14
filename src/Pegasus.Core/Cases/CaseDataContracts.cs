@@ -146,62 +146,17 @@ public sealed record CaseInspectionData(
     CaseField<string>? RepairerAddress = null,
     CaseField<string>? RepairerName = null);
 
-public sealed record CaseCompletenessEvaluation(
-    bool SatisfiesPolicy,
-    string PolicyKey,
-    int PolicyVersion)
-{
-    public IReadOnlyList<string> MissingRequirements { get; init; } = [];
-
-    public bool Equals(CaseCompletenessEvaluation? other) =>
-        other is not null
-        && SatisfiesPolicy == other.SatisfiesPolicy
-        && PolicyKey == other.PolicyKey
-        && PolicyVersion == other.PolicyVersion
-        && MissingRequirements.SequenceEqual(other.MissingRequirements, StringComparer.Ordinal);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.Add(SatisfiesPolicy);
-        hash.Add(PolicyKey, StringComparer.Ordinal);
-        hash.Add(PolicyVersion);
-        foreach (var requirement in MissingRequirements)
-        {
-            hash.Add(requirement, StringComparer.Ordinal);
-        }
-        return hash.ToHashCode();
-    }
-}
-
+/// <param name="Values">The Case's stored instruction and image facts.</param>
+/// <param name="Evaluation">
+/// What the Case is missing; null on a read that names nothing missing.
+/// </param>
 public sealed record CaseCompletenessProjection(
     CaseCompleteness Values,
-    CaseCompletenessEvaluation Evaluation)
+    CaseReadinessEvaluation? Evaluation)
 {
-    /// <summary>
-    /// While the instruction is incomplete, the required instruction items the
-    /// Case's data still lacks, by their field labels: the gate names every
-    /// required item that is still missing.
-    /// </summary>
-    public IReadOnlyList<string> MissingInstructionItems { get; init; } = [];
-
-    public bool Equals(CaseCompletenessProjection? other) =>
-        other is not null
-        && Values == other.Values
-        && Evaluation == other.Evaluation
-        && MissingInstructionItems.SequenceEqual(other.MissingInstructionItems, StringComparer.Ordinal);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.Add(Values);
-        hash.Add(Evaluation);
-        foreach (var item in MissingInstructionItems)
-        {
-            hash.Add(item, StringComparer.Ordinal);
-        }
-        return hash.ToHashCode();
-    }
+    /// <summary>What the Case is missing, on a read that decided it.</summary>
+    public CaseReadinessEvaluation RequiredEvaluation => Evaluation
+        ?? throw new InvalidOperationException("The case data was read without the Case's readiness.");
 }
 
 public sealed record CaseDataProjection(

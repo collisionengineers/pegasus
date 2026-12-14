@@ -18,7 +18,8 @@ the Principal settings; engineers change the route and profile code.
 - A message's work type comes only from its instruction document's evidenced
   tells. Anything ambiguous fails closed for staff; there is no score.
 - Changing a Principal setting never rewrites a Case already made; most
-  settings are taken when a Case is created.
+  settings are taken when a Case is created. The workflow profile is read
+  live.
 
 ## A Principal and its contact
 
@@ -50,6 +51,7 @@ code. When a change takes effect is stated with each setting.
 
 | Setting | Owner of what it does |
 | --- | --- |
+| Workflow profile | this doc; what it asks for is [cases](cases.md#readiness-not-ready-to-review)'s |
 | Inspection mode and default inspection location | this doc |
 | Default fee (£) | this doc |
 | Notes on every Case | this doc |
@@ -62,6 +64,19 @@ code. When a change takes effect is stated with each setting.
 How a Principal's reports and Close case rejections go back (e-mail, the
 Principal API or both) is set per Principal; [principal-api](principal-api.md)
 owns the rule.
+
+### Workflow profile
+
+- A Principal's workflow profile sets its requirements before Review and
+  when Next action offers Create audit on an Inspection. Staff choose it
+  first in the contact's Cases section and save it with Save contact. The
+  profiles themselves are set on Workflow configuration
+  ([administration](administration.md#workflow-configuration)).
+- A new Principal starts on the Default profile; a successor code takes its
+  predecessor's.
+- Unlike the settings below it is read live: a change reaches the Cases
+  already waiting at Not ready, and moves none back. An open Inspection uses
+  the current prompt the next time staff see Next action.
 
 ### Inspection mode
 
@@ -271,23 +286,21 @@ the first evaluation and reused on every replay.
 | CW | E-mail saying "arrange a physical inspection", "arrange a desktop inspection" or "prepare a desktop report" (any case) | Inspection |
 | PHOUSE | Letter saying the engineers "will be doing a DESKTOP INSPECTION"; without it the letter waits for staff | Inspection |
 | PARKERS | Letter instructing to prepare a Desktop Report ("we write to instruct you to prepare a Desktop Report…") (any case) | Inspection |
-| PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer of the same document | standalone Audit |
-| PCH | Every other inspection request: an explicit request to inspect or examine, or "CREDIT REPAIR" with "Inspection Request". An Audit request beside "CREDIT REPAIR", or beside a separate document's inspection request, competes with it and nothing is chosen | Inspection + Audit |
+| PCH | "NEW INSTRUCTION (Connexus Audit Report)" with or without another firm's report. Ignore the inspection footer on the same document. | Inspection |
+| PCH | A request to inspect or examine, including "CREDIT REPAIR" with "Inspection Request". A separate request beside the Connexus request leaves the type undecided. | Inspection |
 | ULA | Every selected letter, by its signature alone; it has no original report | standalone Audit |
 | BLACK | "Please accept this correspondence as formal instructions to inspect our clients vehicle…" | Inspection |
 | OAK | "Please arrange an inspection of my client's vehicle as soon as possible" | Inspection |
 
-- Every PCH inspection request is an Inspection + Audit Case. PCH's Connexus
-  Audit Report request is a standalone Audit, whether or not the original
-  report is attached.
-- An automated route never creates a PCH e-mail as a plain Inspection
-  (operator, 7 December 2026: "Automated routes only"). Automatic allocation
-  and the Automation Actor's accept make it Inspection + Audit, even where the
-  item is classified Inspection or the caller names Inspection, and so does
-  every retry of an item one of them first attempted, however many retries
-  have failed. A member of staff's own choice on Create case is respected, as
-  are its retries. The [Principal API](principal-api.md) keeps the type PCH
-  declares ("Keep PCH's declared type"). Existing Cases are never retyped.
+- Every new PCH instruction starts with Inspection on automatic allocation
+  and through the connector. This covers e-mail, uploads and direct creation
+  with entered details. Another firm's [original report](documents.md#original-report)
+  is for reference. A request for an Audit after our report does not change
+  the initial work.
+- Staff can choose Audit on Create case even for a PCH receipt classified
+  Inspection. A fresh retry follows the route that chose the work originally.
+  The [Principal API](principal-api.md) keeps the type PCH declares. No mail
+  decision changes an existing Case.
 - An automatic reply, a message that proves no work, and a RE: subject on a
   message carrying In-Reply-To or References are not new instructions. A RE:
   subject alone does not stop a letter that proves its work. Reply context
@@ -491,12 +504,12 @@ the same words is not the tell. Nested messages are excluded.
 | Subject opening "Engineer Triage" past any forward or reply prefix | subject | Triage request |
 | Attached letter with "Triage Only Request", "Our Ref", "Our Client", "Registration", the line asking for an initial assessment of whether the vehicle is roadworthy and repairable, and "official inspection instruction will follow" | attachment | Triage request |
 | "AUDIT REPORT NOTIFICATION" | attached document | New instruction, standalone Audit |
-| "ENGINEER NOTIFICATION", with or without "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection and Audit |
+| "ENGINEER NOTIFICATION", with or without "REPORT + AUDIT REPORT" | attached document | New instruction, Inspection |
 | "The client has confirmed that they do not agree with the figure for the pre-accident value of their vehicle." | current body only | opens a Query; not a category |
 
-- Every QDOS "ENGINEER NOTIFICATION" instruction is an Inspection and Audit Case.
-- An automated route never creates a QDOS e-mail as a plain Inspection. Automatic allocation and the Automation Actor's accept make it Inspection and Audit, including retries of an item they first attempted. A member of staff's own choice and its retries stand; the Principal API keeps its declared type. Existing Cases are never retyped.
-- A mail carrying both a plain and a combined engineer letter remains Unclassified.
+- Both engineer letter formats start with Inspection. One plain letter and
+  one with the extra marker in the same message count as one instruction.
+  A separate Audit notification or Triage request still competes with it.
 - The body, subject and first attached Triage rendering are one Triage
   candidate; a further distinct Triage letter is a second candidate.
 - More than one candidate is Unclassified with the candidates named, never a
@@ -512,8 +525,8 @@ the same words is not the tell. Nested messages are excluded.
 
 ### Audit assessment from mail
 
-For a QDOS Audit notification, and a PCH Connexus Audit Report request, the
-assessment is read from the one other attachment that is the original report:
+For a QDOS Audit notification the assessment comes from the one other
+attachment identified as the original report. The reader looks for
 exactly one unnegated "repairable" or "total loss". When that report prints
 both, the third-party report extraction's printed outcome decides. With no
 single outcome no assessment is recorded from the mail. The assessment is a
@@ -588,7 +601,7 @@ facts are fixed for particular Principals:
   repairs@irevolutionrepairnetwork.co.uk from Cc whenever the report
   reference starts with prefix `a` or `ap` (covering both a standalone
   Audit's `a.` primary report and its `ap.` second Audit report, as well as
-  an Inspection + Audit Case's `a.` Audit report) or a previous report has
+  an Inspection's `a.` Audit report) or a previous report has
   been sent for another PCH Case of the same registration.
 - **QCL.** Notes on every Case carry the Quick Reference's Hackney note word
   for word (73% when Hackney is not involved; Hackney must say on every job

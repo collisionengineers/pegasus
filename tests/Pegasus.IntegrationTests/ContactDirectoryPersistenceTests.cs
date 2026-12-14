@@ -234,6 +234,89 @@ public sealed class ContactDirectoryPersistenceTests
     }
 
     /// <summary>
+    /// A new Principal starts on the Default profile. Giving it another moves
+    /// its version and its contact's; a save that states none keeps it; and
+    /// one removed since the form was drawn makes the form stale, though a save
+    /// already recorded still replays.
+    /// </summary>
+    [Fact]
+    public async Task APrincipalsWorkflowProfileIsStatedKeptAndReplayed()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var profileId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.WorkflowProfiles.Add(new() { Id = profileId, Name = "Images by link", Version = 1 });
+            await context.SaveChangesAsync();
+        }
+
+        var request = NewPrincipal("Profiled principal", "CPW01");
+        var created = await SaveAsync(database, request);
+        Assert.Equal(((Guid?)WorkflowProfile.DefaultId, WorkflowProfile.DefaultName), (created.WorkflowProfileId, created.WorkflowProfileName));
+
+        var stated = request with
+        {
+            ExpectedVersion = created.Version,
+            WorkflowProfileId = profileId,
+            OperationKey = Guid.NewGuid().ToString("N")
+        };
+        var changed = await SaveAsync(database, stated);
+        Assert.Equal(created.Version + 1, changed.Version);
+        Assert.Equal(((Guid?)profileId, "Images by link"), (changed.WorkflowProfileId, changed.WorkflowProfileName));
+        Assert.Equal((profileId, 1L), await StoredAsync());
+
+        // The same key with another profile is another save.
+        var conflict = await Assert.ThrowsAsync<ContactDirectoryException>(() =>
+            SaveAsync(database, stated with { WorkflowProfileId = WorkflowProfile.DefaultId }));
+        Assert.Equal(ContactDirectoryError.OperationConflict, conflict.Error);
+
+        foreach (var profile in new Guid?[] { null, profileId })
+        {
+            var kept = await SaveAsync(database, stated with
+            {
+                ExpectedVersion = changed.Version,
+                WorkflowProfileId = profile,
+                OperationKey = Guid.NewGuid().ToString("N")
+            });
+            Assert.Equal((changed.Version, (Guid?)profileId), (kept.Version, kept.WorkflowProfileId));
+        }
+
+        var back = await SaveAsync(database, stated with
+        {
+            ExpectedVersion = changed.Version,
+            WorkflowProfileId = WorkflowProfile.DefaultId,
+            OperationKey = Guid.NewGuid().ToString("N")
+        });
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.WorkflowProfiles.Where(item => item.Id == profileId).ExecuteDeleteAsync();
+        }
+
+        Assert.Equal((changed.Version, (Guid?)profileId), await ReplayedAsync());
+        var removed = await Assert.ThrowsAsync<ContactDirectoryException>(() => SaveAsync(database, stated with
+        {
+            ExpectedVersion = back.Version,
+            OperationKey = Guid.NewGuid().ToString("N")
+        }));
+        Assert.Equal(ContactDirectoryError.StaleVersion, removed.Error);
+        Assert.Equal((WorkflowProfile.DefaultId, 2L), await StoredAsync());
+
+        async Task<(long, Guid?)> ReplayedAsync()
+        {
+            var replayed = await SaveAsync(database, stated);
+            return (replayed.Version, replayed.WorkflowProfileId);
+        }
+
+        async Task<(Guid, long)> StoredAsync()
+        {
+            await using var context = await database.CreateContextAsync();
+            var stored = await context.Principals.AsNoTracking()
+                .SingleAsync(item => item.OrganizationId == request.OrganizationId);
+            return (stored.WorkflowProfileId, stored.Version);
+        }
+    }
+
+    /// <summary>
     /// A new Principal that posts no fee takes the standard one; one that
     /// posts a fee keeps it; and a fee, a default inspection location or a
     /// Send from mailbox is refused for any other type.
@@ -263,6 +346,10 @@ public sealed class ContactDirectoryPersistenceTests
         }
 
         await Assert.ThrowsAsync<ArgumentException>(() => SaveAsync(database, NewContact(Guid.NewGuid(), 0) with { DefaultFee = 180.00m }));
+        await Assert.ThrowsAsync<ArgumentException>(() => SaveAsync(database, NewContact(Guid.NewGuid(), 0) with
+        {
+            WorkflowProfileId = WorkflowProfile.DefaultId
+        }));
         await Assert.ThrowsAsync<ArgumentException>(() => SaveAsync(database, NewContact(Guid.NewGuid(), 0) with
         {
             SendFromMailbox = "engineers@collisionengineers.co.uk"

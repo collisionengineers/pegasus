@@ -795,6 +795,7 @@ public sealed class RepairSpecificationActTests
             string operationKey,
             string sourceSha256,
             Guid estimateId,
+            Guid? expectedWorkId,
             ActionActor actor,
             CancellationToken cancellationToken) =>
             Task.FromResult(new EstimateImportResult(estimateId));

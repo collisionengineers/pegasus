@@ -90,7 +90,10 @@ else is 415) and a required `Idempotency-Key` header.
 - The key is 1 to 200 characters after trimming, never expires and is
   scoped to the Principal; the submission's identity is derived from the
   Principal and the key.
-- A repeat under the same key with the same body returns the first receipt
+- The current field checks apply before any key lookup, including repeats.
+  An obsolete type is a 400 on `caseType`. GET still reads the existing
+  submission. Changing its declaration to `inspection` on that key is a 409.
+- A valid repeat under the same key with the same body returns the first receipt
   (200, `replayed: true`, no `Location`). The same key with a different body
   is 409 and retains nothing new. Once the submission's body is retained the
   comparison is on the exact bytes; before that, on the declaration, so a
@@ -109,9 +112,8 @@ declared value as stated.
 
 | `caseType` | Becomes |
 | --- | --- |
-| `inspection` | An Inspection Case |
+| `inspection` | Our own report, including a request for an Audit of it later |
 | `audit` | An Audit Case (another firm's report) |
-| `auditreport` | An Inspection and Audit Case (Collision Engineers audits its own report) |
 | `triage` | A Triage Case with a `t.` Case/PO ([intake](intake.md)) |
 
 - **Audit.** An `audit` must state `originalReportVerdict` (`repairable` or

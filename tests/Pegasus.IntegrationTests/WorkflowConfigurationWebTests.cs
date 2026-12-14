@@ -15,14 +15,11 @@ public sealed partial class WorkflowConfigurationWebTests
     private const string Route = "/Administration/Configuration";
 
     private static readonly string[] WorkflowPanelHeadings =
-        ["Required before Review", "Case/PO", "Chasing and due targets", "Labour-rate cards"];
+        ["Workflow profiles", "Case/PO", "Chasing and due targets", "Labour-rate cards"];
 
-    private static readonly string[] WorkflowPanelHandlers = ["SaveReview", "SaveReference", "SaveTargets", "SaveCards"];
+    private static readonly string[] WorkflowPanelHandlers = ["SaveProfile", "SaveReference", "SaveTargets", "SaveCards"];
 
     // What each panel's form posts besides its antiforgery token, in ordinal order.
-    private static readonly string[] ReviewFields =
-        ["RequireImages", "RequireInstructions", "WorkflowExpectedVersion", "WorkflowOperationKey"];
-
     private static readonly string[] ReferenceFields =
         ["CaseReferenceSuffix", "CaseReferenceSuffixVersion", "WorkflowOperationKey"];
 
@@ -36,7 +33,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// One panel per concern, each with its own Save (v50 A to E):
-    /// Required before Review, Case/PO, Chasing and due targets and the
+    /// Workflow profiles, Case/PO, Chasing and due targets and the
     /// labour-rate cards. The day boxes carry "days" after them rather than in
     /// their labels, and Send a photo link's settings are not on this page.
     /// </summary>
@@ -75,7 +72,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// Each panel's form carries only its own settings with the version and
-    /// operation key: Review's two switches, the Case/PO switch, the six day
+    /// operation key: the Case/PO switch, the six day
     /// boxes, and the cards' rows.
     /// </summary>
     [Fact]
@@ -85,7 +82,6 @@ public sealed partial class WorkflowConfigurationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
 
-        Assert.Equal(ReviewFields, FieldNamesOf(PanelForm(html, "SaveReview")));
         Assert.Equal(ReferenceFields, FieldNamesOf(PanelForm(html, "SaveReference")));
         Assert.Equal(TargetFields, FieldNamesOf(PanelForm(html, "SaveTargets")));
         Assert.Equal(CardFields, FieldNamesOf(PanelForm(html, "SaveCards")));
@@ -275,8 +271,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// A panel saved over a version another save has moved on is refused with
-    /// the reload sentence and writes nothing, though the other save touched a
-    /// different panel (v50).
+    /// the reload sentence and writes nothing.
     /// </summary>
     [Fact]
     public async Task APanelSavedOverAnotherSaveIsRefused()
@@ -291,14 +286,11 @@ public sealed partial class WorkflowConfigurationWebTests
         }
 
         var saved = await CurrentSettingsAsync(factory);
-        var fields = new Dictionary<string, string>
-        {
-            ["WorkflowExpectedVersion"] = stale,
-            ["WorkflowOperationKey"] = Guid.NewGuid().ToString("N"),
-            ["__RequestVerificationToken"] = Field(html, "__RequestVerificationToken"),
-            ["RequireInstructions"] = "true"
-        };
-        using var refused = await client.PostAsync(Route + "?handler=SaveReview", new FormUrlEncodedContent(fields));
+        var fields = TargetsForm(html, chaseIntervalDays: "8")
+            .Where(field => field.Key != "WorkflowOperationKey")
+            .Append(new("WorkflowOperationKey", Guid.NewGuid().ToString("N")));
+        Assert.Contains(fields, field => field.Key == "WorkflowExpectedVersion" && field.Value == stale);
+        using var refused = await client.PostAsync(Route + "?handler=SaveTargets", new FormUrlEncodedContent(fields));
 
         Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
         Assert.Contains(
@@ -307,7 +299,7 @@ public sealed partial class WorkflowConfigurationWebTests
             StringComparison.Ordinal);
         var after = await CurrentSettingsAsync(factory);
         Assert.Equal(saved.PolicyVersion, after.PolicyVersion);
-        Assert.Equal(saved.RequireImages, after.RequireImages);
+        Assert.Equal(saved.ChaseIntervalDays, after.ChaseIntervalDays);
     }
 
     /// <summary>

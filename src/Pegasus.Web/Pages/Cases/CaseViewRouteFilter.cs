@@ -7,7 +7,7 @@ namespace Pegasus.Web.Pages.Cases;
 
 /// <summary>
 /// A primary view is addressed by its Case type's own key: <c>inspection</c> on
-/// an Inspection + Audit Case, <c>primary</c> on a standalone Audit Case. A read
+/// an Inspection Case, <c>primary</c> on a standalone Audit Case. A read
 /// that names the other type's key opens the Case's default view; a write that
 /// names it is not found, so neither work is changed. A handler binds a posted
 /// identity ahead of the route's, so a request that names a primary view and a

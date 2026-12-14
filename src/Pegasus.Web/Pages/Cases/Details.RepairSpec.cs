@@ -371,6 +371,9 @@ public sealed partial class DetailsModel
     /// </summary>
     public GlassSessionElsewhere? GlassSessionElsewhere { get; private set; }
 
+    /// <summary>A login held on another work of this Case may be closed here, never resumed here.</summary>
+    public GlassRepairEstimateSession? GlassOtherWorkSession { get; private set; }
+
     /// <summary>
     /// The Case's newest Glass's session a connector runs, when it has
     /// one. Staff see its line and may close it; its window and
@@ -392,13 +395,13 @@ public sealed partial class DetailsModel
     /// member's own while it holds the login, else a connector's on this
     /// Case while it holds a login or has failed, else their own failed one.
     /// </summary>
-    public GlassRepairEstimateSession? GlassLineSession =>
+    public GlassRepairEstimateSession? GlassLineSession => GlassOtherWorkSession ?? (
         GlassSession is { } own && (GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
             || own.State == GlassRepairEstimateSessionState.AwaitingGlass)
             ? own
             : GlassAutomationSession is { } automation && ShowsGlassLine(automation)
                 ? automation
-                : GlassSession is { } failed && ShowsGlassLine(failed) ? failed : null;
+                : GlassSession is { } failed && ShowsGlassLine(failed) ? failed : null);
 
     /// <summary>Whether a session has a line: while it holds the login, or once it has failed.</summary>
     private static bool ShowsGlassLine(GlassRepairEstimateSession session) =>
@@ -416,9 +419,7 @@ public sealed partial class DetailsModel
         AssessmentCanOpen && !AssessmentIsReadOnly && GlassAccountEnabled
         && GlassSessionElsewhere is null
         && !GlassAccountHeldByAutomation
-        // Glass's imports into the current work: the Inspection view offers
-        // it once a session names the work it was launched from.
-        && !IsPrimaryView;
+        && GlassOtherWorkSession is null;
 
     /// <summary>
     /// The repair spec on the screen, when selected: one that belongs to a
@@ -597,7 +598,8 @@ public sealed partial class DetailsModel
         GlassEstimateBuild? ListedBuild = null,
         GlassRepairEstimateSession? Automation = null,
         bool HeldByAutomation = false,
-        string ConnectorUserName = ActorDisplayNames.UnknownStaff);
+        string ConnectorUserName = ActorDisplayNames.UnknownStaff,
+        GlassRepairEstimateSession? OtherWork = null);
 
     /// <summary>
     /// The Estimate section's Glass's surface: whether this staff member holds
@@ -632,6 +634,7 @@ public sealed partial class DetailsModel
         GlassSession = reads.Session;
         glassListedBuild = reads.ListedBuild;
         GlassSessionElsewhere = reads.Elsewhere;
+        GlassOtherWorkSession = reads.OtherWork;
         GlassAutomationSession = reads.Automation;
         GlassAccountHeldByAutomation = reads.HeldByAutomation;
         GlassConnectorUserName = reads.ConnectorUserName;
@@ -673,7 +676,7 @@ public sealed partial class DetailsModel
 
         // One query reads the session, for the build list the one before it,
         // and the connector session the Case shows.
-        var reads = await glassSessions.GetForCaseWithBuildAsync(id, staffId, cancellationToken);
+        var reads = await glassSessions.GetForCaseWithBuildAsync(id, staffId, WorkSelector, cancellationToken);
         var session = reads?.Session;
         var automation = reads?.Automation;
         var heldByAutomation = automation is not null
@@ -681,6 +684,7 @@ public sealed partial class DetailsModel
             && string.Equals(
                 automation.NormalizedExternalAccountKey, account.NormalizedExternalAccountKey, StringComparison.Ordinal);
         GlassSessionElsewhere? elsewhere = null;
+        GlassRepairEstimateSession? otherWork = null;
         if ((session is null || !GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State)) && !heldByAutomation)
         {
             // The login's one live slot may be held from another Case, by
@@ -689,7 +693,13 @@ public sealed partial class DetailsModel
             // is not named here.
             var live = await glassSessions.FindLiveForAccountAsync(
                 account.NormalizedExternalAccountKey, cancellationToken);
-            if (live is not null && live.CaseId != id && live.PegasusUserId == staffId)
+            if (live is not null && live.CaseId == id && live.PegasusUserId == staffId)
+            {
+                // The selected work's own session was read above. The
+                // login can also be held on the other work, even one undone.
+                otherWork = live;
+            }
+            else if (live is not null && live.PegasusUserId == staffId)
             {
                 var references = await listCaseReferences.ExecuteAsync(
                     new(actor, [live.CaseId]), cancellationToken);
@@ -699,14 +709,15 @@ public sealed partial class DetailsModel
             }
         }
 
-        var connectorUserName = automation is not null && ShowsGlassLine(automation)
+        var connector = otherWork is { OwnerKind: ActorKind.Automation } ? otherWork : automation;
+        var connectorUserName = connector is not null && ShowsGlassLine(connector)
             ? ActorDisplayNames.Resolve(
                 ActorKind.Staff,
-                automation.PegasusUserId.ToString("D"),
+                connector.PegasusUserId.ToString("D"),
                 await ActorDisplayNames.ResolveStaffNamesAsync(
-                    staffAccountQueries, [automation.PegasusUserId], cancellationToken))
+                    staffAccountQueries, [connector.PegasusUserId], cancellationToken))
             : ActorDisplayNames.UnknownStaff;
-        return new(true, session, elsewhere, reads?.Build, automation, heldByAutomation, connectorUserName);
+        return new(true, session, elsewhere, reads?.Build, automation, heldByAutomation, connectorUserName, otherWork);
     }
 
     private void ApplyEstimateSelection(string? estimate)
@@ -798,14 +809,14 @@ public sealed partial class DetailsModel
             ? firstReads.Start(token => validateCaseRenderLease!.ExecuteAsync(new(id, actor, renderLeaseToken!), token))
             : null;
         await firstReads.WhenAllAsync();
-        estimateFrame = await frameRead;
-        if (estimateFrame is null)
+        narrowFrame = await frameRead;
+        if (narrowFrame is null)
         {
             return FragmentNotFound();
         }
         var workspace = await workspaceRead;
         estimateData = workspace?.Data;
-        ApplyAssessmentAccess(actor, estimateFrame.Workflow);
+        ApplyAssessmentAccess(actor, narrowFrame.Workflow);
         if (leaseRead is not null && await leaseRead)
         {
             AdoptRenderLease(renderLeaseToken!);
@@ -1376,7 +1387,7 @@ public sealed partial class DetailsModel
 
         // The launch that made the session, posted again, is a double-click:
         // it replays below rather than continuing the session at Glass's.
-        var own = await glassSessions.GetForCaseAsync(id, staffId, cancellationToken);
+        var own = await glassSessions.GetForCaseAsync(id, staffId, WorkSelector, cancellationToken);
         if (own is not null
             && (own.State == GlassRepairEstimateSessionState.AwaitingGlass
                 || (GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
@@ -1404,6 +1415,7 @@ public sealed partial class DetailsModel
                     operationKey,
                     newSessionId)
                 {
+                    Work = WorkSelector,
                     SpecificationId = specificationId,
                     Build = build,
                     NewRepairSpec = newRepairSpec,
@@ -1457,7 +1469,7 @@ public sealed partial class DetailsModel
             return Forbid();
         }
 
-        var held = await glassSessions.GetForCaseAsync(id, staffId, cancellationToken);
+        var held = await glassSessions.GetForCaseAsync(id, staffId, WorkSelector, cancellationToken);
         if (held is null || held.Id != sessionId)
         {
             TempData["CaseError"] = GlassLabels.ResumeRefused;
@@ -1599,7 +1611,7 @@ public sealed partial class DetailsModel
     /// that is not open at the provider.
     /// </summary>
     public static IActionResult ReportGlassSession(
-        PageModel page, GlassRepairEstimateSession session, string refusal, string? caseLine = null)
+        PageModel page, GlassRepairEstimateSession session, string refusal, string? caseLine = null, string? view = null)
     {
         ArgumentNullException.ThrowIfNull(page);
         ArgumentNullException.ThrowIfNull(session);
@@ -1609,11 +1621,11 @@ public sealed partial class DetailsModel
             // Never opened at the provider and never settled: nothing to
             // report but the refusal the command carries.
             page.TempData["CaseError"] = refusal;
-            return GlassReturn(page, session.CaseId, caseLine: caseLine);
+            return GlassReturn(page, session.CaseId, view, caseLine);
         }
 
         return ReportSessionOutcome(
-            session, page.TempData, () => GlassReturn(page, session.CaseId, caseLine: caseLine));
+            session, page.TempData, () => GlassReturn(page, session.CaseId, view, caseLine));
     }
 
     public async Task<IActionResult> OnPostCloseGlassAsync(
@@ -2365,7 +2377,7 @@ public sealed partial class DetailsModel
         {
             check = await importRawEstimate.CheckAsync(
                 new(actor, id, expectedVersion, activeLeaseToken!, Guid.Empty, Guid.Empty,
-                    sha256, operationKey, string.Empty), cancellationToken);
+                    sha256, operationKey, string.Empty) { Work = WorkSelector }, cancellationToken);
         }
         catch (StaffAuthorizationException) { return (null, null, Forbid()); }
         catch (EstimateImportUnconfirmedException unconfirmed)

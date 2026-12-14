@@ -112,13 +112,10 @@ public sealed record CaseSearchItem(
     string? VehicleModel = null)
 {
     /// <summary>
-    /// The case's recorded completeness facts (<see cref="CaseCompleteness"/>),
-    /// so a Not ready list can say what each case is still missing without a
-    /// second query per row. Null when the store did not project them.
+    /// Whether the Case's instruction has been answered in full once
+    /// (<see cref="CaseCompleteness"/>); null when the store did not project it.
     /// </summary>
     public bool? InstructionComplete { get; init; }
-
-    public bool? ImagesComplete { get; init; }
 
     /// <summary>
     /// When the Case was in fact received, set only where staff changed its
@@ -343,32 +340,22 @@ public sealed record CaseSectionFrame(
     /// </summary>
     public CaseEditRequestSnapshot? EditRequest { get; init; }
 
-    /// <summary>
-    /// The rule of the Claim Source the Case names, read live, for an
-    /// Inspection + Audit Case that has no Audit yet and whose Claim Source's
-    /// Audit reports setting is not Allow; null otherwise. Whether it
-    /// withholds the Audit is <see cref="CaseAuditLimit.Withholds"/>.
-    /// </summary>
+    /// <summary>The primary Claim Source's rule, read live for any Case without further work.</summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded original-report outcome
-    /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
-    /// read for an unpaired PCH standalone Audit Case on the Original engineer
-    /// report workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>The current Principal's prompt, independent of the profile used for admission.</summary>
+    public CreateAuditPrompt CreateAuditPrompt { get; init; }
+
+    /// <summary>Matched Sent or a standing mark for the primary garage Audit's non-initial report.</summary>
+    public bool FinalReportSent { get; init; }
+
+    /// <summary>The Audit has Sent evidence, an active mark or a send that has yet to settle.</summary>
+    public bool AuditSentOrSending { get; init; }
+
+    /// <summary>The first marked third-party report's outcome for an On Total loss prompt.</summary>
     public string? PrimaryOriginalReportOutcome { get; init; }
 
-    /// <summary>
-    /// The primary work's recorded assessment outcome
-    /// (<see cref="AssessmentVocabulary.Outcome"/>), read for an
-    /// unpaired PCH standalone Audit Case on the Original engineer report
-    /// workflow so
-    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
-    /// runs without loading the assessment section; null otherwise.
-    /// </summary>
+    /// <summary>CE's primary assessment outcome for an On Total loss prompt.</summary>
     public string? PrimaryAssessmentOutcome { get; init; }
 }
 
@@ -873,6 +860,8 @@ public sealed class GetCaseSectionFrame(ICaseQueryStore store) : IGetCaseSection
 /// Files-owned rows; the page frame supplies the already-rendered documents.
 /// </summary>
 /// <remarks>
+/// <see cref="CustodyState"/> is the Case's folder as it stands now: Pending
+/// again while a failed storage is being retried.
 /// <see cref="AuditCustodyState"/> is the Audit's <c>a.</c> folder, present
 /// only once the Case has an Audit work.
 /// </remarks>
@@ -1312,37 +1301,6 @@ public sealed class ValidateCaseRenderLease(
 public interface ICaseDocumentQueries
 {
     Task<IReadOnlyList<CaseDocument>> ListAsync(Guid caseId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Whether a current, not removed document of the Case holds the Audit
-    /// report role (<see cref="OriginalReportPolicy.IsMissing"/>), in one
-    /// indexed query, for a caller that has not read the documents.
-    /// </summary>
-    Task<bool> HasCurrentAuditReportAsync(Guid caseId, CancellationToken cancellationToken);
-}
-
-/// <summary>
-/// What holds a Not ready Case besides its instruction and image facts, so
-/// the Not ready queue names it rather than leaving a row that lacks neither
-/// unexplained.
-/// </summary>
-/// <param name="CustodyFailed">The Case's document storage failed, which holds it Not ready until a retry confirms it.</param>
-/// <param name="VehicleGate">
-/// Whether the Case's accepted data holds a registration and a mileage;
-/// without either it stays Not ready.
-/// </param>
-/// <param name="OriginalReportMissing"><see cref="OriginalReportPolicy.IsMissing"/> for the Case.</param>
-public sealed record NotReadyCaseBlockers(
-    bool CustodyFailed,
-    CaseVehicleGate VehicleGate,
-    bool OriginalReportMissing);
-
-/// <summary>The Not ready queue's own read: every listed Case's <see cref="NotReadyCaseBlockers"/> in one query.</summary>
-public interface INotReadyCaseQueries
-{
-    Task<IReadOnlyDictionary<Guid, NotReadyCaseBlockers>> GetBlockersAsync(
-        IReadOnlyCollection<Guid> caseIds,
-        CancellationToken cancellationToken);
 }
 
 /// <summary>The retained report-Sent evidence no Case has linked yet.</summary>

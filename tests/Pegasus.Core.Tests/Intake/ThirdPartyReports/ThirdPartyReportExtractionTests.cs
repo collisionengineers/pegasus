@@ -364,6 +364,10 @@ public sealed partial class ThirdPartyReportExtractionTests
         VEHICLE VALUE £30,000.00
         """;
 
+    /// <summary>The same report with its adjustment printed as two lines of one amount.</summary>
+    private static readonly string MontgomeryTwoEqualAdjustments = MontgomeryCosts.Replace(
+        "11,120", "5,560\nCondition adjustment    5,560", StringComparison.Ordinal);
+
     private const string LairdSupplement = """
             Our Reference     Your Reference                       Date
 
@@ -1075,6 +1079,26 @@ public sealed partial class ThirdPartyReportExtractionTests
         // The printed label is neither mileage nor condition, so it is kept
         // verbatim rather than filed under a typed slot it does not belong to.
         Assert.Contains("Urban edition adjustment", adjustment.RawValue!, StringComparison.Ordinal);
+        Assert.Contains(
+            result.Findings,
+            finding => finding.Code == ThirdPartyFindingCodes.ValuationAdjustmentReconciles);
+    }
+
+    /// <summary>
+    /// Two printed adjustments of one amount are two lines of the report, so
+    /// both are kept and both count towards its valuation.
+    /// </summary>
+    [Fact]
+    public void TwoPrintedAdjustmentsOfOneAmountAreBothKept()
+    {
+        var result = Read(MontgomeryTwoEqualAdjustments);
+
+        var rows = result.Candidates
+            .Where(row => row.Field == ThirdPartyReportFields.ValuationAdjustment)
+            .ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, row => Assert.Equal("5560", row.NormalizedValue));
+        Assert.Equal(2, rows.Select(row => row.Id).Distinct().Count());
         Assert.Contains(
             result.Findings,
             finding => finding.Code == ThirdPartyFindingCodes.ValuationAdjustmentReconciles);

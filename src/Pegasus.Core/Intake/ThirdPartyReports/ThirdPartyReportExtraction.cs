@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/17";
+    public const string ProfileVersion = "third-party-report-extraction/18";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -1093,7 +1093,8 @@ public static class ThirdPartyReportExtraction
     /// Applies one rule list and resolves each field's disposition: one
     /// distinct value is Usable, several are all persisted as Conflicting, and a
     /// declared field with none is persisted as Missing. A mileage that is not a
-    /// reading is persisted as Ambiguous instead.
+    /// reading is persisted as Ambiguous instead. A valuation adjustment is one
+    /// printed line each, so two of the same amount are two rows.
     /// </summary>
     private static ObservedFields Observe(
         IReadOnlyList<CompiledRule> rules,
@@ -1145,7 +1146,7 @@ public static class ThirdPartyReportExtraction
 
                     var duplicate = values.FindIndex(item =>
                         string.Equals(item.Normalized, normalized, StringComparison.OrdinalIgnoreCase));
-                    if (duplicate >= 0)
+                    if (duplicate >= 0 && key.Field != F.ValuationAdjustment)
                     {
                         // The same digits printed twice keep the words that say
                         // they are not a reading, whichever printing came first.
@@ -1192,7 +1193,7 @@ public static class ThirdPartyReportExtraction
 
             rows[key] =
             [
-                .. values.Select(value => ThirdPartySourceCandidates.Create(
+                .. values.Select((value, index) => ThirdPartySourceCandidates.Create(
                     context, key.Field, documentRole, value.Raw, value.Normalized, value.Page.Page,
                     value.Page.SourceLabel, ProfileVersion,
                     key.Field == F.Mileage && (documentSaysNotAReading || IsNotAReading(value))
@@ -1201,7 +1202,8 @@ public static class ThirdPartyReportExtraction
                     key.PartyRole, key.ReferenceRole,
                     value.Rule.Unit,
                     value.Rule.Kind == K.Money ? "GBP" : null,
-                    region: value.Rule.Section ? "section" : "label"))
+                    region: value.Rule.Section ? "section" : "label",
+                    ordinal: values.Take(index).Count(earlier => earlier.Normalized == value.Normalized)))
             ];
         }
 

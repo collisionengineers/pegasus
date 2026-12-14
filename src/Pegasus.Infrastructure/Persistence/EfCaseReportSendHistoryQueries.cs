@@ -139,13 +139,30 @@ internal sealed class EfCaseReportSendHistoryQueries(
         return observed.Concat(declared).CountAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The current work's workflow evidence is checked by the caller. A
+    /// standing mark, Sent e-mail or an operation that could still send
+    /// either attachment also prevents Undo, even before a poll links it.
+    /// </summary>
+    internal static Task<bool> SentOrSendingAsync(
+        PegasusDbContext context, Guid workId, CancellationToken cancellationToken) =>
+        context.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .AnyAsync(generation => generation.WorkId == workId
+                && (context.CaseDeclaredReportSends.Any(mark => mark.WorkId == workId
+                    && mark.GenerationId == generation.Id && mark.UndoneAtUtc == null)
+                    || context.Set<StaffMailSendOperationEntity>().Any(mail =>
+                        mail.Purpose == StaffMailPurpose.CaseReport
+                        && mail.State != StaffMailState.Cancelled && mail.State != StaffMailState.Failed
+                        && (mail.ContextId == generation.Id || mail.SecondContextId == generation.Id))),
+                cancellationToken);
+
     internal static async Task<bool> InitialAndRealReportSentAsync(
         PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
     {
         var kinds = await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
             from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
             where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
-                && generation.CaseId == caseId
+                && generation.WorkId == caseId
                 && send.Purpose == StaffMailPurpose.CaseReport
                 && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
             select generation.IsInitial).Distinct().ToListAsync(cancellationToken);
@@ -162,7 +179,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
             join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 on new { declaration.GenerationId, declaration.WorkId }
                 equals new { GenerationId = generation.Id, generation.WorkId }
-            where generation.CaseId == caseId
+            where generation.WorkId == caseId
                 && declaration.UndoneAtUtc == null
                 && !generation.IsInitial
             select declaration.Id).AnyAsync(cancellationToken);

@@ -100,6 +100,8 @@ public enum DocumentSemanticRole
     Instruction,
     Image,
     Correspondence,
+
+    /// <summary>Readable on earlier filings and declarations. No new occurrence may take this type.</summary>
     EngineerReport,
 
     /// <summary>The original report an Audit audits, shown to staff as Original report.</summary>
@@ -365,6 +367,24 @@ public interface IAddCaseDocument
         CancellationToken cancellationToken = default);
 }
 
+public interface IAddCaseDocumentStore
+{
+    /// <summary>The stored addition this command already made, or null.</summary>
+    Task<AddCaseDocumentResult?> FindReplayAsync(
+        AddCaseDocumentCommand command,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Files the document. One filed as an Audit report is an original
+    /// report, marked as it is filed, and <paramref name="read"/> gives the
+    /// values it printed; it is null for every other type.
+    /// </summary>
+    Task<AddCaseDocumentResult> AddAsync(
+        AddCaseDocumentCommand command,
+        OriginalReportRead? read,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IDownloadCaseDocument
 {
     Task<DocumentDownload?> ExecuteAsync(
@@ -389,13 +409,12 @@ public interface ILogicallyRemoveDocument
 public interface IMarkAsOriginalReportStore
 {
     /// <summary>
-    /// Records the role and fills the Original report cells from
-    /// <paramref name="reading"/> in the same transaction; a null reading
-    /// still records the role.
+    /// Records the role and the values <paramref name="read"/> gives in the
+    /// same transaction; a report that could not be read is still marked.
     /// </summary>
     Task<OriginalReportRecorded> MarkAsOriginalReportAsync(
         MarkAsOriginalReportCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken = default);
 }
 
@@ -409,13 +428,14 @@ public sealed record FiledOriginalReportCandidate(
 public sealed record FiledOriginalReportLookup(Guid IntakeAssetId, string Sha256);
 
 /// <summary>
-/// Whether the Case is an open Audit awaiting its report, and which of the
+/// Whether the Case awaits an original report from this receipt, and which of the
 /// asked-for files are filed on it. The two are told apart so a caller can
 /// wait for a filing that has not happened yet rather than give up.
 /// </summary>
 public sealed record FiledOriginalReportCandidates(
     bool CaseAwaitsReport,
-    IReadOnlyList<FiledOriginalReportCandidate> Filed);
+    IReadOnlyList<FiledOriginalReportCandidate> Filed,
+    bool IsStandaloneAudit);
 
 public sealed record RecordRecognisedOriginalReport(
     Guid CaseId,
@@ -459,13 +479,13 @@ public interface IRecogniseOriginalReportStore
 
     /// <summary>
     /// Records the role and fills the Original report cells from
-    /// <paramref name="reading"/>. Null when the Case no longer awaits its
+    /// <paramref name="read"/>. Null when the Case no longer awaits its
     /// report or the document changed; a live staff edit defers it with
     /// <see cref="Pegasus.Core.Intake.IntakeDependencyUnavailableException"/>.
     /// </summary>
     Task<OriginalReportRecorded?> RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
-        OriginalReportReading reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken = default);
 
     /// <summary>

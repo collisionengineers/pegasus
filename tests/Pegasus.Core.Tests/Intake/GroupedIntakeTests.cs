@@ -132,14 +132,16 @@ public sealed class GroupedIntakeTests
         Assert.Empty(submission.Sources);
     }
 
-    [Fact]
-    public async Task RefusesADocumentTypeTheUploadDoesNotOffer()
+    [Theory]
+    [InlineData(DocumentSemanticRole.AuditReport)]
+    [InlineData(DocumentSemanticRole.EngineerReport)]
+    public async Task RefusesADocumentTypeTheUploadDoesNotOffer(DocumentSemanticRole type)
     {
         var submission = new FakeSubmission();
-        var request = Request("typed-audit") with
+        var request = Request("typed-upload") with
         {
             DeclaredCaseId = Guid.NewGuid(),
-            Files = [new(0, Source("report.pdf", [1]) with { DeclaredDocumentType = DocumentSemanticRole.AuditReport })]
+            Files = [new(0, Source("report.pdf", [1]) with { DeclaredDocumentType = type })]
         };
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>

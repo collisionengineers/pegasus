@@ -698,8 +698,9 @@ public sealed class Top15InstructionCorpusTests
             Assert.Equal(InstructionPolicyApplicability.Applicable, extracted.Applicability);
             var classification = new PrincipalMailClassificationPolicy(sample.Profile).Classify(read, selection.InstructionContent);
             Assert.True(classification.Outcome == MailClassificationOutcome.Classified, $"{sample.Profile}: {classification.Reason}");
-            // The first QDOS and PCH originals explicitly request an Audit.
-            Assert.Equal(sample.Profile is "PCH" or "QDOS" ? CaseType.Audit : CaseType.Inspection, classification.CaseType);
+            // The first QDOS original requests an Audit. The first PCH one
+            // says Connexus Audit Report and still starts with Inspection.
+            Assert.Equal(sample.Profile == "QDOS" ? CaseType.Audit : CaseType.Inspection, classification.CaseType);
             if (sample.Profile != "QDOS")
             {
                 // A controlled reply-context probe over unchanged original

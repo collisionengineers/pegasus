@@ -7,7 +7,7 @@ namespace Pegasus.Core.Tests.Documents;
 
 /// <summary>
 /// A document's type changed after filing:
-/// every type but Original source, a typed reason of up to 500 characters, and
+/// every current type but Original source, a typed reason of up to 500 characters, and
 /// Audit report as Mark as original report's act, which the Documents tab
 /// never lists.
 /// </summary>
@@ -17,14 +17,13 @@ public sealed class DocumentTypePolicyTests
         ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
     [Fact]
-    public void EveryTypeButOriginalSourceMayBeChosen()
+    public void EveryCurrentTypeButOriginalSourceMayBeChosen()
     {
         DocumentSemanticRole[] choosable =
         [
             DocumentSemanticRole.Instruction,
             DocumentSemanticRole.Image,
             DocumentSemanticRole.Correspondence,
-            DocumentSemanticRole.EngineerReport,
             DocumentSemanticRole.AuditReport,
             DocumentSemanticRole.CeEstimate,
             DocumentSemanticRole.ExternalEstimate,
@@ -34,6 +33,10 @@ public sealed class DocumentTypePolicyTests
         ];
 
         Assert.Equal(choosable, DocumentTypePolicy.StaffMayChoose);
+        Assert.All(choosable, DocumentTypePolicy.RequireFilingType);
+        DocumentTypePolicy.RequireFilingType(DocumentSemanticRole.OriginalSource);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            DocumentTypePolicy.RequireFilingType(DocumentSemanticRole.EngineerReport));
     }
 
     /// <summary>
@@ -48,7 +51,6 @@ public sealed class DocumentTypePolicyTests
         [
             DocumentSemanticRole.Instruction,
             DocumentSemanticRole.Correspondence,
-            DocumentSemanticRole.EngineerReport,
             DocumentSemanticRole.CeEstimate,
             DocumentSemanticRole.ExternalEstimate,
             DocumentSemanticRole.RepairInvoice,
@@ -63,15 +65,17 @@ public sealed class DocumentTypePolicyTests
 
     [Theory]
     [InlineData("estimate.pdf", DocumentSemanticRole.Other, "application/pdf",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
     [InlineData("instruction.pdf", DocumentSemanticRole.Instruction, "application/pdf",
-        "Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     [InlineData("photo.png", DocumentSemanticRole.Other, "image/png",
-        "Instruction,Image,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
+        "Instruction,Image,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence")]
     [InlineData("front.jpg", DocumentSemanticRole.Image, "image/jpeg",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+    [InlineData("previous.pdf", DocumentSemanticRole.EngineerReport, "application/pdf",
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     [InlineData("original-report.pdf", DocumentSemanticRole.AuditReport, "application/pdf",
-        "Instruction,Correspondence,EngineerReport,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
+        "Instruction,Correspondence,CeEstimate,ExternalEstimate,RepairInvoice,ValuationEvidence,Other")]
     public void ARowOffersEveryChoosableTypeItMayTake(
         string fileName,
         DocumentSemanticRole current,
@@ -101,6 +105,7 @@ public sealed class DocumentTypePolicyTests
     [InlineData("empty occurrence", typeof(ArgumentException))]
     [InlineData("empty version", typeof(ArgumentException))]
     [InlineData("original source", typeof(ArgumentOutOfRangeException))]
+    [InlineData("retired type", typeof(ArgumentOutOfRangeException))]
     [InlineData("undefined type", typeof(ArgumentOutOfRangeException))]
     [InlineData("negative version", typeof(ArgumentOutOfRangeException))]
     [InlineData("blank key", typeof(ArgumentException))]
@@ -118,6 +123,7 @@ public sealed class DocumentTypePolicyTests
             "empty occurrence" => request with { OccurrenceId = Guid.Empty },
             "empty version" => request with { VersionId = Guid.Empty },
             "original source" => request with { NewRole = DocumentSemanticRole.OriginalSource },
+            "retired type" => request with { NewRole = DocumentSemanticRole.EngineerReport },
             "undefined type" => request with { NewRole = (DocumentSemanticRole)99 },
             "negative version" => request with { ExpectedCaseVersion = -1 },
             "blank key" => request with { OperationKey = " " },
@@ -165,7 +171,7 @@ public sealed class DocumentTypePolicyTests
     public async Task OnlyAChangeToAuditReportReadsTheDocumentFirst()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new SetDocumentType(store, reader);
         var toEstimate = Request();
         var toAuditReport = Request() with { NewRole = DocumentSemanticRole.AuditReport };
@@ -175,8 +181,8 @@ public sealed class DocumentTypePolicyTests
 
         Assert.Collection(
             store.Calls,
-            call => Assert.Equal((toEstimate, (OriginalReportReading?)null), call),
-            call => Assert.Equal((toAuditReport, (OriginalReportReading?)Reading), call));
+            call => Assert.Equal((toEstimate, (OriginalReportRead?)null), call),
+            call => Assert.Equal((toAuditReport, (OriginalReportRead?)Read), call));
         Assert.Equal(
             (toAuditReport.Actor, toAuditReport.CaseId, toAuditReport.OccurrenceId, toAuditReport.VersionId),
             Assert.Single(reader.Reads));
@@ -186,7 +192,7 @@ public sealed class DocumentTypePolicyTests
     public async Task ARefusedRequestReadsAndRecordsNothing()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new SetDocumentType(store, reader);
 
         await Assert.ThrowsAsync<ArgumentException>(() => sut.ExecuteAsync(
@@ -196,8 +202,9 @@ public sealed class DocumentTypePolicyTests
         Assert.Empty(reader.Reads);
     }
 
-    private static readonly OriginalReportReading Reading =
-        new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false);
+    private static readonly OriginalReportRead Read =
+        new(OriginalReportReadState.Read,
+            new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false));
 
     private static SetDocumentTypeCommand Request() => new(
         Guid.NewGuid(),
@@ -225,7 +232,7 @@ public sealed class DocumentTypePolicyTests
                 IsLogicallyRemoved: false, RemovalReason: null));
     }
 
-    private sealed class RecordingReader(OriginalReportReading? reading) : IReadOriginalReport
+    private sealed class RecordingReader(OriginalReportRead read) : IReadOriginalReport
     {
         public List<(ActionActor, Guid, Guid, Guid)> Reads { get; } = [];
 
@@ -233,12 +240,16 @@ public sealed class DocumentTypePolicyTests
             Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken)
         {
             Reads.Add((actor, caseId, occurrenceId, versionId));
-            return Task.FromResult(reading);
+            return Task.FromResult(read);
         }
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
             Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
@@ -247,14 +258,14 @@ public sealed class DocumentTypePolicyTests
 
     private sealed class RecordingStore : ISetDocumentTypeStore
     {
-        public List<(SetDocumentTypeCommand, OriginalReportReading?)> Calls { get; } = [];
+        public List<(SetDocumentTypeCommand, OriginalReportRead?)> Calls { get; } = [];
 
         public Task SetDocumentTypeAsync(
             SetDocumentTypeCommand command,
-            OriginalReportReading? reading,
+            OriginalReportRead? read,
             CancellationToken cancellationToken = default)
         {
-            Calls.Add((command, reading));
+            Calls.Add((command, read));
             return Task.CompletedTask;
         }
     }

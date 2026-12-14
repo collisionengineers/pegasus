@@ -8,7 +8,8 @@ internal static class IntakeAllocationModelConfiguration
     {
         builder.Entity<IntakeAllocationAttemptEntity>(entity =>
         {
-            entity.ToTable("IntakeAllocationAttempts");
+            entity.ToTable("IntakeAllocationAttempts", table => table.HasCheckConstraint(
+                "CK_IntakeAllocationAttempts_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')"));
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Kind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.Status).HasMaxLength(40).IsRequired();

@@ -1,4 +1,5 @@
 using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -6,8 +7,6 @@ internal sealed class WorkflowConfigurationEntity
 {
     public required string Id { get; set; }
     public int Version { get; set; }
-    public bool RequireInstructions { get; set; } = true;
-    public bool RequireImages { get; set; } = true;
     public int ChaseIntervalDays { get; set; } = 7;
     public int UnidentifiedTargetDays { get; set; }
     public int TriageTargetDays { get; set; } = 1;
@@ -27,6 +26,24 @@ internal sealed class WorkflowConfigurationEntity
     public bool PhotoLinkStartOriginals { get; set; } = true;
     public string PhotoLinkLifetimesOffered { get; set; } = AdministrationPolicyModelConfiguration.PhotoLinkLifetimesOfferedDefault;
     public int PhotoLinkDefaultLifetimeDays { get; set; } = CaptureLimits.DefaultLifetimeDays;
+}
+
+/// <summary>What the Cases of the Principals that use it need to reach Review.</summary>
+internal sealed class WorkflowProfileEntity
+{
+    public Guid Id { get; set; }
+    public required string Name { get; set; }
+    public int Version { get; set; }
+    public bool RequireClaimantName { get; set; }
+    public bool RequireClaimNumber { get; set; }
+    public bool RequireVehicleRegistration { get; set; }
+    public bool RequireVehicleMake { get; set; }
+    public bool RequireVehicleModel { get; set; }
+    public bool RequireVehicleMileage { get; set; }
+    public bool RequireIncidentDate { get; set; }
+    public bool RequireInspectionAddress { get; set; }
+    public bool RequireImages { get; set; }
+    public string CreateAuditPrompt { get; set; } = CreateAuditPrompts.Never;
 }
 
 internal sealed class ApprovedMailboxEntity

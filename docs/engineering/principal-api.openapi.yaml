@@ -83,14 +83,15 @@ info:
 
     | `caseType` | Meaning | Notes |
     | --- | --- | --- |
-    | `inspection` | Vehicle inspection | Carries no `originalReportVerdict` and no `originalReport`. |
+    | `inspection` | Vehicle inspection, including a request for a later audit of our report | Carries no `originalReportVerdict` and no `originalReport`. |
     | `audit` | Engineering audit of another firm's report | Requires `originalReportVerdict` (`repairable` or `total-loss`). The report being audited may be attached as `originalReport`, or sent later. |
-    | `auditreport` | Inspection and audit | Collision Engineers inspects the vehicle and audits its own report. Carries no `originalReportVerdict` and no `originalReport`. |
     | `triage` | Triage assessment | Initial triage assessment. Carries no `originalReportVerdict` and no `originalReport`. |
 
     `originalReport` and `originalReportVerdict` are refused with `400` on every
     `caseType` other than `audit`. Values are matched case-insensitively;
-    lowercase is canonical.
+    lowercase is canonical. Every POST must use a current type, including a
+    retry. An obsolete type returns `400` on `caseType`. Read an existing
+    submission with GET. Changing its declaration on the same key returns `409`.
 
     ## Required and optional fields
 
@@ -498,9 +499,9 @@ components:
           examples: [CLM-2026-000123]
         caseType:
           type: string
-          enum: [inspection, audit, auditreport, triage]
+          enum: [inspection, audit, triage]
           description: |
-            Instruction type (`inspection`, `audit`, `auditreport` or `triage`),
+            Instruction type (`inspection`, `audit` or `triage`),
             matched case-insensitively. Required.
         originalReportVerdict:
           type: [string, 'null']
@@ -851,7 +852,7 @@ components:
         | Cause | `field` |
         | --- | --- |
         | Body is empty, malformed JSON, has comments/trailing commas, has a malformed date/number, sends a number as a string, or repeats a property name | `body` |
-        | `caseType` is missing or not `inspection`, `audit`, `auditreport` or `triage` | `caseType` |
+        | `caseType` is missing or not `inspection`, `audit` or `triage` | `caseType` |
         | `vehicle.registration` is missing, blank, over 20 characters, or contains characters other than ASCII letters, digits and spaces | `vehicle.registration` |
         | A text field exceeds its `maxLength` | the field path, e.g. `claimNumber` |
         | `vehicle.mileage` is negative | `vehicle.mileage` |
@@ -885,7 +886,7 @@ components:
               summary: Unknown case type
               value:
                 type: https://tools.ietf.org/html/rfc9110#section-15.5.1
-                title: 'The case type must be one of: inspection, audit, auditreport, triage.'
+                title: 'The case type must be one of: inspection, audit, triage.'
                 status: 400
                 field: caseType
             auditWithoutVerdict:

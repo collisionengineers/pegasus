@@ -26,14 +26,15 @@ public sealed class RecogniseFiledOriginalReportTests
         var result = await harness.Sut.ExecuteAsync(CaseId, harness.Receipt);
 
         Assert.Equal(OriginalReportRecognitionResult.Recorded, result);
-        var (command, reading) = Assert.Single(harness.Store.Recorded);
+        var (command, read) = Assert.Single(harness.Store.Recorded);
         Assert.Equal(harness.Store.Filed[report.Id].DocumentOccurrenceId, command.DocumentOccurrenceId);
         Assert.Equal(harness.Store.Filed[report.Id].DocumentVersionId, command.DocumentVersionId);
         Assert.Equal(CaseId, command.CaseId);
         Assert.Equal(harness.Receipt.Id, command.IntakeReceiptId);
         Assert.Equal(ActorKind.SystemWorker, command.Actor.Kind);
         Assert.Equal(OriginalReportRecognitionOperationKey.For(harness.Receipt.Id), command.OperationKey);
-        Assert.Equal(harness.Reader.Readings[report.Id], reading);
+        Assert.Equal(OriginalReportReadState.Read, read.State);
+        Assert.Equal(harness.Reader.Readings[report.Id], read.Reading);
     }
 
     [Fact]
@@ -137,17 +138,31 @@ public sealed class RecogniseFiledOriginalReportTests
         Assert.Equal(
             OriginalReportRecognitionResult.Recorded,
             await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
-        var (command, reading) = Assert.Single(harness.Store.Recorded);
+        var (command, read) = Assert.Single(harness.Store.Recorded);
         Assert.Equal(harness.Store.Filed[report.Id].DocumentOccurrenceId, command.DocumentOccurrenceId);
-        Assert.Equal(AuditAssessmentCode.ToCode(AuditAssessment.TotalLoss), reading.Outcome);
-        Assert.Null(reading.Assessor);
-        Assert.Equal(report.ContentHash.ToLowerInvariant(), reading.Sha256);
+        Assert.Equal(OriginalReportReadState.NotRecognised, read.State);
+        Assert.NotNull(read.Reading);
+        Assert.Equal(AuditAssessmentCode.ToCode(AuditAssessment.TotalLoss), read.Reading.Outcome);
+        Assert.Null(read.Reading.Assessor);
+        Assert.Equal(report.ContentHash.ToLowerInvariant(), read.Reading.Sha256);
     }
 
     [Fact]
     public async Task AScanThatAlsoStatesAnOutcomeLeavesTheOriginalToStaff()
     {
         var (harness, _, _) = AuditWaitingForAScan(scanStates: AuditAssessment.Repairable);
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.NoneRecognised,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        Assert.Empty(harness.Store.Recorded);
+    }
+
+    [Fact]
+    public async Task AnInspectionFromAnEarlierAuditClassificationNeedsARecognisedReportEvenAfterOcr()
+    {
+        var (harness, _, _) = AuditWaitingForAScan(scanStates: null);
+        harness.Store.IsStandaloneAudit = false;
 
         Assert.Equal(
             OriginalReportRecognitionResult.NoneRecognised,
@@ -441,11 +456,12 @@ public sealed class RecogniseFiledOriginalReportTests
     {
         public Dictionary<Guid, FiledOriginalReportCandidate> Filed { get; } = [];
         public IReadOnlyCollection<Guid>? AskedFor { get; private set; }
-        public List<(RecordRecognisedOriginalReport Command, OriginalReportReading Reading)> Recorded { get; } = [];
+        public List<(RecordRecognisedOriginalReport Command, OriginalReportRead Read)> Recorded { get; } = [];
         public Exception? Failure { get; set; }
 
         /// <summary>Whether the asked-for files are on the Case yet; false models custody still in flight.</summary>
         public bool AnythingFiled { get; set; } = true;
+        public bool IsStandaloneAudit { get; set; } = true;
 
         public Task<FiledOriginalReportCandidates> FindAwaitingCandidatesAsync(
             Guid caseId, Guid receiptId, IReadOnlyCollection<FiledOriginalReportLookup> assets,
@@ -454,12 +470,12 @@ public sealed class RecogniseFiledOriginalReportTests
             AskedFor = assets.Select(asset => asset.IntakeAssetId).ToArray();
             if (!awaiting)
             {
-                return Task.FromResult(new FiledOriginalReportCandidates(false, []));
+                return Task.FromResult(new FiledOriginalReportCandidates(false, [], IsStandaloneAudit));
             }
 
             if (!AnythingFiled)
             {
-                return Task.FromResult(new FiledOriginalReportCandidates(true, []));
+                return Task.FromResult(new FiledOriginalReportCandidates(true, [], IsStandaloneAudit));
             }
 
             foreach (var asset in assets)
@@ -469,11 +485,11 @@ public sealed class RecogniseFiledOriginalReportTests
 
             return Task.FromResult(new FiledOriginalReportCandidates(
                 true,
-                assets.Select(asset => Filed[asset.IntakeAssetId]).ToArray()));
+                assets.Select(asset => Filed[asset.IntakeAssetId]).ToArray(), IsStandaloneAudit));
         }
 
         public Task<OriginalReportRecorded?> RecordRecognisedAsync(
-            RecordRecognisedOriginalReport command, OriginalReportReading reading,
+            RecordRecognisedOriginalReport command, OriginalReportRead read,
             CancellationToken cancellationToken = default)
         {
             if (Failure is not null)
@@ -481,7 +497,7 @@ public sealed class RecogniseFiledOriginalReportTests
                 throw Failure;
             }
 
-            Recorded.Add((command, reading));
+            Recorded.Add((command, read));
             return Task.FromResult<OriginalReportRecorded?>(
                 new(command.CaseId, command.DocumentOccurrenceId, "report.pdf", 5));
         }
@@ -538,8 +554,12 @@ public sealed class RecogniseFiledOriginalReportTests
             Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
     }
 }

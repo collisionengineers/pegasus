@@ -1,3 +1,4 @@
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Intake;
@@ -8,11 +9,14 @@ namespace Pegasus.Core.Cases;
 /// The only wrong-principal correction path. The persistence port closes the immutable
 /// original, allocates the corrected identity, and records reciprocal linkage in one commit.
 /// The same commit cancels the original's open tasks, each with the correction's reason
-/// (operator, 16 October 2026).
+/// (operator, 16 October 2026). A standalone Audit's original report is read again for the
+/// replacement, before that commit, as acceptance reads it.
 /// </summary>
 public sealed class CreateLinkedReplacement(
     ILinkedCaseReplacementStore store,
-    ICommittedExternalWorkPublisher committedExternalWorkPublisher) : ICreateLinkedReplacement
+    ICommittedExternalWorkPublisher committedExternalWorkPublisher,
+    IReadOriginalReport? originalReport = null,
+    RecordedOriginalReportReading? recordedReading = null) : ICreateLinkedReplacement
 {
     private readonly ILinkedCaseReplacementStore _store =
         store ?? throw new ArgumentNullException(nameof(store));
@@ -41,11 +45,16 @@ public sealed class CreateLinkedReplacement(
         RequireText(request.EditLeaseToken, 128, "An active edit lease token is required.", nameof(request));
         var principalCode = CasePrincipalCode.Normalize(request.ReplacementPrincipalCode);
 
-        var origin = await _store.GetOriginChannelAsync(request.CaseId, cancellationToken);
-        if (!CorrectPrincipalPolicy.IsOffered(origin))
+        var origin = await _store.GetOriginAsync(request.CaseId, cancellationToken);
+        if (!CorrectPrincipalPolicy.IsOffered(origin?.Channel))
         {
             throw new InvalidOperationException(CorrectPrincipalPolicy.RefusalMessage);
         }
+
+        var reading = origin is { ReceiptId: { } receiptId, StandaloneAuditEvidenceId: { } evidenceId }
+            ? await RecordedOriginalReportReading.ForNewCaseAsync(
+                recordedReading, originalReport, receiptId, evidenceId, cancellationToken)
+            : null;
 
         var outcome = await _store.CreateAsync(
             request with
@@ -55,6 +64,7 @@ public sealed class CreateLinkedReplacement(
                 EditLeaseToken = request.EditLeaseToken.Trim(),
                 ReplacementPrincipalCode = principalCode
             },
+            reading,
             cancellationToken);
         if (!outcome.IsDuplicate)
         {

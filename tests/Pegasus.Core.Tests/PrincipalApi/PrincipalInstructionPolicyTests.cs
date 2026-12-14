@@ -33,7 +33,6 @@ public sealed class PrincipalInstructionPolicyTests
     {
         "inspection" => """{"caseType":"inspection","claimNumber":"12345/1"}""",
         "audit" => """{"caseType":"audit","originalReportVerdict":"repairable","claimNumber":"12345/1"}""",
-        "auditreport" => """{"caseType":"auditreport","claimNumber":"12345/1","vehicle":{"make":"Ford"}}""",
         "triage" => """{"caseType":"triage","vehicle":{"registration":"   "}}""",
         _ => throw new ArgumentOutOfRangeException(nameof(caseType))
     };
@@ -42,7 +41,6 @@ public sealed class PrincipalInstructionPolicyTests
     [Theory]
     [InlineData("inspection")]
     [InlineData("audit")]
-    [InlineData("auditreport")]
     [InlineData("triage")]
     public void AMissingRegistrationIsRefusedForEveryCaseType(string caseType)
     {
@@ -331,7 +329,7 @@ public sealed class PrincipalInstructionPolicyTests
     public void ARetainedBodyIsStillReadLeniently()
     {
         var files = PrincipalInstructionJson.ParseFiles(Encoding.UTF8.GetBytes(
-            """{"caseType":"inspection","vehicle":{"mileage":"48210"},"files":[{"fileName":"report.pdf","contentBase64":"JVBERi0="}]}"""));
+            """{"caseType":"auditreport","vehicle":{"mileage":"48210"},"files":[{"fileName":"report.pdf","contentBase64":"JVBERi0="}]}"""));
 
         Assert.Equal("report.pdf", Assert.Single(files).FileName);
     }
@@ -339,8 +337,11 @@ public sealed class PrincipalInstructionPolicyTests
     [Fact]
     public void TheWireVocabularyMapsOntoTheDomainsOwnCaseTypes()
     {
-        // The operator's own word for Inspection + Audit, matched in any case.
-        Assert.Equal(CaseType.InspectionAndAudit, Parse("""{"caseType":"AuditReport","vehicle":{"registration":"AB12CDE"}}""").Instruction.CaseType);
+        Assert.Equal(CaseType.Inspection, Parse("""{"caseType":"Inspection","vehicle":{"registration":"AB12CDE"}}""").Instruction.CaseType);
+        Assert.Equal(
+            "caseType",
+            Assert.Throws<PrincipalInstructionValidationException>(() =>
+                Parse("""{"caseType":"AuditReport","vehicle":{"registration":"AB12CDE"}}""")).Field);
         Assert.Equal(CaseType.Triage, Parse("""{"caseType":"triage","vehicle":{"registration":"AB12CDE"}}""").Instruction.CaseType);
         Assert.Equal(
             "caseType",
@@ -350,10 +351,8 @@ public sealed class PrincipalInstructionPolicyTests
     [Theory]
     [InlineData("""{"caseType":"audit"}""")]
     [InlineData("""{"caseType":"inspection","originalReportVerdict":"repairable"}""")]
-    [InlineData("""{"caseType":"auditreport","originalReportVerdict":"repairable"}""")]
     public void OnlyAStandaloneAuditStatesAVerdict(string body)
     {
-        // Inspection + Audit audits Collision Engineers' own report.
         var error = Assert.Throws<PrincipalInstructionValidationException>(() => Parse(body));
 
         Assert.Equal("originalReportVerdict", error.Field);
@@ -444,7 +443,6 @@ public sealed class PrincipalInstructionPolicyTests
 
     [Theory]
     [InlineData("inspection")]
-    [InlineData("auditreport")]
     [InlineData("triage")]
     public void OnlyAStandaloneAuditCarriesAnOriginalReport(string caseType)
     {

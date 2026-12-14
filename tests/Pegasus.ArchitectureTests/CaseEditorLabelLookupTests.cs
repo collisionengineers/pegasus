@@ -3,7 +3,7 @@ using Pegasus.Web.Presentation;
 namespace Pegasus.ArchitectureTests;
 
 /// <summary>
-/// The editor label lookup is one dictionary probe built from the six editor
+/// The editor label lookup is one dictionary probe built from the five editor
 /// dictionaries; it must answer exactly what scanning them in order answered.
 /// </summary>
 public sealed class CaseEditorLabelLookupTests
@@ -13,7 +13,6 @@ public sealed class CaseEditorLabelLookupTests
     {
         var editors = CaseWorkspaceLabels.Editors.Settlement
             .Concat(CaseWorkspaceLabels.Editors.Valuation)
-            .Concat(CaseWorkspaceLabels.Editors.OriginalReport)
             .Concat(CaseWorkspaceLabels.Editors.Report)
             .Concat(CaseWorkspaceLabels.Editors.Damage)
             .Concat(CaseWorkspaceLabels.Editors.Vehicle)

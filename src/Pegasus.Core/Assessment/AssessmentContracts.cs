@@ -22,7 +22,9 @@ public enum AssessmentFieldType
     Money,
     Flag,
     Date,
-    Json
+    Json,
+    /// <summary>A number that is neither money nor whole, such as a report's labour hours.</summary>
+    Number
 }
 
 /// <summary>
@@ -127,8 +129,8 @@ public static class AssessmentVocabulary
     public const string OriginalReportOutcome = "original_report.outcome";
 
     /// <summary>
-    /// Whether <paramref name="path"/> is one of the third-party original-report
-    /// fields belonging exclusively to a standalone Audit Case's primary work.
+    /// Whether <paramref name="path"/> is a marked original report's value. A
+    /// standalone Audit's primary work keeps its first report's four details.
     /// </summary>
     public static bool IsOriginalReportPath(string path)
     {

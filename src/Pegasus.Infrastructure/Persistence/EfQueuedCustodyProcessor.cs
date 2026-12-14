@@ -307,8 +307,8 @@ internal sealed class EfQueuedCustodyProcessor(
     /// Every other attachment is an Instruction unless what it prints gives
     /// it another type (<see cref="IntakeAttachmentTypePolicy"/>), read from
     /// the text intake kept for it when it read the e-mail; a video or an
-    /// archive prints nothing and is Other. On an Audit of an original
-    /// engineer's report, a recognised third-party report is Other, never an
+    /// archive prints nothing and is Other. On a PCH instruction or Audit
+    /// of an original report, a recognised third-party report is Other, never an
     /// Instruction (<see cref="RecognisedReportsAsync"/>): the
     /// one report among them is recorded as the original report once the
     /// files are filed, and two or more wait for staff to mark one.
@@ -333,16 +333,22 @@ internal sealed class EfQueuedCustodyProcessor(
             .OrderBy(asset => asset.FileName)
             .ThenBy(asset => asset.Id)
             .ToList();
-        var originalReportAssetId = await context.Cases
-            .AsNoTracking()
-            .Where(item => item.Id == casePayload.CaseId && item.StandaloneAuditEvidenceId != null)
-            .Join(
-                context.Set<StandaloneAuditEvidenceEntity>().AsNoTracking(),
-                item => item.StandaloneAuditEvidenceId,
-                evidence => evidence.Id,
-                (item, evidence) => (Guid?)evidence.OriginalReportAssetId)
-            .SingleOrDefaultAsync(cancellationToken);
-        var recognisedReports = await AuditsAnOriginalReportAsync(context, casePayload.CaseId, cancellationToken)
+        var instruction = await context.Cases.AsNoTracking()
+            .Where(item => item.Id == casePayload.CaseId)
+            .Select(item => new
+            {
+                item.Type,
+                item.AuditWorkflow,
+                Principal = item.OriginIntakeReceiptId == receiptId ? item.Principal.Code : null,
+                Original = context.Set<StandaloneAuditEvidenceEntity>()
+                    .Where(evidence => evidence.Id == item.StandaloneAuditEvidenceId)
+                    .Select(evidence => (Guid?)evidence.OriginalReportAssetId).SingleOrDefault()
+            })
+            .SingleAsync(cancellationToken);
+        var recognisedReports = attachments.Count > 0 && OriginalReportPolicy.RecognisesReports(
+            CaseTypeCodes.Parse(instruction.Type),
+            PrincipalAuditWorkflowPolicy.Parse(instruction.AuditWorkflow),
+            instruction.Principal)
             ? await RecognisedReportsAsync(context, receiptId, attachments, cancellationToken)
             : [];
         var attachmentTexts = await context.IntakeSearchDocuments
@@ -382,7 +388,7 @@ internal sealed class EfQueuedCustodyProcessor(
                     attachment.ContentHash,
                     // The standalone Audit's original report is the Audit report;
                     // any other report it may audit is Other.
-                    attachment.Id == originalReportAssetId
+                    attachment.Id == instruction.Original
                         ? DocumentSemanticRole.AuditReport
                         : recognisedReports.Contains(attachment.Id)
                             ? DocumentSemanticRole.Other
@@ -452,37 +458,6 @@ internal sealed class EfQueuedCustodyProcessor(
     };
 
     /// <summary>
-    /// Records the files intake put in the case folder as case documents, so
-    /// the case can list and open them.
-    ///
-    /// The files are already in Box, uploaded by the custody route above or
-    /// moved in by a Vehicle images fold, so this writes records only — it
-    /// never sends the content a second time. A read resolves the file by the
-    /// file and version identity recorded here.
-    ///
-    /// Idempotent by operation key: custody work can be retried, and a
-    /// replay must not produce a second copy of a document that is already
-    /// recorded.
-    /// </summary>
-    /// <summary>
-    /// Whether the Case is an Audit of an original engineer's report, the one
-    /// kind whose instruction e-mail may bring the report it audits.
-    /// </summary>
-    private static async Task<bool> AuditsAnOriginalReportAsync(
-        PegasusDbContext context,
-        Guid caseId,
-        CancellationToken cancellationToken)
-    {
-        var kind = await context.Cases
-            .AsNoTracking()
-            .Where(item => item.Id == caseId)
-            .Select(item => new { item.Type, item.AuditWorkflow })
-            .SingleAsync(cancellationToken);
-        return CaseTypeCodes.Parse(kind.Type) == CaseType.Audit
-            && PrincipalAuditWorkflowPolicy.Parse(kind.AuditWorkflow) == AuditWorkflowKind.OriginalEngineerReport;
-    }
-
-    /// <summary>
     /// The attachments intake's report reading recorded as a recognised
     /// third-party report, for these very bytes: read from the file's own
     /// text at intake or from its completed OCR. That reading is the one the
@@ -519,6 +494,19 @@ internal sealed class EfQueuedCustodyProcessor(
         ];
     }
 
+    /// <summary>
+    /// Records the files intake put in the case folder as case documents, so
+    /// the case can list and open them.
+    ///
+    /// The files are already in Box, uploaded by the custody route above or
+    /// moved in by a Vehicle images fold, so this writes records only — it
+    /// never sends the content a second time. A read resolves the file by the
+    /// file and version identity recorded here.
+    ///
+    /// Idempotent by operation key: custody work can be retried, and a
+    /// replay must not produce a second copy of a document that is already
+    /// recorded.
+    /// </summary>
     private static async Task RecordRetainedCaseFilesAsync(
         PegasusDbContext context,
         Guid caseId,
@@ -566,6 +554,7 @@ internal sealed class EfQueuedCustodyProcessor(
                 continue;
             }
 
+            DocumentTypePolicy.RequireFilingType(file.SemanticRole);
             var document = new CaseDocumentEntity
             {
                 Id = Guid.NewGuid(),
@@ -782,6 +771,11 @@ internal sealed class EfQueuedCustodyProcessor(
         var caseEntity = await context.Cases
             .AsNoTracking()
             .SingleAsync(value => value.Id == caseId, cancellationToken);
+        // The Case owns one later Audit folder, even between Undo and
+        // Create. Its own pending operation can finish during that gap.
+        var auditReference = workKind == ExternalWorkKinds.CreateAuditReferenceCustody
+            ? CaseReferenceFormat.AuditReport(caseEntity.Reference)
+            : caseEntity.AuditReference;
         if (caseEntity.OriginIntakeReceiptId is null)
         {
             return new(
@@ -789,7 +783,7 @@ internal sealed class EfQueuedCustodyProcessor(
                 caseEntity.Id,
                 caseEntity.Type,
                 caseEntity.Reference,
-                caseEntity.AuditReference,
+                auditReference,
                 null,
                 null,
                 null,
@@ -843,7 +837,7 @@ internal sealed class EfQueuedCustodyProcessor(
             caseEntity.Id,
             caseEntity.Type,
             caseEntity.Reference,
-            caseEntity.AuditReference,
+            auditReference,
             receipt.Id,
             receipt.SourceFileName,
             receipt.MediaType,
@@ -903,6 +897,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -917,7 +912,8 @@ internal sealed class EfQueuedCustodyProcessor(
             work.CaseId ?? throw new InvalidDataException("The case custody work item has no owning case."),
             cancellationToken)
             ?? throw new InvalidOperationException("The custody work item's Case is unavailable.");
-        authority.RequireMutable();
+        // A closed Case may finish the first filing it owes: it stays closed.
+        authority.RequireMutable(anyLifecycleState: true);
         var caseEntity = authority.Case;
 
         var beforeVersion = authority.Version;
@@ -931,20 +927,6 @@ internal sealed class EfQueuedCustodyProcessor(
         {
             caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
             caseEntity.AuditCustodyConfirmedAtUtc = now;
-        }
-        // Use the same factual completeness rule as intake acceptance, the
-        // vehicle gate included.
-        var completeness = new CaseCompleteness(
-            caseEntity.InstructionComplete,
-            caseEntity.ImagesComplete);
-        if (authority.Workflow is { } workflow
-            && workflow.State == CaseLifecycleState.NotReady.ToString()
-            && completeness.IsReadyForReview(
-                await CaseInstructionCompleteness.StoredVehicleGateAsync(
-                    context, caseEntity.Id, workflow.State, cancellationToken)))
-        {
-            workflow.State = CaseLifecycleState.Review.ToString();
-            workflow.StateEnteredAtUtc = now;
         }
         var recorded = new List<FiledRetainedContent>(retainedFiles.Count);
         await MoveUnfiledDocumentsOffRetainedNumbersAsync(
@@ -972,23 +954,23 @@ internal sealed class EfQueuedCustodyProcessor(
             await PassedOverAttachmentHistory.RecordAsync(context, filedWorkflow, receiptId, now, cancellationToken);
         }
 
-        // An Audit of an original engineer's report that intake named no
-        // report for has the files its instruction e-mail filed read for one:
-        // recognition records the one report among them and fills its cells,
-        // as Mark as original report does, or leaves two or more for staff.
-        // It is owed in this commit, so it is never lost after the filing.
-        if (OriginalReportPolicy.ReadsTheDocuments(
+        // Owe the reading in the filing commit. On a PCH Inspection this
+        // applies to the instruction itself, never every later receipt.
+        if (caseEntity.StandaloneAuditEvidenceId is null
+            && OriginalReportPolicy.RecognisesReports(
                 CaseTypeCodes.Parse(caseEntity.Type),
                 PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow),
-                caseEntity.StandaloneAuditEvidenceId)
-            && retainedFiles.Any(file => file.IntakeAssetId is not null && file.SemanticRole != DocumentSemanticRole.Image))
+                caseEntity.OriginIntakeReceiptId == receiptId ? caseEntity.Principal.Code : null)
+            && retainedFiles.Any(file => file.IntakeAssetId is not null
+                && file.SemanticRole != DocumentSemanticRole.Image
+                && !EmailSourceFormat.IsMailMessage(file.FileName, file.MediaType)))
         {
             await EfOriginalReportRecognitionDeferrals.OweAsync(
-                context, caseEntity.Id, receiptId, now, cancellationToken);
+                context, caseEntity, receiptId, now, cancellationToken);
         }
 
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
+        await SaveStoredAndDecideAsync(context, authority.Workflow, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await PublishWokenFoldsAsync(woken, cancellationToken);
         await PublishFiledAsync(recorded, cancellationToken);
@@ -1013,6 +995,7 @@ internal sealed class EfQueuedCustodyProcessor(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfExternalWorkStore.LockWithCaseOfFirstFilingAsync(context, workId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
@@ -1030,7 +1013,8 @@ internal sealed class EfQueuedCustodyProcessor(
         {
             throw new InvalidDataException("Manual custody completion requires a receiptless Case.");
         }
-        authority.RequireMutable();
+        // A closed Case may finish the first filing it owes: it stays closed.
+        authority.RequireMutable(anyLifecycleState: true);
 
         var beforeVersion = authority.Version;
         caseEntity.CustodyRootRemoteId = root.RemoteId;
@@ -1051,9 +1035,28 @@ internal sealed class EfQueuedCustodyProcessor(
             AfterVersion = authority.Version
         });
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
+        await SaveStoredAndDecideAsync(context, authority.Workflow, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return woken;
+    }
+
+    /// <summary>
+    /// Saves the confirmation with the files it filed, then decides the Case's
+    /// readiness from them, in the caller's transaction and under the one Case
+    /// version the confirmation took. A Triage Case has no readiness.
+    /// </summary>
+    private static async Task SaveStoredAndDecideAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity? workflow,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await context.SaveChangesAsync(cancellationToken);
+        if (workflow is not null)
+        {
+            await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private async Task CompleteAuditCustodyAsync(
@@ -1091,11 +1094,6 @@ internal sealed class EfQueuedCustodyProcessor(
         var workflow = await context.CaseWorkflows
             .SingleAsync(value => value.CaseId == work.CaseId, cancellationToken);
         CaseMutationGuard.RequireMutable(workflow);
-        if (string.IsNullOrWhiteSpace(caseEntity.AuditReference))
-        {
-            throw new InvalidDataException(
-                "The later Audit custody operation has no immutable Audit identity.");
-        }
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.

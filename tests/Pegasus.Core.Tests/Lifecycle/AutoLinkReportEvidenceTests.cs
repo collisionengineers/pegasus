@@ -226,7 +226,7 @@ public sealed class AutoLinkReportEvidenceTests
 
     /// <summary>
     /// The current work's link always moves the Case to Report sent, an
-    /// Inspection + Audit Case's Inspection report with no Audit included
+    /// Inspection Case's Inspection report with no Audit included
     /// (operator, 5 November 2026): Core refuses a link still reading With Engineer.
     /// </summary>
     [Fact]

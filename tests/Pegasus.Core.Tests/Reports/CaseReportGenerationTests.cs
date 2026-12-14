@@ -1246,6 +1246,42 @@ public sealed class CaseReportGenerationTests
         Assert.Equal(store.GenerationId, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, real));
     }
 
+    [Fact]
+    public void ASecondEligibleAuditMakesItsOwnInvoiceAndFeeNoteEvenWithTheSameClaimReference()
+    {
+        var store = new FakeStore();
+        var report = AssessmentReportRenderingTests.Snapshot(AssessmentReportOutcome.Repairable) with
+        {
+            PrincipalInvoice = InvoiceFacts,
+            YourReference = "CLAIM-301"
+        };
+        var first = store.Generation(CaseReportGenerationState.Confirmed,
+            [store.Artifact(CaseReportArtifactKind.AssessmentReport, CaseReportArtifactStatus.Confirmed)], report)
+            with { WorkId = CaseId, WorkKind = CaseWorkKind.Primary };
+        var nextId = Guid.NewGuid();
+        var further = first with
+        {
+            Id = nextId,
+            WorkId = Guid.NewGuid(),
+            WorkKind = CaseWorkKind.Audit,
+            Snapshot = first.Snapshot with { CaseReference = "ap.ULA31007-p", OperationKey = "further" },
+            Artifacts = [first.Artifacts[0] with { Id = Guid.NewGuid(), GenerationId = nextId, OperationKey = "further" }]
+        };
+
+        const CaseReportArtifactKind invoice = CaseReportArtifactKind.PrincipalInvoice;
+        foreach (var generation in new[] { first, further })
+        {
+            Assert.Equal(generation.Id, GenerateCaseReport.FeeNoteTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+            Assert.Equal(generation.Id, GenerateCaseReport.PrincipalInvoiceTargetOf(CaseReportArtifactKind.AssessmentReport, generation));
+            Assert.Equal($"case-report:{generation.Id:D}:PrincipalInvoice", GenerateCaseReport.OccurrenceIdentityOf(generation.Id, invoice));
+            Assert.Equal($"case-report:{generation.WorkId:D}:PrincipalInvoice", GenerateCaseReport.SeriesIdentityOf(generation, invoice));
+        }
+
+        var regenerated = further with { Id = Guid.NewGuid() };
+        Assert.Equal(GenerateCaseReport.SeriesIdentityOf(further, invoice), GenerateCaseReport.SeriesIdentityOf(regenerated, invoice));
+        Assert.NotEqual(GenerateCaseReport.OccurrenceIdentityOf(further.Id, invoice), GenerateCaseReport.OccurrenceIdentityOf(regenerated.Id, invoice));
+    }
+
     /// <summary>
     /// What the Principal's own invoice prints beyond the report, as a
     /// generation for a Principal whose setting asks for it freezes it.

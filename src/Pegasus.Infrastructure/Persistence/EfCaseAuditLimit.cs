@@ -6,7 +6,7 @@ using Pegasus.Core.Lifecycle;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The Claim Source rule of an Inspection + Audit Case, read live: Create audit
+/// The Claim Source rule of the primary work, read live: Create audit
 /// asks it inside its transaction and the Case page and Cases list ask it with
 /// the frame, so all three see the setting as the Administrator last saved it.
 /// </summary>
@@ -17,19 +17,21 @@ internal static class EfCaseAuditLimit
     /// <summary>
     /// The rule of the Claim Source the Case's <paramref name="workId"/> names,
     /// or null when the Case names none or its Claim Source allows Audit
-    /// reports. The Inspection's outcome is read only when the setting turns on it.
+    /// reports. CE's outcome is read only when the setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var recorded = await context.CaseDataFields.AsNoTracking()
-            .Where(field => field.WorkId == workId
-                && field.FieldName == CaseDataFieldNames.ClaimSourceId
-                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-            // Staff's confirmed row (an emptied box reads as none) before a fill's fact.
-            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
+        var recorded = await EfCaseDataStore.ClaimSourceFields(context)
+            .Where(field => field.WorkId == workId)
             .Select(field => field.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        return await ForClaimSourceAsync(context, workId, recorded, cancellationToken);
+    }
+
+    public static async Task<CaseAuditLimit?> ForClaimSourceAsync(
+        PegasusDbContext context, Guid workId, string? recorded, CancellationToken cancellationToken)
+    {
         if (!Guid.TryParse(recorded, out var claimSourceId))
         {
             return null;

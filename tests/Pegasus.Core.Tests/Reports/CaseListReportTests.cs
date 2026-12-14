@@ -44,10 +44,10 @@ public sealed class CaseListReportTests
     }
 
     [Fact]
-    public async Task AnInspectionAndAuditCaseIsTwoRowsItsInspectionsThenItsAudits()
+    public async Task AnInspectionWithAFurtherAuditListsBothReportsInOrder()
     {
         var rows = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work((AssessmentVocabulary.Outcome, "repairable")),
             audit: Work((AssessmentVocabulary.Outcome, "total_loss"))));
 
@@ -55,7 +55,7 @@ public sealed class CaseListReportTests
         Assert.Equal(["QDOS26001", "QDOS26001"], rows.Select(row => Cell("case.reference", row)));
         // The Report column names each row's report in the Case-type words.
         Assert.Equal(["Inspection", "Audit"], rows.Select(row => Cell("report", row)));
-        Assert.Equal(["InspectionAndAudit", "InspectionAndAudit"], rows.Select(row => Cell("case.type", row)));
+        Assert.Equal(["Inspection", "Inspection"], rows.Select(row => Cell("case.type", row)));
         // The Audit reference names the Audit's report, so only its row carries it.
         Assert.Equal([CaseListPolicy.NotApplicable, "a.QDOS26001"], rows.Select(row => Cell("case.audit_reference", row)));
         // Each row reads its own report's work.
@@ -66,12 +66,11 @@ public sealed class CaseListReportTests
         Assert.Equal([CaseListPolicy.NotApplicable, CaseListPolicy.Differs], rows.Select(row => Cell("original.agrees", row)));
     }
 
-    /// <summary>An Inspection + Audit Case's Audit row is listed before Create audit, blank.</summary>
     [Fact]
-    public async Task BeforeCreateAuditTheAuditRowIsListedWithItsReportCellsBlankNotNotApplicable()
+    public async Task BeforeCreateAuditOnlyTheInspectionIsListed()
     {
         var rows = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work((AssessmentVocabulary.Outcome, "repairable"), (AssessmentVocabulary.ValueEngineer, "900")) with
             {
                 FirstSentAtUtc = SentAt,
@@ -79,24 +78,8 @@ public sealed class CaseListReportTests
                 ClaimData = Claims((CaseDataFieldNames.VehicleRegistration, "AB12 CDE"))
             }));
 
-        Assert.Equal([CaseListSide.Inspection, CaseListSide.Audit], rows.Select(row => row.Report));
-        var audit = rows[1];
-        Assert.Null(audit.Work);
-        Assert.Equal("Audit", Cell("report", audit));
-        Assert.Equal("a.QDOS26001", Cell("case.audit_reference", audit));
-        string[] blank =
-        [
-            "sent", "resends", "outcome", "salvage_category", "original.agrees", "sent_by",
-            "agreed_fee", "engineers_value", "repair_cost", "vehicle.registration"
-        ];
-        Assert.All(blank, key => Assert.Null(Cell(key, audit)));
-        // No Audit report yet, so no signatory.
-        Assert.Null(audit.SignOffEngineer);
-        // What the Audit reviews is known already: the Case's own Inspection.
-        Assert.Equal(AssessmentReportWording.CompanyName, Cell("original.firm", audit));
-        Assert.Equal("Repairable", Cell("original.outcome", audit));
-
-        var inspection = rows[0];
+        var inspection = Assert.Single(rows);
+        Assert.Equal(CaseListSide.Inspection, inspection.Report);
         Assert.Equal(new DateOnly(2026, 9, 3), Cell("sent", inspection));
         Assert.Equal(120m, Cell("agreed_fee", inspection));
         Assert.Equal(900m, Cell("engineers_value", inspection));
@@ -231,10 +214,10 @@ public sealed class CaseListReportTests
     {
         var activity = CaseListActivity.None with { Images = 3, Notes = 2 };
 
-        var both = await RowsAsync(Record(CaseType.InspectionAndAudit, audit: Work()) with { Activity = activity });
+        var both = await RowsAsync(Record(CaseType.Inspection, audit: Work()) with { Activity = activity });
         var standalone = Assert.Single(await RowsAsync(Record(CaseType.Audit) with { Activity = activity }));
 
-        // An Inspection + Audit Case's counts are on its Inspection row; its
+        // An Inspection Case's counts are on its Inspection row; its
         // Audit row reads N/A, so a total counts the Case once.
         Assert.Equal([3, CaseListPolicy.NotApplicable], both.Select(row => Cell("activity.images", row)));
         Assert.Equal([2, CaseListPolicy.NotApplicable], both.Select(row => Cell("activity.notes", row)));
@@ -247,7 +230,7 @@ public sealed class CaseListReportTests
     {
         // One e-mail carried both reports, a first send of each; the Inspection's was sent twice more.
         var both = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work() with { FirstSentAtUtc = SentAt, Resends = 2 },
             audit: Work() with { FirstSentAtUtc = SentAt }));
         var unsent = Assert.Single(await RowsAsync(Record(CaseType.Inspection)));
@@ -262,7 +245,7 @@ public sealed class CaseListReportTests
     public async Task EachRowReadsItsOwnWorksClaimData()
     {
         var rows = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work() with
             {
                 ClaimData = Claims((CaseDataFieldNames.VehicleRegistration, "AB12 CDE"), (CaseDataFieldNames.ClaimNumber, "C100"))
@@ -344,7 +327,7 @@ public sealed class CaseListReportTests
     {
         var rows = await RowsAsync(
             Record(CaseType.Inspection) with { CaseId = Guid.NewGuid(), Reference = "QDOS26003" },
-            Record(CaseType.InspectionAndAudit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26002", AuditReference = "a.QDOS26002" },
+            Record(CaseType.Inspection, audit: Work()) with { CaseId = Guid.NewGuid(), Reference = "QDOS26002", AuditReference = "a.QDOS26002" },
             Record(CaseType.Audit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26004", ReceivedDate = new DateOnly(2026, 9, 2) });
 
         Assert.Equal(["QDOS26004", "QDOS26002", "QDOS26002", "QDOS26003"], rows.Select(row => row.Record.Reference));
@@ -387,7 +370,7 @@ public sealed class CaseListReportTests
     public async Task EachReportsRowNamesItsOwnSignatoryAndSender()
     {
         var rows = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work() with
             {
                 LatestReportSignatoryId = Signatory,
@@ -425,7 +408,6 @@ public sealed class CaseListReportTests
             Record(CaseType.Inspection) with { Reference = " " },
             Record(CaseType.Inspection) with { State = null },
             Record(CaseType.Triage, state: null, triageState: TriageState.Open),
-            Record(CaseType.Inspection, audit: Work()),
             Record(CaseType.Inspection) with { Activity = CaseListActivity.None with { Images = 1, ImagesInReport = 2 } },
             Record(CaseType.Inspection) with { Activity = CaseListActivity.None with { Queries = -1 } }
         ];
@@ -445,7 +427,7 @@ public sealed class CaseListReportTests
     public async Task TheSheetAndItsCsvCarryTheSameTypedCellsOneRowPerReport()
     {
         var record = Record(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             primary: Work((AssessmentVocabulary.ValueEngineer, "1250.5")) with
             {
                 FirstSentAtUtc = SentAt,
@@ -502,7 +484,7 @@ public sealed class CaseListReportTests
         TriageState? triageState = null) => new(
         Guid.Parse("11111111-1111-4111-8111-111111111111"),
         "QDOS26001",
-        type == CaseType.InspectionAndAudit ? "a.QDOS26001" : null,
+        audit is null ? null : "a.QDOS26001",
         "QDOS",
         type,
         new DateOnly(2026, 9, 1),

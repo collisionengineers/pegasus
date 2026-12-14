@@ -41,6 +41,17 @@
         <div class="glass-session" data-glass-session="@lineSession.State.ToString().ToLowerInvariant()" data-glass-owner="@(byConnector ? "connector" : "staff")">
             <span class="status @tone">@GlassLabels.Launch session · @GlassLabels.StateLabel(lineSession.State)</span>
             <span class="muted grow">@(byConnector ? GlassLabels.ConnectorStarted(Model.GlassConnectorUserName) : EstimateLabels.Started) @OperatorLabels.OfficeClock(lineSession.CreatedAtUtc)</span>
+            @if (Model.GlassOtherWorkSession is { } other && Model.Works is { } works
+                && (other.WorkId == works.Primary.Id || other.WorkId == works.Audit?.Id))
+            {
+                var primary = other.WorkId == works.Primary.Id;
+                var reference = primary ? Model.CurrentWorkflow!.Identity.Reference : Model.CurrentWorkflow!.Identity.AuditReference;
+                <a class="btn btn--small" asp-page="/Cases/Details" asp-route-id="@caseId"
+                   asp-route-view="@(primary ? Model.PrimaryViewRoute : null)" asp-route-section="estimate">
+                    <span>@GlassLabels.OpenOn @reference</span>
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
+                </a>
+            }
             @if (Model.GlassBuildOpenedEmptyCode is { } emptyCode)
             {
                 @* A build that saved nothing and gave its member of staff an

@@ -10,7 +10,7 @@ public sealed class AllocateDefinitiveIntakeTests
     [Fact]
     public async Task AutomaticAllocationUsesPersistedTypedCaseType()
     {
-        var receipt = Receipt(CaseType.InspectionAndAudit, "QDOS");
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
         var store = new RecordingAllocationStore();
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
@@ -18,7 +18,7 @@ public sealed class AllocateDefinitiveIntakeTests
         var result = await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
-        Assert.Equal(CaseType.InspectionAndAudit, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(CaseType.Inspection, Assert.Single(accept.Requests).CaseType);
         Assert.Equal(IntakeAllocationAttemptKind.Automatic, store.Current?.Kind);
     }
 
@@ -421,43 +421,47 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.True(Assert.Single(accept.Requests).Completeness.ImagesComplete);
     }
 
-    // Operator, 7 December 2026: "Automated routes only". A PCH Inspection from
-    // e-mail becomes Inspection + Audit on an automated route.
     [Theory]
-    [InlineData("PCH", CaseType.Inspection, CaseType.InspectionAndAudit)]
-    [InlineData("PCH", CaseType.Audit, CaseType.Audit)]
-    [InlineData("QDOS", CaseType.Inspection, CaseType.InspectionAndAudit)]
+    [InlineData("PCH", CaseType.Inspection, CaseType.Inspection)]
+    [InlineData("PCH", CaseType.Audit, CaseType.Inspection)]
+    [InlineData("QDOS", CaseType.Inspection, CaseType.Inspection)]
     [InlineData("QDOS", CaseType.Audit, CaseType.Audit)]
     [InlineData("OTHER", CaseType.Inspection, CaseType.Inspection)]
-    public async Task AutomaticAllocationHoldsPrincipalInspectionToInspectionAndAudit(
+    public async Task AutomaticAllocationStartsEveryPchInstructionWithAnInspection(
         string principalCode, CaseType classified, CaseType created)
     {
         var receipt = Receipt(classified, principalCode);
         var store = new RecordingAllocationStore();
         var accept = new RecordingAcceptance();
-        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+        var evidenceId = Guid.NewGuid();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System,
+            new EvidenceQueries(receipt.Id, evidenceId));
 
         var result = await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
-        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        var request = Assert.Single(accept.Requests);
+        Assert.Equal(created, request.CaseType);
+        Assert.Equal(created == CaseType.Audit ? evidenceId : (Guid?)null, request.StandaloneAuditEvidenceId);
         Assert.Equal(created, result?.State.AttemptedCaseType);
         Assert.Equal(created, store.Current?.Command.CaseType);
     }
 
     [Theory]
-    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
-    [InlineData("PCH", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
-    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
-    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
-    [InlineData("QDOS", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
-    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
-    public async Task AnAcceptedPrincipalInspectionKeepsStaffAndNonMailboxChoices(
-        string principalCode, ActorKind kind, IntakeSourceChannel channel, CaseType created)
+    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.Audit, CaseType.Inspection)]
+    [InlineData("PCH", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Audit, CaseType.Audit)]
+    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Audit, CaseType.Inspection)]
+    [InlineData("PCH", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.Inspection, CaseType.Inspection)]
+    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.Audit, CaseType.Audit)]
+    [InlineData("QDOS", ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection, CaseType.Inspection)]
+    [InlineData("QDOS", ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection, CaseType.Inspection)]
+    public async Task ThePchRuleCoversMailAndUploadAndKeepsStaffsChoice(
+        string principalCode, ActorKind kind, IntakeSourceChannel channel, CaseType requested, CaseType created)
     {
-        var receipt = Receipt(CaseType.Inspection, principalCode) with
+        var receipt = Receipt(CaseType.Audit, principalCode) with
         {
             SourceIdentity = new(channel, "source-token")
         };
+        var evidenceId = Guid.NewGuid();
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(
             new ReceiptQueries(receipt), new RecordingAllocationStore(), accept, TimeProvider.System);
@@ -467,20 +471,24 @@ public sealed class AllocateDefinitiveIntakeTests
             receipt.Version,
             Chooser(kind),
             "create:pch",
-            CaseType.Inspection,
+            requested,
             principalCode,
-            new(InstructionComplete: true, ImagesComplete: false)));
+            new(InstructionComplete: true, ImagesComplete: false),
+            requested == CaseType.Audit || principalCode == "PCH" ? evidenceId : null));
 
-        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        var request = Assert.Single(accept.Requests);
+        Assert.Equal(created, request.CaseType);
+        Assert.Equal(created == CaseType.Audit ? evidenceId : (Guid?)null, request.StandaloneAuditEvidenceId);
     }
 
     // "Keep PCH's declared type": the Principal API states its own.
     [Theory]
-    [InlineData("PCH")]
-    [InlineData("QDOS")]
-    public async Task PrincipalApiInspectionKeepsItsDeclaredType(string principalCode)
+    [InlineData("PCH", CaseType.Inspection)]
+    [InlineData("PCH", CaseType.Audit)]
+    [InlineData("QDOS", CaseType.Inspection)]
+    public async Task PrincipalApiKeepsItsDeclaredType(string principalCode, CaseType declared)
     {
-        var receipt = Receipt(CaseType.Inspection, principalCode) with
+        var receipt = Receipt(declared, principalCode) with
         {
             SourceIdentity = new(IntakeSourceChannel.PrincipalApi, "submission-token")
         };
@@ -490,28 +498,28 @@ public sealed class AllocateDefinitiveIntakeTests
             new RecordingAllocationStore(),
             accept,
             TimeProvider.System,
-            principalSubmissionBindings: new Bindings(receipt.SourceIdentity, Guid.NewGuid(), "Declared."));
+            principalSubmissionBindings: new Bindings(receipt.SourceIdentity, Guid.NewGuid(), "Declared.", principalCode, declared));
 
         await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
 
-        Assert.Equal(CaseType.Inspection, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(declared, Assert.Single(accept.Requests).CaseType);
     }
 
-    // The attempts seeded here recorded a plain Inspection, as one made before
+    // The attempts seeded here recorded an Audit, as one made before
     // the rule did. The retry takes the rule of whoever chose the type.
     [Theory]
-    [InlineData("PCH", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
-    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
-    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
-    [InlineData("QDOS", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
-    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
-    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
-    public async Task ARetriedPrincipalInspectionFollowsWhoeverChoseItsType(
+    [InlineData("PCH", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.Inspection)]
+    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.Inspection)]
+    [InlineData("PCH", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Audit)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.Audit)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.Audit)]
+    [InlineData("QDOS", IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Audit)]
+    public async Task ARetriedAuditFollowsWhoeverChoseItsType(
         string principalCode, IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
     {
-        var receipt = Receipt(CaseType.Inspection, principalCode);
+        var receipt = Receipt(CaseType.Audit, principalCode);
         var store = new RecordingAllocationStore();
-        var failed = store.SeedFailed(kind, PlainInspection(receipt) with { PrincipalCode = principalCode }, Chooser(chosenBy));
+        var failed = store.SeedFailed(kind, PreviousAudit(receipt, principalCode), Chooser(chosenBy));
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
         var request = new RetryIntakeAllocationRequest(
@@ -525,18 +533,79 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.True(replayed.IsReplay);
     }
 
-    // A retry carries only a reason, so a failed one settles no work type.
-    [Theory]
-    [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
-    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
-    public async Task AFailedRetryLeavesThePchWorkTypeToWhoeverFirstChoseIt(
-        IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
+    [Fact]
+    public async Task ARecordedRetryKeepsItsIdentityAfterItsWorkTypeIsConverted()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var staff = Chooser(ActorKind.Staff);
+        var attempt = store.SeedFailed(
+            IntakeAllocationAttemptKind.StaffRetry, PlainInspection(receipt), staff, "retry:converted");
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+        var request = new RetryIntakeAllocationRequest(
+            receipt.Id, receipt.Version, failed.Id, staff, attempt.OperationKey, attempt.Reason);
+
+        var replayed = await sut.RetryAsync(request);
+
+        Assert.True(replayed.IsReplay);
+        Assert.Equal(attempt.Id, replayed.State.AttemptId);
+        Assert.Equal(attempt.CommandHash, store.Current?.CommandHash);
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(
+            () => sut.RetryAsync(request with { Reason = "Changed." }));
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(
+            () => sut.RetryAsync(request with { Actor = Chooser(ActorKind.Staff) }));
+        await Assert.ThrowsAsync<IntakeAllocationOperationConflictException>(() =>
+            sut.RetryAsync(request with { Actor = ActionActor.Staff(Guid.Parse(staff.SubjectId), [StaffRole.Administrator]) }));
+        Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task ARemovedTypeCannotStartOrReplayAStaffAllocation()
     {
         var receipt = Receipt(CaseType.Inspection, "PCH");
         var store = new RecordingAllocationStore();
-        store.SeedFailed(kind, PlainInspection(receipt), Chooser(chosenBy));
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sut.AttemptStaffCreateAsync(
+            new(receipt.Id, receipt.Version, Chooser(ActorKind.Automation), "mcp:accept", (CaseType)2, "PCH", new(true, false))));
+
+        Assert.Null(store.Current);
+        Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task TheFirstConnectorKeyStillIdentifiesTheRouteAfterTheGrantHasGone()
+    {
+        var receipt = Receipt(CaseType.Audit, "PCH");
+        var store = new RecordingAllocationStore();
+        var staff = Chooser(ActorKind.Staff);
+        var first = store.SeedFailed(
+            IntakeAllocationAttemptKind.StaffCreate, PreviousAudit(receipt, "PCH"), staff, "mcp:accepted");
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+
+        await sut.RetryAsync(new(receipt.Id, receipt.Version, first.Id, staff, "retry:page", "Retry."));
+
+        var created = Assert.Single(accept.Requests);
+        Assert.Equal(CaseType.Inspection, created.CaseType);
+        Assert.Null(created.StandaloneAuditEvidenceId);
+        Assert.Equal(staff.SubjectId, created.Actor.SubjectId);
+    }
+
+    // A retry carries only a reason, so a failed one settles no work type.
+    [Theory]
+    [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.Inspection)]
+    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Audit)]
+    public async Task AFailedRetryLeavesThePchWorkTypeToWhoeverFirstChoseIt(
+        IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
+    {
+        var receipt = Receipt(CaseType.Audit, "PCH");
+        var store = new RecordingAllocationStore();
+        store.SeedFailed(kind, PreviousAudit(receipt, "PCH"), Chooser(chosenBy));
         var failedRetry = store.SeedFailed(
-            IntakeAllocationAttemptKind.StaffRetry, PlainInspection(receipt), Chooser(retriedBy));
+            IntakeAllocationAttemptKind.StaffRetry, PreviousAudit(receipt, "PCH"), Chooser(retriedBy));
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
 
@@ -546,6 +615,9 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
         Assert.Equal(created, retried.State.AttemptedCaseType);
     }
+
+    private static IntakeAllocationCommand PreviousAudit(IntakeReceipt receipt, string principalCode) =>
+        PlainInspection(receipt) with { CaseType = CaseType.Audit, PrincipalCode = principalCode, StandaloneAuditEvidenceId = Guid.NewGuid() };
 
     private static IntakeReceipt WithCreationLink(IntakeReceipt receipt) =>
         receipt with { AcceptedCaseId = Guid.NewGuid() };
@@ -760,7 +832,8 @@ public sealed class AllocateDefinitiveIntakeTests
             SourceIdentity = new(IntakeSourceChannel.PrincipalApi, "submission-token")
         };
 
-    private sealed class Bindings(IntakeSourceIdentity identity, Guid principalId, string note)
+    private sealed class Bindings(
+        IntakeSourceIdentity identity, Guid principalId, string note, string principalCode = "QDOS", CaseType declared = CaseType.Inspection)
         : IPrincipalSubmissionBindings
     {
         public Task<PrincipalSubmissionBinding?> FindAsync(
@@ -770,9 +843,9 @@ public sealed class AllocateDefinitiveIntakeTests
                 ? new(
                     Guid.NewGuid(),
                     principalId,
-                    "QDOS",
+                    principalCode,
                     new(
-                        CaseType.Inspection,
+                        declared,
                         null,
                         new InstructionDraft(
                             null, "Claimant", "12345/1", "AB12CDE", null, null, null, null, null, null,
@@ -851,7 +924,8 @@ public sealed class AllocateDefinitiveIntakeTests
         public IntakeAllocationAttempt SeedFailed(
             IntakeAllocationAttemptKind kind,
             IntakeAllocationCommand command,
-            ActionActor actor) =>
+            ActionActor actor,
+            string operationKey = "seeded:attempt") =>
             Keep(new(
                 Guid.NewGuid(),
                 command.ReceiptId,
@@ -859,7 +933,7 @@ public sealed class AllocateDefinitiveIntakeTests
                 IntakeAllocationAttemptStatus.Failed,
                 command,
                 actor,
-                "seeded:attempt",
+                operationKey,
                 new string('b', 64),
                 "Seeded.",
                 DateTimeOffset.UtcNow,

@@ -105,7 +105,7 @@ internal static class CaseIdentityAllocator
     {
         // A one-off is never a Triage; a standalone Audit takes the
         // a. prefix on the shared repeat.
-        if (caseType is not (CaseType.Inspection or CaseType.InspectionAndAudit or CaseType.Audit)
+        if (caseType is not (CaseType.Inspection or CaseType.Audit)
             || string.IsNullOrWhiteSpace(registration))
         {
             throw new OneOffCaseRouteException();

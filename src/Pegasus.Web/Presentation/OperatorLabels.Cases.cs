@@ -208,7 +208,6 @@ public static partial class OperatorLabels
         [
             new("overview", "Case details", "icon-layout-dashboard"),
             new("claim", "Claim", "icon-clipboard-list"),
-            new("original-report", "Original report", "icon-file-text"),
             new("inspection", "Inspection details", "icon-map-pin"),
             new("vehicle", "Vehicle", "icon-car"),
             new("damage", "Damage", "icon-alert-triangle"),

@@ -4,8 +4,7 @@ namespace Pegasus.Core.Cases;
 
 /// <summary>
 /// Which work of a Case its per-work data belongs to. Every Case has its
-/// primary work; an Inspection + Audit Case gains an Audit work at Create
-/// audit, which then drives the Case.
+/// primary work. A further Audit drives the Case until it is undone.
 /// </summary>
 public enum CaseWorkKind
 {
@@ -15,9 +14,8 @@ public enum CaseWorkKind
 
 /// <summary>
 /// Which work a read or write addresses. <see cref="Current"/> (the default)
-/// is the work the Case is on — the Audit once one exists;
-/// <see cref="Primary"/> is the Inspection's own data, which the Inspection
-/// view reads and edits (operator, 2 October 2026).
+/// is the work the Case is on. <see cref="Primary"/> is the original
+/// Inspection or Audit's own data.
 /// </summary>
 public enum CaseWorkSelector
 {
@@ -46,8 +44,8 @@ public sealed record DeclaredReportSend(
 
 /// <summary>
 /// One work of a Case. The primary work's id is the Case id. The primary work
-/// keeps the Inspection report's approval and sent evidence once an Audit
-/// work takes over the workflow.
+/// keeps its report's approval and sent evidence once a further Audit
+/// takes over the workflow.
 /// </summary>
 public sealed record CaseWork(
     Guid Id,
@@ -73,7 +71,7 @@ public static class CaseWorkPolicy
 {
     /// <summary>
     /// A report is an Audit report when it is made on a standalone Audit Case
-    /// or from the Audit work of an Inspection + Audit Case.
+    /// or from a further Audit on an Inspection.
     /// </summary>
     public static bool IsAuditReport(CaseType caseType, CaseWorkKind workKind) =>
         caseType == CaseType.Audit || workKind == CaseWorkKind.Audit;

@@ -81,6 +81,26 @@ internal sealed class EfStaffMailSendStore(
             return Map(existing);
         }
 
+        if (command.Purpose == StaffMailPurpose.CaseReport)
+        {
+            // Order the durable preparation against Undo. A preparation
+            // committed first blocks Undo until it settles. If Undo won,
+            // neither report in this envelope can send the retired work.
+            var reports = db.Set<CaseReportGenerationEntity>().AsNoTracking();
+            var caseId = await reports.Where(item => item.Id == command.ContextId)
+                .Select(item => (Guid?)item.CaseId).SingleOrDefaultAsync(cancellationToken)
+                ?? throw new InvalidOperationException("The case report generation is unavailable.");
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+            var secondId = command.SecondReport?.ContextId;
+            var matching = await reports.CountAsync(item =>
+                item.CaseId == caseId && item.Work.UndoneAtUtc == null
+                && (item.Id == command.ContextId || item.Id == secondId), cancellationToken);
+            if (matching != (secondId.HasValue ? 2 : 1))
+            {
+                throw new InvalidOperationException("The case report generation is unavailable.");
+            }
+        }
+
         // The marker names the durable operation, not a separate random identity.
         var operationId = Guid.NewGuid();
         var entity = new StaffMailSendOperationEntity

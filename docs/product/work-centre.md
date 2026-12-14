@@ -208,7 +208,7 @@ Europe/London, both to the instant of the read. All are office-wide.
 | --- | --- |
 | New cases | Cases created in the window, Triage Cases excluded, as the New cases tab counts them; links to that tab when it is shown |
 | Sent to Engineer | Cases whose first entry into With Engineer falls in the window; a later return is not counted |
-| Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
+| Reports sent | Each report counts once when its first send falls in the window. E-mail uses Outlook Sent time, falling back to the first time Pegasus observed it. A report-sent mark uses the time staff marked it. Two reports in one e-mail count twice. Initial reports and re-sends do not count. Management Reports counts the same sends ([administration](administration.md)). |
 | E-mails received | Mailbox receipts; uploads and other channels are not counted |
 
 Each card reads on its own. A failed read shows the card's unavailable
@@ -249,6 +249,17 @@ One list. Every item is exactly one of these kinds, each from a Core query:
 | Triage | A Triage Case without a finding | Triage target after it opened |
 | Open tasks | A Case with at least one open task, one row per Case: its oldest open task and how many more | None |
 | AI draft | An AI job in Draft ready, except Market research | AI draft target after the draft was written |
+
+A Case row follows the same [Create audit prompt](cases.md#create-audit)
+and Claim Source rule as the Case page, including for an Inspection
+already open when its Principal's profile changes.
+
+A Case row's title is the Case's Next action, and its **Missing** names
+everything the Case is missing
+([cases](cases.md#readiness-not-ready-to-review)). A chase reason staff typed,
+or the garage hold's, stands in place of both; the reasons Pegasus itself
+stores never show. An open task that takes over Next action is the title
+whatever the reason, and a typed reason then stays under Missing.
 
 The targets are workflow settings ([administration](administration.md)).
 These day rules are fixed:
@@ -443,12 +454,10 @@ Find and Engineer stay with their queue. Sorting, filtering and paging close
 the open row.
 
 - **Not ready** holds formal instructed Cases only. Its **Missing** column
-  names what holds each Case in the Case page's words, first match wins:
-  "Document storage failed"; else "Original report missing" on an Audit
-  without its report; else the requirements the configuration names as
-  missing (Instructions, Vehicle registration, Vehicle mileage, Images, and
-  on a Garage authorisation & invoice Audit External estimate), two joined
-  as in "Instructions and images".
+  names everything each Case is missing, in the Case page's words and order
+  ([cases](cases.md#readiness-not-ready-to-review)), as in "Document storage
+  failed, vehicle mileage and images". "Original report missing" on an Audit
+  is named and holds nothing.
   "Review pending" is left for a Case lacking none of them, one staff
   reopened to Not ready.
 - **Unassigned Images** has three toggle buttons. **Identified** (the default)
@@ -479,8 +488,8 @@ the open row.
   Last Update, the latest stage move, assignment or staff note ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
   none) or the state (Queries and Held; Review has no State column).
   "Editing · name" stands under the Case/PO while a staff edit lease is
-  live. An Inspection + Audit Case is one row showing its Inspection's
-  claimant, Principal and registration. Registration, claimant, claim
+  live. A Case with a further Audit has one row showing the primary
+  work's claimant, Principal and registration. Registration, claimant, claim
   reference and vehicle show the Case's accepted value: staff's, then the
   extracted or looked-up one, then the instruction's (the same on Search and
   the Work Centre);
@@ -503,14 +512,12 @@ full Case**.
   names, never the chase schedule's state; the row is omitted when no step
   remains. In Held it is the reason the hold was placed with, whatever
   requirement is outstanding, and "Held" where no reason is stored. In Not
-  ready it is the first outstanding requirement in the aside's order: a
-  failed document storage first, then a missing original report (the quick
-  detail reads an Audit's documents so it matches the aside), then the
-  configured requirements. An open task that takes over Next action is the
+  ready it is the first thing the Case is missing, as the aside names it. An
+  open task that takes over Next action is the
   step instead, and Current work is its description; never in Held.
-- A garage Audit's "External estimate incomplete" is named from any queue;
-  Vehicle registration and Vehicle mileage are named only from the Not ready
-  queue. A garage Audit on its repair invoice hold reads as any Held Case,
+- Outstanding requirements are listed for a Not ready Case only, each a link
+  to the place on the Case that clears it, with its section's name under it.
+  Search's preview lists the same. A garage Audit on its repair invoice hold reads as any Held Case,
   with the hold's reason "Awaiting repair invoice".
 - A Case's due is one instant wherever it shows (list, quick detail,
   Search): its chase due instant, dated by the day it falls due.
@@ -544,10 +551,11 @@ Clear.
   circumstances are read for the selected Case only; while they load the
   preview shows the shared busy word, and a failed read shows
   "Circumstances unavailable." (never "Not recorded").
-- A matching Case that has its Audit, Inspection + Audit or standalone
-  Audit, is listed as two entries: `{Case/PO}`, opening its
-  [primary view](case-workspace.md#inspection-and-audit-views), and its
-  [Audit reference](cases.md#create-audit), opening its Audit view. Paging counts Cases, so a page may hold more
+- A matching Case with a further Audit has two entries while that
+  work stands. The `{Case/PO}` opens its
+  [primary view](case-workspace.md#inspection-and-audit-views). The
+  [Audit reference](cases.md#create-audit) opens its Audit view. Undo audit
+  leaves the Case/PO alone. Paging counts Cases, so a page may hold more
   entries than its size.
 - A Triage Case is found by its `t.` Case/PO or registration; its row shows
   the Triage state and opens the Triage Case page.

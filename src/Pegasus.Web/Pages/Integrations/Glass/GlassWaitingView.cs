@@ -1,4 +1,6 @@
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Web.Pages.Cases;
 using Pegasus.Core.Identity;
 using GlassLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.GlassSession;
 
@@ -24,6 +26,22 @@ public sealed record GlassWaitingView(string Words, string? CaseLine)
 
     /// <summary>The line asking staff to keep the window open; absent as the window leaves.</summary>
     public bool KeepOpen { get; init; } = true;
+
+    /// <summary>The provider returns to the same work, even if Create audit ran while the window was open.</summary>
+    public static async Task<(string? CaseLine, string? View)> ReadReturnAsync(
+        IGetCaseSectionFrame frames, ActionActor actor, GlassRepairEstimateSession session,
+        CancellationToken cancellationToken)
+    {
+        var frame = await frames.ExecuteAsync(new(session.CaseId, actor), cancellationToken);
+        if (frame is null)
+        {
+            return (null, null);
+        }
+        var view = session.Work == CaseWorkSelector.Primary && frame.Works?.HasAudit == true
+            ? DetailsModel.PrimaryViewKeyOf(frame.Summary.CaseType)
+            : null;
+        return (GlassLabels.CaseLine(frame.Summary.Reference, frame.Summary.Registration), view);
+    }
 
     /// <summary>
     /// The Case line for a window, read with the Case's frame; null when the

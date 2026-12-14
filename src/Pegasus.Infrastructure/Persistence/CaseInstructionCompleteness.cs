@@ -17,9 +17,12 @@ internal static class CaseInstructionCompleteness
 {
     /// <summary>The required instruction items the snapshot's accepted data does not answer.</summary>
     internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot) =>
+        Missing(snapshot, snapshot.Work.Case.Principal);
+
+    private static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity principal) =>
         InstructionDraftCompleteness.MissingCaseFieldNames(
             CaseDataFieldWriter.ReadEditable(snapshot),
-            snapshot.Work.Case.Principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+            principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
     /// <summary>
     /// The claim facts (claimant name, claim number) the snapshot's accepted
@@ -32,48 +35,18 @@ internal static class CaseInstructionCompleteness
             CaseDataFieldWriter.ReadEditable(snapshot),
             principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
-    /// <summary>The Case's own mileage, as its accepted data answers it.</summary>
-    internal static long? Mileage(CaseDataSnapshotEntity snapshot) =>
-        CaseDataFieldWriter.ReadEditable(snapshot).VehicleMileage;
-
-    /// <summary>
-    /// The vehicle gate of a Case in <paramref name="state"/>,
-    /// or of one being created when it is null, from its accepted data: a
-    /// Case with no registration or no mileage stays Not ready; one past Not
-    /// ready has passed the gate.
-    /// </summary>
-    /// <param name="garage">The Case's garage facts (<see cref="CaseGarage"/>).</param>
-    internal static CaseVehicleGate VehicleGate(
-        CaseDataSnapshotEntity snapshot, CaseLifecycleState? state, CaseGarageFacts garage)
-    {
-        var data = CaseDataFieldWriter.ReadEditable(snapshot);
-        return CaseCompletenessPolicy.VehicleGate(state, data.VehicleRegistration, data.VehicleMileage, garage);
-    }
-
-    /// <summary>The vehicle gate of a Case from its stored workflow state.</summary>
-    internal static CaseVehicleGate StoredVehicleGate(
-        CaseDataSnapshotEntity snapshot, string workflowState, CaseGarageFacts garage) =>
-        VehicleGate(snapshot, Enum.Parse<CaseLifecycleState>(workflowState), garage);
-
-    /// <summary>The vehicle gate (<see cref="StoredVehicleGate"/>) read from the Case's stored data.</summary>
-    internal static async Task<CaseVehicleGate> StoredVehicleGateAsync(
-        PegasusDbContext db, Guid caseId, string workflowState, CancellationToken cancellationToken)
-    {
-        var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: false)
-            .SingleOrDefaultAsync(item => item.WorkId == caseId, cancellationToken)
-            ?? throw new InvalidDataException("The Case has no data snapshot.");
-        return StoredVehicleGate(
-            snapshot, workflowState, await CaseGarage.ReadAsync(db, caseId, cancellationToken));
-    }
-
     /// <summary>
     /// Marks the Case's instruction complete once its data answers every
     /// required item. Returns whether the stored fact changed.
     /// </summary>
-    internal static bool CompleteIfPresent(CaseDataSnapshotEntity snapshot)
+    internal static bool CompleteIfPresent(CaseDataSnapshotEntity snapshot) =>
+        CompleteIfPresent(snapshot, snapshot.Work.Case, snapshot.Work.Case.Principal);
+
+    /// <summary>The same for a Case being created, whose data is not yet attached to its work.</summary>
+    internal static bool CompleteIfPresent(
+        CaseDataSnapshotEntity snapshot, CaseEntity caseEntity, PrincipalEntity principal)
     {
-        var caseEntity = snapshot.Work.Case;
-        if (caseEntity.InstructionComplete || Missing(snapshot).Count > 0)
+        if (caseEntity.InstructionComplete || Missing(snapshot, principal).Count > 0)
         {
             return false;
         }
@@ -83,57 +56,121 @@ internal static class CaseInstructionCompleteness
     }
 
     /// <summary>
-    /// Re-evaluates readiness from the Case's stored facts after a system
-    /// write changed one, and records the policy it used: a Not ready or
-    /// Review Case with no Engineer moves to Review when nothing required is
-    /// missing, the registration and mileage included, and otherwise stays Not ready
-    /// with its chase scheduled.
+    /// Decides the Case's readiness after a write changed a fact of its own
+    /// work, and moves it to Review when it waited at Not ready for nothing
+    /// else and has no Engineer, stopping its chase. The caller holds the
+    /// workflow lock, owns the Case version and the history line, and has
+    /// saved the files it recorded.
     /// </summary>
-    internal static async Task<CaseCompletenessEvaluation> ApplyReadinessAsync(
+    /// <param name="staffSave">
+    /// The write is a staff save of the Case's data. Only such a save moves a
+    /// Case that had been past Not ready and that staff returned to it; a
+    /// lookup, a filing, a release from hold and the Worker leave it there.
+    /// </param>
+    internal static async Task<CaseReadinessEvaluation> ApplyReadinessAsync(
         PegasusDbContext db,
         CaseWorkflowEntity workflow,
         CaseDataSnapshotEntity snapshot,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool staffSave = false)
     {
-        // The chase to stop or reschedule is the Case's stored one.
-        await db.Entry(workflow).Reference(item => item.DueWork).LoadAsync(cancellationToken);
-        var configuration = await EfWorkflowConfigurationStore.ReadAsync(db, cancellationToken);
-        var garage = await CaseGarage.ReadAsync(
-            db, snapshot.Work.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            new CaseCompleteness(
-                snapshot.Work.Case.InstructionComplete,
-                snapshot.Work.Case.ImagesComplete),
-            configuration,
-            StoredVehicleGate(snapshot, workflow.State, garage));
-        snapshot.CompletenessPolicyKey = evaluation.PolicyKey;
-        snapshot.CompletenessPolicyVersion = evaluation.PolicyVersion;
-        snapshot.CompletenessPolicySatisfied = evaluation.SatisfiesPolicy;
-        var mayRecalculateWorkflow = workflow.AssignedEngineerId is null
-            && workflow.State is nameof(CaseLifecycleState.NotReady)
-                or nameof(CaseLifecycleState.Review);
-        if (mayRecalculateWorkflow && evaluation.SatisfiesPolicy)
+        CompleteIfPresent(snapshot);
+        var readiness = CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
+            db,
+            snapshot.Work.Case,
+            snapshot,
+            Enum.Parse<CaseLifecycleState>(workflow.State),
+            cancellationToken));
+        if (workflow.State == nameof(CaseLifecycleState.NotReady)
+            && workflow.AssignedEngineerId is null
+            && readiness.NothingHolds
+            && (staffSave || !snapshot.CompletenessPolicySatisfied))
         {
-            var enteringReview = workflow.State != nameof(CaseLifecycleState.Review);
+            // The chase to stop is the Case's stored one.
+            await db.Entry(workflow).Reference(item => item.DueWork).LoadAsync(cancellationToken);
             workflow.State = nameof(CaseLifecycleState.Review);
+            workflow.StateEnteredAtUtc = nowUtc;
             CaseChaseState.Stop(workflow);
-            if (enteringReview)
-            {
-                workflow.StateEnteredAtUtc = nowUtc;
-            }
-        }
-        else if (mayRecalculateWorkflow)
-        {
-            if (workflow.State != nameof(CaseLifecycleState.NotReady))
-            {
-                workflow.StateEnteredAtUtc = nowUtc;
-            }
-            workflow.State = nameof(CaseLifecycleState.NotReady);
-            await CaseDueWorkScheduler.ScheduleAsync(
-                db, workflow, snapshot.Work.Case.AcceptedInspectionDeadline, nowUtc, cancellationToken);
+            Record(snapshot, readiness, pastNotReady: true);
         }
 
-        return evaluation;
+        return readiness;
+    }
+
+    /// <summary>
+    /// The same decision (<see cref="ApplyReadinessAsync"/>) for a write that
+    /// holds only the Case's workflow. Returns whether the Case entered Review.
+    /// </summary>
+    internal static async Task<bool> MoveOnFromNotReadyAsync(
+        PegasusDbContext db,
+        CaseWorkflowEntity workflow,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (workflow.State != nameof(CaseLifecycleState.NotReady) || workflow.AssignedEngineerId is not null)
+        {
+            return false;
+        }
+
+        var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken);
+        if (snapshot is null)
+        {
+            return false;
+        }
+
+        await ApplyReadinessAsync(db, workflow, snapshot, nowUtc, cancellationToken);
+        return workflow.State == nameof(CaseLifecycleState.Review);
+    }
+
+    /// <summary>
+    /// Takes a Case in Review whose document storage failed back to Not ready
+    /// to wait for it, chased, as if it had not been past Not ready. One with
+    /// an Engineer stays where it is, and so does a Case in any other stage.
+    /// The caller holds the workflow lock and owns the Case version and the
+    /// history line.
+    /// </summary>
+    internal static async Task ReturnUnstoredFromReviewAsync(
+        PegasusDbContext db,
+        CaseWorkflowEntity workflow,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (workflow.State != nameof(CaseLifecycleState.Review) || workflow.AssignedEngineerId is not null)
+        {
+            return;
+        }
+
+        await db.Entry(workflow).Reference(item => item.Case).LoadAsync(cancellationToken);
+        if (workflow.Case.CustodyState != CaseReadinessReads.CustodyFailed)
+        {
+            return;
+        }
+
+        workflow.State = nameof(CaseLifecycleState.NotReady);
+        workflow.StateEnteredAtUtc = nowUtc;
+        if (await db.CaseDataSnapshots.SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken)
+            is { } snapshot)
+        {
+            snapshot.CompletenessPolicySatisfied = false;
+        }
+
+        await db.Entry(workflow).Reference(item => item.DueWork).LoadAsync(cancellationToken);
+        await CaseDueWorkScheduler.ScheduleAsync(
+            db, workflow, workflow.Case.AcceptedInspectionDeadline, nowUtc, cancellationToken);
+    }
+
+    /// <summary>
+    /// Records the workflow profile the Case was decided by and whether it has
+    /// been past Not ready. It is written where a Case is created and where
+    /// one is taken past Not ready, never by a write that leaves it waiting.
+    /// </summary>
+    internal static void Record(
+        CaseDataSnapshotEntity snapshot, CaseReadinessEvaluation readiness, bool pastNotReady)
+    {
+        snapshot.CompletenessPolicyKey = readiness.PolicyKey;
+        snapshot.CompletenessPolicyVersion = readiness.PolicyVersion;
+        snapshot.CompletenessPolicySatisfied = pastNotReady;
     }
 }

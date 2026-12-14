@@ -47,7 +47,7 @@ public interface IEngineerActivityQueries
 
 /// <param name="ReportsSent">Reports first sent, each once (<see cref="ReportSendPolicy"/>).</param>
 /// <param name="QueriesReceived">Mail classified as a query; disputes and amendment requests included.</param>
-/// <param name="AuditReportsSent">Audit reports sent (<c>CaseWorkPolicy.IsAuditReport</c>: a standalone Audit Case's or an Inspection + Audit Case's Audit); part of <paramref name="ReportsSent"/>.</param>
+/// <param name="AuditReportsSent">Audit reports sent (<c>CaseWorkPolicy.IsAuditReport</c>: a standalone Audit Case's or an Inspection's Audit); part of <paramref name="ReportsSent"/>.</param>
 /// <param name="AverageReceivedToSent">Instruction received to a report's first send, averaged over those with a known origin; an Audit work's report counts from the Audit's creation (<see cref="ReportSendPolicy.TurnaroundStart"/>).</param>
 /// <param name="Resends">Later sends of reports already sent, counted on their own.</param>
 public sealed record EngineerActivityRow(

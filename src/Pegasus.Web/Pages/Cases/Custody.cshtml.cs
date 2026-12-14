@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
@@ -9,7 +10,8 @@ namespace Pegasus.Web.Pages.Cases;
 
 /// <summary>
 /// The Case workspace's document custody actions: logical removal,
-/// image tags and whether the report uses an image. Every action redirects back
+/// image tags, whether the report uses an image and the retry of a failed
+/// storage. Every action redirects back
 /// to the workspace.
 /// </summary>
 [Authorize(
@@ -25,6 +27,7 @@ public sealed class CustodyModel(
     IUntagCaseImage untagCaseImage,
     ISetCaseImageInReport setCaseImageInReport,
     ICreateImageTag createImageTag,
+    IRetryCaseCustody retryCaseCustody,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
     ILogger<CustodyModel> logger) : CaseMutationPageModel(logger), Pegasus.Web.Presentation.IShellFreeGet
@@ -39,6 +42,43 @@ public sealed class CustodyModel(
 
     private RedirectToPageResult RedirectToFiles(Guid id) =>
         RedirectToPage("/Cases/Details", new { id, section = "files", view = ReturnView });
+
+    /// <summary>
+    /// Retry storage beside a folder whose storage failed, reading or editing.
+    /// It asks for no reason and says nothing: the folder's chip is the answer.
+    /// It runs at the Case's version as it stands, so a press that comes after
+    /// the storage was retried or confirmed only draws the page again.
+    /// </summary>
+    public Task<IActionResult> OnPostRetryStorageAsync(
+        Guid id,
+        CustodyTargetKind target,
+        long expectedVersion,
+        string operationKey,
+        string? editLeaseToken,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "retry_storage",
+            async (actor, lease) =>
+            {
+                var workflow = await workflows.GetAsync(id, cancellationToken)
+                    ?? throw new KeyNotFoundException($"Case '{id}' was not found.");
+                await retryCaseCustody.ExecuteAsync(
+                    new(
+                        id,
+                        workflow.Version,
+                        actor,
+                        operationKey,
+                        RetryCaseCustody.StaffReason,
+                        lease,
+                        target),
+                    cancellationToken);
+                return null;
+            },
+            _ => CaseCommandRefused,
+            RedirectToFiles);
 
     public Task<IActionResult> OnPostRemoveDocumentAsync(
         Guid id,

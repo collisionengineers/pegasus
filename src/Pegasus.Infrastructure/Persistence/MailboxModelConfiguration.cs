@@ -170,7 +170,8 @@ internal static class MailboxModelConfiguration
 
         builder.Entity<IntakeMailClassificationDecisionEntity>(entity =>
         {
-            entity.ToTable("IntakeMailClassificationDecisions");
+            entity.ToTable("IntakeMailClassificationDecisions", table => table.HasCheckConstraint(
+                "CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')"));
             entity.HasKey(item => item.IntakeReceiptId);
             entity.Property(item => item.Outcome).HasMaxLength(40).IsRequired();
             entity.Property(item => item.Category).HasMaxLength(40);

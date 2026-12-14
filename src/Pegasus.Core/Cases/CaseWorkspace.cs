@@ -364,15 +364,6 @@ public sealed record CaseWorkspaceReportWording(
     IReadOnlyList<CaseReportWording>? Blocks);
 
 /// <summary>
-/// The two factual completeness controls. There is no Confirm requirement and
-/// no review flag: readiness is evaluated from these persisted facts by the one
-/// Core policy inside the save's own transaction, never from a posted boolean.
-/// </summary>
-public sealed record CaseWorkspaceCompleteness(
-    bool? InstructionComplete,
-    bool? ImagesComplete);
-
-/// <summary>
 /// One Case edit. Every section is optional: a null section was not submitted
 /// and is left exactly as persisted, while a submitted section replaces its
 /// own members — a null member inside it clears that value. Case notes are a
@@ -444,15 +435,26 @@ public sealed record SaveCaseWorkspaceRequest(
 
     public CaseWorkspaceReportWording? ReportWording { get; init; }
 
-    public CaseWorkspaceCompleteness? Completeness { get; init; }
+    public CaseWorkspaceOriginalReport? OriginalReport { get; init; }
 
     public bool IsEmpty =>
         Overview is null && Inspection is null && Vehicle is null && Damage is null
         && ImagePreparation is null
         && Valuation is null && Estimate is null && Settlement is null && Report is null
         && ReportWording is null
-        && Completeness is null;
+        && OriginalReport is null;
 }
+
+/// <summary>
+/// The changed values of one marked original report by field path
+/// (<see cref="OriginalReportFields"/>), named by the document staff edited it
+/// on; null clears one. They are the report's, so they are saved whichever
+/// work the save writes. Only what staff changed is named, so a figure read
+/// from the report after the page opened is never emptied by it.
+/// </summary>
+public sealed record CaseWorkspaceOriginalReport(
+    Guid OccurrenceId,
+    IReadOnlyDictionary<string, string?> Values);
 
 /// <summary>
 /// The whole Case surface as it stands after the save. The version, the
@@ -919,9 +921,35 @@ public static class CaseWorkspacePolicy
             };
         }
 
+        if (validated.OriginalReport is { } originalReport)
+        {
+            validated = validated with { OriginalReport = ValidateOriginalReport(originalReport) };
+        }
+
         return validated.Estimate is { } estimate
             ? validated with { Estimate = ValidateEstimate(estimate, validated) }
             : validated;
+    }
+
+    /// <summary>
+    /// The changed values of the report, each in its field's canonical form
+    /// and in one order, so the same edit is always the same request.
+    /// </summary>
+    private static CaseWorkspaceOriginalReport ValidateOriginalReport(CaseWorkspaceOriginalReport report)
+    {
+        var values = new SortedDictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (path, value) in report.Values)
+        {
+            if (!OriginalReportFields.Definitions.TryGetValue(path, out var field) || !field.IsEditable)
+            {
+                throw new ArgumentException(
+                    $"The field path '{path}' is not one an original report is saved with.", nameof(report));
+            }
+
+            values.Add(path, AssessmentPolicy.NormalizeValue(field.Definition, value));
+        }
+
+        return report with { Values = values };
     }
 
     /// <summary>

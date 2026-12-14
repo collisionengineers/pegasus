@@ -119,36 +119,23 @@ public sealed class TriageQueuesWebTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        var instructionOnlyRow = RowOf(html, instructionOnly);
-        Assert.Contains("Instructions", instructionOnlyRow, StringComparison.Ordinal);
-        Assert.DoesNotContain("Images", instructionOnlyRow, StringComparison.Ordinal);
-        var imagesOnlyRow = RowOf(html, imagesOnly);
-        Assert.Contains("Images", imagesOnlyRow, StringComparison.Ordinal);
-        Assert.DoesNotContain("Instructions", imagesOnlyRow, StringComparison.Ordinal);
-        Assert.Contains("Instructions and images", RowOf(html, bothMissing), StringComparison.Ordinal);
-        var mileageOnlyRow = RowOf(html, mileageOnly);
-        Assert.Contains(CaseWorkflowConfiguration.VehicleMileageRequirement, mileageOnlyRow, StringComparison.Ordinal);
-        Assert.DoesNotContain(" and images", mileageOnlyRow, StringComparison.Ordinal);
-        Assert.Contains("Vehicle mileage and images", RowOf(html, mileageAndImages), StringComparison.Ordinal);
-        var storageFailedRow = RowOf(html, storageFailed);
-        Assert.Contains(
-            Pegasus.Web.Presentation.OperatorLabels.DocumentStorageFailed, storageFailedRow, StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            CaseWorkflowConfiguration.VehicleMileageRequirement, storageFailedRow, StringComparison.Ordinal);
-        Assert.Contains(
-            Pegasus.Web.Pages.Cases.IndexModel.ReviewPending, RowOf(html, nothingMissing), StringComparison.Ordinal);
-        var registrationOnlyRow = RowOf(html, registrationOnly);
-        Assert.Contains(CaseWorkflowConfiguration.VehicleRegistrationRequirement, registrationOnlyRow, StringComparison.Ordinal);
-        Assert.DoesNotContain(" and vehicle mileage", registrationOnlyRow, StringComparison.Ordinal);
-        Assert.Contains(
-            "Vehicle registration and vehicle mileage", RowOf(html, registrationAndMileage), StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            CaseWorkflowConfiguration.VehicleRegistrationRequirement, RowOf(html, mileageOnly), StringComparison.Ordinal);
-        foreach (var named in new[] { instructionOnly, imagesOnly, bothMissing, mileageOnly, mileageAndImages, storageFailed, registrationOnly, registrationAndMileage })
-        {
-            Assert.DoesNotContain(
-                Pegasus.Web.Pages.Cases.IndexModel.ReviewPending, RowOf(html, named), StringComparison.Ordinal);
-        }
+        const string everyInstructionItem =
+            "Claimant name, claim number, vehicle registration, vehicle make, vehicle model, vehicle mileage, date of incident";
+        Assert.Equal($"{everyInstructionItem} and inspection address", MissingOf(instructionOnly));
+        Assert.Equal("Images", MissingOf(imagesOnly));
+        Assert.Equal($"{everyInstructionItem}, inspection address and images", MissingOf(bothMissing));
+        Assert.Equal("Vehicle mileage", MissingOf(mileageOnly));
+        Assert.Equal("Vehicle mileage and images", MissingOf(mileageAndImages));
+        Assert.Equal(
+            "Document storage failed, vehicle registration and vehicle mileage", MissingOf(storageFailed));
+        Assert.Equal(Pegasus.Core.Cases.CaseReadiness.NothingMissing, MissingOf(nothingMissing));
+        Assert.Equal("Vehicle registration", MissingOf(registrationOnly));
+        Assert.Equal("Vehicle registration and vehicle mileage", MissingOf(registrationAndMileage));
+
+        string MissingOf(string reference) => Regex.Match(
+            RowOf(html, reference),
+            "<span class=\"cases-lack[^\"]*\">([^<]*)</span>",
+            RegexOptions.Singleline).Groups[1].Value.Trim();
 
         static string RowOf(string page, string reference)
         {

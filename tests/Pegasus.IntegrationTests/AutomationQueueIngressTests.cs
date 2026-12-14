@@ -70,7 +70,7 @@ public sealed class AutomationQueueIngressTests
             $"UPDATE Principals SET InspectionMode = N'{PrincipalInspectionModePolicy.ImageBasedAssessmentCode}' WHERE Code = N'{QdosPrincipal.Code}'");
 
         Guid caseId;
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_action", new
+        var accept = new
         {
             receiptId = receipt.Id,
             action = "accept",
@@ -78,12 +78,27 @@ public sealed class AutomationQueueIngressTests
             claimantName = "Automation Claimant",
             claimNumber = "AUTO-1",
             operationKey = "mcp:intake-accept"
-        })))
+        };
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_action", accept)))
         {
             var accepted = await ReadStructuredContentAsync(response);
             Assert.Equal("Succeeded", accepted.GetProperty("allocationStatus").GetString());
             caseId = accepted.GetProperty("caseId").GetGuid();
             Assert.False(string.IsNullOrWhiteSpace(accepted.GetProperty("caseReference").GetString()));
+        }
+
+        // The omitted type is still the classified work. The draft key
+        // matches only the same facts, even after acceptance.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_intake_action", accept)))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(caseId, replay.GetProperty("caseId").GetGuid());
+        }
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(
+            8, "pegasus_intake_action", accept with { claimNumber = "AUTO-CHANGED" })))
+        {
+            Assert.Contains("already used with different details", await ReadErrorTextAsync(changed), StringComparison.Ordinal);
         }
 
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_intake_get", new { receiptId = receipt.Id })))
@@ -702,6 +717,64 @@ public sealed class AutomationQueueIngressTests
     }
 
     [Fact]
+    public async Task AnAutomatedPchAuditRequestCreatesAnInspectionOnAcceptanceAndDirectEntry()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        _ = await SeedAcceptedCaseAsync(mcpFactory);
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(mcpFactory.Services, CaseType.Inspection, "PCH");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+
+        // The work PCH starts with is decided before the receipt Audit guard.
+        var accept = new
+        {
+            receiptId = receipt.Id,
+            action = "accept",
+            expectedReceiptVersion = receipt.Version,
+            caseType = "Audit",
+            operationKey = "mcp:pch-accept"
+        };
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_intake_action", accept));
+        var accepted = await ReadStructuredContentAsync(response);
+        Assert.Equal("Succeeded", accepted.GetProperty("allocationStatus").GetString());
+        var acceptedId = accepted.GetProperty("caseId").GetGuid();
+        using var repeated = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_intake_action", accept));
+        Assert.Equal(acceptedId, (await ReadStructuredContentAsync(repeated)).GetProperty("caseId").GetGuid());
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(
+            6, "pegasus_intake_action", accept with { caseType = "Inspection" }));
+        Assert.Contains("already used with different details", await ReadErrorTextAsync(changed), StringComparison.Ordinal);
+        using var retired = await PostMcpAsync(client, token, ToolCallPayload(
+            7, "pegasus_intake_action", accept with { caseType = "InspectionAndAudit" }));
+        Assert.Contains("caseType must be Inspection or Audit.", await ReadErrorTextAsync(retired), StringComparison.Ordinal);
+
+        var request = new
+        {
+            principalCode = "PCH",
+            caseType = "Audit",
+            vehicleRegistration = "ZX12ABC",
+            claimantName = "Automation Claimant",
+            claimNumber = "AUTO-PCH-1",
+            operationKey = "mcp:pch-create"
+        };
+        using var created = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_create", request));
+        var directId = (await ReadStructuredContentAsync(created)).GetProperty("caseId").GetGuid();
+        using var replay = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_create", request));
+        Assert.Equal(directId, (await ReadStructuredContentAsync(replay)).GetProperty("caseId").GetGuid());
+        using var conflict = await PostMcpAsync(client, token, ToolCallPayload(
+            4, "pegasus_case_create", request with { caseType = "Inspection" }));
+        Assert.Contains("already used with different details", await ReadErrorTextAsync(conflict), StringComparison.Ordinal);
+        using var removed = await PostMcpAsync(client, token, ToolCallPayload(
+            8, "pegasus_case_create", request with { caseType = "InspectionAndAudit" }));
+        Assert.Contains("caseType must be Inspection, Audit or Triage.", await ReadErrorTextAsync(removed), StringComparison.Ordinal);
+
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.Equal(2, await context.Cases.CountAsync(item =>
+            (item.Id == acceptedId || item.Id == directId) && item.Type == "inspection" && item.StandaloneAuditEvidenceId == null));
+    }
+
+    [Fact]
     public async Task TheActorCreatesACaseDirectlyAndATriageCaseTakesOnlyItsRegistration()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -718,7 +791,7 @@ public sealed class AutomationQueueIngressTests
             operationKey = "mcp:case-create-unknown"
         })))
         {
-            Assert.Contains("Inspection, Audit, InspectionAndAudit or Triage", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("Inspection, Audit or Triage", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         // An Audit may be created directly, as staff may: it takes the
@@ -926,7 +999,7 @@ public sealed class AutomationQueueIngressTests
             operationKey = "mcp:case-create-private-triage"
         })))
         {
-            Assert.Contains("Inspection, Audit or InspectionAndAudit", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            Assert.Contains("Inspection or Audit", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_create", new
@@ -959,7 +1032,7 @@ public sealed class AutomationQueueIngressTests
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_case_create", new
         {
             privateCustomer = true,
-            caseType = "InspectionAndAudit",
+            caseType = "Inspection",
             claimantName = "Pat Private",
             vehicleRegistration = "PV12ATE",
             operationKey = "mcp:case-create-private-again"

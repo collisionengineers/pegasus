@@ -137,7 +137,7 @@ internal sealed class ReportMcpTools(
 {
     /// <summary>The <c>work</c> argument of every tool that acts on one work's report.</summary>
     internal const string WorkDescription =
-        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
+        "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
 
     private const string UnlinkScopeDescription = "unlink_sent_evidence removes linked evidence from the current work; declarationId may name an active mark from the selected work.";
 

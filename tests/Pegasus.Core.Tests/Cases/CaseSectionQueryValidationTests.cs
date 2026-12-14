@@ -427,7 +427,7 @@ public sealed class CaseSectionQueryValidationTests
             DateTimeOffset.UnixEpoch,
             1,
             CaseLifecycleState.Review,
-            new(new(false, false), new(false, "test", 1)),
+            new(new(false, false), new([], "test", 1)),
             new(text),
             new(text, text, text),
             new(text),

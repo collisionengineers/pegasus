@@ -41,11 +41,23 @@
             <button type="button" class="@StepButton" data-dialog-open="case-create-audit-dialog" data-next-create-audit>@Frame.CreateAudit</button>
         }
     }
+    // A missing item opens its place on this view, or the view of the first
+    // report where that records it: there the page loads, as from any other
+    // page, and nothing jumps.
+    async Task RequirementLink(CaseRequirement requirement, string css, string words)
+    {
+        if (requirement.View is null)
+        {
+            <a class="@css" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-route-original="@Model.OriginalReportRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-tab="@requirement.Tab" data-section-field="@requirement.Field">@words</a>
+        }
+        else
+        {
+            <a class="@css" href="@requirement.Href(workflow.CaseId, Model.OriginalReportRoute)">@words</a>
+        }
+    }
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
     string SectionLabel(string key) => OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == key).Label;
     var repairSpecLabel = SectionLabel("estimate");
-    string RequirementSource(DetailsModel.CaseRequirement requirement) =>
-        requirement.Why is { Length: > 0 } why ? $"{requirement.Source} · {why}" : requirement.Source;
     // The blockers under the section that clears each, in page order: the
     // list already runs section by section, so a section's rows sit together.
     // A blocker no section clears comes last, under Accounts where it opens.
@@ -54,7 +66,7 @@
         var groups = new List<(string Key, string? Heading, List<AssessmentReadinessItem> Items)>();
         foreach (var reason in reportBlockers)
         {
-            var section = Model.BlockerSectionKey(reason);
+            var section = CaseWorkspaceLabels.Report.BlockerSection(reason);
             var key = section ?? (Model.BlockerOpensAccounts(reason) ? "accounts" : "none");
             if (groups.Count == 0 || groups[^1].Key != key)
             {
@@ -133,7 +145,7 @@
        A standalone Audit's two rows are both Audits. *@
     @if (Model.Works is { HasAudit: true })
     {
-        var primaryName = $"{Model.PrimaryViewLabel} · {workflow.Identity.Reference}";
+        var primaryName = Model.PrimaryViewName;
         var auditName = $"{Frame.AuditView} · {Model.AuditReportReference}";
         <section class="panel context-card" data-case-views>
             <div class="panel-head"><h2>@Frame.Views</h2></div>
@@ -145,7 +157,7 @@
                     }
                     else
                     {
-                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute">@primaryName</a>
+                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute" asp-route-original="@Model.OriginalReportRoute">@primaryName</a>
                     }
                     @if (Model.Works?.Primary.ReportSentEvidence is not null
                         || Model.Works?.Primary.DeclaredReportSent is not null)
@@ -158,7 +170,7 @@
                 <div class="next-row" data-case-view-row="audit">
                     @if (Model.IsPrimaryView)
                     {
-                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId">@auditName</a>
+                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-original="@Model.OriginalReportRoute">@auditName</a>
                     }
                     else
                     {
@@ -207,36 +219,8 @@
             </dl>
         </div>
     </section>
-    @* Original report (v48 items I–M; operator, 4 November 2026): on the
-       created Audit's view, the primary report as
-       generated: its printed repair cost, its salvage value when it was a
-       Total loss, and the Engineer's Value it printed with the guide its
-       basis card came from (none for a typed value), then a Total loss
-       report's printed settlement, pre-accident value less salvage.
-       Every figure is the
-       absent glyph until the primary report exists. The id of the
-       standalone Audit's Original report section is never reused here. *@
-    @if (Model.DrawsOriginalReport)
-    {
-        var original = Model.OriginalReport;
-        <section class="panel context-card" data-original-report>
-            <div class="panel-head"><h2>@Frame.OriginalReport</h2></div>
-            <div class="panel-body">
-                <dl class="figures">
-                    <div class="figure figure--big"><dt>@Frame.RepairCostIncVat</dt><dd class="mono @(original is null ? "absent" : null)" data-original-repair-cost>@(original is { } o1 ? FormatMoney(o1.RepairCostIncVat) : "—")</dd></div>
-                    @if (original is { SalvageValue: { } salvage })
-                    {
-                        <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.SalvageValue</dt><dd class="mono" data-original-salvage-value>@FormatMoney(salvage)</dd></div>
-                    }
-                    <div class="figure"><dt>@Frame.EngineersValue</dt><dd class="mono @(original is null ? "absent" : null)" data-original-engineers-value>@(original is { } o2 ? FormatMoney(o2.EngineerValue) + (o2.Guide is { } guide ? $" ({guide})" : string.Empty) : "—")</dd></div>
-                    @if (original is { Settlement: { } settlement })
-                    {
-                        <div class="figure"><dt>@CaseWorkspaceLabels.Settlement.RecommendedSettlement</dt><dd class="mono" data-original-settlement>@FormatMoney(settlement)</dd></div>
-                    }
-                </dl>
-            </div>
-        </section>
-    }
+    @* The Original report box, after Figures on every Case that has one. *@
+    <partial name="Cases/Shared/_CaseOriginalReportBox" model="Model" />
     @* The card is drawn only when it holds something: a step, an AI
        draft, the cancellation notice, the stale notice or an open task.
        With nothing left to do it is absent (operator, 19 October 2026). *@
@@ -325,7 +309,7 @@
                     }
                     else if (nextRow.Blocker is { } first)
                     {
-                        var firstSection = Model.BlockerSectionKey(first);
+                        var firstSection = CaseWorkspaceLabels.Report.BlockerSection(first);
                         var firstFocus = Model.BlockerEditFocus(first);
                         <div class="next-step next-step--item" data-next-step data-report-blocker="@firstSection">
                             <strong data-next-label>@first.Requirement</strong>
@@ -389,8 +373,7 @@
                     {
                         <div class="next-step next-step--item" data-next-step data-case-requirement>
                             <strong data-next-label>@requirement.Title</strong>
-                            <small>@RequirementSource(requirement)</small>
-                            <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@SectionLabel(requirement.SectionKey)</a>
+                            @{ await RequirementLink(requirement, StepButton, requirement.SectionLabel); }
                         </div>
                     }
                     else if (nextRow.OpensAssignEngineer)
@@ -576,8 +559,8 @@
                             @foreach (var requirement in requirements)
                             {
                                 <li class="blocker" data-case-requirement>
-                                    <a class="blocker-name" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@requirement.Title</a>
-                                    <small>@RequirementSource(requirement)</small>
+                                    @{ await RequirementLink(requirement, BlockerLink, requirement.Title); }
+                                    <small>@requirement.SectionLabel</small>
                                 </li>
                             }
                         </ul>
@@ -600,7 +583,7 @@
                                 <ul class="blocker-list">
                                     @foreach (var reason in group.Items)
                                     {
-                                        var blockerSection = Model.BlockerSectionKey(reason);
+                                        var blockerSection = CaseWorkspaceLabels.Report.BlockerSection(reason);
                                         var blockerFocus = Model.BlockerEditFocus(reason);
                                         <li class="blocker" data-report-blocker="@blockerSection">
                                             @if (blockerFocus is not null)

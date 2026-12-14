@@ -85,7 +85,7 @@ public static class CaseListColumns
             Column("report", "Report", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
                 CaseListPolicy.ReportName),
             // The Audit reference names a created Audit work's report (a. on
-            // Inspection + Audit, ap. on a paired standalone Audit), so only
+            // an Inspection, ap. on a paired standalone Audit), so only
             // that work's row carries it.
             Column("case.audit_reference", "Audit reference", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
                 (row, _) => row.WorkKind == CaseWorkKind.Audit

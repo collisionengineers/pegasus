@@ -130,7 +130,6 @@
                         <select asp-for="CaseType" data-manual-case-type="@CaseType.Triage">
                             <option value="@CaseType.Inspection">Inspection</option>
                             <option value="@CaseType.Audit">Audit</option>
-                            <option value="@CaseType.InspectionAndAudit">Inspection and Audit</option>
                             <option value="@CaseType.Triage">Triage</option>
                         </select>
                         <span asp-validation-for="CaseType" class="field-error"></span>
@@ -413,8 +412,7 @@ else
                         <label asp-for="CaseType">Case type</label>
                         <select asp-for="CaseType" data-case-type-selector>
                             <option value="@CaseType.Inspection">Inspection</option>
-                            <option value="@CaseType.InspectionAndAudit">Inspection and Audit</option>
-                            @if (Model.IsRetainedClassifiedAudit)
+                            @if (Model.CanChooseAudit)
                             {
                                 <option value="@CaseType.Audit">Audit</option>
                             }

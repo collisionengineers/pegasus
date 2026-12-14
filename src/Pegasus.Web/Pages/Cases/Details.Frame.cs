@@ -116,15 +116,9 @@ public sealed partial class DetailsModel
         (TasksSection?.Frame.Workflow ?? Case?.Workflow) is { } workflow
         && CaseTaskActions.MayChange(workflow, ColleagueIsEditing);
 
-    /// <summary>
-    /// Create audit is listed in the Actions menu of every Inspection + Audit
-    /// Case, in every state (operator, 1 October 2026), and of every Audit
-    /// Case (operator, 7 December 2026); the type is fixed identity, so no
-    /// other Case lists it. Where Core refuses it, as on a garage Audit, the
-    /// listed item states why.
-    /// </summary>
+    /// <summary>Every instructed Case lists Create audit, irrespective of the prompt or a previous send.</summary>
     public bool OffersCreateAudit =>
-        Case is { } details && details.Summary.CaseType is CaseType.InspectionAndAudit or CaseType.Audit;
+        Case is { } details && AuditPolicy.OffersCreate(details.Summary.CaseType);
 
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
@@ -146,7 +140,8 @@ public sealed partial class DetailsModel
             {
                 return $"{EditModeDisplay.HolderName(holder)} is editing";
             }
-            return AuditPolicy.Refusal(details.Summary.CaseType, details.Workflow, Works, details.AuditLimit) is { } refusal
+            return AuditPolicy.Refusal(
+                details.Summary.CaseType, details.Workflow, Works, details.AuditLimit, details.Frame.FinalReportSent) is { } refusal
                 ? AuditPolicy.Message(refusal, details.AuditLimit)
                 : null;
         }
@@ -154,6 +149,14 @@ public sealed partial class DetailsModel
 
     /// <summary>The listed Create audit is live: its dialog renders and its button opens it.</summary>
     public bool CanCreateAudit => OffersCreateAudit && CreateAuditCondition is null;
+
+    public bool CanUndoAudit => !ColleagueIsEditing && Case is { } details
+        && AuditPolicy.CanUndo(
+            details.Workflow.State,
+            details.Workflow.Archive is not null,
+            Works?.HasAudit == true,
+            details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
+                || Works?.Audit?.DeclaredReportSent is not null);
 
     /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
@@ -320,33 +323,19 @@ public sealed partial class DetailsModel
         }
     }
 
-    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
-    /// <summary>
-    /// A standalone Audit of an original engineer's report carries the
-    /// Original report section (v28 P51); a Garage authorisation and invoice
-    /// Audit has no original report. Once the Case has its second Audit the
-    /// third party's report stays with the primary view; the created Audit's
-    /// view reads the first Audit's figures in the aside instead.
-    /// </summary>
-    public bool IsAuditCase => Case?.Summary is
-    {
-        CaseType: CaseType.Audit,
-        AuditWorkflow: AuditWorkflowKind.OriginalEngineerReport
-    } && (Works?.HasAudit != true || IsPrimaryView);
-
     /// <summary>Damage and Valuation read inside Vehicle (v28 P26): their hosts stay, their links go, the Vehicle link speaks for them.</summary>
     public static bool IsNestedSection(string key) => key is "damage" or "valuation";
 
-    /// <summary>Whether the section row shows this key on this Case.</summary>
-    public bool SectionIsShown(string key) => !IsNestedSection(key) && (key != "original-report" || IsAuditCase);
+    /// <summary>Whether the section row shows this key.</summary>
+    public static bool SectionIsShown(string key) => !IsNestedSection(key);
 
     /// <summary>The link the section row marks current: a nested section is its parent's.</summary>
     public string SectionLinkKey => IsNestedSection(Section) ? "vehicle" : Section;
 
+    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
     public string? CaseTypeChip => Case?.Summary.CaseType switch
     {
         CaseType.Audit => "Audit",
-        CaseType.InspectionAndAudit => "Inspection + Audit",
         _ => null
     };
 
@@ -425,7 +414,7 @@ public sealed partial class DetailsModel
         {
             return CaseNextAction.OfPastWork(
                 ReportNotReadyBlockers,
-                BlockerSectionKey,
+                CaseWorkspaceLabels.Report.BlockerSection,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
                 // A partial answer reads no send history; the work's active
@@ -439,7 +428,7 @@ public sealed partial class DetailsModel
             Works,
             requirements is [var first, ..] ? first.Title : null,
             ReportDraftNotReady ? ReportDraftReasons : [],
-            BlockerSectionKey,
+            CaseWorkspaceLabels.Report.BlockerSection,
             CurrentReportGeneration,
             ReportSendHistory.Accepted || Works?.Current.DeclaredReportSent is not null,
             OpenTasks.Count > 0,
@@ -485,6 +474,28 @@ public sealed partial class DetailsModel
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
                 : CaseCommandRefused);
+
+    public Task<IActionResult> OnPostUndoAuditAsync(
+        Guid id,
+        Guid auditWorkId,
+        long expectedVersion,
+        string operationKey,
+        string reason,
+        string? editLeaseToken,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "undo_audit",
+            async (actor, lease) =>
+            {
+                await undoAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), reason, lease, auditWorkId),
+                    cancellationToken);
+                return null;
+            },
+            exception => exception is UndoAuditConflictException ? exception.Message : CaseCommandRefused);
 
     /// <summary>
     /// Every lease-carrying store mutation consumes the lease. An immediate

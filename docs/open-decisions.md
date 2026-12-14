@@ -118,16 +118,6 @@ once its answer is written into the doc that owns it.
   cropping, rotating and reordering images and the DVLA/MOT lookup do not.
   Whether Held should freeze Files as well.
 
-## Storage: a new Case's folder that Box refuses
-
-- **Owner**: the operator.
-- **Affects**: the first filing of a new Case
-  ([documents](product/documents.md)).
-- **Decision needed**: a first filing that fails is retried only by the
-  Automation's `retry_custody`; no page offers a retry. Whether Pegasus
-  should retry it by itself with a growing delay and show the failure, or
-  stay as it is with an alert.
-
 ## WhatsApp: rules built without a ruling
 
 - **Owner**: the operator.
@@ -230,8 +220,8 @@ once its answer is written into the doc that owns it.
   ([contacts and access](product/contacts-and-access.md)).
 - **Decision needed**: the setting's three choices and the line "Audit not
   produced — {Claim Source} rule (…)"; and that Total loss means the
-  recorded outcome Total loss only. (Claim Source limits apply to
-  Inspection + Audit Cases only.)
+  recorded outcome Total loss only. The setting applies to every instructed
+  Case as described in [Create audit](product/cases.md#create-audit).
 
 ## Intake: the Principals given a route from their own instructions
 
@@ -272,13 +262,3 @@ once its answer is written into the doc that owns it.
   ([image intake](product/image-intake.md)).
 - **Decision needed**: the one sentence the request shows that the Case's
   own does not already supply.
-
-## Not ready Cases moved on after a requirement is relaxed
-
-- **Owner**: the operator.
-- **Affects**: the Cases an Administrator's change to the requirements
-  releases ([cases](product/cases.md)).
-- **Decision needed**: that each moved Case's History line reads "Workflow
-  configuration updated", the existing label of that event; and that a Case
-  staff sent back to Not ready after it had met its requirements stays where
-  staff put it.

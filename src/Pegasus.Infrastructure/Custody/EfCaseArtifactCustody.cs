@@ -561,6 +561,13 @@ internal sealed partial class EfCaseArtifactCustody(
                 }
             }
         }
+        else if (!DocumentTypePolicy.CanFile(request.SemanticRole))
+        {
+            // Earlier declarations can replay their filing even after staff
+            // mark it as an original report. A new occurrence, including a
+            // Triage copy, needs a current type.
+            throw new IntakeDependencyUnavailableException(DocumentTypePolicy.TypeCannotBeChosen);
+        }
         if (request.ExpectedAssociationVersion is { } associationGeneration)
         {
             await RecordVerifiedIntakeFileAsync(
@@ -1384,7 +1391,7 @@ internal sealed partial class EfCaseArtifactCustody(
     /// a Not ready Case with nothing else missing moves to Review.
     /// The caller owns the Case version and the history line.
     /// </summary>
-    internal static async Task<(CaseCompleteness Before, CaseCompleteness After, CaseCompletenessEvaluation Evaluation)>
+    internal static async Task<(CaseCompleteness Before, CaseCompleteness After, CaseReadinessEvaluation Evaluation)>
         CompleteCaseImagesAsync(
             PegasusDbContext db,
             CaseWorkflowEntity workflow,
@@ -1395,13 +1402,15 @@ internal sealed partial class EfCaseArtifactCustody(
         var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken)
             ?? throw new InvalidDataException("The associated Case has no data snapshot.");
-        var before = new CaseCompleteness(
-            snapshot.Work.Case.InstructionComplete,
-            snapshot.Work.Case.ImagesComplete);
+        var before = Completeness();
         snapshot.Work.Case.ImagesComplete = true;
         var evaluation = await CaseInstructionCompleteness.ApplyReadinessAsync(
             db, workflow, snapshot, nowUtc, cancellationToken);
-        return (before, before with { ImagesComplete = true }, evaluation);
+        // The decision can complete the instruction too.
+        return (before, Completeness(), evaluation);
+
+        CaseCompleteness Completeness() => new(
+            snapshot.Work.Case.InstructionComplete, snapshot.Work.Case.ImagesComplete);
     }
 
     /// <summary>

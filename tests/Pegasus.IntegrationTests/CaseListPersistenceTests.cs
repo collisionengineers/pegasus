@@ -34,16 +34,16 @@ public sealed class CaseListPersistenceTests
         var engineer = Guid.NewGuid();
         var signatory = Guid.NewGuid();
         var sender = Guid.NewGuid();
-        Guid inspection, audit, inspectionAndAudit, auditWork, triage, outside;
+        Guid inspection, audit, pairedInspection, auditWork, triage, outside;
         await using (var context = await database.CreateContextAsync())
         {
             var principal = await SeededPrincipals.QdosAsync(context);
             inspection = AddCase(context, principal, 1, "inspection", Received.AddDays(-30), engineer);
             audit = AddCase(context, principal, 2, "audit", Received);
-            inspectionAndAudit = AddCase(context, principal, 3, "inspection_and_audit", Received, auditReference: true);
+            pairedInspection = AddCase(context, principal, 3, "inspection", Received, auditReference: true);
             triage = AddCase(context, principal, 4, "triage", Received);
             outside = AddCase(context, principal, 5, "inspection", Received.AddDays(-60));
-            auditWork = AddAuditWork(context, inspectionAndAudit, Received.AddDays(2));
+            auditWork = AddAuditWork(context, pairedInspection, Received.AddDays(2));
 
             // The origin receipt is the received date, not the Case's creation.
             context.CaseDataSnapshots.Add(CaseData(inspection, "AB12 CDE"));
@@ -51,12 +51,12 @@ public sealed class CaseListPersistenceTests
                 Field(inspection, AssessmentVocabulary.Outcome, "repairable"),
                 Field(audit, AssessmentVocabulary.OriginalReportAssessor, "Smith Assessors"),
                 Field(audit, AssessmentVocabulary.Outcome, "total_loss"),
-                Field(inspectionAndAudit, AssessmentVocabulary.Outcome, "repairable"),
+                Field(pairedInspection, AssessmentVocabulary.Outcome, "repairable"),
                 Field(auditWork, AssessmentVocabulary.Outcome, "repairable"));
 
             var first = Report(context, inspection, inspection, Received.AddDays(1), $"{{\"agreedFee\":180.00,\"costs\":{{\"totals\":{{\"printed\":{{\"gross\":900.10}}}}}},\"signatoryStaffId\":\"{signatory:D}\"}}");
             Report(context, inspection, inspection, Received.AddDays(3), "{\"agreedFee\":250.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":1234.56}}}}");
-            var auditReport = Report(context, inspectionAndAudit, auditWork, Received.AddDays(4), "{\"agreedFee\":95.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}");
+            var auditReport = Report(context, pairedInspection, auditWork, Received.AddDays(4), "{\"agreedFee\":95.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}");
             // An initial report's send is no report sent: no first send, no fee.
             var initialReport = Report(context, audit, audit, Received.AddDays(1), "{\"agreedFee\":60.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}", initial: true);
             context.Set<StaffMailSendOperationEntity>().AddRange(
@@ -124,7 +124,7 @@ public sealed class CaseListPersistenceTests
         Assert.Null(auditRecord.Primary.FirstSentAtUtc);
         Assert.Equal(0, auditRecord.Primary.Resends);
 
-        var bothRecord = all.Single(record => record.CaseId == inspectionAndAudit);
+        var bothRecord = all.Single(record => record.CaseId == pairedInspection);
         Assert.Equal("a.QDOS31003", bothRecord.AuditReference);
         Assert.NotNull(bothRecord.AuditWork);
         Assert.Equal(95.00m, bothRecord.AuditWork!.SentReportAgreedFee);
@@ -139,17 +139,17 @@ public sealed class CaseListPersistenceTests
         var june = await queries.GetAsync(
             Everything with { ReceivedFrom = new DateOnly(2031, 6, 1), ReceivedTo = new DateOnly(2031, 6, 10) },
             CancellationToken.None);
-        Assert.Equal(new[] { inspection, audit, inspectionAndAudit }.Order(), june.Select(record => record.CaseId).Order());
+        Assert.Equal(new[] { inspection, audit, pairedInspection }.Order(), june.Select(record => record.CaseId).Order());
         Assert.DoesNotContain(june, record => record.CaseId == outside);
         Assert.Equal(3, june.Count);
     }
 
     /// <summary>
-    /// The list is one row per report. An Inspection + Audit Case is two
+    /// The list is one row per report. An Inspection with an Audit is two
     /// rows, its Inspection's then its Audit's, each with its own first send,
     /// sender, fee and case data; one e-mail carrying both reports is the
-    /// first send of each. The Audit's row is listed, blank, before Create
-    /// audit, and the Case-wide counts are on the Case's own row only.
+    /// first send of each. The Audit has a row only once created.
+    /// The Case-wide counts are on the Case's own row only.
     /// </summary>
     [Fact]
     public async Task EachReportIsOneRowWithItsOwnFirstSendSenderFeeAndCaseData()
@@ -161,9 +161,9 @@ public sealed class CaseListPersistenceTests
             var principal = await SeededPrincipals.QdosAsync(context);
             var first = await AddStaffAsync(context, "first.sender");
             var second = await AddStaffAsync(context, "second.sender");
-            apart = AddCase(context, principal, 1, "inspection_and_audit", Received, auditReference: true);
-            together = AddCase(context, principal, 2, "inspection_and_audit", Received, auditReference: true);
-            awaiting = AddCase(context, principal, 3, "inspection_and_audit", Received);
+            apart = AddCase(context, principal, 1, "inspection", Received, auditReference: true);
+            together = AddCase(context, principal, 2, "inspection", Received, auditReference: true);
+            awaiting = AddCase(context, principal, 3, "inspection", Received);
             triage = AddCase(context, principal, 4, "triage", Received);
             var apartAuditWork = AddAuditWork(context, apart, Received.AddDays(2));
             var togetherAuditWork = AddAuditWork(context, together, Received.AddDays(1));
@@ -190,7 +190,7 @@ public sealed class CaseListPersistenceTests
             "report", "case.audit_reference", "sent", "resends", "sent_by", "agreed_fee", "vehicle.registration", "activity.emails_sent");
 
         Assert.Equal(
-            ["QDOS31001 Inspection", "QDOS31001 Audit", "QDOS31002 Inspection", "QDOS31002 Audit", "QDOS31003 Inspection", "QDOS31003 Audit", "t.QDOS31004 N/A"],
+            ["QDOS31001 Inspection", "QDOS31001 Audit", "QDOS31002 Inspection", "QDOS31002 Audit", "QDOS31003 Inspection", "t.QDOS31004 N/A"],
             result.Rows.Select(row => $"{row.Record.Reference} {Cell(result, row, "report")}"));
 
         // Each report's row reads its own sends and its own work's case data.
@@ -225,15 +225,9 @@ public sealed class CaseListPersistenceTests
         Assert.Equal(0, Cell(result, togetherAuditRow, "resends"));
         Assert.Equal(1, Cell(result, togetherInspectionRow, "activity.emails_sent"));
 
-        // Before Create audit the Audit's row is listed, blank.
-        var awaitingAuditRow = RowOf(result, awaiting, CaseListSide.Audit);
-        Assert.Null(awaitingAuditRow.Work);
-        Assert.Null(Cell(result, awaitingAuditRow, "sent"));
-        Assert.Null(Cell(result, awaitingAuditRow, "resends"));
-        Assert.Null(Cell(result, awaitingAuditRow, "sent_by"));
-        Assert.Null(Cell(result, awaitingAuditRow, "agreed_fee"));
-        Assert.Equal(0, Cell(result, RowOf(result, awaiting, CaseListSide.Inspection), "activity.emails_sent"));
-        Assert.Equal(CaseListPolicy.NotApplicable, Cell(result, awaitingAuditRow, "activity.emails_sent"));
+        var beforeCreate = Assert.Single(result.Rows, row => row.Record.CaseId == awaiting);
+        Assert.Equal(CaseListSide.Inspection, beforeCreate.Report);
+        Assert.Equal(0, Cell(result, beforeCreate, "activity.emails_sent"));
 
         // A Triage Case's one row has no report.
         var triageRow = RowOf(result, triage, CaseListSide.Case);
@@ -546,7 +540,7 @@ public sealed class CaseListPersistenceTests
         return id;
     }
 
-    /// <summary>An Inspection + Audit Case's Audit work, as Create audit adds it.</summary>
+    /// <summary>An Inspection Case's Audit work, as Create audit adds it.</summary>
     private static Guid AddAuditWork(PegasusDbContext context, Guid caseId, DateTimeOffset createdAtUtc)
     {
         var id = Guid.NewGuid();

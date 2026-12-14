@@ -61,10 +61,10 @@ public sealed record Principal(
 
 public enum CaseType
 {
-    Inspection,
-    Audit,
-    InspectionAndAudit,
-    Triage
+    Inspection = 0,
+    Audit = 1,
+    // 2 belongs to historical classification snapshots and is never reused.
+    Triage = 3
 }
 
 public enum AuditAssessment
@@ -140,38 +140,7 @@ public enum CaseCustodyState
 
 public sealed record CaseCompleteness(
     bool InstructionComplete,
-    bool ImagesComplete)
-{
-    /// <param name="vehicleGate">The Case's vehicle gate (<see cref="CaseCompletenessPolicy.VehicleGate"/>).</param>
-    public bool IsReadyForReview(CaseVehicleGate vehicleGate) =>
-        InstructionComplete && ImagesComplete && vehicleGate.IsOpen;
-}
-
-/// <summary>
-/// The two vehicle facts a Case needs on its way into Review, whatever
-/// Workflow configuration requires: its mileage on every route and its
-/// registration, the one item the automatic route's waiver does not cover.
-/// </summary>
-/// <param name="RegistrationRecorded">The Case has a registration, or has passed the gate.</param>
-/// <param name="MileageRecorded">The Case has a mileage, or has passed the gate.</param>
-public readonly record struct CaseVehicleGate(bool RegistrationRecorded, bool MileageRecorded)
-{
-    /// <summary>
-    /// The gate of a Case past Not ready, or of a command that does not state
-    /// the vehicle facts because its store reads them.
-    /// </summary>
-    public static CaseVehicleGate Open => new(true, true);
-
-    /// <summary>
-    /// A Garage authorisation and invoice Audit also needs the garage's
-    /// estimate, a confirmed External estimate, on its way into Review.
-    /// True on every other Case, and once
-    /// the Case has passed the gate.
-    /// </summary>
-    public bool ExternalEstimateFiled { get; init; } = true;
-
-    public bool IsOpen => RegistrationRecorded && MileageRecorded && ExternalEstimateFiled;
-}
+    bool ImagesComplete);
 
 /// <summary>
 /// What a Garage authorisation and invoice Audit holds towards its reports:
@@ -246,7 +215,6 @@ public sealed record CaseAcceptanceRequest(
     CaseType CaseType,
     string PrincipalCode,
     CaseCompleteness Completeness,
-    CaseCompletenessEvaluation CompletenessEvaluation,
     CaseWorkflowConfiguration WorkflowConfiguration,
     CaseInspectionMode PrincipalInspectionMode,
     Guid? StandaloneAuditEvidenceId = null,
@@ -313,20 +281,31 @@ public interface ILinkedCaseReplacementStore
 {
     /// <summary>
     /// The original's open tasks are cancelled with the correction's reason in the same commit
-    /// that closes it as Created in error (operator, 16 October 2026).
+    /// that closes it as Created in error (operator, 16 October 2026). A standalone Audit's
+    /// replacement starts with what <paramref name="originalReport"/> read of its own report,
+    /// never with the original Case's values.
     /// </summary>
     Task<CaseAcceptanceOutcome> CreateAsync(
         CreateLinkedReplacementRequest request,
+        OriginalReportReading? originalReport,
         CancellationToken cancellationToken);
 
-    /// <summary>
-    /// <see cref="IntakeSourceChannel.PrincipalApi"/> when the Case's origin intake receipt came
-    /// through the Principal API, else null. Correct principal reads it to refuse such a Case.
-    /// </summary>
-    Task<IntakeSourceChannel?> GetOriginChannelAsync(
+    /// <summary>What the Case came in with, or null when there is no such Case.</summary>
+    Task<LinkedReplacementOrigin?> GetOriginAsync(
         Guid caseId,
         CancellationToken cancellationToken);
 }
+
+/// <summary>What a Case Correct principal replaces came in with, and its replacement keeps.</summary>
+/// <param name="Channel">
+/// <see cref="IntakeSourceChannel.PrincipalApi"/> when the intake receipt came through the
+/// Principal API, else null. Correct principal reads it to refuse such a Case.
+/// </param>
+/// <param name="StandaloneAuditEvidenceId">The original report intake identified, on a standalone Audit that came with one.</param>
+public sealed record LinkedReplacementOrigin(
+    IntakeSourceChannel? Channel,
+    Guid? ReceiptId,
+    Guid? StandaloneAuditEvidenceId);
 
 
 /// <summary>

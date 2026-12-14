@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Cases;
@@ -1379,6 +1380,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         ActionActor actor,
         string reason,
         DateTimeOffset correctedAtUtc,
+        Guid correctionId,
         CancellationToken cancellationToken)
     {
         var packedActor = MailClassificationActor.Format(actor);
@@ -1426,7 +1428,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         var afterJson = SerializeSnapshot(after);
         context.IntakeMailClassificationHistory.Add(new()
         {
-            Id = Guid.NewGuid(),
+            Id = correctionId,
             IntakeReceiptId = decision.IntakeReceiptId,
             ClassificationDecision = decision,
             Version = decision.Version,
@@ -1442,9 +1444,16 @@ internal sealed class EfRetainedMailboxMessageStore(
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateException exception) when (exception is DbUpdateConcurrencyException
+            || exception.GetBaseException() is SqlException { Number: 2601 })
         {
+            // Another correction took this version.
             throw new MailClassificationConcurrencyException();
+        }
+        catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2627 })
+        {
+            // The correction ID is the history table's primary key.
+            throw new IntakeOperationConflictException();
         }
 
         var dossier = (await LoadClassificationAsync(context, messageId, cancellationToken))!;
@@ -1509,7 +1518,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 DeserializeSnapshot(item.AfterJson),
                 item.Actor,
                 item.Reason,
-                item.CorrectedAtUtc))
+                item.CorrectedAtUtc) { Id = item.Id })
             .ToArray();
         return new(
             decision.Version,
@@ -1603,7 +1612,9 @@ internal sealed class EfRetainedMailboxMessageStore(
             Reason,
             PolicyKey,
             PolicyVersion,
-            CaseType,
+            // Only a correction's immutable before/after JSON can still
+            // name ordinal 2. Display its initial work, keeping the JSON.
+            (int?)CaseType == 2 ? Pegasus.Core.Cases.CaseType.Inspection : CaseType,
             StandaloneAuditReport,
             IsReplyContext,
             OpensQuery);

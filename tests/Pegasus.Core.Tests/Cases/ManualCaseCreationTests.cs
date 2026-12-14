@@ -170,7 +170,7 @@ public sealed class ManualCaseCreationTests
             Staff,
             "manual-private-1",
             null,
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             new(ClaimantName: " Pat  Private ", VehicleRegistration: " ab 12 cde ", ClaimantAddress: "1 Private Lane\nExampleton")),
             CancellationToken.None);
 
@@ -272,6 +272,23 @@ public sealed class ManualCaseCreationTests
             null, null, null, null, null, null, null, null, null, null, null);
 
         Assert.Equal(expected, ManualCaseCreationPolicy.MissingFieldNames(caseType, privateCustomer, empty));
+    }
+
+    [Fact]
+    public void PchDirectCreationFollowsTheRouteAndKeepsTheRequestedTypeForReplay()
+    {
+        var page = Request("manual-case:one") with { PrincipalCode = "PCH", CaseType = CaseType.Audit };
+        var connector = page with
+        {
+            Actor = ActionActor.StaffViaConnector(Guid.NewGuid(), [StaffRole.User], "grant:1"),
+            OperationKey = "mcp:one"
+        };
+
+        Assert.Equal(CaseType.Audit, page.TypeToCreate);
+        Assert.Equal(CaseType.Audit, connector.CaseType);
+        Assert.Equal(CaseType.Inspection, connector.TypeToCreate);
+        Assert.Equal(CaseType.Triage, (connector with { CaseType = CaseType.Triage }).TypeToCreate);
+        Assert.Equal(CaseType.Audit, (connector with { PrincipalCode = "QDOS" }).TypeToCreate);
     }
 
     private static CreateManualCaseRequest Request(string operationKey) => new(

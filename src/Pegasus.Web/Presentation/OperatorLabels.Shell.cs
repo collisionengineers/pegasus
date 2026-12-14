@@ -66,13 +66,27 @@ public static partial class OperatorLabels
     /// </summary>
     public static class WorkflowConfiguration
     {
+        public const string Profiles = "Workflow profiles";
+        public const string CreateAuditPrompt = "Create audit prompt";
+        public const string Always = "Always";
+        public const string OnTotalLoss = "On Total loss";
+        public const string Never = "Never";
         public const string RequiredBeforeReview = "Required before Review";
         public const string CasePo = "Case/PO";
         public const string ChasingAndDueTargets = "Chasing and due targets";
         public const string WhatsApp = "WhatsApp";
         public const string LabourRateCards = "Labour-rate cards";
-        public const string Instructions = "Instructions";
-        public const string Images = "Images";
+
+        // The workflow profiles, a row each, and the empty row that adds one.
+        public const string Profile = "Workflow profile";
+        public const string Principals = "Principals";
+        public const string Actions = "Actions";
+        public const string ProfileName = "Name";
+        public const string Add = "Add";
+        public const string Remove = "Remove";
+        public const string NameMissing = "Enter a name.";
+        public const string NameTaken = "That name is already used by a workflow profile.";
+
         public const string AddPToNewCasePo = "Add -p to new Case/PO";
 
         /// <summary>

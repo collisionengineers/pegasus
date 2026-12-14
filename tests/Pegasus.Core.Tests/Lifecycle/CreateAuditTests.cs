@@ -26,9 +26,9 @@ public sealed class CreateAuditTests
     [InlineData(CaseLifecycleState.ReportSent)]
     public void CreateAuditIsAllowedInEveryWorkingState(CaseLifecycleState state)
     {
-        Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state), PrimaryOnly()));
-        Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state), works: null));
-        Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state, sent: false), PrimaryOnly()));
+        Assert.Null(AuditPolicy.Refusal(CaseType.Inspection, Workflow(state), PrimaryOnly()));
+        Assert.Null(AuditPolicy.Refusal(CaseType.Inspection, Workflow(state), works: null));
+        Assert.Null(AuditPolicy.Refusal(CaseType.Inspection, Workflow(state, sent: false), PrimaryOnly()));
         Assert.Null(AuditPolicy.Refusal(CaseType.Audit, Workflow(state), PrimaryOnly()));
         Assert.Null(AuditPolicy.Refusal(CaseType.Audit, Workflow(state, sent: false), PrimaryOnly()));
     }
@@ -69,12 +69,38 @@ public sealed class CreateAuditTests
         Assert.Empty(AuditPolicy.OpenedFieldPaths(AuditPolicy.ResetsFor("repairable")));
     }
 
+    [Theory]
+    [InlineData(CaseLifecycleState.NotReady, false, true, false, true)]
+    [InlineData(CaseLifecycleState.Review, false, true, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, true, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, false, false, false)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, true, true, false)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, true, false, false)]
+    [InlineData(CaseLifecycleState.ReportSent, false, true, false, false)]
+    [InlineData(CaseLifecycleState.Held, false, true, false, false)]
+    [InlineData(CaseLifecycleState.CreatedInError, false, true, false, false)]
+    public void UndoNeedsAnOpenUnsentAuditOutsideHeld(
+        CaseLifecycleState state, bool archived, bool paired, bool sending, bool expected)
+    {
+        Assert.Equal(expected, AuditPolicy.CanUndo(state, archived, paired, sending));
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.ReportSent, true, CaseLifecycleState.ReportSent)]
+    [InlineData(CaseLifecycleState.ReportSent, false, CaseLifecycleState.ReportPreparation)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, CaseLifecycleState.ReportSent)]
+    [InlineData(CaseLifecycleState.Review, false, CaseLifecycleState.Review)]
+    [InlineData(CaseLifecycleState.NotReady, false, CaseLifecycleState.NotReady)]
+    public void UndoRestoresTheStandingPrimaryReport(
+        CaseLifecycleState previous, bool sent, CaseLifecycleState restored) =>
+        Assert.Equal(restored, AuditPolicy.RestoredState(previous, sent));
+
     [Fact]
     public void AHeldCaseIsRefused()
     {
         Assert.Equal(
             AuditRefusal.Held,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(CaseLifecycleState.Held), PrimaryOnly()));
+            AuditPolicy.Refusal(CaseType.Inspection, Workflow(CaseLifecycleState.Held), PrimaryOnly()));
     }
 
     [Theory]
@@ -85,22 +111,21 @@ public sealed class CreateAuditTests
     {
         Assert.Equal(
             AuditRefusal.Closed,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state), PrimaryOnly()));
+            AuditPolicy.Refusal(CaseType.Inspection, Workflow(state), PrimaryOnly()));
     }
 
     [Fact]
     public void EachOtherPreconditionHasItsOwnRefusal()
     {
-        Assert.Equal(
-            AuditRefusal.NotInspectionAndAudit,
+        Assert.Null(
             AuditPolicy.Refusal(CaseType.Inspection, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
         Assert.Equal(
-            AuditRefusal.NotInspectionAndAudit,
+            AuditRefusal.NoInstructedCase,
             AuditPolicy.Refusal(CaseType.Triage, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
         Assert.Null(
             AuditPolicy.Refusal(CaseType.Audit, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
         Assert.Equal(
-            AuditRefusal.GarageAudit,
+            AuditRefusal.FinalReportRequired,
             AuditPolicy.Refusal(
                 CaseType.Audit,
                 Workflow(CaseLifecycleState.ReportSent, auditWorkflow: AuditWorkflowKind.GarageAuthorisationAndInvoice),
@@ -108,28 +133,28 @@ public sealed class CreateAuditTests
         Assert.Equal(
             AuditRefusal.CreatedInError,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit, Workflow(CaseLifecycleState.CreatedInError), PrimaryOnly()));
+                CaseType.Inspection, Workflow(CaseLifecycleState.CreatedInError), PrimaryOnly()));
         Assert.Equal(
             AuditRefusal.Archived,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit,
+                CaseType.Inspection,
                 Workflow(CaseLifecycleState.ReportSent, archived: true),
                 PrimaryOnly()));
         Assert.Equal(
             AuditRefusal.AuditAlreadyExists,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit, Workflow(CaseLifecycleState.ReportPreparation), WithAudit()));
+                CaseType.Inspection, Workflow(CaseLifecycleState.ReportPreparation), WithAudit()));
         Assert.Equal(
             AuditRefusal.NoAssignedEngineer,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit,
+                CaseType.Inspection,
                 Workflow(CaseLifecycleState.ReportSent, assigned: false),
                 PrimaryOnly()));
     }
 
     [Theory]
-    [InlineData(AuditRefusal.NotInspectionAndAudit, "Only an Inspection + Audit or Audit case can have an audit created from it.")]
-    [InlineData(AuditRefusal.GarageAudit, "A garage audit cannot have an audit created from it.")]
+    [InlineData(AuditRefusal.NoInstructedCase, "The case was not found.")]
+    [InlineData(AuditRefusal.FinalReportRequired, "Send the final report first.")]
     [InlineData(AuditRefusal.CreatedInError, "A case recorded as created in error cannot have an audit created from it.")]
     [InlineData(AuditRefusal.Archived, "An archived case cannot have an audit created from it.")]
     [InlineData(AuditRefusal.AuditAlreadyExists, "This case already has its audit.")]
@@ -230,21 +255,21 @@ public sealed class CreateAuditTests
     {
         Assert.Equal(
             AuditRefusal.CreatedInError,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.CreatedInError, true, true, false));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.CreatedInError, true, true, false));
         Assert.Equal(
             AuditRefusal.Archived,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, true, true, false));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportSent, true, true, false));
         Assert.Equal(
             AuditRefusal.AuditAlreadyExists,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.Held, false, true, false));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.Held, false, true, false));
         Assert.Equal(
             AuditRefusal.Held,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.Held, false, false, false));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.Held, false, false, false));
         Assert.Equal(
             AuditRefusal.NoAssignedEngineer,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, false, false, false));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportSent, false, false, false));
         Assert.Null(
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, false, false, true));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportSent, false, false, true));
     }
 
     /// <summary>
@@ -269,10 +294,10 @@ public sealed class CreateAuditTests
         Assert.Equal(
             expected,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, true, limit));
+                CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, true, limit));
         Assert.Equal(
             expected,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(CaseLifecycleState.ReportPreparation), PrimaryOnly(), limit));
+            AuditPolicy.Refusal(CaseType.Inspection, Workflow(CaseLifecycleState.ReportPreparation), PrimaryOnly(), limit));
     }
 
     /// <summary>The rule never replaces a refusal the Case's own state gives, and names the rule it applies.</summary>
@@ -284,15 +309,15 @@ public sealed class CreateAuditTests
 
         Assert.Equal(
             AuditRefusal.Held,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.Held, false, false, true, never));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.Held, false, false, true, never));
         Assert.Equal(
             AuditRefusal.NoAssignedEngineer,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, false, never));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, false, never));
         Assert.Equal(
-            AuditRefusal.NotInspectionAndAudit,
+            AuditRefusal.ClaimSourceLimit,
             AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, true, never));
         Assert.Equal(
-            AuditRefusal.GarageAudit,
+            AuditRefusal.FinalReportRequired,
             AuditPolicy.Refusal(
                 CaseType.Audit,
                 CaseLifecycleState.ReportPreparation,
@@ -301,8 +326,13 @@ public sealed class CreateAuditTests
                 true,
                 never,
                 AuditWorkflowKind.GarageAuthorisationAndInvoice));
-        // Claim Source limits apply only to Inspection + Audit Cases, never to standalone Audits.
-        Assert.Null(
+        Assert.Null(AuditPolicy.Refusal(
+            CaseType.Audit, CaseLifecycleState.ReportSent, false, false, true,
+            auditWorkflow: AuditWorkflowKind.GarageAuthorisationAndInvoice, finalReportSent: true));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, AuditPolicy.Refusal(
+            CaseType.Audit, CaseLifecycleState.ReportSent, false, false, true, never,
+            AuditWorkflowKind.GarageAuthorisationAndInvoice, finalReportSent: true));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit,
             AuditPolicy.Refusal(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true, never));
         Assert.Equal("Audit not produced — Alder Direct rule (no audit on any Case).", never.Notice);
         Assert.Equal("Audit not produced — Bracken Brokers rule (no audit on Total loss).", totalLoss.Notice);
@@ -311,38 +341,21 @@ public sealed class CreateAuditTests
     }
 
     [Theory]
-    [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, true)]
-    [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", "repairable", "total_loss", true)]
-    [InlineData("pch-audit-only-ce-tl", CaseType.Audit, "PCH", null, "total_loss", true)]
-    [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", "repairable", false)]
-    [InlineData("pch-audit-open", CaseType.Audit, "PCH", null, null, false)]
-    [InlineData("pch-ia-ce-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false)]
-    [InlineData("pch-ia-orig-tl-only", CaseType.InspectionAndAudit, "PCH", "total_loss", "repairable", false)]
-    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false)]
-    [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false)]
-    [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false)]
-    [InlineData("qdos-ia-tl", CaseType.InspectionAndAudit, "QDOS", null, "total_loss", false)]
-    public void AuditStepRuleFollowsPchStandaloneAuditTotalLossRules(
-        string scenario,
-        CaseType caseType,
-        string principalCode,
-        string? primaryOriginalReportOutcome,
-        string? primaryAssessmentOutcome,
-        bool expected)
+    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.Always, null, null, true)]
+    [InlineData(CaseType.Inspection, "QDOS", CreateAuditPrompt.Never, "total_loss", "total_loss", false)]
+    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.OnTotalLoss, "total_loss", "repairable", true)]
+    [InlineData(CaseType.Inspection, "OTHER", CreateAuditPrompt.OnTotalLoss, null, "total_loss", true)]
+    [InlineData(CaseType.Inspection, "PCH", CreateAuditPrompt.OnTotalLoss, "total_loss", null, true)]
+    [InlineData(CaseType.Inspection, "PCH", CreateAuditPrompt.OnTotalLoss, null, "repairable", false)]
+    [InlineData(CaseType.Inspection, "QDOS", CreateAuditPrompt.Never, null, "total_loss", false)]
+    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Never, "total_loss", null, true)]
+    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Never, "repairable", "total_loss", true)]
+    [InlineData(CaseType.Audit, "PCH", CreateAuditPrompt.Always, "repairable", "repairable", false)]
+    [InlineData(CaseType.Audit, "QDOS", CreateAuditPrompt.Always, "total_loss", "total_loss", false)]
+    public void OnlyInspectionsTakeTheProfileAndPchStandaloneKeepsItsOwnStep(
+        CaseType caseType, string principalCode, CreateAuditPrompt prompt,
+        string? original, string? assessment, bool expected)
     {
-        Assert.NotEmpty(scenario);
-        var actual = AuditPolicy.TakesAuditStep(
-            caseType,
-            CaseLifecycleState.ReportPreparation,
-            archived: false,
-            hasAudit: false,
-            hasAssignedEngineer: true,
-            AuditWorkflowKind.OriginalEngineerReport,
-            principalCode,
-            primaryOriginalReportOutcome,
-            primaryAssessmentOutcome);
-        Assert.Equal(expected, actual);
-
         var workflow = Workflow(CaseLifecycleState.ReportPreparation, principalCode: principalCode);
         var frame = new CaseSectionFrame(
             new CaseSearchItem(
@@ -352,32 +365,25 @@ public sealed class CreateAuditTests
             ActiveEditLease: null,
             Works: PrimaryOnly())
         {
-            PrimaryOriginalReportOutcome = primaryOriginalReportOutcome,
-            PrimaryAssessmentOutcome = primaryAssessmentOutcome
+            CreateAuditPrompt = prompt,
+            PrimaryOriginalReportOutcome = original,
+            PrimaryAssessmentOutcome = assessment
         };
         Assert.Equal(expected, AuditPolicy.TakesAuditStep(frame));
-    }
-
-    [Fact]
-    public void AuditStepRuleStopsWhenPairedOrRefused()
-    {
+        Assert.False(AuditPolicy.TakesAuditStep(frame with { Works = WithAudit() }));
+        Assert.False(AuditPolicy.TakesAuditStep(frame with { Workflow = workflow with { State = CaseLifecycleState.Held } }));
+        Assert.False(AuditPolicy.TakesAuditStep(frame with { Workflow = workflow with { AssignedEngineerId = null } }));
         var never = new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false);
-        Assert.False(AuditPolicy.TakesAuditStep(
-            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, hasAudit: true, true,
-            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.TakesAuditStep(
-            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
-            AuditWorkflowKind.GarageAuthorisationAndInvoice, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.TakesAuditStep(
-            CaseType.Audit, CaseLifecycleState.Held, false, false, true,
-            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.TakesAuditStep(
-            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, hasAssignedEngineer: false,
-            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        // Claim Source limits apply only to Inspection + Audit Cases, so standalone Audits still take the audit step.
-        Assert.True(AuditPolicy.TakesAuditStep(
-            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
-            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", null, never));
+        Assert.Equal(expected, AuditPolicy.TakesAuditStep(frame with { AuditLimit = never }));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, AuditPolicy.Refusal(caseType, workflow, frame.Works, never));
+        if (caseType == CaseType.Audit)
+        {
+            Assert.False(AuditPolicy.TakesAuditStep(frame with
+            {
+                Workflow = workflow with { AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice },
+                FinalReportSent = true
+            }));
+        }
     }
 
     [Theory]

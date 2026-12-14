@@ -84,8 +84,6 @@ public sealed record CaseWorkflowConfiguration(
     public const int MinimumTargetDays = 0;
     public const int MaximumTargetDays = 365;
 
-    public bool RequireInstructions { get; init; } = true;
-    public bool RequireImages { get; init; } = true;
     public int ChaseIntervalDays { get; init; } = 7;
 
     /// <summary>An Unidentified item is due this many days after it was received.</summary>
@@ -149,52 +147,6 @@ public sealed record CaseWorkflowConfiguration(
     /// <summary>The offered lifetime Send starts selected.</summary>
     public int PhotoLinkDefaultLifetimeDays { get; init; } =
         Pegasus.Core.PhotoCapture.CaptureLimits.DefaultLifetimeDays;
-
-    /// <summary>
-    /// The Case requirement a Case with no mileage names on its way into
-    /// Review, on every route.
-    /// </summary>
-    public const string VehicleMileageRequirement = "Vehicle mileage";
-
-    /// <summary>
-    /// The Case requirement a Not ready Case with no registration names, and
-    /// which holds it there even when its mileage is recorded.
-    /// </summary>
-    public const string VehicleRegistrationRequirement = "Vehicle registration";
-
-    /// <summary>
-    /// The Case requirement a Garage authorisation and invoice Audit names on
-    /// its way into Review until a confirmed External estimate is filed.
-    /// </summary>
-    public const string ExternalEstimateRequirement = "External estimate";
-
-    /// <param name="facts">The Case's stored instruction and image facts.</param>
-    /// <param name="vehicleGate">
-    /// The Case's vehicle gate (<see cref="CaseCompletenessPolicy.VehicleGate"/>).
-    /// It is not configuration: no registration or no mileage keeps a Case
-    /// Not ready whatever the required items are.
-    /// </param>
-    public IReadOnlyList<string> MissingRequirements(CaseCompleteness facts, CaseVehicleGate vehicleGate)
-    {
-        ArgumentNullException.ThrowIfNull(facts);
-        List<string> missing = [];
-        if (RequireInstructions && !facts.InstructionComplete)
-        {
-            missing.Add("Instructions");
-        }
-        else
-        {
-            // While the instruction is incomplete its row already names the
-            // registration and the mileage among its missing items. They are
-            // named in the order they are asked for.
-            if (!vehicleGate.RegistrationRecorded) missing.Add(VehicleRegistrationRequirement);
-            if (!vehicleGate.MileageRecorded) missing.Add(VehicleMileageRequirement);
-        }
-        if (RequireImages && !facts.ImagesComplete) missing.Add("Images");
-        // Not configuration: it belongs to the Case's Audit workflow.
-        if (!vehicleGate.ExternalEstimateFiled) missing.Add(ExternalEstimateRequirement);
-        return missing;
-    }
 }
 
 public interface ICaseWorkflowConfiguration
@@ -351,9 +303,10 @@ public sealed class CaseEditLeaseExpiredException(Guid caseId, long caseVersion)
 /// the transition store inside its own transaction, so this is never a report
 /// of what a client claimed.
 /// </summary>
-public sealed class CaseReviewReadinessException(Guid caseId)
+/// <param name="reason">The refusal's own words; null where the instruction or the images are incomplete.</param>
+public sealed class CaseReviewReadinessException(Guid caseId, string? reason = null)
     : InvalidOperationException(
-        $"Case '{caseId}' requires complete instructions and images before Review.")
+        reason ?? $"Case '{caseId}' requires complete instructions and images before Review.")
 {
     public Guid CaseId { get; } = caseId;
 }

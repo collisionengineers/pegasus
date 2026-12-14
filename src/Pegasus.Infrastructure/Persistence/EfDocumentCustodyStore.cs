@@ -24,7 +24,7 @@ internal sealed class EfDocumentCustodyStore(
     IMemoryCache cache,
     IDocumentContentCachePublisher? cachePublisher = null,
     IIntakeQuarantineArtifactStore? quarantineArtifactStore = null) :
-    IAddCaseDocument,
+    IAddCaseDocumentStore,
     ISnapshotCaseVideo,
     IDownloadCaseDocument,
     IGetCaseDocumentMetadata,
@@ -46,6 +46,7 @@ internal sealed class EfDocumentCustodyStore(
     /// <summary>What a recognised Audatex estimate recorded on its Case.</summary>
     internal const string EstimateReadEventKind = "estimate_read";
     private const string DocumentTypePolicyVersion = "document-type-v1";
+    private const string OriginalReportRolePolicyVersion = "original-report-role-v2";
     /// <summary>The two history words an image tag writes on the case.</summary>
     internal const string ImageTaggedEventKind = "case_image_tagged";
     internal const string ImageUntaggedEventKind = "case_image_untagged";
@@ -86,8 +87,9 @@ internal sealed class EfDocumentCustodyStore(
         return new(ToOccurrence(replay.Occurrence), ToVersion(replay.Version), true);
     }
 
-    public async Task<AddCaseDocumentResult> ExecuteAsync(
+    public async Task<AddCaseDocumentResult> AddAsync(
         AddCaseDocumentCommand command,
+        OriginalReportRead? read,
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
@@ -109,14 +111,44 @@ internal sealed class EfDocumentCustodyStore(
             command.EditLeaseToken,
             timeProvider.GetUtcNow());
         var now = timeProvider.GetUtcNow();
+        var isOriginalReport = command.SemanticRole == DocumentSemanticRole.AuditReport;
+        if (isOriginalReport)
+        {
+            OriginalReportPolicy.RequireEligible(LifecycleStateOf(workflow), command.SemanticRole);
+        }
+        var firstReport = await OriginalReportValueStore.FirstAsync(context, workflow.Case, cancellationToken);
+        var contentHash = ComputeSha256(command.Content.Span);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, command, ComputeSha256(command.Content.Span), now,
+            context, contentStore, workflow, command, contentHash, now,
             cancellationToken, quarantineArtifactStore);
         var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {
             var beforeVersion = workflow.Version;
-            CaseMutationGuard.Complete(workflow);
+            if (isOriginalReport)
+            {
+                // Filed and marked by one act, in the one version an add takes.
+                var occurrence = context.Set<DocumentOccurrenceEntity>().Local
+                    .Single(item => item.Id == pending.Result.Occurrence.Id);
+                var applied = await ApplyOriginalReportAsync(
+                    context, workflow, occurrence, pending.Version, firstReport,
+                    read ?? OriginalReportRead.FailedForNow, now, cancellationToken);
+                FinishOriginalReport(
+                    context, workflow, occurrence, pending.Version, applied, command.Actor,
+                    command.OperationKey.Trim(),
+                    CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+                    {
+                        schemaVersion = 1,
+                        command.CaseId,
+                        command.OperationKey,
+                        contentHash
+                    })),
+                    OriginalReportRolePolicyVersion, OriginalReportHistoryLine(pending.Version), now);
+            }
+            else
+            {
+                CaseMutationGuard.Complete(workflow);
+            }
             if (confirmed && command.SemanticRole == DocumentSemanticRole.Image)
             {
                 await CompleteAddedImageIfNeededAsync(
@@ -130,6 +162,12 @@ internal sealed class EfDocumentCustodyStore(
                     cancellationToken);
             }
             await context.SaveChangesAsync(cancellationToken);
+            // A new version of a marked report is another document: the report
+            // it replaces is no longer one of the Case's.
+            if (!isOriginalReport)
+            {
+                await FollowFirstReportAsync(context, workflow, firstReport, now, cancellationToken);
+            }
             // A garage Audit's External estimate or Repair invoice moves the
             // Case in the same save, within the one version an upload takes,
             // as an image's completion does.
@@ -752,6 +790,7 @@ internal sealed class EfDocumentCustodyStore(
 
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
         var occurrence = await context.Set<DocumentOccurrenceEntity>()
             .SingleOrDefaultAsync(
                 value => value.CaseId == command.CaseId && value.Id == command.OccurrenceId,
@@ -777,33 +816,37 @@ internal sealed class EfDocumentCustodyStore(
             command.EditLeaseToken,
             timeProvider.GetUtcNow());
 
+        var now = timeProvider.GetUtcNow();
+        var firstReport = await OriginalReportValueStore.FirstAsync(context, workflow.Case, cancellationToken);
         version.IsLogicallyRemoved = true;
         version.IsCurrent = false;
         version.RemovalReason = command.Reason.Trim();
         version.RemovalOperationKey = command.OperationKey;
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Complete(workflow);
-        AddRemovalNote(context, workflow, command, beforeVersion, timeProvider.GetUtcNow());
+        AddRemovalNote(context, workflow, command, beforeVersion, now);
         await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
-            context, command.CaseId, occurrence.OperationKey, timeProvider.GetUtcNow(), cancellationToken);
+            context, command.CaseId, occurrence.OperationKey, now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
+        await FollowFirstReportAsync(context, workflow, firstReport, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
     Task<OriginalReportRecorded> IMarkAsOriginalReportStore.MarkAsOriginalReportAsync(
         MarkAsOriginalReportCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(
-            token => MarkAsOriginalReportOnceAsync(command, reading, token),
+            token => MarkAsOriginalReportOnceAsync(command, read, token),
             cancellationToken);
 
     private async Task<OriginalReportRecorded> MarkAsOriginalReportOnceAsync(
         MarkAsOriginalReportCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken)
     {
         OriginalReportPolicy.ValidateRequest(command);
+        ArgumentNullException.ThrowIfNull(read);
         var operationKey = command.OperationKey.Trim();
         var requestHash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
         {
@@ -861,22 +904,11 @@ internal sealed class EfDocumentCustodyStore(
             throw new InvalidOperationException(
                 "The document occurrence is unavailable.");
         }
-        OriginalReportPolicy.RequireEligible(
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-            LifecycleStateOf(workflow),
-            occurrence.SemanticRole);
+        OriginalReportPolicy.RequireEligible(LifecycleStateOf(workflow), occurrence.SemanticRole);
 
-        var existing = await CurrentAuditReports(context, command.CaseId)
-            .SingleOrDefaultAsync(cancellationToken);
-        if (existing is not null)
+        // Marking a marked report again changes nothing.
+        if (occurrence.SemanticRole == DocumentSemanticRole.AuditReport)
         {
-            if (existing.Id != occurrence.Id)
-            {
-                throw new InvalidOperationException(
-                    "A different document is already marked as the original report.");
-            }
-
             return new(
                 command.CaseId,
                 occurrence.Id,
@@ -886,7 +918,7 @@ internal sealed class EfDocumentCustodyStore(
 
         var result = await RecordOriginalReportAsync(
             context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
-            reading, "original-report-role-v2", OriginalReportHistoryLine(version), now, cancellationToken);
+            read, OriginalReportRolePolicyVersion, OriginalReportHistoryLine(version), now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
@@ -901,16 +933,17 @@ internal sealed class EfDocumentCustodyStore(
         ArgumentNullException.ThrowIfNull(assets);
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         var workflow = await context.CaseWorkflows.AsNoTracking()
-            .Include(value => value.Case)
+            .Include(value => value.Case).ThenInclude(item => item.Principal)
             .SingleOrDefaultAsync(value => value.CaseId == caseId, cancellationToken);
-        if (workflow is null || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        if (workflow is null || !await AwaitsRecognitionAsync(context, workflow, receiptId, cancellationToken))
         {
-            return new(false, []);
+            return new(false, [], IsStandaloneAudit: false);
         }
 
+        var isAudit = CaseTypeCodes.Parse(workflow.Case.Type) == CaseType.Audit;
         if (assets.Count == 0)
         {
-            return new(true, []);
+            return new(true, [], isAudit);
         }
 
         // The receipt's files are found on the Case by the hash of their bytes,
@@ -939,24 +972,25 @@ internal sealed class EfDocumentCustodyStore(
                     .Where(item => assetsByHash.ContainsKey(item.Sha256.Trim().ToLowerInvariant()))
                     .Select(item => new FiledOriginalReportCandidate(
                         assetsByHash[item.Sha256.Trim().ToLowerInvariant()], item.OccurrenceId, item.VersionId))
-            ]);
+            ],
+            isAudit);
     }
 
     Task<OriginalReportRecorded?> IRecogniseOriginalReportStore.RecordRecognisedAsync(
         RecordRecognisedOriginalReport command,
-        OriginalReportReading reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync<OriginalReportRecorded?>(
-            token => RecordRecognisedOnceAsync(command, reading, token),
+            token => RecordRecognisedOnceAsync(command, read, token),
             cancellationToken);
 
     private async Task<OriginalReportRecorded?> RecordRecognisedOnceAsync(
         RecordRecognisedOriginalReport command,
-        OriginalReportReading reading,
+        OriginalReportRead read,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(reading);
+        ArgumentNullException.ThrowIfNull(read);
         StaffAuthorization.Require(command.Actor, StaffAccessRight.ExecuteSystemWork);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.OperationKey);
         var operationKey = command.OperationKey.Trim();
@@ -995,7 +1029,7 @@ internal sealed class EfDocumentCustodyStore(
         // records nothing.
         var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
         if (authority?.Workflow is not { } workflow
-            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+            || !await AwaitsRecognitionAsync(context, workflow, command.IntakeReceiptId, cancellationToken))
         {
             return null;
         }
@@ -1028,11 +1062,12 @@ internal sealed class EfDocumentCustodyStore(
                 "Original report recognition is waiting for the Case editor.");
         }
 
-        var result = await RecordOriginalReportAsync(
-            context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
-            reading, "original-report-recognition-v1", OriginalReportHistoryLine(version), now, cancellationToken);
+        OriginalReportRecorded result;
         try
         {
+            result = await RecordOriginalReportAsync(
+                context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
+                read, "original-report-recognition-v1", OriginalReportHistoryLine(version), now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException exception)
@@ -1072,7 +1107,7 @@ internal sealed class EfDocumentCustodyStore(
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
         var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
         if (authority?.Workflow is not { } workflow
-            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+            || !await AwaitsRecognitionAsync(context, workflow, command.IntakeReceiptId, cancellationToken))
         {
             return;
         }
@@ -1206,10 +1241,10 @@ internal sealed class EfDocumentCustodyStore(
 
     Task ISetDocumentTypeStore.SetDocumentTypeAsync(
         SetDocumentTypeCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead? read,
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(
-            token => SetDocumentTypeOnceAsync(command, reading, token),
+            token => SetDocumentTypeOnceAsync(command, read, token),
             cancellationToken);
 
     /// <summary>
@@ -1221,7 +1256,7 @@ internal sealed class EfDocumentCustodyStore(
     /// </summary>
     private async Task SetDocumentTypeOnceAsync(
         SetDocumentTypeCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead? read,
         CancellationToken cancellationToken)
     {
         DocumentTypePolicy.Validate(command);
@@ -1279,20 +1314,10 @@ internal sealed class EfDocumentCustodyStore(
 
         if (command.NewRole == DocumentSemanticRole.AuditReport)
         {
-            OriginalReportPolicy.RequireEligible(
-                CaseTypeCodes.Parse(workflow.Case.Type),
-                PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-                LifecycleStateOf(workflow),
-                occurrence.SemanticRole);
-            if (await CurrentAuditReports(context, command.CaseId).AnyAsync(cancellationToken))
-            {
-                throw new InvalidOperationException(
-                    "A different document is already marked as the original report.");
-            }
-
+            OriginalReportPolicy.RequireEligible(LifecycleStateOf(workflow), occurrence.SemanticRole);
             await RecordOriginalReportAsync(
                 context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
-                reading, DocumentTypePolicyVersion, reason, now, cancellationToken);
+                read ?? OriginalReportRead.FailedForNow, DocumentTypePolicyVersion, reason, now, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return;
@@ -1306,7 +1331,12 @@ internal sealed class EfDocumentCustodyStore(
                 : null;
         var beforeVersion = workflow.Version;
         var beforeRole = occurrence.SemanticRole;
+        var firstReport = beforeRole == DocumentSemanticRole.AuditReport
+            ? await OriginalReportValueStore.FirstAsync(context, workflow.Case, cancellationToken)
+            : null;
         occurrence.SemanticRole = command.NewRole;
+        // Its values stay with it, and come back if it is marked again.
+        occurrence.OriginalReportMarkedAtUtc = null;
         CaseMutationGuard.Complete(workflow);
         CaseMutationHistory.Add(
             context,
@@ -1345,10 +1375,10 @@ internal sealed class EfDocumentCustodyStore(
         // type stales the report as a new file would.
         if ((beforeRole == DocumentSemanticRole.RepairInvoice
                 || command.NewRole == DocumentSemanticRole.RepairInvoice)
-            && CaseGarage.Applies(workflow.Case))
+            && CaseGarage.Applies(workflow.Case.Type, workflow.Case.AuditWorkflow))
         {
-            await EfCaseReportGenerationStore.MarkStaleAsync(
-                context, command.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, command.CaseId, command.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
         }
         if (reportImagesBefore is null)
         {
@@ -1359,6 +1389,7 @@ internal sealed class EfDocumentCustodyStore(
             await SaveStalingChangedReportImagesAsync(
                 context, command.CaseId, reportImagesBefore, now, cancellationToken);
         }
+        await FollowFirstReportAsync(context, workflow, firstReport, now, cancellationToken);
         // The move is its own Case change, after the type's.
         if (EndsGarageWait(command.NewRole)
             && await EfCaseWorkflowStore.EndGarageWaitAsync(
@@ -1436,6 +1467,7 @@ internal sealed class EfDocumentCustodyStore(
         var retyped = new List<(Guid Id, DocumentSemanticRole Before)>();
         if (reading.HeaderType is { } headerType)
         {
+            DocumentTypePolicy.RequireFilingType(headerType);
             var caseKey = candidate.CaseId.ToString("D");
             var occurrences = await context.Set<DocumentOccurrenceEntity>()
                 .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
@@ -1518,11 +1550,10 @@ internal sealed class EfDocumentCustodyStore(
         $"Original report: {version.FileName}";
 
     /// <summary>
-    /// Records <paramref name="occurrence"/> as the Case's original report —
+    /// Records <paramref name="occurrence"/> as an original report of the Case:
     /// the one body a staff Mark, a recognition and a change of type to Audit
-    /// report share: the role, the Original report cells, the empty Case
-    /// mileage and the Inspection date filled from its own reading, the Case version and the history
-    /// line, which a change of type gives as the reason typed for it.
+    /// report share. A change of type gives the reason typed for it as the
+    /// history line.
     /// </summary>
     private static async Task<OriginalReportRecorded> RecordOriginalReportAsync(
         PegasusDbContext context,
@@ -1532,53 +1563,138 @@ internal sealed class EfDocumentCustodyStore(
         ActionActor actor,
         string operationKey,
         string requestHash,
-        OriginalReportReading? reading,
+        OriginalReportRead read,
         string policyVersion,
         string historyLine,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var beforeVersion = workflow.Version;
+        var firstReport = await OriginalReportValueStore.FirstAsync(context, workflow.Case, cancellationToken);
+        var applied = await ApplyOriginalReportAsync(
+            context, workflow, occurrence, version, firstReport, read, now, cancellationToken);
+        return FinishOriginalReport(
+            context, workflow, occurrence, version, applied, actor, operationKey, requestHash,
+            policyVersion, historyLine, now);
+    }
+
+    /// <summary>
+    /// What marking a report changed: the type it had, and each Case value it
+    /// filled with the one before.
+    /// </summary>
+    private sealed record AppliedOriginalReport(
+        DocumentSemanticRole BeforeRole,
+        Dictionary<string, (string? Before, string? After)> Filled,
+        string? ReplacedInspectionDate);
+
+    /// <summary>
+    /// Marks the document and keeps what it printed. Third-party
+    /// original-report facts, mileage and Inspection date belong exclusively
+    /// to a standalone Audit's primary work (whose id is the Case id), even
+    /// after Create audit adds a second Audit work, and only its first marked
+    /// report gives them; every other marked report keeps its own values
+    /// beside it. A report marked before comes back with the values it was
+    /// left with. A reading of any other bytes fills nothing.
+    /// <paramref name="firstBefore"/> is the first report before the act,
+    /// whose own changes, a new document's rows among them, may be unsaved.
+    /// </summary>
+    private static async Task<AppliedOriginalReport> ApplyOriginalReportAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        DocumentOccurrenceEntity occurrence,
+        DocumentVersionEntity version,
+        FirstOriginalReport? firstBefore,
+        OriginalReportRead read,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         var beforeRole = occurrence.SemanticRole;
         occurrence.SemanticRole = DocumentSemanticRole.AuditReport;
-        // Third-party original-report facts, mileage and inspection date belong
-        // exclusively to the standalone Audit Case's primary work (whose id is
-        // the Case id), even after Create audit adds a second Audit work. A
-        // reading of any other bytes fills nothing from the report.
-        var workId = workflow.CaseId;
-        var markedReading = reading is not null
-            && string.Equals(reading.Sha256, version.Sha256, StringComparison.OrdinalIgnoreCase)
-                ? reading
-                : null;
-        var filled = (await OriginalReportPrefillWriter.ApplyAsync(
-                context,
-                workId,
-                markedReading,
-                workflow.Case.StandaloneAuditAssessment is { } verdict ? AuditAssessmentCode.Parse(verdict) : null,
-                now,
-                cancellationToken))
-            .ToDictionary(item => item.Key, item => (Before: item.Value.Before, After: (string?)item.Value.After), StringComparer.Ordinal);
-        // Keep both the previous and resulting mileage beside the report cells.
-        foreach (var (fieldName, value) in await FillReportMileageAsync(
-                     context, workflow, workId, version, markedReading, now, cancellationToken))
+        occurrence.OriginalReportMarkedAtUtc = await OriginalReportValueStore.NextMarkTimeAsync(
+            context, workflow.CaseId, now, cancellationToken);
+        await context.SaveChangesAsync(cancellationToken);
+
+        var keptDetails = await OriginalReportValueStore.KeptDetailsAsync(context, occurrence.Id, cancellationToken);
+        var first = await OriginalReportValueStore.SettleFirstReportAsync(
+            context, workflow.Case, firstBefore, now, cancellationToken);
+        var isFirst = first?.OccurrenceId == occurrence.Id;
+        var ownRead = read.ForBytes(version.Sha256);
+        var filled = new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal);
+        if (isFirst)
         {
-            filled[fieldName] = value;
+            foreach (var (path, value) in await OriginalReportPrefillWriter.ApplyAsync(
+                         context,
+                         workflow.CaseId,
+                         ownRead.Reading,
+                         OriginalReportValueStore.DeclaredVerdict(workflow.Case),
+                         keptDetails,
+                         now,
+                         cancellationToken))
+            {
+                filled[path] = value;
+            }
         }
-        // The report's date is the Audit's Inspection date. A generated report
-        // prints it, so one made before this date no longer stands.
-        var inspected = await FillReportInspectionDateAsync(
-            context, workId, version, markedReading, cancellationToken);
-        if (inspected is { } dated)
+        if (occurrence.OriginalReportReadState != OriginalReportReadState.Read)
         {
-            filled[CaseDataFieldNames.InspectionDate] = dated;
+            await OriginalReportValueStore.RecordReadAsync(
+                context, occurrence, ownRead, withDetails: !isFirst, now, cancellationToken);
+        }
+        await context.SaveChangesAsync(cancellationToken);
+
+        string? replacedInspectionDate = null;
+        if (first != firstBefore)
+        {
+            // The first report's date is the Audit's Inspection date, whether
+            // this report is now first or, as a new version of the one that
+            // was, made the next one first. A generated report prints it, so
+            // one made before this date no longer stands.
+            if (await OriginalReportValueStore.FillInspectionDateAsync(
+                    context, workflow.Case, first, now, cancellationToken) is { } dated)
+            {
+                filled[CaseDataFieldNames.InspectionDate] = dated;
+                replacedInspectionDate = dated.Before;
+            }
+        }
+        if (isFirst)
+        {
+            // Keep both the previous and resulting mileage beside the report cells.
+            if (OriginalReportPolicy.GivesMileageAndInspectionDate(
+                    CaseTypeCodes.Parse(workflow.Case.Type),
+                    PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow)))
+            {
+                foreach (var (fieldName, value) in await FillReportMileageAsync(
+                             context, workflow, workflow.CaseId, version, ownRead.Reading, now, cancellationToken))
+                {
+                    filled[fieldName] = value;
+                }
+            }
+        }
+        // A Garage authorisation and invoice Audit's Repair invoice decides
+        // whether its report is the initial one, so taking that type away
+        // stales the report, as any other change of it does.
+        if (beforeRole == DocumentSemanticRole.RepairInvoice && CaseGarage.Applies(workflow.Case.Type, workflow.Case.AuditWorkflow))
+        {
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(
-                context,
-                workflow.CaseId,
-                workId,
-                CaseReportStaleReasons.AssessmentFactsChanged,
-                now,
-                cancellationToken);
+                context, workflow.CaseId, workflow.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
         }
+
+        return new(beforeRole, filled, replacedInspectionDate);
+    }
+
+    /// <summary>The marking's one Case version, history line and replayable result.</summary>
+    private static OriginalReportRecorded FinishOriginalReport(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        DocumentOccurrenceEntity occurrence,
+        DocumentVersionEntity version,
+        AppliedOriginalReport applied,
+        ActionActor actor,
+        string operationKey,
+        string requestHash,
+        string policyVersion,
+        string historyLine,
+        DateTimeOffset now)
+    {
+        var beforeVersion = workflow.Version;
         // A Mark by staff or the Automation Actor is made under the lease and
         // ends it; a recognition is system work and leaves whoever is editing
         // their lease.
@@ -1595,7 +1711,7 @@ internal sealed class EfDocumentCustodyStore(
             occurrence.Id,
             version.FileName,
             workflow.Version,
-            inspected?.Before);
+            applied.ReplacedInspectionDate);
         CaseMutationHistory.Add(
             context,
             workflow,
@@ -1609,14 +1725,14 @@ internal sealed class EfDocumentCustodyStore(
             JsonSerializer.Serialize(new
             {
                 occurrence.Id,
-                SemanticRole = beforeRole.ToString(),
-                Fields = filled.ToDictionary(item => item.Key, item => item.Value.Before)
+                SemanticRole = applied.BeforeRole.ToString(),
+                Fields = applied.Filled.ToDictionary(item => item.Key, item => item.Value.Before)
             }),
             JsonSerializer.Serialize(new
             {
                 occurrence.Id,
                 SemanticRole = occurrence.SemanticRole.ToString(),
-                Fields = filled.ToDictionary(item => item.Key, item => (string?)item.Value.After)
+                Fields = applied.Filled.ToDictionary(item => item.Key, item => item.Value.After)
             }),
             policyVersion,
             now);
@@ -1627,28 +1743,31 @@ internal sealed class EfDocumentCustodyStore(
     }
 
     /// <summary>
-    /// Gives the work the recorded report's date as its Inspection date
-    /// (<see cref="OriginalReportPrefillWriter.FillInspectionDate"/>).
+    /// After a saved act that may have taken the first marked report away: the
+    /// Audit's cells and its Inspection date follow the report now first.
+    /// <paramref name="firstBefore"/> is null when no marked report can have
+    /// been the first, and nothing is read.
     /// </summary>
-    private static async Task<(string? Before, string After)?> FillReportInspectionDateAsync(
+    private static async Task FollowFirstReportAsync(
         PegasusDbContext context,
-        Guid workId,
-        DocumentVersionEntity version,
-        OriginalReportReading? reading,
+        CaseWorkflowEntity workflow,
+        FirstOriginalReport? firstBefore,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (OriginalReportPrefillPolicy.InspectionDate(reading) is null)
+        if (firstBefore is null)
         {
-            return null;
+            return;
         }
 
-        // Tracked, so the field the fill adds or changes is saved with the rest.
-        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
-        return snapshot is null
-            ? null
-            : OriginalReportPrefillWriter.FillInspectionDate(
-                snapshot, reading, version.Id.ToString("D"), version.FileName);
+        var first = await OriginalReportValueStore.SettleFirstReportAsync(
+            context, workflow.Case, firstBefore, now, cancellationToken);
+        if (first != firstBefore
+            && await OriginalReportValueStore.FillInspectionDateAsync(
+                context, workflow.Case, first, now, cancellationToken) is not null)
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
     }
 
     /// <summary>
@@ -1735,21 +1854,25 @@ internal sealed class EfDocumentCustodyStore(
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(
                 context, workflow.CaseId, workId, freshness.ReasonCode!, now, cancellationToken);
         }
-        if (applied && workId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+        if (applied && workId == workflow.CaseId)
         {
-            CaseInstructionCompleteness.CompleteIfPresent(snapshot);
             await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
         }
         return filled;
     }
 
-    /// <summary>The Case's current, not removed document with the Audit report role.</summary>
+    /// <summary>The Case's current, not removed documents with the Audit report role.</summary>
     internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(PegasusDbContext context, Guid caseId) =>
+        CurrentAuditReports(context).Where(item => item.CaseId == caseId);
+
+    /// <summary>A mark counts immediately. A Worker reading from storage needs the confirmed version.</summary>
+    internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(
+        PegasusDbContext context, bool confirmedOnly = false) =>
         from item in context.Set<DocumentOccurrenceEntity>()
         join itemVersion in context.Set<DocumentVersionEntity>()
             on item.VersionId equals itemVersion.Id
-        where item.CaseId == caseId
-            && item.SemanticRole == DocumentSemanticRole.AuditReport
+        where item.SemanticRole == DocumentSemanticRole.AuditReport
+            && (!confirmedOnly || itemVersion.CustodyStatus == DocumentCustodyStatus.Confirmed)
             && itemVersion.IsCurrent
             && !itemVersion.IsLogicallyRemoved
         select item;
@@ -1757,6 +1880,7 @@ internal sealed class EfDocumentCustodyStore(
     private static async Task<bool> AwaitsRecognitionAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
+        Guid receiptId,
         CancellationToken cancellationToken) =>
         OriginalReportPolicy.AwaitsRecognition(
             CaseTypeCodes.Parse(workflow.Case.Type),
@@ -1764,7 +1888,8 @@ internal sealed class EfDocumentCustodyStore(
             LifecycleStateOf(workflow),
             workflow.ArchivedAtUtc is not null,
             workflow.Case.StandaloneAuditEvidenceId,
-            await CurrentAuditReports(context, workflow.CaseId).AnyAsync(cancellationToken));
+            await CurrentAuditReports(context, workflow.CaseId).AnyAsync(cancellationToken),
+            workflow.Case.OriginIntakeReceiptId == receiptId ? workflow.Case.Principal.Code : null);
 
     private static CaseLifecycleState LifecycleStateOf(CaseWorkflowEntity workflow) =>
         Enum.TryParse<CaseLifecycleState>(workflow.State, out var parsedState)
@@ -2495,6 +2620,7 @@ internal sealed class EfDocumentCustodyStore(
         CancellationToken cancellationToken,
         bool markSourceDocumentChanged = true)
     {
+        DocumentTypePolicy.RequireFilingType(command.SemanticRole);
         var document = await context.Set<CaseDocumentEntity>()
             .SingleOrDefaultAsync(
                 value => value.CaseId == command.CaseId

@@ -7,9 +7,8 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Core.Lifecycle;
 
 /// <summary>
-/// Create audit: an Inspection + Audit Case, or a standalone Audit Case on the
-/// Original engineer report workflow, gains its Audit work under the same Case,
-/// whether or not its first report has been sent. The primary work's data is
+/// Every instructed Case can gain Audit work under its own reference.
+/// Only a garage Audit needs its final report sent first. The primary data is
 /// copied into the Audit work, with the decisions <see cref="AuditPolicy.ResetsFor"/>
 /// names left open for the Audit to make again; the Case moves straight to
 /// Report preparation with the same Engineers, and the Audit report is
@@ -37,7 +36,7 @@ public sealed record CreateAuditResult(
 /// What the store committed: the result and the custody work item that
 /// creates the Audit's <c>a.</c> folder, published after the commit.
 /// </summary>
-public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId);
+public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId, bool PublishCustody = true);
 
 /// <summary>
 /// The Inspection decisions the Audit's copy starts without, so that the
@@ -56,8 +55,8 @@ public sealed record AuditStartingResets(bool OpenValuation, bool ClearSalvageVa
 
 public enum AuditRefusal
 {
-    NotInspectionAndAudit,
-    GarageAudit,
+    NoInstructedCase,
+    FinalReportRequired,
     CreatedInError,
     Archived,
     AuditAlreadyExists,
@@ -107,9 +106,9 @@ public static class ClaimSourceAuditReportsPolicy
 }
 
 /// <summary>
-/// The Claim Source rule that applies to one Inspection + Audit Case: the
+/// The Claim Source rule that applies to an instructed Case: the
 /// Claim Source it names, that Claim Source's setting and whether the
-/// Inspection's outcome is a total loss. Only a Claim Source whose setting is
+/// primary CE outcome is a total loss. Only a Claim Source whose setting is
 /// not <see cref="ClaimSourceAuditReports.Allow"/> yields one.
 /// </summary>
 public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditReports Setting, bool TotalLoss)
@@ -145,18 +144,31 @@ public static class AuditPolicy
     private const string AuditStepPrincipalCode = "PCH";
     private const string TotalLossOutcomeCode = "total_loss";
 
-    /// <summary>
-    /// Why the Case cannot have its Audit created, or null when it can: an
-    /// Inspection + Audit Case or a standalone Audit Case on the Original
-    /// engineer report workflow, not Created in error or archived, with no
-    /// Audit work yet, in work (never Held, never under a closed disposition)
-    /// and with an assigned Engineer, and not withheld by the rule of the
-    /// Claim Source it names (<paramref name="limit"/>, which applies to
-    /// Inspection + Audit Cases only and is asked after every other refusal).
-    /// Whether the primary report has been sent does not matter.
-    /// </summary>
+    /// <summary>Anyone who may act on the Case can undo its unsent Audit outside a hold.</summary>
+    public static bool CanUndo(
+        CaseLifecycleState state, bool archived, bool hasAudit, bool sentOrSending) =>
+        hasAudit && !sentOrSending && !archived
+        && state is not (CaseLifecycleState.Held or CaseLifecycleState.ReportSent)
+        && !CaseLifecycleRules.IsTerminal(state);
+
+    /// <summary>The primary may have been sent, or its mark withdrawn, since Create audit.</summary>
+    public static CaseLifecycleState RestoredState(CaseLifecycleState beforeCreate, bool primarySent) =>
+        primarySent ? CaseLifecycleState.ReportSent
+        : beforeCreate == CaseLifecycleState.ReportSent ? CaseLifecycleState.ReportPreparation
+        : beforeCreate;
+
+    public static string UndoHistoryLine(string auditReference, string actorName) =>
+        $"Audit {auditReference} undone by {actorName}";
+
+    public static bool OffersCreate(CaseType type) =>
+        type is CaseType.Inspection or CaseType.Audit;
+
     public static AuditRefusal? Refusal(
-        CaseType caseType, CaseWorkflowRecord workflow, CaseWorkSet? works, CaseAuditLimit? limit = null)
+        CaseType caseType,
+        CaseWorkflowRecord workflow,
+        CaseWorkSet? works,
+        CaseAuditLimit? limit = null,
+        bool finalReportSent = false)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         return Refusal(
@@ -166,13 +178,11 @@ public static class AuditPolicy
             works?.HasAudit == true,
             workflow.AssignedEngineerId is not null,
             limit,
-            workflow.AuditWorkflow);
+            workflow.AuditWorkflow,
+            finalReportSent);
     }
 
-    /// <summary>
-    /// The same rule asked of the facts the store reads under its lock, so the
-    /// refusal and its order are one.
-    /// </summary>
+    /// <summary>Actions and the command under lock use the same facts, independently of the profile.</summary>
     public static AuditRefusal? Refusal(
         CaseType caseType,
         CaseLifecycleState state,
@@ -180,16 +190,12 @@ public static class AuditPolicy
         bool hasAudit,
         bool hasAssignedEngineer,
         CaseAuditLimit? limit = null,
-        AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport)
+        AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
+        bool finalReportSent = false)
     {
-        if (caseType is not (CaseType.InspectionAndAudit or CaseType.Audit))
+        if (!OffersCreate(caseType))
         {
-            return AuditRefusal.NotInspectionAndAudit;
-        }
-
-        if (caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice)
-        {
-            return AuditRefusal.GarageAudit;
+            return AuditRefusal.NoInstructedCase;
         }
 
         if (state == CaseLifecycleState.CreatedInError)
@@ -222,78 +228,56 @@ public static class AuditPolicy
             return AuditRefusal.NoAssignedEngineer;
         }
 
-        // The Claim Source's rule applies only to Inspection + Audit Cases and
-        // is asked last: every refusal above is about the Case's own state and
-        // holds whatever the Claim Source says.
-        if (caseType == CaseType.InspectionAndAudit && limit?.Withholds == true)
+        if (caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
+            && !finalReportSent)
         {
-            return AuditRefusal.ClaimSourceLimit;
+            return AuditRefusal.FinalReportRequired;
         }
 
-        return null;
+        return limit?.Withholds == true ? AuditRefusal.ClaimSourceLimit : null;
     }
 
     /// <summary>
-    /// Whether an unpaired PCH standalone Audit Case takes the Create audit
-    /// Next action step once its first report is stored and unsent (the same
-    /// moment and control as Inspection + Audit; operator, 7 December 2026):
-    /// eligible for Create audit, Principal is PCH, standalone Audit on the
-    /// Original engineer report workflow, and either the primary original
-    /// report's outcome or Collision Engineers' outcome is Total loss. Never
-    /// reads vehicle-history previous total loss. Inspection + Audit Cases
-    /// already take that step whatever their outcome.
+    /// Inspections take the Principal's current prompt. PCH's standalone
+    /// Original engineer report Audit keeps its separate Total loss step.
+    /// </summary>
+    public static CreateAuditPrompt EffectivePrompt(
+        CaseType type, AuditWorkflowKind workflow, string? principalCode, CreateAuditPrompt profile) => type switch
+    {
+        CaseType.Inspection => profile,
+        CaseType.Audit when workflow == AuditWorkflowKind.OriginalEngineerReport
+            && string.Equals(principalCode, AuditStepPrincipalCode, StringComparison.OrdinalIgnoreCase)
+            => CreateAuditPrompt.OnTotalLoss,
+        _ => CreateAuditPrompt.Never
+    };
+
+    /// <summary>
+    /// Whether Create audit would be suggested at delivery, before applying
+    /// the Claim Source's rule. Only then can that rule give a notice beside Send.
     /// </summary>
     public static bool TakesAuditStep(CaseSectionFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        return TakesAuditStep(
-            frame.Summary.CaseType,
-            frame.Workflow.State,
-            frame.Workflow.Archive is not null,
-            frame.Works?.HasAudit == true,
-            frame.Workflow.AssignedEngineerId is not null,
-            frame.Workflow.AuditWorkflow,
-            frame.Workflow.Identity.PrincipalCode,
-            frame.PrimaryOriginalReportOutcome,
-            frame.PrimaryAssessmentOutcome,
-            frame.AuditLimit);
-    }
-
-    public static bool TakesAuditStep(
-        CaseType caseType,
-        CaseLifecycleState state,
-        bool archived,
-        bool hasAudit,
-        bool hasAssignedEngineer,
-        AuditWorkflowKind auditWorkflow,
-        string? principalCode,
-        string? primaryOriginalReportOutcome,
-        string? primaryAssessmentOutcome,
-        CaseAuditLimit? limit = null)
-    {
-        if (caseType != CaseType.Audit)
+        if (Refusal(frame.Summary.CaseType, frame.Workflow, frame.Works) is not null)
         {
             return false;
         }
 
-        if (Refusal(caseType, state, archived, hasAudit, hasAssignedEngineer, limit, auditWorkflow) is not null)
+        return EffectivePrompt(
+            frame.Summary.CaseType, frame.Workflow.AuditWorkflow,
+            frame.Workflow.Identity.PrincipalCode, frame.CreateAuditPrompt) switch
         {
-            return false;
-        }
-
-        if (!string.Equals(principalCode, AuditStepPrincipalCode, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return string.Equals(primaryOriginalReportOutcome, TotalLossOutcomeCode, StringComparison.Ordinal)
-            || string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal);
+            CreateAuditPrompt.Always => true,
+            CreateAuditPrompt.OnTotalLoss => frame.PrimaryOriginalReportOutcome == TotalLossOutcomeCode
+                || frame.PrimaryAssessmentOutcome == TotalLossOutcomeCode,
+            _ => false
+        };
     }
 
     public static string Message(AuditRefusal refusal, CaseAuditLimit? limit = null) => refusal switch
     {
-        AuditRefusal.NotInspectionAndAudit => "Only an Inspection + Audit or Audit case can have an audit created from it.",
-        AuditRefusal.GarageAudit => "A garage audit cannot have an audit created from it.",
+        AuditRefusal.NoInstructedCase => "The case was not found.",
+        AuditRefusal.FinalReportRequired => "Send the final report first.",
         AuditRefusal.CreatedInError => "A case recorded as created in error cannot have an audit created from it.",
         AuditRefusal.Archived => "An archived case cannot have an audit created from it.",
         AuditRefusal.AuditAlreadyExists => "This case already has its audit.",
@@ -395,7 +379,7 @@ public sealed class CreateAudit(
         var outcome = await _store.CreateAsync(
             request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken },
             cancellationToken);
-        if (!outcome.Result.IsReplay)
+        if (!outcome.Result.IsReplay && outcome.PublishCustody)
         {
             await _committedExternalWorkPublisher.PublishAsync(outcome.CustodyWorkId, cancellationToken);
         }

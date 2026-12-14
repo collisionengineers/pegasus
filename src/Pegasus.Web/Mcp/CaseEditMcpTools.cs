@@ -49,6 +49,7 @@ internal sealed record SignOffEngineerVocabularyItem(
 
 internal sealed record VocabularyToolResult(
     IReadOnlyList<AssessmentFieldVocabularyItem> AssessmentFields,
+    [property: Description("The values kept for each document marked as an original report: what pegasus_case_update_details originalReportValues accepts, and those it does not.")] IReadOnlyList<AssessmentFieldVocabularyItem> OriginalReportFields,
     IReadOnlyList<CodeMeaningItem> EstimateLineTypes,
     IReadOnlyList<CodeMeaningItem> EstimateEvidenceLabels,
     IReadOnlyList<string> RepairerVatStatuses,
@@ -106,7 +107,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, vehicle identity and mileage, inspection and the Sign-off Engineer. Omit a value to leave it as it is; send an empty string to clear a text or date value. Values not named are never changed. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
+    [Description("Edits the Case facts staff edit on the Case page: claimant, claim, accident, VAT status, repairer (typed, or linked to a directory Repairer), claim source (a directory Claim source) and its contact for this Case, Principal and Claim source notes, due by, vehicle identity and mileage, inspection and the Sign-off Engineer; and the values of one document marked as an original report. Omit a value to leave it as it is; send an empty string to clear a text or date value. Values not named are never changed. Needs the expected case version. Dates are yyyy-MM-dd. Every Case's inspection type is Image Based Assessment; inspectionAddress is Inspect at, a place or the words 'Image Based Assessment'. Assessment fields (outcome, roadworthiness, values, damage and the rest) are written with pegasus_assessment_update.")]
     public async Task<CaseUpdateDetailsToolResult> UpdateDetailsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -140,6 +141,8 @@ internal sealed class CaseEditMcpTools(
         [Description("Inspection date, yyyy-MM-dd; the report prints it as the date the damage was assessed.")] string? inspectionDate = null,
         [Description("Inspection deadline, yyyy-MM-dd.")] string? inspectionDeadline = null,
         [Description("The Sign-off Engineer's staff identifier, from pegasus_vocabulary_get signOffEngineers. Naming the engineer the Case already shows records nothing. The empty identifier 00000000-0000-0000-0000-000000000000 removes the recorded pick, so the default applies again.")] Guid? signOffEngineerId = null,
+        [Description("The marked original report originalReportValues belongs to: its document occurrence, from pegasus_case_get originalReports.")] Guid? originalReportOccurrenceId = null,
+        [Description("Values of that report to change, by field path, each as a string; null clears one. The paths, types and codes are pegasus_vocabulary_get originalReportFields.")] Dictionary<string, string?>? originalReportValues = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
@@ -311,7 +314,14 @@ internal sealed class CaseEditMcpTools(
                                 engineerId == Guid.Empty ? null : engineerId,
                                 CaseDetailsSaveRules.RecordedReportDate(Recorded(AssessmentVocabulary.ReportDate)));
 
-                        if (overview is null && inspection is null && vehicle is null && report is null)
+                        var originalReport = originalReportValues is not { Count: > 0 }
+                            ? null
+                            : originalReportOccurrenceId is { } occurrenceId
+                                ? new CaseWorkspaceOriginalReport(occurrenceId, originalReportValues)
+                                : throw new McpException("Name the original report the values belong to: originalReportOccurrenceId.");
+
+                        if (overview is null && inspection is null && vehicle is null && report is null
+                            && originalReport is null)
                         {
                             throw new McpException("Name at least one value to change.");
                         }
@@ -324,6 +334,7 @@ internal sealed class CaseEditMcpTools(
                                 MileageTyped = vehicleMileage is not null,
                                 MileageUnchangedSinceOpen = vehicleMileage is null && vehicleMileageUnit is null,
                                 Report = report,
+                                OriginalReport = originalReport,
                             },
                             cancellationToken);
                     },
@@ -373,7 +384,7 @@ internal sealed class CaseEditMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Returns the vocabularies the write tools accept: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; valuation sources; the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
+    [Description("Returns the vocabularies the write tools accept: every assessment field path with its type, accepted codes, the format a structured value takes (assessment.impacts, the impacts; damage.impacts, the damage markers), staff label and whether pegasus_assessment_update may write it (for example Roadworthiness is assessment.legal_status and the outcome is assessment.outcome); the values a document marked as an original report keeps, which pegasus_case_update_details writes; the estimate line types and evidence labels with their meanings; repairer VAT statuses and VAT categories; valuation sources; the shared image tags pegasus_document_action applies; the enabled staff by username, whose identifiers the assign actions take; the eligible Sign-off Engineers by printed name; and the unroadworthy wordings bank.")]
     public async Task<VocabularyToolResult> GetVocabularyAsync(CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -399,10 +410,23 @@ internal sealed class CaseEditMcpTools(
                                 definition.MustBePositive,
                                 definition.Codes,
                                 definition.Format,
-                                CaseWorkspaceLabels.Editors.Label(CaseWorkspaceLabels.Editors.FormName(definition.Path)),
+                                CaseWorkspaceLabels.Editors.Label(CaseWorkspaceLabels.Editors.FormName(definition.Path))
+                                    ?? CaseWorkspaceLabels.OriginalReportBox.Fields.GetValueOrDefault(definition.Path),
                                 refusal is null,
                                 refusal);
                         })
+                        .ToArray(),
+                    OriginalReportFields.Definitions.Values
+                        .Select(field => new AssessmentFieldVocabularyItem(
+                            field.Path,
+                            field.Definition.Type.ToString(),
+                            field.Definition.MaximumLength,
+                            field.Definition.MustBePositive,
+                            field.Definition.Codes,
+                            field.Definition.Format,
+                            CaseWorkspaceLabels.OriginalReportBox.Fields.GetValueOrDefault(field.Path),
+                            field.IsEditable,
+                            field.IsEditable ? null : "Shown as the report printed it."))
                         .ToArray(),
                     EstimateLineCodes.Types
                         .Select(type => new CodeMeaningItem(type, OperatorLabels.EstimateLineType(type)))

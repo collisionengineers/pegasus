@@ -716,7 +716,7 @@ public sealed class StaffMailSendPersistenceTests
         await using var database = await CreateDatabaseAsync();
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var generation = await SeedReportReplyAsync(database, mailboxId, retainedMessageId);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var reply = await store.PrepareAsync(
@@ -724,7 +724,7 @@ public sealed class StaffMailSendPersistenceTests
             new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
+            ReportReplyCommand(generation, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
             new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         Assert.Equal(StaffMailState.Prepared, reply.State);
@@ -745,11 +745,11 @@ public sealed class StaffMailSendPersistenceTests
         await using var database = await CreateDatabaseAsync();
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var generation = await SeedReportReplyAsync(database, mailboxId, retainedMessageId);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
+            ReportReplyCommand(generation, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
             new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         var reply = await store.PrepareAsync(
@@ -773,7 +773,7 @@ public sealed class StaffMailSendPersistenceTests
         await using var database = await CreateDatabaseAsync();
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
-        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var generation = await SeedReportReplyAsync(database, mailboxId, retainedMessageId);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
@@ -783,12 +783,12 @@ public sealed class StaffMailSendPersistenceTests
             new DateTimeOffset(2026, 10, 6, 10, 0, 0, TimeSpan.Zero), CancellationToken.None);
         reply = await MoveToTerminalAsync(store, actor.SubjectId, reply, StaffMailState.Failed);
         _ = await store.PrepareAsync(
-            ReportReplyCommand(actor, mailboxId, retainedMessageId, "later-report"),
+            ReportReplyCommand(generation, actor, mailboxId, retainedMessageId, "later-report"),
             new string('B', 64),
             new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
         var reportOnly = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         _ = await store.PrepareAsync(
-            ReportReplyCommand(reportOnly, mailboxId, retainedMessageId, "report-only"),
+            ReportReplyCommand(generation, reportOnly, mailboxId, retainedMessageId, "report-only"),
             new string('C', 64),
             new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
 
@@ -1375,7 +1375,7 @@ public sealed class StaffMailSendPersistenceTests
         var result = await store.AppendCorrectionAsync(
             retainedMessageId, current.Version, current.Current, after,
             ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "Corrected by staff.",
-            DateTimeOffset.UtcNow, CancellationToken.None);
+            DateTimeOffset.UtcNow, Guid.NewGuid(), CancellationToken.None);
 
         Assert.Equal(fixture.CaseId, result.LinkedCaseId);
         await using var verify = await factory.CreateDbContextAsync();
@@ -2065,12 +2065,22 @@ public sealed class StaffMailSendPersistenceTests
             "conversation"),
         [new("recipient@example.invalid", null)], [], "Subject", "Body", [], operationKey);
 
+    private static async Task<Guid> SeedReportReplyAsync(
+        LocalDbTestDatabase database, Guid mailboxId, Guid retainedMessageId)
+    {
+        await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var fixture = await SeedReportSentCaseAsync(
+            database, mailboxId, retainedMessageId, isQueryReceipt: false, isAssociated: false);
+        return (await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow)).GenerationId;
+    }
+
     /// <summary>A report send that replies to the retained instruction, as SendCaseReport composes it.</summary>
     private static StaffMailSendCommand ReportReplyCommand(
-        ActionActor actor, Guid mailboxId, Guid retainedMessageId, string operationKey) =>
+        Guid generationId, ActionActor actor, Guid mailboxId, Guid retainedMessageId, string operationKey) =>
         ReplyCommand(actor, mailboxId, retainedMessageId, operationKey) with
         {
             Purpose = StaffMailPurpose.CaseReport,
+            ContextId = generationId,
             ReportDispatch = new([], null, null, ["Send the WhatsApp."])
         };
 

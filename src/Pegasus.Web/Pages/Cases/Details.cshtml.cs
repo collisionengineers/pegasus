@@ -71,6 +71,7 @@ public sealed partial class DetailsModel(
     IRepairSpecificationSnapshotStore specificationSnapshots,
     IUnroadworthyReasonBankStore unroadworthyReasonBank,
     ICaseAssetPreparationQueries caseAssetPreparationQueries,
+    IMarkedOriginalReportQueries originalReportQueries,
     CaseEditLeases leases,
     CaseEditRequestWatch editRequestWatch,
     IHostApplicationLifetime hostLifetime,
@@ -213,18 +214,7 @@ public sealed partial class DetailsModel(
             ? Math.Max(1, page)
             : 1;
 
-    public string Section
-    {
-        get
-        {
-            var section = NormalizeSection(SectionFilter);
-            return section == "original-report"
-                && Case is not null
-                && !IsAuditCase
-                ? Labels.CaseWorkspace.DefaultSectionKey
-                : section;
-        }
-    }
+    public string Section => NormalizeSection(SectionFilter);
 
     private static string NormalizeSection(string? value)
     {
@@ -303,63 +293,16 @@ public sealed partial class DetailsModel(
     public string ExportOperationKey { get; } = NewOperationKey();
 
     /// <summary>
-    /// The requirements the current configured policy reports as unmet,
-    /// accompanied by the Case's due-work reason where available, each with
-    /// the section that clears it: the original report is marked on Files
-    /// (operator, 8 October 2026); the rest arrive with the Case's details.
+    /// Everything the Case is missing, in order, each with the place that
+    /// clears it.
     /// </summary>
-    public IReadOnlyList<CaseRequirement> OutstandingRequirements
-    {
-        get
-        {
-            if (Case?.Data is not { } data)
-            {
-                return [];
-            }
+    public IReadOnlyList<CaseRequirement> OutstandingRequirements =>
+        Case?.Data is { } data
+            ? CaseRequirement.Of(
+                data.Completeness.RequiredEvaluation, CurrentSummary?.CaseType, Works?.HasAudit == true)
+            : [];
 
-            var why = Case.Workflow.DueWork is { } dueWork
-                ? Pegasus.Web.Presentation.OperatorLabels.ChaseReason(dueWork.MissingMaterialReason)
-                : null;
-            var requirements = new List<CaseRequirement>();
-            // A failed document storage holds the Case Not ready whatever else
-            // it has, so it is the first requirement and Files clears it.
-            if (Case.Frame.CustodyState == CaseCustodyState.Failed)
-            {
-                requirements.Add(new(
-                    Labels.DocumentStorageFailed,
-                    Labels.CaseWorkspace.Sections.First(section => section.Key == "files").Label,
-                    null,
-                    "files"));
-            }
-            if (OriginalReportMissing)
-            {
-                requirements.Add(new(Labels.OriginalReportMissing, "Audit", null, "files"));
-            }
-            // The instruction row names the items still missing, by their field
-            // labels, in place of the chase reason.
-            var missingInstructionItems = data.Completeness.MissingInstructionItems;
-            // No registration or no mileage is cleared on the Vehicle section,
-            // where the Registration and Mileage boxes are; a Garage
-            // authorisation and invoice Audit's External estimate on Files,
-            // where it is filed; Instructions and Images on the overview.
-            requirements.AddRange(data.Completeness.Evaluation.MissingRequirements
-                .Select(requirement => new CaseRequirement(
-                    Pegasus.Web.Presentation.OperatorLabels.RequirementIncomplete(requirement),
-                    "Case requirements",
-                    requirement == "Instructions" && missingInstructionItems.Count > 0
-                        ? string.Join(", ", missingInstructionItems)
-                        : why,
-                    requirement switch
-                    {
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleRegistrationRequirement
-                            or Pegasus.Core.Workflow.CaseWorkflowConfiguration.VehicleMileageRequirement => "vehicle",
-                        Pegasus.Core.Workflow.CaseWorkflowConfiguration.ExternalEstimateRequirement => "files",
-                        _ => "overview"
-                    })));
-            return requirements;
-        }
-    }
-
+    /// <summary>Whether the Files list offers Mark as original report.</summary>
     public bool OriginalReportMissing =>
         CurrentSummary is { CaseType: var caseType, AuditWorkflow: var auditWorkflow }
         && OriginalReportPolicy.IsMissing(
@@ -368,10 +311,6 @@ public sealed partial class DetailsModel(
             Case?.Data.StandaloneAuditEvidenceId ?? FilesSection?.StandaloneAuditEvidenceId,
             CaseFiles.Current(FilesSection?.Documents ?? Case?.Documents ?? [])
                 .Any(file => file.Occurrence.SemanticRole == DocumentSemanticRole.AuditReport));
-
-    /// <summary>An unmet Case requirement and the section that clears it.</summary>
-    public sealed record CaseRequirement(string Title, string Source, string? Why, string SectionKey);
-
 
     public CasePageFrame? Case { get; private set; }
 
@@ -395,11 +334,12 @@ public sealed partial class DetailsModel(
     public CaseQueriesSection? QueriesSection { get; private set; }
 
     /// <summary>
-    /// The Repair Spec fragment's frame and data: it draws only the workflow,
-    /// lease, works and the accepted data, so it reads those and not the page
-    /// frame's documents, notes, Triage, tasks and query route.
+    /// The frame of the Repair Spec fragment and of the Original report box's:
+    /// they draw only the workflow, lease and works, and the Repair Spec the
+    /// accepted data, so they read those and not the page frame's documents,
+    /// notes, Triage, tasks and query route.
     /// </summary>
-    private CaseSectionFrame? estimateFrame;
+    private CaseSectionFrame? narrowFrame;
 
     private CaseDataProjection? estimateData;
 
@@ -410,7 +350,7 @@ public sealed partial class DetailsModel(
         ?? AlertsSection?.Frame
         ?? FilesSection?.Frame
         ?? QueriesSection?.Frame
-        ?? estimateFrame;
+        ?? narrowFrame;
 
     public CaseWorkflowRecord? CurrentWorkflow => Case?.Workflow ?? SectionFrame?.Workflow;
     public CaseSearchItem? CurrentSummary => Case?.Summary ?? SectionFrame?.Summary;
@@ -964,7 +904,6 @@ public sealed partial class DetailsModel(
             : await otherHistory;
         ReportDeliveryMessage = await RenderReportDeliveryMessageAsync(actor, cancellationToken);
         ApplyReportDeliverySubject();
-        OriginalReport = ReadOriginalReport();
         // A refused send lands back here with the dialog open on its notice
         // (v48 item N), only where the page offers the send.
         OpenDialog = EstimateDialogOf(dialog)
@@ -1066,15 +1005,19 @@ public sealed partial class DetailsModel(
         }
 
         // The Tasks and Case alerts dialogs' bodies are fetched here as each
-        // opens, and the alert check at each press; none is a section, so the
+        // opens, the alert check at each press, and the aside's Original report
+        // box as staff change which report it shows; none is a section, so the
         // section vocabulary names none of them.
-        var key = section is "tasks" or "alerts" or "alert-check" ? section : NormalizeSection(section);
+        var key = section is "tasks" or "alerts" or "alert-check" or "original-report"
+            ? section
+            : NormalizeSection(section);
         var view = key switch
         {
             "tasks" => TasksView,
             "alerts" => AlertsView,
             "alert-check" => AlertCheckView,
             "estimate" => EstimateView,
+            "original-report" => OriginalReportView,
             _ => LazySectionViews.GetValueOrDefault(key)
         };
         if (view is null)
@@ -1142,6 +1085,12 @@ public sealed partial class DetailsModel(
                 case "estimate":
                     return await GetEstimateFragmentAsync(
                         id, actor, estimate, dialog, renderLeaseToken, cancellationToken);
+                case "original-report":
+                    if (!await LoadOriginalReportBoxAsync(id, actor, cancellationToken))
+                    {
+                        return FragmentNotFound();
+                    }
+                    break;
                 case "queries":
                     QueriesSection = await getCaseQueriesSection.ExecuteAsync(new(id, actor), cancellationToken);
                     if (QueriesSection is null)
@@ -1265,6 +1214,7 @@ public sealed partial class DetailsModel(
         // Report Preview is part of the initial Case response even when the
         // heavier Files gallery is deferred.
         var preparations = reads.Start(token => caseAssetPreparationQueries.ListForCaseAsync(id, token));
+        var marked = reads.Start(token => ReadMarkedOriginalReportsAsync(id, token));
         var valuationReads = rendered.Contains("valuation")
             ? reads.Start(token => ReadValuationSectionAsync(id, actor, work, token))
             : null;
@@ -1310,6 +1260,7 @@ public sealed partial class DetailsModel(
                 ?? throw new InvalidOperationException("The Case queries section is unavailable.");
         }
         AssetPreparations = await preparations;
+        markedOriginalReports = await marked;
         if (valuationReads is not null)
         {
             ApplyValuationSection(await valuationReads);
@@ -1576,6 +1527,9 @@ public sealed partial class DetailsModel(
         string? claimantAddress,
         string? storageLocation,
         [FromForm(Name = "assessmentFields")] Dictionary<string, string?>? assessmentFields,
+        Guid? originalReportId,
+        [FromForm(Name = "originalReportOpened")] Dictionary<string, string?>? originalReportOpened,
+        [FromForm(Name = "originalReportValues")] Dictionary<string, string?>? originalReportValues,
         decimal? storagePerDay,
         decimal? recoveryCharge,
         Guid? signOffEngineerId,
@@ -1655,7 +1609,8 @@ public sealed partial class DetailsModel(
                     throw new InvalidOperationException(UnreadableValueMessage());
                 }
 
-                if (assessmentFields.Keys.Any(path => !EditorLabels.IsAssessmentField(path)))
+                if (assessmentFields.Keys.Any(path =>
+                    !EditorLabels.IsAssessmentField(path) && !AssessmentVocabulary.IsOriginalReportPath(path)))
                 {
                     throw new InvalidOperationException("This field is not part of the Case editor.");
                 }
@@ -1744,15 +1699,14 @@ public sealed partial class DetailsModel(
                 originalUnit = CaseDetailsSaveRules.MileageUnit(mileageValue, originalUnit);
                 var reportFields = assessmentFields.Where(field => EditorLabels.Report.ContainsKey(field.Key))
                     .ToDictionary(field => field.Key, field => field.Value, StringComparer.Ordinal);
-                // Every control opens holding its value, so emptying it clears it.
+                // Every control opens holding its value, so emptying it clears
+                // it. A marked report's details go on to the save, which
+                // replays one it has recorded and refuses any other: they are
+                // saved with their report.
                 var settlementFields = assessmentFields
-                    .Where(field => EditorLabels.Settlement.ContainsKey(field.Key) || EditorLabels.OriginalReport.ContainsKey(field.Key))
+                    .Where(field => EditorLabels.Settlement.ContainsKey(field.Key)
+                        || AssessmentVocabulary.IsOriginalReportPath(field.Key))
                     .ToDictionary(field => field.Key, field => field.Value, StringComparer.Ordinal);
-                AssessmentPolicy.RequireOriginalReportScope(
-                    settlementFields.Keys,
-                    current.Summary.CaseType,
-                    current.Summary.AuditWorkflow,
-                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))
@@ -1878,6 +1832,7 @@ public sealed partial class DetailsModel(
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),
                     Estimate = estimate,
+                    OriginalReport = SubmittedOriginalReport(originalReportId, originalReportOpened, originalReportValues),
                     Overview = !overviewSubmitted ? null : new(
                         Submitted(nameof(claimantName), claimantName, Accepted(data.Claimant.Name)?.Value),
                         Submitted(nameof(claimantContactNumber), claimantContactNumber, Accepted(data.Claimant.ContactNumber)?.Value),
@@ -2459,6 +2414,12 @@ public sealed partial class DetailsModel(
         {
             var value = AssessmentEditorValue(field[17..^1]);
             return DisplayValue(field, value ?? string.Empty);
+        }
+        if (OriginalReport is { } box
+            && box.Figures.Concat(box.More).SelectMany(row => new[] { row, row.Unit }).FirstOrDefault(row =>
+                row is not null && field == CaseWorkspaceLabels.OriginalReportBox.FormName(row.Key)) is { } reportFigure)
+        {
+            return reportFigure.Text ?? DisplayValue(field, string.Empty);
         }
         if (field == "signOffEngineerId") return SignOffEngineerDisplayName;
         if (field == "storagePerDay") return AssessmentValue(AssessmentVocabulary.SettlementStoragePerDay);

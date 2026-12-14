@@ -216,13 +216,15 @@ internal sealed class EfAssessmentReportProjectionSource(
         // A Garage authorisation and invoice Audit's facts decide its report's
         // readiness and whether that report is its initial one; any other
         // Case reads nothing here.
-        var garage = await CaseGarage.ReadAsync(
-            context,
-            caseId,
-            workflow.CaseTypeCode,
-            workflow.AuditWorkflowCode,
-            workflow.GarageAuthorisedAtUtc,
-            cancellationToken);
+        var garage = selectedWork.Kind == CaseWorkKind.Primary
+            ? await CaseGarage.ReadAsync(
+                context,
+                caseId,
+                workflow.CaseTypeCode,
+                workflow.AuditWorkflowCode,
+                workflow.GarageAuthorisedAtUtc,
+                cancellationToken)
+            : CaseGarageFacts.None;
         var initialReport = GarageAuthorisationPolicy.MakesInitialReport(garage);
 
         // Repair costs are never typed here: the projection derives them from

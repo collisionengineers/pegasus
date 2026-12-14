@@ -15,10 +15,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
 using Pegasus.Infrastructure.Persistence;
@@ -541,11 +543,13 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// session's lease and issues its next token itself, so the reclaim
     /// that followed (the page's workflow read, the claim transaction's lock,
     /// its workflow read, two lease-operation replay probes and its write) is
-    /// gone: -6. 27 - 3 - 1 - 6 = 17. It is a ceiling; the failure's
+    /// gone: -6. 27 - 3 - 1 - 6 = 17. What the Case is missing is decided by its
+    /// Principal's workflow profile, read in one statement: 17 + 1 = 18. It is
+    /// a ceiling; the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names every
     /// command and corrects this figure.
     /// </summary>
-    private const int CaseSaveCommands = 17;
+    private const int CaseSaveCommands = 18;
 
     /// <summary>
     /// What a spec tab, New repair spec or Compare switch costs in SQL commands
@@ -705,6 +709,144 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.True(
             answerBytes < pageBytes * 6 / 10,
             $"The answer is {answerBytes} bytes; the page it replaces is {pageBytes}.");
+    }
+
+    /// <summary>
+    /// Correcting the first original report's date moves the Audit's Inspection
+    /// date, and the answer gives the date the Case now holds, which the script
+    /// puts in the Inspection date's box where staff left it alone. The next
+    /// save posts it, so the date stays the report's and follows the next
+    /// correction; one staff type is theirs and follows none.
+    /// </summary>
+    [Fact]
+    public async Task TheSaveAfterAReportsDateIsCorrectedKeepsTheInspectionDateTheReports()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AcceptCaseAsync(
+            factory, "accept-case-report-date", withMileage: true, CaseType.Audit);
+        var report = await MarkReportDatedAsync(factory, caseId, "2026-03-09");
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Equal("2026-03-09", InputValue(editing, "inspectionDate"));
+        Assert.Equal("2026-03-09", SaveFormValue(editing, "inspectionDateHeld"));
+
+        var answer = await SaveAsync(editing, "2026-03-09", opened: "2026-03-09", typed: "2026-03-11");
+        Assert.Equal("2026-03-11", SaveFormValue(answer, "inspectionDateHeld"));
+        await AssertTheReportsAsync(new(2026, 3, 11));
+
+        answer = await SaveAsync(
+            answer, SaveFormValue(answer, "inspectionDateHeld"), opened: "2026-03-11", typed: "2026-03-11");
+        await AssertTheReportsAsync(new(2026, 3, 11));
+
+        answer = await SaveAsync(
+            answer, SaveFormValue(answer, "inspectionDateHeld"), opened: "2026-03-11", typed: "2026-03-12");
+        await AssertTheReportsAsync(new(2026, 3, 12));
+
+        answer = await SaveAsync(answer, "2026-02-01", opened: "2026-03-12", typed: "2026-03-13");
+        Assert.Equal("2026-02-01", SaveFormValue(answer, "inspectionDateHeld"));
+        Assert.Equal(new DateOnly(2026, 2, 1), (await InspectionDateAsync()).Confirmed?.Value);
+
+        async Task<string> SaveAsync(string authority, string inspectionDate, string opened, string typed)
+        {
+            var saved = await CommitAsync(
+                client,
+                editing,
+                caseId,
+                WithAuthority(
+                    [
+                        .. CurrentCaseSaveValues(editing, caseId)
+                            .Select(field => field.Name == "inspectionDate" ? (field.Name, inspectionDate) : field),
+                        ("originalReportId", report.ToString("D")),
+                        (CaseWorkspaceLabels.OriginalReportBox.OpenedName(AssessmentVocabulary.OriginalReportDate), opened),
+                        (CaseWorkspaceLabels.OriginalReportBox.FormName(AssessmentVocabulary.OriginalReportDate), typed)
+                    ],
+                    authority),
+                script: true);
+            Assert.Equal(HttpStatusCode.OK, saved.Status);
+            Assert.Contains("data-case-editing=\"true\"", saved.Body, StringComparison.Ordinal);
+            return saved.Body;
+        }
+
+        async Task<CaseField<DateOnly>> InspectionDateAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var data = await scope.ServiceProvider.GetRequiredService<ICaseDataQueries>()
+                .GetAsync(caseId, CaseWorkSelector.Primary, CancellationToken.None);
+            return data!.Inspection.InspectionDate;
+        }
+
+        async Task AssertTheReportsAsync(DateOnly expected)
+        {
+            var date = await InspectionDateAsync();
+            Assert.Null(date.Confirmed);
+            Assert.Equal(expected, date.Fact?.Value);
+            Assert.Equal(OriginalReportPrefillPolicy.InspectionDatePolicyKey, date.Fact?.Source.PolicyKey);
+        }
+    }
+
+    /// <summary>Files a report on the Case and marks it as its original report, printing this date.</summary>
+    private static async Task<Guid> MarkReportDatedAsync(
+        WebApplicationFactory<Program> factory, Guid caseId, string reportDate)
+    {
+        var occurrenceId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var hash = new string('a', 64);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await using (var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                         .CreateDbContextAsync())
+        {
+            var documentId = Guid.NewGuid();
+            context.AddRange(
+                new CaseDocumentEntity
+                {
+                    Id = documentId,
+                    CaseId = caseId,
+                    Ordinal = 90,
+                    SourceOccurrenceIdentity = $"dated-report:{occurrenceId:N}"
+                },
+                new DocumentVersionEntity
+                {
+                    Id = versionId,
+                    DocumentId = documentId,
+                    Version = 1,
+                    FileName = "dated-report.pdf",
+                    MediaType = "application/pdf",
+                    ContentLength = 1,
+                    Sha256 = hash,
+                    CustodyStatus = DocumentCustodyStatus.Confirmed,
+                    CreatedAtUtc = DateTimeOffset.UtcNow,
+                    CreatedBy = "Staff:test",
+                    IsCurrent = true
+                },
+                new DocumentOccurrenceEntity
+                {
+                    Id = occurrenceId,
+                    CaseId = caseId,
+                    DocumentId = documentId,
+                    VersionId = versionId,
+                    Ordinal = 90,
+                    SemanticRole = DocumentSemanticRole.Correspondence,
+                    Source = DocumentSource.StaffUpload,
+                    SourceOccurrenceIdentity = $"dated-report:{occurrenceId:N}",
+                    RecordedAtUtc = DateTimeOffset.UtcNow,
+                    OperationKey = $"seed-dated-report:{occurrenceId:N}"
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var workflow = await services.GetRequiredService<ICaseWorkflowStore>().GetAsync(caseId, CancellationToken.None);
+        var lease = await services.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+            new(caseId, workflow!.Version, actor, $"claim-dated-report:{occurrenceId:N}"), CancellationToken.None);
+        await services.GetRequiredService<IMarkAsOriginalReportStore>().MarkAsOriginalReportAsync(
+            new(caseId, lease.Version, actor, $"mark-dated-report:{occurrenceId:N}", lease.Token, occurrenceId, versionId),
+            new(
+                OriginalReportReadState.Read,
+                new(hash, "Connexus Vehicle Assessors", reportDate, null, null, OutcomeUnreadable: false)),
+            CancellationToken.None);
+        return occurrenceId;
     }
 
     /// <summary>
@@ -1296,12 +1438,13 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     private static async Task<Guid> AcceptCaseAsync(
         WebApplicationFactory<Program> factory,
         string operationKey,
-        bool withMileage)
+        bool withMileage,
+        CaseType caseType = CaseType.Inspection)
     {
         await AllocationTestData.SeedPrincipalAsync(factory.Services, QdosPrincipal.Code);
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             factory.Services,
-            CaseType.Inspection,
+            caseType,
             QdosPrincipal.Code);
         await SeedAcceptedWorkspaceValuesAsync(factory.Services, receipt.Id, withMileage);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -1314,7 +1457,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
                         DevelopmentOfflineIdentity.AdministratorId,
                         [StaffRole.Administrator]),
                     operationKey,
-                    CaseType.Inspection,
+                    caseType,
                     QdosPrincipal.Code,
                     new(true, true),
                     AcceptedInspectionDeadline: new DateOnly(2031, 5, 20)),

@@ -580,7 +580,7 @@ public sealed partial class QdosTriageIntegrationTests
         var normalizedVrm = Assert.IsType<string>(draft.VehicleRegistration);
         Assert.Equal(QdosInstructionExtractionPolicy.SupportedPrincipalCode, draft.SuggestedPrincipalCode);
         Assert.Equal(
-            CaseType.InspectionAndAudit,
+            CaseType.Inspection,
             new PrincipalMailClassificationPolicy("QDOS").Classify(readResult).CaseType);
         var acceptedMatch = new IntakeEvidence(
             IntakeEvidenceSource.SystemDefault,

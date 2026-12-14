@@ -77,13 +77,6 @@ public sealed class AcceptIntake(
         }
 
         var workflowConfiguration = await configuration.GetCurrentAsync(cancellationToken);
-        // The command states the instruction and image facts only; the
-        // vehicle gate is the accepted data's, which the acceptance store
-        // reads inside its own transaction.
-        var completenessEvaluation = CaseCompletenessPolicy.EvaluateAcceptanceCommand(
-            request.Completeness,
-            workflowConfiguration,
-            CaseVehicleGate.Open);
         var principalInspectionMode = await inspectionModeStore.GetForPrincipalAsync(
                 principalCode,
                 cancellationToken)
@@ -97,7 +90,6 @@ public sealed class AcceptIntake(
             request.CaseType,
             principalCode,
             request.Completeness,
-            completenessEvaluation,
             workflowConfiguration,
             principalInspectionMode,
             request.StandaloneAuditEvidenceId,
@@ -109,7 +101,8 @@ public sealed class AcceptIntake(
             // Original report cells filled (v28 P51) and a slow or unreadable
             // report never holds that transaction or refuses the Case.
             request.StandaloneAuditEvidenceId is { } evidenceId
-                ? await ReadingAsync(request.ReceiptId, evidenceId, cancellationToken)
+                ? await RecordedOriginalReportReading.ForNewCaseAsync(
+                    recordedReading, originalReport, request.ReceiptId, evidenceId, cancellationToken)
                 : null);
 
         var outcome = await acceptanceStore.AcceptAsync(acceptance, cancellationToken);
@@ -155,26 +148,5 @@ public sealed class AcceptIntake(
         Activity.Current?.SetTag("triage.pairing_failures", triagePairing.Failures);
         Activity.Current?.SetTag("triage.failure_type", triagePairing.FirstFailure);
         return outcome;
-    }
-
-    /// <summary>
-    /// The reading that seeds a standalone Audit: the one intake recorded of
-    /// the same report, and only when none was recorded the report itself,
-    /// read once (operator, 11 October 2026).
-    /// </summary>
-    private async Task<OriginalReportReading?> ReadingAsync(
-        Guid receiptId,
-        Guid evidenceId,
-        CancellationToken cancellationToken)
-    {
-        if (recordedReading is not null
-            && await recordedReading.FindAsync(receiptId, evidenceId, cancellationToken) is { } recorded)
-        {
-            return recorded;
-        }
-
-        return originalReport is null
-            ? null
-            : await originalReport.ForIntakeAsync(receiptId, evidenceId, cancellationToken);
     }
 }

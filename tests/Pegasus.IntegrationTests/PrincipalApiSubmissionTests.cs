@@ -294,6 +294,14 @@ public sealed class PrincipalApiSubmissionTests
             Assert.Equal(JsonValueKind.Null, result.GetProperty("caseReference").ValueKind);
         }
 
+        // The endpoint checks the vocabulary before looking up even a retained key.
+        using (var retired = await SubmitAsync(
+            client, secret, "order-1", [("instruction.eml", email.Content)], "PROV-001", caseType: "auditreport"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, retired.StatusCode);
+            Assert.Equal("caseType", (await ReadJsonAsync(retired)).GetProperty("field").GetString());
+        }
+
         // The same key with the same body: a replay, not a new submission.
         using (var replay = await SubmitAsync(
                    client, secret, "order-1", [("instruction.eml", email.Content)], "PROV-001"))

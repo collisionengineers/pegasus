@@ -137,10 +137,11 @@
                 <h3 id="contact-cases-title">@Sending.CasesSection</h3>
                 @if (isPrincipal)
                 {
-                    @* The fee a new Case agrees, and one Inspection setting: the mode, and for a
+                    @* What the Principal's Cases need to reach Review, the fee a new Case agrees, and one Inspection setting: the mode, and for a
                        physical address the default location (D4). Without script the location
                        shows for both modes, and Image Based Assessment clears it on save. *@
                     <div class="form-grid form-grid--2">
+                        <div class="field"><label for="principal-workflow-profile">@OperatorLabels.WorkflowConfiguration.Profile</label><select id="principal-workflow-profile" name="WorkflowProfileId">@foreach (var profile in Model.WorkflowProfileChoices) { <option value="@profile.Id" selected="@(profile.Id == Model.WorkflowProfileId)">@profile.Name</option> }</select><span asp-validation-for="WorkflowProfileId"></span></div>
                         <div class="field"><label class="req" for="principal-default-fee">@OperatorLabels.PrincipalAdministration.DefaultFee</label><input id="principal-default-fee" name="DefaultFee" type="number" inputmode="decimal" min="0.01" step="0.01" required value="@Model.DefaultFee?.ToString("0.00", CultureInfo.InvariantCulture)" /><span asp-validation-for="DefaultFee"></span></div>
                         <div class="field"><label for="principal-inspection-mode">@OperatorLabels.PrincipalAdministration.InspectionMode</label><select id="principal-inspection-mode" name="PrincipalInspectionMode" data-inspection-mode><option value="@CaseInspectionMode.PhysicalAddress" selected="@(Model.PrincipalInspectionMode == CaseInspectionMode.PhysicalAddress)">@OperatorLabels.InspectionMode(CaseInspectionMode.PhysicalAddress)</option><option value="@CaseInspectionMode.ImageBasedAssessment" selected="@(Model.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment)">@OperatorLabels.InspectionMode(CaseInspectionMode.ImageBasedAssessment)</option></select><span asp-validation-for="PrincipalInspectionMode"></span></div>
                         <fieldset class="field-wide contact-subsection" data-location-physical>

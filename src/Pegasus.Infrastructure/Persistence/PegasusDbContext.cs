@@ -26,6 +26,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseSequenceEntity> CaseSequences => Set<CaseSequenceEntity>();
     internal DbSet<CaseEntity> Cases => Set<CaseEntity>();
     internal DbSet<CaseWorkEntity> CaseWorks => Set<CaseWorkEntity>();
+
+    // Undo retains the Audit and its dependent rows for history. A Case's
+    // live work, including joins and correlated subqueries, excludes it.
+    internal IQueryable<CaseWorkEntity> ActiveCaseWorks => CaseWorks.Where(work => work.UndoneAtUtc == null);
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
@@ -62,6 +66,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<SecurityEventEntity> SecurityEvents => Set<SecurityEventEntity>();
     internal DbSet<WorkflowConfigurationEntity> WorkflowConfigurations =>
         Set<WorkflowConfigurationEntity>();
+    internal DbSet<WorkflowProfileEntity> WorkflowProfiles => Set<WorkflowProfileEntity>();
     internal DbSet<ApprovedMailboxEntity> ApprovedMailboxes =>
         Set<ApprovedMailboxEntity>();
     internal DbSet<ApprovedMailboxSubscriptionEntity> ApprovedMailboxSubscriptions =>
@@ -83,6 +88,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseDueChaserEntity> CaseDueChasers => Set<CaseDueChaserEntity>();
     internal DbSet<CaseAssessmentFieldEntity> CaseAssessmentFields =>
         Set<CaseAssessmentFieldEntity>();
+    internal DbSet<OriginalReportValueEntity> OriginalReportValues => Set<OriginalReportValueEntity>();
     internal DbSet<CaseEstimateLineEntity> CaseEstimateLines => Set<CaseEstimateLineEntity>();
     internal DbSet<CaseRepairSpecificationEntity> CaseRepairSpecifications =>
         Set<CaseRepairSpecificationEntity>();
@@ -602,6 +608,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                 .HasMaxLength(40)
                 .IsRequired()
                 .HasDefaultValue(Pegasus.Core.Cases.PrincipalInvoicePolicy.NoneCode);
+            entity.Property(item => item.WorkflowProfileId)
+                .HasDefaultValue(Pegasus.Core.Workflow.WorkflowProfile.DefaultId);
             entity.Property(item => item.InvoiceVatNumber).HasMaxLength(Pegasus.Core.Cases.PrincipalInvoicePolicy.MaximumVatNumberLength);
             entity.Property(item => item.InvoicePaymentTerms).HasMaxLength(Pegasus.Core.Cases.PrincipalInvoicePolicy.MaximumPaymentTermsLength);
             entity.Property(item => item.Version).IsConcurrencyToken();
@@ -623,6 +631,11 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasOne(item => item.Successor)
                 .WithMany()
                 .HasForeignKey(item => item.SuccessorId)
+                .OnDelete(DeleteBehavior.Restrict);
+            // A profile a Principal uses cannot be removed.
+            entity.HasOne(item => item.WorkflowProfile)
+                .WithMany()
+                .HasForeignKey(item => item.WorkflowProfileId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -648,11 +661,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             {
                 table.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
                 table.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
-                // An Inspection + Audit Case's Audit report reference is a. + its Case/PO;
+                table.HasCheckConstraint("CK_Cases_Type", "[Type] IN (N'inspection', N'audit', N'triage')");
+                // An Audit made on any Inspection takes a. + its Case/PO;
                 // a standalone Audit Case's second Audit replaces the leading a. with ap.
                 table.HasCheckConstraint(
                     "CK_Cases_AuditReference",
-                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
+                    "[AuditReference] IS NULL OR ([Type] = N'inspection' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
                 // A Triage Case has no Case workflow, so no initial workflow state.
                 table.HasCheckConstraint(
                     "CK_Cases_InitialState",
@@ -1330,6 +1344,9 @@ internal sealed class PrincipalEntity
     public string? FeeNoteVatNumber { get; set; }
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
+    // What its Cases need to reach Review.
+    public Guid WorkflowProfileId { get; set; } = Pegasus.Core.Workflow.WorkflowProfile.DefaultId;
+    public WorkflowProfileEntity WorkflowProfile { get; set; } = null!;
     // The invoice Generate report also makes in its own name, and the
     // VAT number and payment terms it prints. See PrincipalInvoicePolicy.
     public string PrincipalInvoice { get; set; } = Pegasus.Core.Cases.PrincipalInvoicePolicy.NoneCode;

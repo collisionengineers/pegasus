@@ -10,6 +10,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -939,7 +940,7 @@ public sealed class AutomationCaseLifecycleIngressTests
     /// so naming the first report is refused and neither report's evidence goes.
     /// </summary>
     [Theory]
-    [InlineData(CaseType.InspectionAndAudit, "inspection")]
+    [InlineData(CaseType.Inspection, "inspection")]
     [InlineData(CaseType.Audit, "primary")]
     public async Task EachReportKeepsItsOwnSentEvidenceAndWording(CaseType caseType, string firstWork)
     {
@@ -1038,6 +1039,81 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Null(workflow.EditLeaseHolder);
         var first = await db.CaseWorks.AsNoTracking().SingleAsync(row => row.Id == caseId);
         Assert.Equal(firstEvidence, first.ReportSentEvidenceId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UndoFromAutomationNamesTheActiveAuditAndWaitsForEitherAttachmentToSettle(bool pairedSend)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp, caseType: CaseType.Inspection);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var engineerId = await SeedEngineerAsync(mcp, "undo-audit-engineer");
+        await using var scope = mcp.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+
+        using var create = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_case_action", new
+        {
+            caseId, expectedVersion = await GetWorkflowVersionAsync(mcp, caseId),
+            operationKey = "mcp:create-before-undo", action = "create_audit"
+        }));
+        var workId = (await ReadStructuredContentAsync(create)).GetProperty("auditWorkId").GetGuid();
+        using var get = await PostMcpAsync(client, token, ToolCallPayload(22, "pegasus_case_get", new { caseId }));
+        Assert.Equal(workId, (await ReadStructuredContentAsync(get)).GetProperty("auditWorkId").GetGuid());
+        var primary = await SeedInitialReportAsync(mcp, caseId, initial: false);
+        var further = await SeedInitialReportAsync(mcp, caseId, initial: false, workId: workId);
+        var sends = new EfStaffMailSendStore(scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = new StaffMailSendCommand(
+            ActionActor.Automation(ClientId), Guid.NewGuid(), 1, StaffMailPurpose.CaseReport,
+            pairedSend ? primary : further, 1, StaffMailComposeMode.New, null,
+            [new("recipient@example.invalid", null)], [], "Report", "Report", [], "mcp:before-undo",
+            SecondReport: pairedSend ? new(further, 1) : null);
+        var hash = new string('2', 64);
+        var send = await sends.PrepareAsync(command, hash, DateTimeOffset.UtcNow, default);
+        var expectedVersion = await GetWorkflowVersionAsync(mcp, caseId);
+
+        Task<HttpResponseMessage> UndoAsync(int id, Guid auditWorkId, string reason) =>
+            PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_action", new
+            {
+                caseId, expectedVersion, auditWorkId, reason,
+                operationKey = $"mcp:undo-{id}", action = "undo_audit"
+            }));
+
+        using (var refused = await UndoAsync(23, workId, "Created in error"))
+        {
+            Assert.NotEmpty(await ReadErrorTextAsync(refused));
+        }
+        Assert.Equal(expectedVersion, await GetWorkflowVersionAsync(mcp, caseId));
+        await sends.TransitionAsync(command.Actor.SubjectId, send.Id, send.Version, StaffMailState.Cancelled,
+            StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        using (var stale = await UndoAsync(24, Guid.NewGuid(), "Wrong work"))
+        {
+            Assert.NotEmpty(await ReadErrorTextAsync(stale));
+        }
+        using (var missing = await UndoAsync(25, workId, "  "))
+        {
+            Assert.Contains("needs a reason", await ReadErrorTextAsync(missing), StringComparison.Ordinal);
+        }
+        using var undone = await UndoAsync(26, workId, "Created in error");
+        Assert.Equal("undo_audit", (await ReadStructuredContentAsync(undone)).GetProperty("action").GetString());
+        Assert.Equal(caseId, await CaseWorkScope.CurrentIdAsync(db, caseId, default));
+
+        // Undo won the lock this time. A late preparation cannot dispatch the
+        // undone report, even as the second attachment of a primary send.
+        var replay = await sends.PrepareAsync(command, hash, DateTimeOffset.UtcNow, default);
+        Assert.Equal(StaffMailState.Cancelled, replay.State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sends.PrepareAsync(
+            command with { OperationKey = "mcp:after-undo" }, hash, DateTimeOffset.UtcNow, default));
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), await db.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == further).Select(item => item.State).SingleAsync());
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await db.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == primary).Select(item => item.State).SingleAsync());
     }
 
     private static CaseReportWordingEntity Paragraph(Guid workId, string text) => new()
@@ -1195,8 +1271,11 @@ public sealed class AutomationCaseLifecycleIngressTests
         using (var toolsResponse = await PostMcpAsync(client, token, ToolsListPayload(50)))
         {
             using var tools = await ReadJsonRpcAsync(toolsResponse);
-            var documentAction = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
-                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_action");
+            var available = tools.RootElement.GetProperty("result").GetProperty("tools");
+            var documentAction = available.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_action");
+            var documentAdd = available.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_add");
+            Assert.DoesNotContain("EngineerReport", documentAction.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain("EngineerReport", documentAdd.GetRawText(), StringComparison.Ordinal);
             Assert.Contains(listed, documentAction.GetProperty("description").GetString(), StringComparison.Ordinal);
             Assert.Contains(
                 listed,
@@ -1207,6 +1286,15 @@ public sealed class AutomationCaseLifecycleIngressTests
 
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
         var versionId = await VersionIdAsync(mcpFactory, occurrenceId);
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(58, "pegasus_document_add", new
+        {
+            caseId, fileName = "report.pdf", mediaType = "application/pdf", semanticRole = "EngineerReport",
+            expectedCaseVersion = version, operationKey = "mcp:add-retired", contentBase64 = "JVBERi0="
+        })))
+        {
+            Assert.Contains("The document semantic role is not recognized.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
         foreach (var (rpcId, arguments, refusal) in new (int, object, string)[]
         {
             (51, new { caseId, expectedVersion = version, operationKey = "mcp:type-no-reason", action = "set_type",
@@ -1217,6 +1305,8 @@ public sealed class AutomationCaseLifecycleIngressTests
                 occurrenceId, versionId, semanticRole = "OriginalSource", reason }, "The set_type action needs semanticRole"),
             (54, new { caseId, expectedVersion = version, operationKey = "mcp:type-no-version", action = "set_type",
                 occurrenceId, semanticRole = "Other", reason }, "The set_type action needs versionId."),
+            (59, new { caseId, expectedVersion = version, operationKey = "mcp:type-retired", action = "set_type",
+                occurrenceId, versionId, semanticRole = "EngineerReport", reason }, "The set_type action needs semanticRole"),
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_document_action", arguments));
@@ -1297,7 +1387,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(
             nameof(AuditWorkflowKind.GarageAuthorisationAndInvoice),
             created.GetProperty("auditWorkflow").GetString());
-        Assert.Equal([CaseWorkflowConfiguration.ExternalEstimateRequirement], MissingRequirements(created));
+        Assert.Equal(["External estimate"], MissingRequirements(created));
         Assert.False(created.GetProperty("holds").GetProperty("originalReportMissing").GetBoolean());
 
         // Authorise garage is the Engineer's act once the Case is With Engineer.
@@ -1407,7 +1497,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
         // A send that failed holds nothing.
         var generationId = await SeedInitialReportAsync(mcpFactory, caseId);
-        var failed = await SeedInitialReportSendAsync(mcpFactory, generationId, Pegasus.Core.Operations.StaffMailState.Failed);
+        var failed = await SeedInitialReportSendAsync(mcpFactory, generationId, StaffMailState.Failed);
         Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, failed));
         Assert.Equal(CaseLifecycleState.ReportPreparation, await StateAsync(mcpFactory, caseId));
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
@@ -1428,7 +1518,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         }
         // The accepted send holds the Case, in the sender's name, once.
         var beforeHold = await GetWorkflowVersionAsync(mcpFactory, caseId);
-        var sent = await SeedInitialReportSendAsync(mcpFactory, generationId, Pegasus.Core.Operations.StaffMailState.Sent);
+        var sent = await SeedInitialReportSendAsync(mcpFactory, generationId, StaffMailState.Sent);
         Assert.True(await PlaceRepairInvoiceHoldAsync(mcpFactory, sent));
         Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, sent));
         // The send's line and the hold take a version each.
@@ -1592,7 +1682,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
         var correctedGeneration = await SeedInitialReportAsync(mcpFactory, caseId, supersede: true);
         var secondSend = await SeedInitialReportSendAsync(
-            mcpFactory, correctedGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+            mcpFactory, correctedGeneration, StaffMailState.Sent);
         Assert.True(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
         Assert.False(await PlaceRepairInvoiceHoldAsync(mcpFactory, secondSend));
         Assert.Equal(CaseLifecycleState.Held, await StateAsync(mcpFactory, caseId));
@@ -1607,6 +1697,108 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.True(workflow.HoldAwaitsRepairInvoice);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyASentOrMarkedPrimaryFinalReportOpensAnOrdinaryFurtherAudit(bool marked)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var (caseId, _) = await SeedHeldGarageAuditAsync(mcp, "garage-further-engineer");
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        await AddGarageDocumentAsync(mcp, client, token, caseId, 1, "RepairInvoice", "garage-paid.pdf");
+        await using var scope = mcp.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var initial = await db.Set<CaseReportGenerationEntity>().Where(row => row.CaseId == caseId)
+            .Select(row => row.Id).SingleAsync();
+        var final = await SeedInitialReportAsync(mcp, caseId, initial: false, supersede: true);
+        var submitted = await SeedInitialReportSendAsync(mcp, final, StaffMailState.Submitted);
+
+        async Task<HttpResponseMessage> CreateAsync(int id) =>
+            await PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_action", new
+            {
+                caseId, expectedVersion = await GetWorkflowVersionAsync(mcp, caseId),
+                operationKey = $"mcp:create-garage-{id}", action = "create_audit"
+            }));
+
+        using (var refused = await CreateAsync(2))
+        {
+            Assert.Contains("Send the final report first.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        var engineer = await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+            .Select(row => row.AssignedEngineerId).SingleAsync();
+        Assert.NotNull(engineer);
+        if (marked)
+        {
+            var mark = new CaseDeclaredReportSendEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = caseId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = DateTimeOffset.UtcNow,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = engineer.Value.ToString("D"),
+                CreditedEngineerId = engineer.Value,
+                GenerationId = final,
+                UndoneAtUtc = DateTimeOffset.UtcNow
+            };
+            db.CaseDeclaredReportSends.Add(mark);
+            await db.SaveChangesAsync();
+            using var withdrawn = await CreateAsync(3);
+            Assert.Contains("Send the final report first.", await ReadErrorTextAsync(withdrawn), StringComparison.Ordinal);
+            mark.UndoneAtUtc = null;
+            await db.SaveChangesAsync();
+        }
+        else
+        {
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == submitted)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Sent));
+        }
+
+        using var created = await CreateAsync(4);
+        var workId = (await ReadStructuredContentAsync(created)).GetProperty("auditWorkId").GetGuid();
+        var further = await SeedInitialReportAsync(mcp, caseId, initial: false, workId: workId);
+        var occurrenceId = await db.Set<DocumentOccurrenceEntity>()
+            .Where(row => row.CaseId == caseId && row.SemanticRole == DocumentSemanticRole.RepairInvoice)
+            .Select(row => row.Id).SingleAsync();
+        using var retype = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_document_action", new
+        {
+            caseId,
+            expectedVersion = await GetWorkflowVersionAsync(mcp, caseId),
+            operationKey = "mcp:garage-retype-after-audit",
+            action = "set_type",
+            occurrenceId,
+            versionId = await VersionIdAsync(mcp, occurrenceId),
+            semanticRole = "Other",
+            reason = "The file was typed wrongly."
+        }));
+        _ = await ReadStructuredContentAsync(retype);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), await GenerationStateAsync(mcp, final));
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await GenerationStateAsync(mcp, further));
+
+        var before = await GetWorkflowVersionAsync(mcp, caseId);
+        var late = await SeedInitialReportSendAsync(mcp, initial, StaffMailState.Sent);
+        Assert.False(await PlaceRepairInvoiceHoldAsync(mcp, late));
+        Assert.Equal(before, await GetWorkflowVersionAsync(mcp, caseId));
+        Assert.Equal(CaseGarageFacts.None, await CaseGarage.ReadAsync(db, caseId, default));
+
+        var source = scope.ServiceProvider.GetRequiredService<ICaseReportSnapshotSource>();
+        var actor = ActionActor.Staff(engineer.Value, [StaffRole.Engineer]);
+        var primary = await source.GetAsync(caseId, actor, CaseWorkSelector.Primary, null, default);
+        var audit = await source.GetAsync(caseId, actor, CaseWorkSelector.Current, null, default);
+        Assert.NotNull(primary);
+        Assert.NotNull(audit);
+        Assert.True(primary.Readiness.Garage.InitialAndRealReportSent);
+        Assert.False(primary.Readiness.Garage.RepairInvoiceFiled);
+        Assert.Equal(workId, audit.WorkId);
+        Assert.StartsWith("ap.", audit.CaseReference, StringComparison.Ordinal);
+        Assert.False(audit.Projection.InitialReport);
+        Assert.Equal(CaseGarageFacts.None, audit.Readiness.Garage);
+    }
+
     [Fact]
     public async Task RemovingTheInvoiceAfterTheRealReportWasSentKeepsTheInvoiceGate()
     {
@@ -1617,7 +1809,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         var token = await RequestTokenAsync(client, AllScopes);
         await AddGarageDocumentAsync(mcpFactory, client, token, caseId, 1, "RepairInvoice", "invoice.pdf");
         var realGeneration = await SeedInitialReportAsync(mcpFactory, caseId, initial: false, supersede: true);
-        await SeedInitialReportSendAsync(mcpFactory, realGeneration, Pegasus.Core.Operations.StaffMailState.Sent);
+        await SeedInitialReportSendAsync(mcpFactory, realGeneration, StaffMailState.Sent);
         await using var scope = mcpFactory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
@@ -2023,10 +2215,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             await using var db = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
             (await db.Cases.SingleAsync(row => row.Id == caseId)).ImagesComplete = false;
-            var configuration = await db.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await db.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(db, profile => profile.RequireImages = false);
         }
 
         // Nothing moves before the garage's estimate is filed. It is filed
@@ -2084,7 +2273,7 @@ public sealed class AutomationCaseLifecycleIngressTests
     {
         var caseId = await SeedAuthorisedGarageAuditAsync(factory, engineer);
         var generationId = await SeedInitialReportAsync(factory, caseId);
-        var sendId = await SeedInitialReportSendAsync(factory, generationId, Pegasus.Core.Operations.StaffMailState.Sent);
+        var sendId = await SeedInitialReportSendAsync(factory, generationId, StaffMailState.Sent);
         Assert.True(await PlaceRepairInvoiceHoldAsync(factory, sendId));
         Assert.Equal(CaseLifecycleState.Held, await StateAsync(factory, caseId));
         return (caseId, sendId);
@@ -2092,7 +2281,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A confirmed report of the Case's work, initial unless said otherwise.</summary>
     private static async Task<Guid> SeedInitialReportAsync(
-        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false)
+        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false, Guid? workId = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -2102,7 +2291,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             Id = id,
             CaseId = caseId,
-            WorkId = caseId,
+            WorkId = workId ?? caseId,
             CaseVersion = 1,
             SnapshotHash = id.ToString("N").PadRight(64, '0'),
             SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"seed-initial-{id:N}"),
@@ -2117,7 +2306,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         if (supersede)
         {
             await db.Set<CaseReportGenerationEntity>()
-                .Where(item => item.CaseId == caseId && item.Id != id && item.SupersededById == null)
+                .Where(item => item.WorkId == (workId ?? caseId) && item.Id != id && item.SupersededById == null)
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(item => item.State, nameof(Pegasus.Core.Reports.CaseReportGenerationState.Stale))
                     .SetProperty(item => item.SupersededById, id));
@@ -2206,7 +2395,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A staff send of the generation, in <paramref name="state"/>.</summary>
     private static async Task<Guid> SeedInitialReportSendAsync(
-        WebApplicationFactory<Program> factory, Guid generationId, Pegasus.Core.Operations.StaffMailState state)
+        WebApplicationFactory<Program> factory, Guid generationId, StaffMailState state)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -2222,10 +2411,10 @@ public sealed class AutomationCaseLifecycleIngressTests
             MailboxGeneration = 1,
             OperationKey = $"send:{id:N}",
             PayloadHash = new string('2', 64),
-            Purpose = Pegasus.Core.Operations.StaffMailPurpose.CaseReport,
+            Purpose = StaffMailPurpose.CaseReport,
             ContextId = generationId,
             ContextVersion = 1,
-            ComposeMode = Pegasus.Core.Operations.StaffMailComposeMode.New,
+            ComposeMode = StaffMailComposeMode.New,
             RecipientsJson = "[]",
             Subject = "initial report",
             Body = "initial report",

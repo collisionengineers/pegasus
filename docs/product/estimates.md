@@ -64,9 +64,18 @@ repair spec** on the Audit; otherwise the Current choice is copied too
 ([cases](cases.md)). From then on the primary work and the created Audit
 work each have their own Current spec, feeding their own report. The Case
 page's Audit view and every MCP act work on the created Audit's specs; the
-primary work's view (Inspection view on Inspection + Audit, primary view on
-a paired standalone Audit) still reads and writes the primary work's
-([case-workspace](case-workspace.md)), and offers no Glass's.
+primary view still reads and writes the primary work's specs
+([case-workspace](case-workspace.md#inspection-and-audit-views)).
+
+**Glass's** is available on either editable view. The launch records the
+work selected there. Its vehicle facts, build, latest refused return,
+reopen, import and return to the Case all follow that work. The two specs
+may reopen the same estimate at Glass's. Only the selected work's spec is
+updated on return. The Case's kept vehicle choice and the provider login
+are still shared. A login in use on another work can be closed from the
+Case. An undone Audit's session cannot land on a replacement Audit, even
+with the same registration, reference or export. A new Audit starts from
+the primary work's current specs.
 
 ### What a spec holds
 

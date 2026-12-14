@@ -33,7 +33,7 @@ context, no desk noise) is owned by the Mail pages and
 
 Owner:
 `src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs`
-(`principal_mail_classification`, Version 13).
+(`principal_mail_classification`, Version 14).
 
 Built **only on operator-guaranteed generated tells**, matched
 case-sensitively (the casing is part of the tell — a human sentence mentioning
@@ -83,10 +83,9 @@ All 47 accepted routes yielded a durable claim token. These counts are bound to
 the source aggregate in `qdos-policy-v5-volume-evaluation` and supersede the
 stale seven/five statement without changing policy behaviour.
 
-Outcomes: exactly one category predicate → that category; more than one →
-**Unclassified** with the candidates named (never an invented winner); none →
-**Unclassified**, failing closed. Nested-message content is excluded from the
-attachment tells.
+One candidate determines the category. More than one gives **Unclassified**
+with the candidates named. None gives **Unclassified**. The attachment tells
+exclude nested-message content.
 
 **The triage classification is the Triage trigger.** A Triage request
 classification is not an instruction: intake allocates no instructed Case from
@@ -130,9 +129,11 @@ The classification decision carries the case type; allocation reads
 (`src/Pegasus.Core/Intake/IntakeAllocation.cs`) — no case is created on an
 untyped instruction.
 
-`ENGINEER NOTIFICATION`, with or without `REPORT + AUDIT REPORT`, → Inspection + Audit;
-`AUDIT REPORT NOTIFICATION` → Audit. Missing or ambiguous standalone Audit
-evidence does not withhold the Audit Case/PO: the type alone gives it the `a.`
+`ENGINEER NOTIFICATION` starts with Inspection with or without
+`REPORT + AUDIT REPORT`. Both formats in one message count as one instruction.
+`AUDIT REPORT NOTIFICATION` starts with Audit. It competes with an engineer
+letter in the same message. Missing or ambiguous standalone Audit evidence
+does not withhold the Audit Case/PO. The type alone gives it the `a.`
 prefix, and the missing original report is a Case requirement
 ([cases](../product/cases.md)). Where the mail gives an assessment, it is a
 separate Case fact.

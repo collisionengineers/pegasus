@@ -1991,6 +1991,7 @@ public sealed class EstimateTests
             string operationKey,
             string sourceSha256,
             Guid estimateId,
+            Guid? expectedWorkId,
             ActionActor actor,
             CancellationToken cancellationToken)
         {

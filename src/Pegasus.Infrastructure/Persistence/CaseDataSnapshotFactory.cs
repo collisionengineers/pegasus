@@ -6,6 +6,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
 using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -22,17 +23,17 @@ internal static class CaseDataSnapshotFactory
 
     public static CaseDataSnapshotEntity CreateManual(
         CaseEntity caseEntity,
-        CaseCompletenessEvaluation completenessEvaluation,
+        CaseWorkflowConfiguration configuration,
         DateTimeOffset createdAtUtc)
     {
         ArgumentNullException.ThrowIfNull(caseEntity);
-        ArgumentNullException.ThrowIfNull(completenessEvaluation);
+        ArgumentNullException.ThrowIfNull(configuration);
         return new()
         {
             WorkId = caseEntity.Id,
-            CompletenessPolicyKey = completenessEvaluation.PolicyKey,
-            CompletenessPolicyVersion = completenessEvaluation.PolicyVersion,
-            CompletenessPolicySatisfied = completenessEvaluation.SatisfiesPolicy,
+            // Replaced by the profile once the store has the data to decide by.
+            CompletenessPolicyKey = configuration.PolicyKey,
+            CompletenessPolicyVersion = configuration.PolicyVersion,
             AcceptedAtUtc = createdAtUtc
         };
     }
@@ -155,7 +156,7 @@ internal static class CaseDataSnapshotFactory
         ArgumentNullException.ThrowIfNull(caseEntity);
         ArgumentNullException.ThrowIfNull(receipt);
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.CompletenessEvaluation);
+        ArgumentNullException.ThrowIfNull(request.WorkflowConfiguration);
 
         if (caseEntity.OriginIntakeReceiptId != receipt.Id
             || request.IntakeReceiptId != receipt.Id)
@@ -182,9 +183,9 @@ internal static class CaseDataSnapshotFactory
             SourceReaderVersion = receipt.SourceReaderVersion,
             ExtractionPolicyKey = receipt.ExtractionPolicyKey,
             ExtractionPolicyVersion = receipt.ExtractionPolicyVersion,
-            CompletenessPolicyKey = request.CompletenessEvaluation.PolicyKey,
-            CompletenessPolicyVersion = request.CompletenessEvaluation.PolicyVersion,
-            CompletenessPolicySatisfied = request.CompletenessEvaluation.SatisfiesPolicy,
+            // Replaced by the profile once the store has the data to decide by.
+            CompletenessPolicyKey = request.WorkflowConfiguration.PolicyKey,
+            CompletenessPolicyVersion = request.WorkflowConfiguration.PolicyVersion,
             AcceptedAtUtc = acceptedAtUtc
         };
 
@@ -336,8 +337,8 @@ internal static class CaseDataSnapshotFactory
                 snapshot,
                 request.Actor,
                 request.PrincipalCode,
-                request.CompletenessEvaluation.PolicyKey,
-                request.CompletenessEvaluation.PolicyVersion,
+                request.WorkflowConfiguration.PolicyKey,
+                request.WorkflowConfiguration.PolicyVersion,
                 acceptedAtUtc);
             return;
         }
@@ -913,8 +914,8 @@ internal static class CaseDataSnapshotFactory
             deadline.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             request.Actor.SubjectId,
             acceptedAtUtc,
-            receipt.ExtractionPolicyKey ?? request.CompletenessEvaluation.PolicyKey,
-            receipt.ExtractionPolicyVersion ?? request.CompletenessEvaluation.PolicyVersion);
+            receipt.ExtractionPolicyKey ?? request.WorkflowConfiguration.PolicyKey,
+            receipt.ExtractionPolicyVersion ?? request.WorkflowConfiguration.PolicyVersion);
     }
 
     private static void AddExtractedValue(

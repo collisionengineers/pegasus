@@ -149,13 +149,21 @@ recorded on the receipt.
 
 ## Document types
 
-A Case document's type is one of: Original source, Instruction, Image,
-Correspondence, Engineer report, Original report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no
-staff-added custom types.
+The current Case document types are Original source, Instruction, Image,
+Correspondence, Original report, CE estimate, External estimate, Repair
+invoice, Valuation Evidence and Other. Staff cannot add custom types.
 
-- **Original report**: the report an Audit of an original engineer's report
-  audits ([Original report](#original-report)). It is stored, and named to
+Earlier files labelled Engineer report stay readable. Staff can mark
+another firm's report as an [Original report](#original-report) on an
+open Case. Nobody can file a new document as Engineer report or change a
+file to that type. If an earlier upload declared that type, the Worker
+can find the same filing again, including after a change of type. A JPEG
+or PNG still files as Image. An unfiled document that would take the
+withdrawn type stays unfiled until its disposition is settled.
+
+- **Original report**: another firm's report on the vehicle, on any Case;
+  on an Audit of an original engineer's report, the report it audits
+  ([Original report](#original-report)). It is stored, and named to
   the Automation, as `AuditReport`; Collision Engineers' own Audit report is
   a report Pegasus produces, not this type.
 
@@ -180,12 +188,12 @@ staff-added custom types.
 | A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Original report |
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
-| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Original report); Other when none was chosen |
+| A staff upload to a declared Case | A current type chosen for that file (except Original source, Image and Original report). Other when none was chosen |
 | A WhatsApp file filed to its Case (File to Case, or File ready media to Case from a contact's feed) | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
 | A guide valuation report or market research | Valuation Evidence |
-| `pegasus_document_add` | The type it names; it takes every type, and Image needs JPEG or PNG bytes |
+| `pegasus_document_add` | The current type it names. Image needs JPEG or PNG bytes. Original report is marked and read as it is filed, on an open Case |
 
 What a new Case's mailed attachment prints is read from the text intake kept
 for it, never from its file name:
@@ -197,13 +205,12 @@ for it, never from its file name:
   invoice.
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Each
   photograph in it is still filed as an Image.
-- On an Audit of an original engineer's report, a third-party engineer's
-  report Pegasus recognises (any known report signature, Audaglass included,
-  in the reading intake recorded from the file's text or its OCR) is the
-  report being audited, never an Instruction: it is filed as Other, and
-  once the message's files are filed the Worker records the one report among
-  them as the Original report ([Original report](#original-report)). Two or
-  more stay Other for staff to choose with Mark as original report.
+- For an Audit of an original engineer's report, and for the instruction
+  that created a PCH Inspection, a recognised third-party report is filed as
+  Other. This includes every known report signature, Audaglass included,
+  that intake read from the file's text or OCR. Once the files are filed the
+  Worker records the one recognised report as the [Original report](#original-report).
+  Two or more stay Other for staff to choose with Mark as original report.
 - On any other Case, a document a report signature claims stays Instruction,
   and an Audaglass report's signature takes no part in filing, so an
   Audaglass report that lists its photographs by file name is Other by the
@@ -242,8 +249,8 @@ External estimate, and a header that cannot be read leaves the type as filed.
 
 Staff and the Automation Actor may change a filed document's type.
 
-- Any type but Original source may be chosen. A typed reason of up to 500
-  characters is required.
+- Any current type except Original source may be chosen. A typed reason of
+  up to 500 characters is required.
 - Only a JPEG or PNG file may become an Image. A file already of the chosen
   type is refused.
 - An issued report's documents and an Original report document may be
@@ -271,16 +278,35 @@ complete moves.
 
 ## Original report
 
-An Audit of an original engineer's report needs that report filed as the
-Case's Original report document.
+Any open Case, of any type, may have original reports marked, as many as it
+was sent: any document but an image. An Audit of an original engineer's
+report needs at least one, the report it audits. What each prints is kept
+with it and shown in the [Original report](case-workspace.md#original-report)
+box.
 
-- Staff set it with Mark as original report. The document is read first; a
-  document that cannot be read is still marked and its cells stay hand
-  entered.
-- The Worker recognises it among files filed on an open Audit whose original
-  report is missing, the files its instruction e-mail filed when the Case was
-  created included: exactly one file matching a known report signature is
-  recorded, as a staff Mark would be. None, two or more, or an unreadable
+- Staff set it with Mark as original report, or Change type to Original
+  report. The document is read first; a document that cannot be read is still
+  marked and its values are typed. On a closed Case it is refused with "An
+  original report can be recorded only for an open case."
+- Adding an Original report marks it from the uploaded bytes even while
+  filing waits for the Case folder. It clears Original report missing at
+  once. The Worker waits for confirmed storage before reading the file.
+- The Worker reads the figures of every marked report nobody has read: one
+  filed as the original report at intake, one whose reading failed for now,
+  and a scan once its OCR completes. It fills only values nobody typed or
+  cleared, and changes no Case field, version or state. When a standalone
+  Audit's first report could not be read as it was marked, staff type its
+  assessor, date, outcome and roadworthiness.
+- A new version of a marked report is a report of its own: it starts unread
+  and takes none of the earlier version's values.
+- On an open PCH Inspection the Worker recognises a report only among the
+  files of the instruction the Case came from. Staff can mark one from a
+  later e-mail. A PCH Inspection never shows Original report missing.
+- On an open Audit of an original engineer's report the Worker also checks
+  later filings while the report is missing. Elsewhere staff or the
+  Automation Actor mark the report.
+- In both cases the Worker records exactly one file matching a known report
+  signature, as a staff Mark would. None, two or more, or an unreadable
   file leave it for staff. Two or more are each Other: one still filed as an
   Instruction (a scan whose OCR completed after filing) is changed to Other
   by the system, on the Document type changed line a Change type writes, with
@@ -294,9 +320,9 @@ Case's Original report document.
   or changed since.
 - Where the Worker cannot tell (the same file filed twice, a file that could
   not be read, staff marking an original before the Worker read the files),
-  it records and changes nothing more: the Case shows Original report
-  missing until staff use Mark as original report, and staff change any
-  other report's type themselves.
+  it records and changes nothing more. Only an Audit awaiting that report
+  shows Original report missing. Staff can mark it or change the type of
+  another report themselves.
 - While the Case is being edited the recording, or the change to Other, waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
@@ -308,15 +334,13 @@ Case's Original report document.
   scanned pages still wait for OCR, leave it unidentified, and the Worker's
   recognition decides once the files are filed.
 - When intake left it unidentified only because a scan waited for OCR, the
-  Worker applies the same rule once the scans are read, on the Audit that
-  message created: with no recognised report among the message's files, the
-  one file other than the instruction (the QDOS `AUDIT REPORT NOTIFICATION`
-  or PCH's Connexus Audit Report request) that states an outcome is recorded
-  as the Original report, and its outcome fills the Original report outcome.
-  Two such files, or none, leave it for staff.
-- The reading fills the Original report cells
-  ([case-workspace](case-workspace.md)). A mileage the report states is a
-  document figure sourced to the report, placed by the
+  Worker applies the same rule once the scans are read on the standalone
+  Audit that message created. With no recognised report, the one file
+  besides the instruction that states an outcome becomes the Original
+  report and supplies its outcome. Two such files, or none, leave it for
+  staff. An outcome alone never identifies a report on an Inspection.
+- On an Audit of an original engineer's report, a mileage its first report
+  states is a document figure sourced to the report, placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
   would.
 - A total-loss title is the report's own verdict: the Connexus and Exclusive
@@ -330,7 +354,9 @@ Case's Original report document.
   title or the SALVAGE paragraph prints is kept on the reading's record of the
   report; a vehicle history that records or quotes an earlier category is not
   the report's.
-- A Garage authorisation and invoice Audit has no original report.
+- A Garage authorisation & invoice Audit waits for no original report. One
+  marked on it fills its box, and changes neither its Inspection date nor its
+  mileage.
 
 ## Custody in Box
 
@@ -344,15 +370,19 @@ rebuilt from the kept source, and are never a second custody owner.
 
 - Every Case has a Box folder named by its permanent reference, directly
   under the approved custody root. A Triage Case has one too.
-- A Case folder is flat, with two exceptions. An Inspection + Audit Case's
-  Audit has an `a.{Case/PO}` subfolder inside the Case folder, made by Create
-  audit, which holds the Audit's reports. A `market-research` subfolder
+- A Case folder is flat, with two exceptions. Create audit provides a
+  subfolder for the further Audit's reports, fee note and any ULA Invoice.
+  It is `a.{Case/PO}` on an Inspection and `ap.{base}` on a standalone Audit.
+  [Undo audit](cases.md#undo-audit) keeps that folder, its files and the
+  original filing operation. A late confirmation still belongs to it.
+  Creating again uses the same folder, creation token and operation even
+  while filing is pending. Each new work keeps its own document series.
+  A `market-research` subfolder
   holds the Advert Evidence Pack and advert screenshots of market research
   submitted from Pegasus Desktop; it is made when a submission first needs
   it, and a Case with no Box folder yet is refused a submission's files.
-- Every other file, images included, sits in the Case folder. An
-  Inspection + Audit Case has one set of documents that its Inspection and
-  Audit share; nothing is copied.
+- Every other file, images included, sits in the Case folder. Both
+  works share one set of documents.
 - Each document records which folder holds it, and is always found through
   that record, never from a reference prefix. An Audit report waits as
   pending custody until the audit folder exists.
@@ -372,18 +402,31 @@ files from 2; the numbers are part of their Box names.
 - A document filed on the Case before initial custody completes cannot reach
   Box, because there is no folder yet. If it holds one of those numbers and
   has no Box file, it moves to the Case's next free number when custody runs.
-- If Box fails after the reference is allocated, the Case stays Not ready (a
-  Triage Case keeps its Triage state) with the failure shown. The reference
+- If Box fails after the reference is allocated, the failure is shown as
+  "Document storage failed" and holds the Case at Not ready until its storage
+  is confirmed. A Case in Review with no Engineer goes back to Not ready and
+  is chased; one with an Engineer, Held, Report sent or closed stays where it
+  is, and a Triage Case keeps its Triage state. A Case held from Review whose
+  storage is still failed is released to Not ready, unless it has an
+  Engineer. The reference
   is never rolled back, reused or reallocated. A numbering collision gives the
   same reason as any storage failure: "Case evidence could not be stored
   because the storage service was unavailable."
+- Once its storage is confirmed, a Not ready Case that lacks nothing else
+  moves to Review in the same write
+  ([cases](cases.md#readiness-not-ready-to-review)).
 - A failure here is one that survives the upload's own resends
-  ([Retries](#retries)): the Case is Not ready only when the last attempt
-  fails. A file Box kept but did not confirm is recognised by its name and
+  ([Retries](#retries)): it is recorded only when the last attempt fails. A file Box kept but did not confirm is recognised by its name and
   bytes instead of being filed twice.
-- A failed initial custody, and a failed Audit folder, are retried only by
-  the Automation Actor's `retry_custody`. There is no retry on any page and
+- A failed initial custody, and a failed Audit folder, are retried by staff
+  with **Retry storage**, in the Files head of the Case or Triage Case, or
+  through the connector's `retry_custody`, which takes a reason. The
+  Case's history records who retried it and when, and its History tab reads
+  "Document storage retried"; a Triage Case's page does not list it. There is
   no automatic business retry.
+- A closed Case that is not archived may finish its first filing, a retry
+  included: it stays closed and nothing is chased. Its Audit folder is not
+  retried while it is closed, and an archived Case's storage never is.
 
 ### Later filing
 
@@ -565,7 +608,7 @@ is the answer at once.
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
 | Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
-| A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
+| A failed initial custody or Audit folder | Never automatic; staff's **Retry storage**, or `retry_custody`. |
 
 ## Regenerated documents
 
