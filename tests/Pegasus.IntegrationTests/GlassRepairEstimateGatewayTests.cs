@@ -315,6 +315,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var import = Assert.Single(restarted.Import.Requests);
         Assert.Equal(regainedVersion, import.ExpectedVersion);
         Assert.Equal(regainedToken, import.EditLeaseToken);
+        Assert.Equal(database.CaseId, import.ExpectedWorkId);
+        Assert.Equal(CaseWorkSelector.Primary, import.Work);
 
         CaseDataFieldEntity Field(string name, string type, string value) => new()
         {
@@ -2782,7 +2784,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             ContentType: "application/xml"));
         Assert.Equal(GlassRepairEstimateSessionState.Failed, (await harness.CompleteAsync(first)).State);
         var requests = harness.Mva.Requests.Count;
-        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, harness.CaseId);
 
         var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() =>
             harness.LaunchAsync(operationKey: "changed-registration-reopen"));
@@ -3367,7 +3369,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         }
         Assert.Equal(Enum.Parse<GlassRepairEstimateSessionState>(state), session.State);
         var beforeResume = (await harness.Store.GetAsync(session.Id, default))!;
-        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, harness.CaseId);
         var requests = harness.Mva.Requests.Count;
         var imports = harness.Import.Requests.Count;
         var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() => harness.ResumeAsync(
@@ -3395,7 +3397,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => Restarted(harness, interrupted).LaunchAsync());
         var session = Assert.Single(harness.Store.Sessions.Values).Session;
         Assert.Equal(GlassRepairEstimateSessionState.Prepared, session.State);
-        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, harness.CaseId);
         var requests = harness.Mva.Requests.Count;
 
         var step = await harness.Gateway.PrepareResumeAsync(
@@ -3416,7 +3418,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
     {
         var harness = Harness.Create();
         var session = await harness.LaunchAsync();
-        harness.CaseAuthority.Facts = new(Registration, MileageMiles + 1, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new(Registration, MileageMiles + 1, harness.CaseId);
 
         var resumed = await harness.ResumeAsync(
             new(harness.Engineer, session.Id, session.Version, Harness.CaseVersion, Harness.LeaseToken),
@@ -3674,7 +3676,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(count, harness.Mva.Requests.Count);
         Assert.Equal(session, (await harness.Store.GetAsync(session.Id, default))!.Session);
         harness.CaseAuthority.Refusal = null;
-        harness.CaseAuthority.Facts = new(" ab12 cde ", MileageMiles, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new(" ab12 cde ", MileageMiles, harness.CaseId);
         var resumed = await harness.ResumeAsync(request, default);
         Assert.Equal(GlassRepairEstimateSessionState.Active, resumed.State);
         Assert.Equal(2, harness.Mva.Count("GET /index/vehicle-details-value/"));
@@ -3826,6 +3828,35 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Empty(harness.Import.Requests);
     }
 
+    [Fact]
+    public async Task AnImportHeldOnAnUndoneAuditCannotResumeOnItsReplacement()
+    {
+        var harness = Harness.Create();
+        var first = Guid.NewGuid();
+        harness.CaseAuthority.Facts = new(Registration, MileageMiles, first);
+        var session = await harness.LaunchAsync();
+        harness.Import.Refusal = new CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion);
+        var held = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
+        Assert.Equal(first, Assert.Single(harness.Import.Requests).ExpectedWorkId);
+        var requests = harness.Mva.Requests.Count;
+        harness.Import.Refusal = null;
+        harness.CaseAuthority.Facts = new(Registration, MileageMiles, Guid.NewGuid());
+        var refusal = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() => harness.ResumeAsync(
+            new(harness.Engineer, held.Id, held.Version, Harness.CaseVersion + 2, Harness.LeaseToken), default));
+        Assert.Equal(GlassRepairEstimateSessionPolicy.ResumeRefused, refusal.Message);
+        await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() => harness.Gateway.PrepareLaunchAsync(
+            new GlassRepairEstimateLaunchRequest(harness.Engineer, harness.CaseId,
+                Harness.CaseVersion + 2, Harness.LeaseToken, "reopen-built", Guid.NewGuid())
+            {
+                ExpectedWorkId = first,
+                SpecificationId = Guid.NewGuid()
+            }, default));
+        Assert.Equal(requests, harness.Mva.Requests.Count);
+        Assert.Single(harness.Import.Requests);
+        Assert.Equal(first, (await harness.Store.GetAsync(held.Id, default))!.Session.WorkId);
+    }
+
     // ------------------------------------------------- a spec's own estimate
 
     /// <summary>
@@ -3839,6 +3870,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
     public async Task GlassOnASpecThatBelongsToAnEstimateReopensItAndItsReturnUpdatesThatSpec()
     {
         var harness = Harness.Create();
+        var further = Guid.NewGuid();
+        harness.CaseAuthority.Facts = new(Registration, MileageMiles, further);
         var first = await harness.LaunchAsync();
         Assert.Equal(GlassRepairEstimateSessionState.Completed, (await harness.CompleteAsync(first)).State);
         var made = Assert.Single(harness.Import.Requests);
@@ -3856,7 +3889,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(EreId, reopened.ProviderEstimateId);
         Assert.Equal(1, harness.Mva.Count("GET /index/create-new-vehicle"));
         // The launch resolved the current work once, with the facts, and asked nothing of the Case again.
-        Assert.Equal(CaseAuthorityDouble.WorkId, Assert.Single(harness.CaseAuthority.EstimateWorkIds));
+        Assert.Equal(further, Assert.Single(harness.CaseAuthority.EstimateWorkIds));
+        Assert.Equal(further, made.ExpectedWorkId);
+        Assert.Equal(CaseWorkSelector.Current, made.Work);
         Assert.Equal(2, harness.Mva.Count("POST /ere/start-ere"));
         Assert.Equal(
             "0",
@@ -4003,7 +4038,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var harness = Harness.Create();
         await harness.CompleteAsync(await harness.LaunchAsync());
         var requests = harness.Mva.Requests.Count;
-        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles, harness.CaseId);
 
         var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(() => harness.LaunchAsync(
             operationKey: "glass-launch-2", specificationId: harness.Import.EstimateId));
@@ -4025,7 +4060,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var harness = Harness.Create();
         await harness.CompleteAsync(await harness.LaunchAsync());
         var made = Assert.Single(harness.Import.Requests);
-        harness.CaseAuthority.Facts = new(Registration, MileageMiles + 1, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new(Registration, MileageMiles + 1, harness.CaseId);
 
         var reopened = await harness.LaunchAsync(
             operationKey: "glass-launch-2", specificationId: harness.Import.EstimateId);
@@ -4058,7 +4093,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             ContentType: "application/xml"));
         await harness.CompleteAsync(await harness.LaunchAsync());
         Assert.True(Assert.Single(harness.Import.Requests).GlassEstimate!.Placeholder);
-        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles + 1, CaseAuthorityDouble.WorkId);
+        harness.CaseAuthority.Facts = new("XY99ZZZ", MileageMiles + 1, harness.CaseId);
         harness.Mva.Set("GET /ndp_download/", new(
             HttpStatusCode.OK,
             GlassEstimateXmlParserTests.GlassExport.BuildXml(registration: "XY99 ZZZ", mileage: "0", typeNumber: "987654321"),
@@ -4657,6 +4692,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             Guid caseId,
             long expectedCaseVersion,
             string editLeaseToken,
+            CaseWorkSelector work,
             CancellationToken cancellationToken)
         {
             Proofs.Add((expectedCaseVersion, editLeaseToken));
@@ -4675,14 +4711,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
             return Task.FromResult(Links.GetValueOrDefault(specificationId));
         }
 
-        /// <summary>The current work the case facts name, as the launch hands it to the estimate lookup.</summary>
-        public static readonly Guid WorkId = Guid.NewGuid();
-
         /// <summary>The work id each estimate lookup was asked about.</summary>
         public List<Guid> EstimateWorkIds { get; } = [];
 
         public Task<Guid?> FindSpecificationAsync(
-            Guid caseId, string vehicleId, CancellationToken cancellationToken) =>
+            Guid workId, string vehicleId, CancellationToken cancellationToken) =>
             Task.FromResult(Links
                 .Where(link => link.Value.VehicleId == vehicleId)
                 .Select(link => (Guid?)link.Key)
@@ -4692,7 +4725,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public GlassVehicleFacts? VehicleFacts { get; set; }
 
         public Task<GlassVehicleFacts> ReadVehicleFactsAsync(
-            Guid caseId, string registration, CancellationToken cancellationToken) =>
+            Guid caseId, Guid workId, string registration, CancellationToken cancellationToken) =>
             Task.FromResult((VehicleFacts ?? new GlassVehicleFacts(
                 registration, null, null, null, null, null, null, null, null, null)) with { Registration = registration });
 
@@ -4939,11 +4972,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
             return Task.FromResult(Sessions.GetValueOrDefault(sessionId));
         }
 
-        public Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
-            Guid caseId, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForWorkAsync(
+            Guid workId, CancellationToken cancellationToken)
         {
             IReadOnlyList<GlassRepairEstimateReturnFact> facts = Sessions.Values
-                .Where(item => item.Session.CaseId == caseId)
+                .Where(item => item.Session.WorkId == workId)
                 .Select(item =>
                 {
                     using var document = string.IsNullOrWhiteSpace(item.ResultArtifactsJson)
@@ -5176,9 +5209,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public Task<GlassRepairEstimateSessionMaterial?> GetAsync(Guid sessionId, CancellationToken cancellationToken) =>
             inner.GetAsync(sessionId, cancellationToken);
 
-        public Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
-            Guid caseId, CancellationToken cancellationToken) =>
-            inner.GetReturnFactsForCaseAsync(caseId, cancellationToken);
+        public Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForWorkAsync(
+            Guid workId, CancellationToken cancellationToken) =>
+            inner.GetReturnFactsForWorkAsync(workId, cancellationToken);
 
         public Task<GlassRepairEstimateSession> CloseAsync(
             GlassRepairEstimateCloseRequest request, CancellationToken cancellationToken) =>
@@ -5383,7 +5416,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 // The editor's own pace is a browser's; here it waits for nothing.
                 EditorPause = TimeSpan.Zero,
             };
-            var caseAuthority = new CaseAuthorityDouble(new(Registration, MileageMiles, CaseAuthorityDouble.WorkId));
+            var primary = caseId ?? Guid.NewGuid();
+            var caseAuthority = new CaseAuthorityDouble(new(Registration, MileageMiles, primary));
             var credentials = new CredentialDouble();
             var custody = new CustodyDouble();
             var import = new ImportDouble();
@@ -5410,7 +5444,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 import,
                 clock,
                 protector,
-                caseId ?? Guid.NewGuid(),
+                primary,
                 engineerId ?? Guid.NewGuid(),
                 otherEngineerId ?? Guid.NewGuid());
         }

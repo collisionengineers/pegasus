@@ -3073,6 +3073,7 @@ public sealed partial class AssessmentEstimateImportWebTests
             string operationKey,
             string sourceSha256,
             Guid estimateId,
+            Guid? expectedWorkId,
             ActionActor actor,
             CancellationToken cancellationToken)
         {

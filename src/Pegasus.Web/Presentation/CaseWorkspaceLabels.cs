@@ -1696,8 +1696,7 @@ public static class CaseWorkspaceLabels
         public const string LaunchRefused =
             "The Glass's estimate was not started. Retry the operation.";
 
-        public const string ResumeRefused =
-            "The Glass's session was not resumed. Retry the operation.";
+        public const string ResumeRefused = Pegasus.Core.Assessment.GlassRepairEstimateSessionPolicy.ResumeRefused;
 
         /// <summary>
         /// This Pegasus does not reach Glass's: a command that still arrives is

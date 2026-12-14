@@ -838,7 +838,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         var authority = new EfGlassRepairEstimateCaseAuthority(database.Factory, TimeProvider.System);
         var chosen = new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed);
-        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, database.CaseId, Registration, CancellationToken.None)).Kept);
         Assert.Equal(database.UserId, (await ChoiceRowAsync()).ChosenByUserId);
 
         // A claim that lost its version keeps nothing.
@@ -847,11 +847,11 @@ public sealed partial class GlassRepairEstimateGatewayTests
         await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
             store.SavePickAsync(current, waiting.Version, other, database.OtherUserId, CancellationToken.None));
         Assert.Equal(current.Session.Version, (await store.GetAsync(picked.Id, CancellationToken.None))!.Session.Version);
-        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(chosen, (await authority.ReadVehicleFactsAsync(database.CaseId, database.CaseId, Registration, CancellationToken.None)).Kept);
 
         // A later pick replaces it.
         await store.SavePickAsync(current, current.Session.Version, other, database.OtherUserId, CancellationToken.None);
-        Assert.Equal(other, (await authority.ReadVehicleFactsAsync(database.CaseId, Registration, CancellationToken.None)).Kept);
+        Assert.Equal(other, (await authority.ReadVehicleFactsAsync(database.CaseId, database.CaseId, Registration, CancellationToken.None)).Kept);
         Assert.Equal(database.OtherUserId, (await ChoiceRowAsync()).ChosenByUserId);
 
         await using var context = await database.Factory.CreateDbContextAsync();
@@ -909,7 +909,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var kept = await context.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync(item => item.CaseId == caseId);
         Assert.Equal(engineer, kept.ChosenByUserId);
         var facts = await new EfGlassRepairEstimateCaseAuthority(factory, TimeProvider.System)
-            .ReadVehicleFactsAsync(caseId, Registration, CancellationToken.None);
+            .ReadVehicleFactsAsync(caseId, caseId, Registration, CancellationToken.None);
         Assert.Equal(new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed), facts.Kept);
 
         async Task<Guid> StaffAsync(string userName, StaffRole role)

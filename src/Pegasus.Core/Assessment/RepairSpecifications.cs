@@ -190,6 +190,7 @@ public interface IRepairSpecificationStore
         string operationKey,
         string sourceSha256,
         Guid estimateId,
+        Guid? expectedWorkId,
         ActionActor actor,
         CancellationToken cancellationToken);
 

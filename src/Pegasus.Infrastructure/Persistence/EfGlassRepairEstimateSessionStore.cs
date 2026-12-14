@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Infrastructure.Glass;
 
@@ -125,23 +126,18 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return entity is null ? null : ToMaterial(entity);
     }
 
-    public async Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForCaseAsync(
-        Guid caseId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<GlassRepairEstimateReturnFact>> GetReturnFactsForWorkAsync(
+        Guid workId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await context.Set<GlassRepairEstimateSessionEntity>()
             .AsNoTracking()
-            .Where(item => item.CaseId == caseId)
+            .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
         return rows.Select(ToReturnFact).ToArray();
     }
 
-    /// <summary>
-    /// The staff member's own newest session for a Case in the Glass's window. Ordered by the row's own
-    /// <c>CreatedAtUtc</c> and then its id, so a Case they have launched
-    /// more than once answers with the latest deterministically rather than
-    /// with whichever row the server happened to return first.
-    /// </summary>
+    /// <summary>Retry the original session. Its import must still prove its work and edit authority.</summary>
     public async Task<IReadOnlyList<GlassRetryCandidate>> ListGlassRetryCandidatesAsync(
         CancellationToken cancellationToken)
     {
@@ -155,12 +151,14 @@ public sealed class EfGlassRepairEstimateSessionStore(
     }
 
     public async Task<GlassRepairEstimateSession?> GetForCaseAsync(
-        Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken)
+        Guid caseId, Guid pegasusUserId, CaseWorkSelector work, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workIds = CaseWorkScope.SelectedIds(context, caseId, work);
         var entity = await context.Set<GlassRepairEstimateSessionEntity>()
             .AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.UserId == pegasusUserId
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.UserId == pegasusUserId
                 && item.OwnerKind == GlassSessionOwner.Staff)
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -169,9 +167,10 @@ public sealed class EfGlassRepairEstimateSessionStore(
     }
 
     public async Task<GlassRepairEstimateCaseSession?> GetForCaseWithBuildAsync(
-        Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken)
+        Guid caseId, Guid pegasusUserId, CaseWorkSelector work, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workIds = CaseWorkScope.SelectedIds(context, caseId, work);
         var sessions = context.Set<GlassRepairEstimateSessionEntity>().AsNoTracking();
         // One statement: the same order as GetForCaseAsync, two rows (the
         // newest session and the one made directly before it), and one of the
@@ -180,13 +179,15 @@ public sealed class EfGlassRepairEstimateSessionStore(
         // newest. Each person's connector has its own login, so several may be
         // live on the Case, and closing the one shown shows the next.
         var own = sessions
-            .Where(item => item.CaseId == caseId && item.UserId == pegasusUserId
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.UserId == pegasusUserId
                 && item.OwnerKind == GlassSessionOwner.Staff)
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
             .Take(2);
         var automation = sessions
-            .Where(item => item.CaseId == caseId && item.OwnerKind == GlassSessionOwner.Automation)
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.OwnerKind == GlassSessionOwner.Automation)
             .OrderByDescending(item => item.ActiveAccountKey == null ? 0 : item.UserId == pegasusUserId ? 2 : 1)
             .ThenByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -256,12 +257,15 @@ public sealed class EfGlassRepairEstimateSessionStore(
         Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workIds = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
         var sessions = context.Set<GlassRepairEstimateSessionEntity>().AsNoTracking();
         var staff = sessions
-            .Where(item => item.CaseId == caseId && item.OwnerKind == GlassSessionOwner.Staff
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.OwnerKind == GlassSessionOwner.Staff
                 && item.State == GlassRepairEstimateSessionState.Active);
         var automation = sessions
-            .Where(item => item.CaseId == caseId && item.UserId == pegasusUserId
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.UserId == pegasusUserId
                 && item.OwnerKind == GlassSessionOwner.Automation)
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -286,9 +290,11 @@ public sealed class EfGlassRepairEstimateSessionStore(
         Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workIds = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
         var entity = await context.Set<GlassRepairEstimateSessionEntity>()
             .AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.UserId == pegasusUserId
+            .Where(item => item.CaseId == caseId && workIds.Contains(item.WorkId)
+                && item.UserId == pegasusUserId
                 && item.OwnerKind == GlassSessionOwner.Automation)
             .OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -564,6 +570,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
         string accountKey,
         string operationKey) =>
         replay.CaseId == session.CaseId
+        && replay.WorkId == session.WorkId
         && replay.UserId == session.PegasusUserId
         && string.Equals(replay.OwnerKind, OwnerOf(session.OwnerKind), StringComparison.Ordinal)
         && replay.CredentialGeneration == session.CredentialGeneration
@@ -575,7 +582,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
                 $"Operation key '{operationKey}' already names another Glass's session.");
 
     /// <summary>
-    /// A save names the session it read. Case, user, owner, credential
+    /// A save names the session it read. Case, work, user, owner, credential
     /// generation and operation key are the launch's identity and never change. The external
     /// account is fixed at creation and read from the row, so a save neither
     /// restates nor can move it.
@@ -584,6 +591,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
         GlassRepairEstimateSessionEntity entity, GlassRepairEstimateSession session)
     {
         if (entity.CaseId != session.CaseId
+            || entity.WorkId != session.WorkId
             || entity.UserId != session.PegasusUserId
             || !string.Equals(entity.OwnerKind, OwnerOf(session.OwnerKind), StringComparison.Ordinal)
             || entity.CredentialGeneration != session.CredentialGeneration

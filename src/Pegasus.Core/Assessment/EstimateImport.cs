@@ -29,6 +29,9 @@ public sealed record ImportRawEstimateRequest(
     /// <summary>The work the estimate is imported into (operator, 2 October 2026).</summary>
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 
+    /// <summary>A Glass's return must still name the exact work selected at launch.</summary>
+    public Guid? ExpectedWorkId { get; init; }
+
     /// <summary>
     /// An import that lands as a Draft whoever made it: the connector's, which
     /// a member of staff puts in use in Pegasus itself.
@@ -96,6 +99,8 @@ public sealed class EstimateImportCheck
 
     internal bool ProvesAuthorityFor(ImportRawEstimateRequest request) =>
         request.CaseId == _request.CaseId
+        && request.ExpectedWorkId == _request.ExpectedWorkId
+        && request.Work == _request.Work
         && request.ExpectedVersion == _request.ExpectedVersion
         && string.Equals(request.EditLeaseToken, _request.EditLeaseToken, StringComparison.Ordinal)
         && request.Actor.Kind == _request.Actor.Kind
@@ -104,6 +109,8 @@ public sealed class EstimateImportCheck
     internal bool ProvesNoReplayFor(ImportRawEstimateRequest request, string sha256) =>
         Replay is null
         && request.CaseId == _request.CaseId
+        && request.ExpectedWorkId == _request.ExpectedWorkId
+        && request.Work == _request.Work
         && string.Equals(request.OperationKey, _request.OperationKey, StringComparison.Ordinal)
         && string.Equals(sha256, _sha256, StringComparison.Ordinal);
 }
@@ -409,6 +416,7 @@ public sealed class ImportRawEstimate(
                 request.OperationKey,
                 sha256,
                 replayed.SpecificationId,
+                request.ExpectedWorkId,
                 request.Actor,
                 cancellationToken);
         }
@@ -443,6 +451,7 @@ public sealed class ImportRawEstimate(
                     new(parsed.Route, artifactIdentity, parsed.SourceVersion, sha256))
                 {
                     Work = request.Work,
+                    ExpectedWorkId = request.ExpectedWorkId,
                     AwaitsUse = request.AwaitsUse,
                     KeepsLease = request.KeepsLease,
                     GlassEstimate = request.GlassEstimate,
@@ -482,6 +491,7 @@ public sealed class ImportRawEstimate(
                 SelectedRateCardId = rate.Card?.Id,
                 SelectedRateCardVersion = rate.Card?.Version,
                 Work = request.Work,
+                ExpectedWorkId = request.ExpectedWorkId,
                 AwaitsUse = request.AwaitsUse,
                 KeepsLease = request.KeepsLease,
                 GlassEstimate = request.GlassEstimate,

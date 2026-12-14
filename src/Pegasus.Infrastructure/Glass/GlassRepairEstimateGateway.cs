@@ -181,7 +181,8 @@ public sealed partial class GlassRepairEstimateGateway(
         RequireStaff(request.Actor);
 
         var facts = await caseAuthority.RequireEditAuthorityAsync(
-            request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+            request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, request.Work, cancellationToken);
+        GlassRepairEstimateSessionPolicy.RequireWork(request.ExpectedWorkId, facts.WorkId);
         var credential = await AccountForAsync(request.Actor, null, cancellationToken);
 
         // The spec on the screen may belong to a Glass's estimate already: the
@@ -205,13 +206,13 @@ public sealed partial class GlassRepairEstimateGateway(
             && !opensOutsideEstimateEmpty && mayReopenRefusedReturn)
         {
             var refused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
-                await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+                await store.GetReturnFactsForWorkAsync(facts.WorkId, cancellationToken));
             if (refused is not null)
             {
                 var prior = await store.GetAsync(refused.Session.Id, cancellationToken)
                     ?? throw new InvalidOperationException("The refused Glass's return is no longer available.");
                 var currentRefused = GlassRepairEstimateSessionPolicy.LatestRefusedReturn(
-                    await store.GetReturnFactsForCaseAsync(request.CaseId, cancellationToken));
+                    await store.GetReturnFactsForWorkAsync(facts.WorkId, cancellationToken));
                 if (prior.Session.Version != refused.Session.Version
                     || currentRefused is null
                     || currentRefused.Session.Id != refused.Session.Id
@@ -788,7 +789,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 {
                     if (provider.MayPick
                         && GlassVehiclePick.PicksFor((await caseAuthority.ReadVehicleFactsAsync(
-                            session.CaseId, provider.Registration, cancellationToken)).VehicleType))
+                            session.CaseId, session.WorkId, provider.Registration, cancellationToken)).VehicleType))
                     {
                         // A member of staff chooses a car from Glass's search
                         // tree before anything is made (round v65, operator,
@@ -1056,13 +1057,13 @@ public sealed partial class GlassRepairEstimateGateway(
         RequireConnector(request.Actor);
 
         var facts = await caseAuthority.RequireEditAuthorityAsync(
-            request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+            request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, request.Work, cancellationToken);
         var login = await AccountForAsync(request.Actor, null, cancellationToken);
         var operationKey = request.OperationKey.Trim();
         if (await store.FindLiveForAccountAsync(login.AccountKey, cancellationToken) is { } live
             && !string.Equals(live.OperationKey, operationKey, StringComparison.Ordinal))
         {
-            if (live.CaseId == request.CaseId
+            if (live.CaseId == request.CaseId && live.WorkId == facts.WorkId
                 && GlassRepairEstimateSessionPolicy.IsOwner(request.Actor, live))
             {
                 return await PrepareAutomationContinueAsync(request, facts, live.Id, cancellationToken);
@@ -1275,7 +1276,8 @@ public sealed partial class GlassRepairEstimateGateway(
         }
 
         var facts = await caseAuthority.RequireEditAuthorityAsync(
-            request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+            request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, session.Work, cancellationToken);
+        GlassRepairEstimateSessionPolicy.RequireWork(session.WorkId, facts.WorkId);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
@@ -1833,7 +1835,8 @@ public sealed partial class GlassRepairEstimateGateway(
                 "Resuming a Glass's session requires the current Case version and edit lease.");
         }
         var facts = await caseAuthority.RequireEditAuthorityAsync(
-            request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+            request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, session.Work, cancellationToken);
+        GlassRepairEstimateSessionPolicy.RequireWork(session.WorkId, facts.WorkId);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
@@ -2766,7 +2769,7 @@ public sealed partial class GlassRepairEstimateGateway(
             : null;
         var specification = link is null
             ? null
-            : await caseAuthority.FindSpecificationAsync(session.CaseId, link.VehicleId, cancellationToken);
+            : await caseAuthority.FindSpecificationAsync(session.WorkId, link.VehicleId, cancellationToken);
         try
         {
             var imported = await StageAsync(session, "ImportDraft", () => import.ExecuteAsync(
@@ -2790,6 +2793,8 @@ public sealed partial class GlassRepairEstimateGateway(
                     // A connector's estimate is a proposal, as everything its
                     // assistant drafts is: a Draft until staff use it.
                     AwaitsUse = session.OwnerKind == ActorKind.Automation,
+                    Work = session.Work,
+                    ExpectedWorkId = session.WorkId,
                     GlassEstimate = link,
                     EstimateId = specification,
                 },
