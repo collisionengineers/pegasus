@@ -29,6 +29,8 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
             from @case in Cases(db, query)
             join snapshot in db.CaseDataSnapshots.AsNoTracking() on @case.Id equals snapshot.WorkId into snapshots
             from snapshot in snapshots.DefaultIfEmpty()
+            join receipt in db.IntakeReceipts.AsNoTracking() on @case.OriginIntakeReceiptId equals (Guid?)receipt.Id into receipts
+            from receipt in receipts.DefaultIfEmpty()
             join workflow in db.CaseWorkflows.AsNoTracking() on @case.Id equals workflow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             join triage in db.Triage.AsNoTracking() on @case.Id equals triage.CaseId into triages
@@ -39,7 +41,8 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 @case.AuditReference,
                 @case.Principal.Code,
                 @case.Type,
-                snapshot == null ? null : snapshot.OriginReceivedAtUtc,
+                (snapshot == null ? null : snapshot.OriginReceivedAtUtc)
+                    ?? (receipt == null ? (DateTimeOffset?)null : receipt.ReceivedAtUtc),
                 @case.CorrectedReceivedAtUtc,
                 @case.CreatedAtUtc,
                 workflow == null ? null : workflow.State,
@@ -116,10 +119,13 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
             var end = LondonCalendar.StartOfDay(to.AddDays(1));
             cases =
                 from @case in cases
+                join receipt in db.IntakeReceipts.AsNoTracking() on @case.OriginIntakeReceiptId equals (Guid?)receipt.Id into receipts
+                from receipt in receipts.DefaultIfEmpty()
                 let created = db.CaseDataSnapshots
                         .Where(snapshot => snapshot.WorkId == @case.Id)
                         .Select(snapshot => snapshot.OriginReceivedAtUtc)
                         .FirstOrDefault()
+                    ?? (receipt == null ? (DateTimeOffset?)null : receipt.ReceivedAtUtc)
                     ?? @case.CreatedAtUtc
                 where created >= start && created < end
                 select @case;

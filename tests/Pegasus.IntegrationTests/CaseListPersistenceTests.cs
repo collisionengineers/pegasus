@@ -191,6 +191,46 @@ public sealed class CaseListPersistenceTests
         Assert.DoesNotContain(editedDay, item => item.CaseId == corrected);
     }
 
+    [Fact]
+    public async Task TriageUsesItsOriginReceiptsArrivalForBothDatesAndTheFilter()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        Guid caseId;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            context.IntakeReceipts.Add(new IntakeReceiptEntity
+            {
+                Id = receiptId, SourceFileName = "instruction.eml", MediaType = "message/rfc822",
+                SourceLength = 1, SourceHash = new string('a', 64), SourceChannel = "mailbox",
+                ExternalReceiptToken = $"triage:{receiptId:N}", ReceivedAtUtc = Received,
+                ProcessedAtUtc = Received, SourceReaderKey = "test", SourceReaderVersion = "1",
+                Decision = "needs_sorting", DecisionReason = "Test.", EvidenceJson = "[]",
+                FieldsJson = "[]", OcrCandidatesJson = "[]"
+            });
+            caseId = AddCase(context, principal, 1, "triage", Received.AddDays(3));
+            context.Cases.Local.Single(item => item.Id == caseId).OriginIntakeReceiptId = receiptId;
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var query = scope.ServiceProvider.GetRequiredService<ICaseListQueries>();
+        var all = Everything with { IncludeTriage = true };
+        var row = Assert.Single(await query.GetAsync(all, default), item => item.CaseId == caseId);
+        Assert.Equal(new DateOnly(2031, 6, 10), row.CreatedDate);
+        Assert.Equal(row.CreatedDate, row.ReceivedDate);
+        var arrived = await query.GetAsync(all with
+        {
+            CreatedFrom = new DateOnly(2031, 6, 10), CreatedTo = new DateOnly(2031, 6, 10)
+        }, default);
+        Assert.Contains(arrived, item => item.CaseId == caseId);
+        var created = await query.GetAsync(all with
+        {
+            CreatedFrom = new DateOnly(2031, 6, 13), CreatedTo = new DateOnly(2031, 6, 13)
+        }, default);
+        Assert.DoesNotContain(created, item => item.CaseId == caseId);
+    }
+
     /// <summary>
     /// The list is one row per report. An Inspection + Audit Case is two
     /// rows, its Inspection's then its Audit's, each with its own first send,
