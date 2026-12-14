@@ -17,6 +17,13 @@ public sealed class RuntimePermissionRecordTests : IAsyncLifetime
 {
     private const string WebRole = "pegasus_web_runtime_role";
     private const string WorkerRole = "pegasus_worker_runtime_role";
+    private static readonly string[] IntakeNotePermissions =
+    [
+        $"{WebRole}|G|SELECT|IntakeRecordNotes",
+        $"{WebRole}|G|INSERT|IntakeRecordNotes",
+        $"{WebRole}|D|DELETE|IntakeRecordNotes",
+        $"{WorkerRole}|D|DELETE|IntakeRecordNotes"
+    ];
     private static readonly string RecordPath =
         Path.Combine(AppContext.BaseDirectory, "Support", "RuntimePermissions.csv");
 
@@ -49,12 +56,7 @@ public sealed class RuntimePermissionRecordTests : IAsyncLifetime
 
         AssertSameRows(recorded, actual, "permission rows");
         AssertSameRows(
-            [
-                $"{WebRole}|G|SELECT|IntakeRecordNotes",
-                $"{WebRole}|G|INSERT|IntakeRecordNotes",
-                $"{WebRole}|D|DELETE|IntakeRecordNotes",
-                $"{WorkerRole}|D|DELETE|IntakeRecordNotes"
-            ],
+            IntakeNotePermissions,
             actual.Where(row => row.EndsWith("|IntakeRecordNotes", StringComparison.Ordinal)),
             "append-only record notes");
     }

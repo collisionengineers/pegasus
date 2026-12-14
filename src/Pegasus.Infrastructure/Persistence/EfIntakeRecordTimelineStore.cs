@@ -40,22 +40,7 @@ internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbCon
         // Serialize with the outcome on the owner itself. An exact retry of a note
         // that won the race still succeeds after the outcome, without writing again.
         var record = request.Record;
-        string state;
-        if (record.ImageIntakeId is { } imageId)
-        {
-            state = await context.ImageIntakes
-                .FromSqlInterpolated($"SELECT * FROM [ImageIntakes] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {imageId}")
-                .Select(image => image.LifecycleState)
-                .SingleOrDefaultAsync(cancellationToken)
-                ?? throw new KeyNotFoundException("The Image Intake record does not exist.");
-        }
-        else
-        {
-            state = (await EfUnidentifiedStore.LockItemAsync(
-                context, record.UnidentifiedItemId!.Value, cancellationToken))?.State
-                ?? throw new KeyNotFoundException("The Unidentified item does not exist.");
-        }
-
+        var owner = await LockedIntakeRecord.ReadAsync(context, record, cancellationToken);
         var replay = await Notes(context, record)
             .Where(note => note.OperationKey == request.OperationKey)
             .Select(note => note.RequestHash)
@@ -70,15 +55,7 @@ internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbCon
             return;
         }
 
-        if (record.ImageIntakeId.HasValue)
-        {
-            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(state));
-        }
-        else
-        {
-            UnidentifiedValidation.RequireOpen(Enum.Parse<UnidentifiedState>(state));
-        }
-
+        owner.RequireOpen();
         context.IntakeRecordNotes.Add(new()
         {
             Id = Guid.NewGuid(),
@@ -172,4 +149,45 @@ internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbCon
         record.ImageIntakeId is { } id
             ? context.IntakeRecordNotes.Where(note => note.ImageIntakeId == id)
             : context.IntakeRecordNotes.Where(note => note.UnidentifiedItemId == record.UnidentifiedItemId);
+}
+
+/// <summary>
+/// A note or an image preparation locks only its owner. Its state is
+/// checked after probing for an exact replay, before any new write.
+/// </summary>
+internal sealed record LockedIntakeRecord(IntakeRecord Record, string State)
+{
+    internal static async Task<LockedIntakeRecord> ReadAsync(
+        PegasusDbContext context, IntakeRecord record, CancellationToken cancellationToken)
+    {
+        string state;
+        if (record.ImageIntakeId is { } imageId)
+        {
+            state = await context.ImageIntakes
+                .FromSqlInterpolated($"SELECT * FROM [ImageIntakes] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {imageId}")
+                .Select(image => image.LifecycleState)
+                .SingleOrDefaultAsync(cancellationToken)
+                ?? throw new KeyNotFoundException("The Image Intake record does not exist.");
+        }
+        else
+        {
+            state = (await EfUnidentifiedStore.LockItemAsync(
+                context, record.UnidentifiedItemId!.Value, cancellationToken))?.State
+                ?? throw new KeyNotFoundException("The Unidentified item does not exist.");
+        }
+
+        return new(record, state);
+    }
+
+    internal void RequireOpen()
+    {
+        if (Record.ImageIntakeId.HasValue)
+        {
+            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(State));
+        }
+        else
+        {
+            UnidentifiedValidation.RequireOpen(Enum.Parse<UnidentifiedState>(State));
+        }
+    }
 }

@@ -674,8 +674,10 @@ public sealed class MessageModel(
                 ReturnRecord = record;
             }
         }
-        catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException or StaffAuthorizationException)
+        catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException
+            or StaffAuthorizationException or InvalidOperationException)
         {
+            // Ambiguous retained tokens cannot identify a return record.
             // Without a checked record the ordinary Inbox landing applies.
         }
     }
@@ -2473,11 +2475,15 @@ public sealed class MessageModel(
     private RedirectToPageResult LandOn(Guid id, string? compose = null, Guid? mailOperationId = null) =>
         ReturnCase is { } returnCaseId
             ? LandOnCase(returnCaseId, id, compose, mailOperationId)
-            : ReturnRecord is not null ? LandOnIntakeRecord()
+            : ReturnRecord is not null ? LandOnIntakeRecord(id, compose, mailOperationId)
             : InDialog || HasRecordRoute ? LandOnInbox(id, compose, mailOperationId) : LandOnRecord(id, compose, mailOperationId);
 
-    private RedirectToPageResult LandOnIntakeRecord() =>
-        RedirectToPage(ReturnRecordPage, null, new { id = ReturnRecordId }, ReturnRecordFragment);
+    // As on a Case, the reopened dialog consumes this message's notices
+    // and loads the operation even when the send failed. Dismiss closes it.
+    private RedirectToPageResult LandOnIntakeRecord(
+        Guid? open = null, string? compose = null, Guid? mailOperationId = null) =>
+        RedirectToPage(ReturnRecordPage, null,
+            new { id = ReturnRecordId, open, compose, mailOperationId }, ReturnRecordFragment);
 
     /// <summary>
     /// The Case page the dialog was opened from, at the list it was opened

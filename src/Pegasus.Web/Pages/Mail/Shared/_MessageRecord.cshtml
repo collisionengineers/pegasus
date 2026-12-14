@@ -259,7 +259,7 @@
                   asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
+                  asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
                   data-message-dismissal="@(Model.IsDismissed ? "restore" : "dismiss")">
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
                 @if (Model.InDialog)
@@ -283,7 +283,7 @@
                    asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="reply"
                    asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>
+                   asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-reply")" /></svg>
                     <span>@OperatorLabels.StaffMail.Reply</span>
                 </a>
@@ -293,7 +293,7 @@
                    asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="reply-all"
                    asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.ReplyAll</a>
+                   asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.ReplyAll</a>
             }
             @if (Model.CanForward)
             {
@@ -303,7 +303,7 @@
                    asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
                    asp-route-compose="forward"
                    asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.Forward</a>
+                   asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue" data-mail-dialog-link>@OperatorLabels.StaffMail.Forward</a>
             }
         }
 
@@ -320,7 +320,7 @@
                    asp-route-compose="reply" asp-route-correspondenceCaseReference="@draftCase.Summary.Reference"
                    asp-route-markQueryDone="true" asp-route-aiJob="@readyJob.JobId"
                    asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
+                   asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue"
                    data-query-ai-draft="@readyJob.JobId" data-mail-dialog-link>
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-sparkles")" /></svg>
                     <span>@OperatorLabels.QueryResponseJobs.ReplyWithDraft</span>

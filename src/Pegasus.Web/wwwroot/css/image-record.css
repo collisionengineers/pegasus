@@ -28,6 +28,7 @@
 .image-record-edit :is(input, select) { margin: 0; padding: 4px 6px; height: 32px; min-height: 32px; font-size: 13px; }
 
 .image-record-bar { display: flex; min-height: 56px; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.image-record-bar:not(:has(> *)) { display: none; }
 .image-record-bar form { margin: 0; }
 .image-record-bar-end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 

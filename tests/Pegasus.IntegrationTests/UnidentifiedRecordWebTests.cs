@@ -290,7 +290,7 @@ public sealed class UnidentifiedRecordWebTests
         Assert.DoesNotContain("unidentified-readings-title", html, StringComparison.Ordinal);
         Assert.Contains("data-case-history=\"history\"", html, StringComparison.Ordinal);
         var positions = new[] { readingIdsInMemberOrder[1], readingIdsInMemberOrder[0], readingIdsInMemberOrder[2] }
-            .Select(readingId => html.IndexOf($"data-unidentified-reading=\"{readingId:D}\"", StringComparison.Ordinal))
+            .Select(readingId => html.IndexOf($"data-reading=\"{readingId:D}\"", StringComparison.Ordinal))
             .ToArray();
         Assert.All(positions, position => Assert.True(position >= 0));
         Assert.Equal(positions.Order(), positions);
@@ -404,6 +404,14 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Contains("Claim Source", html, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-suggested-principal=\"QDOS\"", html, StringComparison.Ordinal);
         Assert.Contains("Hallam chat · Pat", html, StringComparison.Ordinal);
+
+        await using var read = await (await baseFactory.DatabaseAsync).CreateContextAsync();
+        await read.Set<RetainedWhatsAppMessageEntity>()
+            .Where(message => message.ProviderMessageId == "m-member-1" || message.ProviderMessageId == "m-member-2")
+            .ExecuteUpdateAsync(update => update.SetProperty(message => message.RevokedAtUtc, at.AddMinutes(1)));
+        var unavailable = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", unavailable, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", unavailable, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -873,7 +881,7 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Equal(VrmRecognitionOutcomeKind.NoReadableResult, reading.Outcome);
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
-        Assert.Contains($"data-unidentified-reading=\"{reading.Id:D}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"data-reading=\"{reading.Id:D}\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain($"id=\"dismiss-reason-{reading.Id:D}\"", html, StringComparison.Ordinal);
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=DismissReading", new()
@@ -940,13 +948,21 @@ public sealed class UnidentifiedRecordWebTests
                 IntakeAssetKind.Source, IntakeAssetDisposition.Source, 2048, sourceHash,
                 "test-source-key", null, null, null, null)
         ];
+        var identity = new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N"));
+        if (sourceMessageId is { } messageId)
+        {
+            await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+            var token = await db.RetainedMailboxMessages.Where(message => message.Id == messageId)
+                .Select(message => message.ExternalReceiptToken).SingleAsync();
+            identity = new(IntakeSourceChannel.Mailbox, token!);
+        }
         var receipt = await services.GetRequiredService<IIntakeReceiptStore>().StoreAsync(
             new IntakeReceiptDraft(
                 "unreadable-document.pdf",
                 "application/pdf",
                 2048,
                 sourceHash,
-                new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N")),
+                identity,
                 receivedAt,
                 receivedAt,
                 "test-actor",
@@ -1142,7 +1158,7 @@ public sealed class UnidentifiedRecordWebTests
         return suggestion.Id;
     }
 
-    private static async Task CloseAsync(IntakeWebApplicationFactory factory, HttpClient client, Guid itemId)
+    internal static async Task CloseAsync(IntakeWebApplicationFactory factory, HttpClient client, Guid itemId)
     {
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {

@@ -24,7 +24,7 @@
                   asp-route-pageNumber="@Model.PageNumber"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase"
+                  asp-route-returnCase="@Model.ReturnCase"
                   asp-route-returnSection="@Model.ReturnSectionRouteValue">
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
                 <div class="dialog-body stack">
@@ -59,7 +59,7 @@
                   asp-route-pageNumber="@Model.PageNumber"
                   asp-route-dialog="@(Model.InDialog ? "true" : null)"
                   asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
-                      asp-route-returnCase="@Model.ReturnCase"
+                  asp-route-returnCase="@Model.ReturnCase"
                   asp-route-returnSection="@Model.ReturnSectionRouteValue">
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
                 <div class="dialog-body stack">

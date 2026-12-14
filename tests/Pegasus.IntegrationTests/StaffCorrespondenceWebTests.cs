@@ -9,6 +9,7 @@ using Pegasus.Core.AiWork;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
@@ -758,6 +759,59 @@ public sealed class StaffCorrespondenceWebTests
         await using var context = await contextFactory.CreateDbContextAsync();
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE Principals SET SendFromMailbox = {address} WHERE Id = (SELECT PrincipalId FROM Cases WHERE Id = {caseId})");
+    }
+
+    [Theory]
+    [InlineData(StaffMailState.Failed, "files")]
+    [InlineData(StaffMailState.Sent, "correspondence")]
+    public async Task AnIntakeReplyReopensTheOperationAndShowsItsResultOnce(StaffMailState state, string tab)
+    {
+        var send = new RecordingStaffMailSend { NextState = state };
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await SeedSupportedCaseAsync(baseFactory, seedClient, "SC08 RECORD", "SC08-MSG-RECORD");
+        var seeded = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await using var scope = baseFactory.Services.CreateAsyncScope();
+        var item = (await scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(
+            new(UnidentifiedOrigin.Receipt(seeded.ReceiptId), UnidentifiedReasonCode.UnreadableOrCorruptContent,
+                "The document could not be read.", ActionActor.SystemWorker("test-worker"),
+                "reply-return", NowUtc), CancellationToken.None)).Item;
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var message = $"/Inbox/{seeded.MessageId:D}";
+        var origin = $"returnItem={item.Id:D}&returnSection={tab}";
+        var composer = await IntakeWebDriver.GetHtmlAsync(client, $"{message}?handler=Dialog&compose=reply&{origin}");
+        var form = RetainedReplyForm(composer, InputValue(composer, "CorrespondenceOperationKey"), "Reviewed response.");
+        form["returnItem"] = InputValue(composer, "returnItem");
+        form["returnSection"] = InputValue(composer, "returnSection");
+        using var response = await client.PostAsync($"{message}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!.OriginalString;
+        Assert.StartsWith($"/Unidentified/{item.Id:D}?", location, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith($"#record-{tab}", location, StringComparison.Ordinal);
+        Assert.Contains($"open={seeded.MessageId:D}", location, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("compose=reply", location, StringComparison.Ordinal);
+        var operation = Guid.Parse(Regex.Match(location, "mailOperationId=([0-9a-fA-F-]{36})").Groups[1].Value);
+        Assert.Equal(1, send.SendCalls);
+
+        // The record loads first. Its row then opens the message the
+        // landing names, just as the shared dialog script does.
+        var record = await IntakeWebDriver.GetHtmlAsync(client, location);
+        Assert.Contains($"data-mail-row=\"{seeded.MessageId:D}\"", record, StringComparison.OrdinalIgnoreCase);
+        var result = await IntakeWebDriver.GetHtmlAsync(
+            client, $"{message}?handler=Dialog&{origin}&compose=reply&mailOperationId={operation:D}");
+        if (state == StaffMailState.Failed)
+        {
+            Assert.Contains(OperatorLabels.StaffMail.Failure("graph_rejected_403"), result, StringComparison.Ordinal);
+            Assert.DoesNotContain("Correspondence sent.", result, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("Correspondence sent.", result, StringComparison.Ordinal);
+        }
+        var again = await IntakeWebDriver.GetHtmlAsync(client, $"{message}?handler=Dialog&{origin}");
+        Assert.DoesNotContain("Correspondence sent.", again, StringComparison.Ordinal);
+        Assert.Equal(1, send.SendCalls);
     }
 
     /// <summary>A failed retained reply names its reason in operator words.</summary>

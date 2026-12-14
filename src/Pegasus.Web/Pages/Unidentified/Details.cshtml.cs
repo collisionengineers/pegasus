@@ -145,7 +145,12 @@ public sealed partial class DetailsModel(
             ? $"/Received/{emailReceipt.Id:D}/Source"
             : null;
 
-    private Guid? SourceMessageId => Mail?.RetainedMessageId ?? Context.SourceMessageId;
+    private Guid? SourceMessageId => Receipt?.SourceIdentity.Channel switch
+    {
+        IntakeSourceChannel.Mailbox => Mail?.RetainedMessageId ?? Context.SourceMessageId,
+        IntakeSourceChannel.ManualUpload => null,
+        _ => Context.SourceMessageId
+    };
 
     public string? OpenMessageHref => SourceMessageId is { } messageId
         ? Pegasus.Core.Notifications.StaffNotificationPolicy.MessageRoute(messageId)
@@ -529,15 +534,18 @@ public sealed partial class DetailsModel(
             || Receipt?.SourceIdentity.Channel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
             ? reads.Start(token => ReadMailAsync(actor, id, token))
             : null;
+        var mailboxesRead = !IsOpen && mailRead is not null
+            && Receipt?.SourceIdentity.Channel != IntakeSourceChannel.ManualUpload
+            ? reads.Start(token => approvedMailboxes.ListAsync(token))
+            : null;
         var query = CaseQuery?.Trim();
         var destinationsRead = CanLinkCase && Receipt is { } receipt
             ? reads.Start(token => string.IsNullOrWhiteSpace(query) || query.Length < 2
                 ? destinations.GetSuggestedAsync(receipt, actor, token)
                 : destinations.SearchAsync(receipt, query.Length > 300 ? query[..300] : query, actor, token))
             : null;
-        await reads.WhenAllAsync();
+        await FinishReadsAsync(reads, notesRead, historyRead);
 
-        await SetTimelineAsync(await notesRead, await historyRead, cancellationToken);
         if (preparationsRead is not null)
         {
             Preparations = await preparationsRead;
@@ -554,8 +562,8 @@ public sealed partial class DetailsModel(
         if (mailRead is not null)
         {
             (Mail, MailFailed) = await mailRead;
-            SourceMessageCanReply = !IsOpen && !string.IsNullOrWhiteSpace(Mail?.SenderAddress)
-                && (await approvedMailboxes.ListAsync(cancellationToken)).Any(mailbox => mailbox.CanSend);
+            SourceMessageCanReply = mailboxesRead is not null && !string.IsNullOrWhiteSpace(Mail?.SenderAddress)
+                && (await mailboxesRead).Any(mailbox => mailbox.CanSend);
         }
         CaseResults = destinationsRead is null ? [] : await destinationsRead;
         return null;

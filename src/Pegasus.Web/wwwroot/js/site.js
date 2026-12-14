@@ -2726,6 +2726,11 @@
         if (openedLink) {
             // The row's own link carries the Inbox's list context.
             var linked = new URL(openedLink.href, window.location.href);
+            // A composer opened from Files on Unidentified uses its
+            // Correspondence row again, but still returns to Files.
+            if (address.hash === '#record-files' && linked.searchParams.has('returnItem')) {
+                linked.searchParams.set('returnSection', 'files');
+            }
             url.searchParams.forEach(function (value, key) { linked.searchParams.set(key, value); });
             url = linked;
         }

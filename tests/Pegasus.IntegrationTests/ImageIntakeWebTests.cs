@@ -26,6 +26,39 @@ namespace Pegasus.IntegrationTests;
 
 public sealed class ImageIntakeWebTests
 {
+    private static readonly string[] ProtectedRecordActions = ["AddNote", "WhatsAppTab"];
+
+    [Theory]
+    [InlineData("VehicleImages")]
+    [InlineData("Unidentified")]
+    public async Task ARecordNoteNeedsAntiforgeryAndBothNoteAndChatRequireCasework(string page)
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var address = $"/{page}/{Guid.NewGuid():D}";
+        foreach (var action in ProtectedRecordActions)
+        {
+            var method = action == "AddNote" ? HttpMethod.Post : HttpMethod.Get;
+            var route = $"{address}?handler={action}";
+            using var anonymousRequest = new HttpRequestMessage(method, route);
+            anonymousRequest.Headers.Add("X-Test-Anonymous", "1");
+            using var anonymous = await client.SendAsync(anonymousRequest);
+            Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+            Assert.Contains("/Account/SignIn", anonymous.Headers.Location!.OriginalString, StringComparison.Ordinal);
+            using var rolelessRequest = new HttpRequestMessage(method, route);
+            rolelessRequest.Headers.Add("X-Test-Roleless", "1");
+            using var roleless = await client.SendAsync(rolelessRequest);
+            Assert.Equal(HttpStatusCode.Forbidden, roleless.StatusCode);
+        }
+
+        using var missing = await client.PostAsync(address + "?handler=AddNote",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["note"] = "This must not be saved.", ["operationKey"] = Guid.NewGuid().ToString("N")
+            }));
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    }
+
     [Fact]
     public async Task StaffRegistersAnImageOnlyReceiptAndFindsItEverywhere()
     {
@@ -205,6 +238,19 @@ public sealed class ImageIntakeWebTests
         Assert.DoesNotContain("data-case-wa-unlink", feed, StringComparison.Ordinal);
         Assert.Contains("Oakwood Repairs · Sam", page, StringComparison.Ordinal);
         Assert.DoesNotContain("No confirmed contact", page, StringComparison.Ordinal);
+
+        // The same receipt with the bridge unavailable, or its anchor now
+        // revoked, has no readable count. Neither means a known zero.
+        using var disabled = IntakeWebDriver.CreateClient(baseFactory);
+        var withoutChannel = await IntakeWebDriver.GetHtmlAsync(disabled, $"/VehicleImages/{recordId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", withoutChannel, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", withoutChannel, StringComparison.Ordinal);
+        await using var db = await (await baseFactory.DatabaseAsync).CreateContextAsync();
+        await db.Set<RetainedWhatsAppMessageEntity>().Where(message => message.ProviderMessageId == "m-source")
+            .ExecuteUpdateAsync(update => update.SetProperty(message => message.RevokedAtUtc, at.AddMinutes(1)));
+        var withoutAnchor = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", withoutAnchor, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", withoutAnchor, StringComparison.Ordinal);
     }
 
     /// <summary>

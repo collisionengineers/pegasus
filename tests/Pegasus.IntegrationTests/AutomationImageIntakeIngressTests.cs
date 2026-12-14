@@ -250,6 +250,129 @@ public sealed class AutomationImageIntakeIngressTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOutcomeEndsStaffAndAutomationWritesToVehicleImages(bool merged)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var host = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.intake");
+        var (imageIntakeId, version) = await RegisterRecordAsync(host, client, token, "outcome");
+        var address = $"/VehicleImages/{imageIntakeId:D}";
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var none = CancellationToken.None;
+        var record = (await queries.GetAsync(imageIntakeId, none))!;
+        var receipt = (await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(record.Record.Origin.ReceiptId, none))!;
+        var assetId = IntakeFileIdentity.SourceAsset(receipt)!.Id;
+        var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId,
+            [StaffRole.Administrator]);
+        await services.GetRequiredService<AddIntakeRecordNote>().ExecuteAsync(
+            new(IntakeRecord.VehicleImages(imageIntakeId), actor, "early", "Before the outcome."), none);
+        if (merged)
+        {
+            var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(host, staff, "XY34 ZZZ", "MCP-OUTCOME");
+            var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "outcome-lease");
+            await services.GetRequiredService<ILinkIntake>().ExecuteAsync(new(
+                receipt.Id, caseId, receipt.Version, lease.Version, lease.Token, actor,
+                "outcome-link", "Staff confirmed the destination."), none);
+        }
+        else
+        {
+            using var closed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_image_intake_action", new
+            {
+                imageIntakeId, action = "close", expectedVersion = version, reason = "No instruction.",
+                operationKey = "mcp:outcome-close"
+            }));
+            Assert.Equal("StaffClosed", (await ReadStructuredContentAsync(closed)).GetProperty("state").GetString());
+        }
+
+        var final = (await queries.GetAsync(imageIntakeId, none))!;
+        Assert.Equal(merged ? ImageInitiatedCaseState.MergedIntoInstructionCase : ImageInitiatedCaseState.StaffClosed, final.State);
+        var expectedVersion = final.LifecycleVersion;
+        var principalId = (await SeededPrincipals.QdosAsync(services)).Id;
+        var read = await IntakeWebDriver.GetHtmlAsync(staff, address);
+        Assert.Contains("Before the outcome.", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-image-edit-enter", read, StringComparison.Ordinal);
+        var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(staff);
+        foreach (var (handler, status) in OutcomeWrites)
+        {
+            using var post = new HttpRequestMessage(HttpMethod.Post, $"{address}?handler={handler}")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = antiforgery,
+                    ["operationKey"] = Guid.NewGuid().ToString("N"),
+                    ["principalId"] = principalId.ToString("D"),
+                    ["editLeaseToken"] = Guid.NewGuid().ToString("N"),
+                    ["expectedVersion"] = expectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["registration"] = "AB12CDE",
+                    ["reason"] = "Not ours.",
+                    ["note"] = "Too late.",
+                    ["requestId"] = Guid.NewGuid().ToString("D"),
+                    ["answer"] = "accept"
+                })
+            };
+            post.Headers.Add("X-Requested-With", "fetch");
+            using var refused = await staff.SendAsync(post);
+            Assert.Equal(status, refused.StatusCode);
+            var response = await refused.Content.ReadAsStringAsync();
+            if (handler == "RequestEdit")
+            {
+                Assert.Contains("refused", response, StringComparison.Ordinal);
+            }
+            Assert.DoesNotContain("data-image-registration-form", response, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-record-note-form", response, StringComparison.Ordinal);
+        }
+        await PreCaseImagePreparationWebTests.AssertReadOnlyAsync(factory, staff, address, assetId);
+        using var change = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_image_intake_action", new
+        {
+            imageIntakeId, action = "set_principal", expectedVersion, principalId, operationKey = "mcp:late-principal"
+        }));
+        _ = await ReadErrorTextAsync(change);
+        using var close = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_intake_action", new
+        {
+            imageIntakeId, action = "close", expectedVersion, reason = "Too late.", operationKey = "mcp:late-close"
+        }));
+        _ = await ReadErrorTextAsync(close);
+        using var enter = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_edit_begin", new
+        {
+            recordKind = "ImageIntake", recordId = imageIntakeId, expectedVersion, operationKey = "mcp:late-edit"
+        }));
+        _ = await ReadErrorTextAsync(enter);
+        var after = (await queries.GetAsync(imageIntakeId, none))!;
+        Assert.Equal(final.LifecycleVersion, after.LifecycleVersion);
+        Assert.Equal(final.Record.PrincipalId, after.Record.PrincipalId);
+        Assert.Equal(final.Record.NormalizedVehicleRegistration, after.Record.NormalizedVehicleRegistration);
+        var notes = await services.GetRequiredService<IIntakeRecordTimelineStore>()
+            .ListNotesAsync(IntakeRecord.VehicleImages(imageIntakeId), 1, none);
+        Assert.Equal("Before the outcome.", Assert.Single(notes.Items).Reason);
+    }
+
+    // Refused writes redraw the read-only page. The remaining handlers
+    // finish the stale edit session or report that no scope can be taken.
+    private static readonly (string Handler, HttpStatusCode Status)[] OutcomeWrites =
+    [
+        ("Edit", HttpStatusCode.OK),
+        ("Principal", HttpStatusCode.OK),
+        ("CorrectRegistration", HttpStatusCode.OK),
+        ("Close", HttpStatusCode.OK),
+        ("AddNote", HttpStatusCode.OK),
+        ("RequestEdit", HttpStatusCode.OK),
+        ("AnswerEditRequest", HttpStatusCode.Conflict),
+        ("WatchEditRequest", HttpStatusCode.OK),
+        ("HeartbeatEdit", HttpStatusCode.Conflict),
+        ("CancelEdit", HttpStatusCode.Redirect),
+        ("ReleaseScopeBeacon", HttpStatusCode.NoContent)
+    ];
+
     [Fact]
     public async Task TheActorRegistersAReceivedItemsImagesAsItsMessageDoes()
     {

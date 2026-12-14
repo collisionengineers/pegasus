@@ -63,7 +63,9 @@ public sealed class DetailsModel(
         HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>());
 
     /// <summary>The Inbox message the images came in, when they came by e-mail (Open message).</summary>
-    public Guid? SourceMessageId => Mail?.RetainedMessageId;
+    public Guid? SourceMessageId => Detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+        ? Mail?.RetainedMessageId
+        : null;
 
     /// <summary>
     /// Each receipt represented by the image record: its origin first, then
@@ -249,6 +251,11 @@ public sealed class DetailsModel(
                     EditScopeKind.ImageIntake, id, actor!, token))
                 : null;
         var notesRead = reads.Start(token => ReadNotesAsync(id, token));
+        var historyRead = reads.Start(async token =>
+        {
+            var readings = await vrmSuggestionStore.ListForReceiptAsync(detail.Record.Origin.ReceiptId, token);
+            return await ReadHistoryAsync(id, readings, token);
+        });
         var candidatesRead = detail.AssociatedCaseId is null
             ? reads.Start(token => imageIntakeCaseCandidates.FindEligibleByRegistrationAsync(
                 detail.Record.NormalizedVehicleRegistration, token))
@@ -272,11 +279,6 @@ public sealed class DetailsModel(
         {
             receiptIds.Insert(0, detail.Record.Origin.ReceiptId);
         }
-        var historyRead = reads.Start(async token =>
-        {
-            var readings = await vrmSuggestionStore.ListForReceiptsAsync(receiptIds, token);
-            return await ReadHistoryAsync(id, receiptIds.SelectMany(key => readings[key]).ToArray(), token);
-        });
         var receiptsRead = hasActor
             ? reads.Start(token => getIntake.ExecuteManyAsync(receiptIds, actor!, token))
             : null;
@@ -289,27 +291,21 @@ public sealed class DetailsModel(
         var tagsRead = IsOpen && hasActor && images.Count > 0
             ? reads.Start(token => tagVocabulary.ListAsync(token))
             : null;
+        var receipts = receiptsRead is null ? [] : await receiptsRead;
         var imageSourceRead = WhatsAppConfigured && receiptsRead is not null
             && detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
-            ? reads.Start(async token =>
-            {
-                var receipts = await receiptsRead;
-                return await ReadSourceAsync(sourceReads!, id, receipts
-                    .Where(receipt => receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
-                    .Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(), token);
-            })
+            ? reads.Start(token => ReadSourceAsync(sourceReads!, id, receipts
+                .Where(receipt => receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+                .Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(), token))
             : null;
-        await reads.WhenAllAsync();
+        await FinishReadsAsync(reads, notesRead, historyRead);
 
         Images = images;
         if (editScopeRead is not null)
         {
             await ApplyEditStateAsync(await editScopeRead, actor!, cancellationToken);
         }
-        if (receiptsRead is not null)
-        {
-            RetainedReceipts = await receiptsRead;
-        }
+        RetainedReceipts = receipts;
         if (preparationsRead is not null)
         {
             Preparations = await preparationsRead;
@@ -318,7 +314,6 @@ public sealed class DetailsModel(
         {
             ImageTags = await tagsRead;
         }
-        await SetTimelineAsync(await notesRead, await historyRead, cancellationToken);
         AssociationCandidates = candidatesRead is null ? [] : await candidatesRead;
         if (principalsRead is not null)
         {

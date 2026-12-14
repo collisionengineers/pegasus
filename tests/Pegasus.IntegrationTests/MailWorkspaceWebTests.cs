@@ -10,6 +10,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Email;
@@ -2517,6 +2518,52 @@ public sealed class MailWorkspaceWebTests
         await using var context = await contextFactory.CreateDbContextAsync();
         Assert.Equal(1, await context.IntakeMailClassificationDecisions.Select(item => item.Version).SingleAsync());
         Assert.Empty(await context.IntakeMailClassificationHistory.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CorrectingTypeAndLinkingReopenTheSameMessageOnTheRecordWithTheirOwnNotice()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var message = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var item = (await scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(
+            new(UnidentifiedOrigin.Receipt(receiptId), UnidentifiedReasonCode.NoUsableIdentification,
+                "No readable reference.", ActionActor.SystemWorker("test-worker"),
+                "mail-return-item", IntakeWebApplicationFactory.FixedUtcNow), CancellationToken.None)).Item;
+        var caseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services, receiptId, "MAIL31001", nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var origin = $"returnItem={item.Id:D}&returnSection=correspondence";
+        var dialog = $"/Inbox/{message:D}?handler=Dialog&{origin}";
+        var landing = $"/Unidentified/{item.Id:D}?open={message:D}#record-correspondence";
+        var page = await GetHtmlAsync(client, dialog);
+        Assert.Contains($"returnItem={item.Id:D}", page, StringComparison.OrdinalIgnoreCase);
+        using var corrected = await client.PostAsync(
+            $"/Inbox/{message:D}?handler=CorrectClassification&{origin}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = AntiforgeryToken(page),
+                ["ExpectedClassificationVersion"] = "1",
+                ["ClassificationKey"] = MailClassificationSelection.Combined(MailCategory.NewInstruction, CaseType.Inspection),
+                ["CorrectionReason"] = MailClassificationSelection.CorrectedFromInboxReason
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, corrected.StatusCode);
+        Assert.Equal(landing, corrected.Headers.Location?.OriginalString);
+        _ = await GetHtmlAsync(client, landing);
+        var changed = await GetHtmlAsync(client, dialog);
+        Assert.Contains("Type corrected.", changed, StringComparison.Ordinal);
+
+        var submission = DialogSubmission(changed, "LinkCase", "The message names the Case.", "MAIL31001");
+        using var link = await client.PostAsync(submission.Action, new FormUrlEncodedContent(submission.Fields));
+        Assert.Equal(HttpStatusCode.Redirect, link.StatusCode);
+        Assert.Equal(landing, link.Headers.Location?.OriginalString);
+        _ = await GetHtmlAsync(client, landing);
+        var linked = await GetHtmlAsync(client, dialog);
+        Assert.Contains("Message linked to the confirmed case.", linked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Type corrected.", linked, StringComparison.Ordinal);
+        await AssertAssociationStateAsync(factory, receiptId, caseId, expectedHistoryCount: 1);
     }
 
     [Fact]

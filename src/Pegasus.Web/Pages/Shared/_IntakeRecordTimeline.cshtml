@@ -147,7 +147,7 @@
                             {
                                 if (entry.Reading is { } reading)
                                 {
-                                    <div class="note sys" data-reading="@reading.Id" data-unidentified-reading="@(Model is ItemPage ? reading.Id : (Guid?)null)">
+                                    <div class="note sys" data-reading="@reading.Id">
                                         <span class="nw">@OperatorLabels.OfficeClock(reading.OccurredAtUtc)</span>
                                         <div class="nb">
                                             <span class="note-actor"><b>Registration reading</b></span> —

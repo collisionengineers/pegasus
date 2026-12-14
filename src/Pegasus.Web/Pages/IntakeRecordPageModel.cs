@@ -159,11 +159,18 @@ public abstract partial class IntakeRecordPageModel(
         CancellationToken token) =>
         timeline.ListHistoryAsync(Owner(id), readings, HistoryPage, token);
 
-    protected async Task SetTimelineAsync(
-        CaseTimelinePage notes,
-        IntakeRecordHistory history,
-        CancellationToken token) =>
-        Timeline = await IntakeRecordTimeline.ReadAuthorsAsync(notes, history, staffAccounts, token);
+    // Names depend only on these two pages. Start that single lookup as
+    // soon as both finish, while unrelated reads are still in flight.
+    private protected async Task FinishReadsAsync(
+        BoundedReads reads, Task<CaseTimelinePage> notes, Task<IntakeRecordHistory> history)
+    {
+        var notePage = await notes;
+        var historyPage = await history;
+        var authors = reads.Start(token => IntakeRecordTimeline.ReadAuthorsAsync(
+            notePage, historyPage, staffAccounts, token));
+        await reads.WhenAllAsync();
+        Timeline = await authors;
+    }
 }
 
 public sealed record IntakeWhatsAppView(Guid Id, WhatsAppFeedView Feed, bool HasEarlier, bool IsEarlier);

@@ -69,18 +69,28 @@ internal sealed class EfIntakeRecordCorrespondence(IDbContextFactory<PegasusDbCo
         var inboxFolder = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
         var uploadFolder = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Upload);
 
-        // An Unidentified item can name the message itself even without a receipt.
-        // Otherwise the receipt's channel is part of the key, including uploaded .eml.
-        var row = await (
+        // A known id (even without a receipt) and a receipt token are
+        // disjoint routes. Keep each lookup on its index. An ambiguous
+        // token fails the read, as in the retained mailbox store.
+        var byId = originals.Where(original => original.MessageId.HasValue)
+            .Select(original => new { original.ReceiptId, original.MessageId });
+        var byToken =
             from original in originals
-            join source in context.IntakeReceipts on original.ReceiptId equals (Guid?)source.Id into sources
+            where original.MessageId == null
+            join receipt in context.IntakeReceipts on original.ReceiptId equals (Guid?)receipt.Id
+            where (receipt.SourceChannel == mailbox || receipt.SourceChannel == upload)
+                && receipt.ExternalReceiptToken != ""
+            join message in context.RetainedMailboxMessages
+                on receipt.ExternalReceiptToken equals message.ExternalReceiptToken
+            where message.FolderScope == (receipt.SourceChannel == mailbox ? inboxFolder : uploadFolder)
+            select new { original.ReceiptId, MessageId = (Guid?)message.Id };
+
+        var row = await (
+            from match in byId.Concat(byToken)
+            join message in context.RetainedMailboxMessages on match.MessageId equals (Guid?)message.Id
+            where message.FolderScope == inboxFolder || message.FolderScope == uploadFolder
+            join source in context.IntakeReceipts on match.ReceiptId equals (Guid?)source.Id into sources
             from receipt in sources.DefaultIfEmpty()
-            from message in context.RetainedMailboxMessages
-            where (message.FolderScope == inboxFolder || message.FolderScope == uploadFolder)
-                && (message.Id == original.MessageId
-                    || (original.MessageId == null && receipt != null && message.ExternalReceiptToken == receipt.ExternalReceiptToken
-                        && ((receipt.SourceChannel == mailbox && message.FolderScope == inboxFolder)
-                            || (receipt.SourceChannel == upload && message.FolderScope == uploadFolder))))
             select new
             {
                 message.Id,

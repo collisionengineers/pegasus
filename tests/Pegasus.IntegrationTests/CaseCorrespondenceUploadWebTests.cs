@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure.Persistence;
 
@@ -124,6 +126,56 @@ public sealed class CaseCorrespondenceUploadWebTests
             Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
             Assert.Equal("/Inbox", restored.Headers.Location?.OriginalString);
         }
+    }
+
+    [Fact]
+    public async Task AnUploadedEmailOpensFromBothRecordsWithoutMailboxShortcutsAndReturnsToTheVehicleImages()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var email = IntakeTestEvidence.CreateEmail("vehicle.eml", "Please find attached.",
+            "sender@example.test", "Pictures", [("vehicle.jpg", "image/jpeg", MultiFormatFixture.Photograph(42))]);
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            factory, client, email.FileName, email.MediaType, email.Content);
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var token = CancellationToken.None;
+        var item = await services.GetRequiredService<IUnidentifiedStore>()
+            .GetByOriginAsync(UnidentifiedOrigin.Receipt(receiptId), token);
+        Assert.NotNull(item);
+        var unidentified = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{item.Id:D}");
+        var message = Guid.Parse(Regex.Match(unidentified, "data-correspondence-row=\"([0-9a-f-]{36})\"").Groups[1].Value);
+        Assert.DoesNotContain("data-unidentified-action=\"open-message\"", unidentified, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-unidentified-action=\"request-again\"", unidentified, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-unidentified-action=\"reply\"", unidentified, StringComparison.Ordinal);
+
+        var origin = await services.GetRequiredService<IImageIntakeOriginResolver>().ResolveOriginAsync(receiptId, token);
+        var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId,
+            [StaffRole.Administrator]);
+        var record = await services.GetRequiredService<IRegisterImageIntake>().ExecuteAsync(
+            new(origin!, "AB12CDE", actor, "register-uploaded-message", "Read from the vehicle."), token);
+        var address = $"/VehicleImages/{record.Id:D}";
+        var images = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains($"data-correspondence-row=\"{message:D}\"", images, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-image-action=\"open-message\"", images, StringComparison.Ordinal);
+
+        var fromRecord = $"/Inbox/{message:D}?handler=Dialog&returnImages={record.Id:D}";
+        var dialog = await IntakeWebDriver.GetHtmlAsync(client, fromRecord);
+        var form = DismissalForm(dialog, "dismiss");
+        var action = FormAction(form);
+        Assert.Contains($"returnImages={record.Id:D}", action, StringComparison.Ordinal);
+        using var dismissed = await client.PostAsync(action, DismissalPost(dialog, form));
+        Assert.Equal(HttpStatusCode.Redirect, dismissed.StatusCode);
+        Assert.Equal(address + "#record-correspondence", dismissed.Headers.Location?.OriginalString);
+
+        var restoreDialog = await IntakeWebDriver.GetHtmlAsync(client, fromRecord);
+        var restore = DismissalForm(restoreDialog, "restore");
+        using var restored = await client.PostAsync(
+            $"{FormAction(restore)}&returnItem={item.Id:D}", DismissalPost(restoreDialog, restore));
+        Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
+        Assert.Equal("/Inbox", restored.Headers.Location?.OriginalString);
     }
 
     [Fact]
