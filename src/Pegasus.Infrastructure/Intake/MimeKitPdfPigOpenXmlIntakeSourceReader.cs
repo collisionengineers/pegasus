@@ -1427,7 +1427,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         //
         // Every block must still name exactly one valid address. Keep all
         // outside senders so Core can decide whether exactly one has a route.
-        var blockSenders = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body)
+        var blocks = StaffForwardBodyCleaner.ForwardedHeaderPattern.Matches(body);
+        var blockSenders = blocks
             .Select(match => StaffForwardBodyCleaner.HeaderAddresses(match.Groups["from"].Value))
             .ToArray();
         if (blockSenders.Length == 0
@@ -1440,6 +1441,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             .Select(addresses => addresses[0])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        if (distinctSenders.Count(address => TryGetMailboxDomain(address, out var domain)
+                && !string.Equals(domain, StaffTransportDomain, StringComparison.OrdinalIgnoreCase)) > 1
+            && StaffForwardBodyCleaner.HasUnreadForwardedHeader(body, blocks))
+        {
+            return false;
+        }
         senders = distinctSenders.Length == 1
             ? distinctSenders
             : distinctSenders.Where(address => TryGetMailboxDomain(address, out var domain)

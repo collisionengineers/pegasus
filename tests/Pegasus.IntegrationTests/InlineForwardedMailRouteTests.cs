@@ -65,6 +65,19 @@ public sealed class InlineForwardedMailRouteTests
     /// <summary>
     /// Two matching sender addresses remain ambiguous, even on the same Principal.
     /// </summary>
+    [Theory]
+    [InlineData("From: desk@connexus.co.uk\r\nSent: today\r\nTo: desk@example.com\r\n continuation@example.com\r\nSubject: Forward")]
+    [InlineData("Von: desk@connexus.co.uk\r\nGesendet: today\r\nTo: desk@example.com\r\nSubject: Forward")]
+    [InlineData("> From: desk@connexus.co.uk\r\n> Sent: today\r\n> To: desk@example.com\r\n> Subject: Forward")]
+    [InlineData("From: desk@connexus.co.uk\r\nDate: today\r\nTo: desk@example.com\r\nSubject: Forward")]
+    public async Task UnreadHeaderInSeveralSenderThreadCannotEstablishRoute(string unread)
+    {
+        var result = await ReadAsync("desk@collisionengineers.co.uk", unread + "\r\n\r\n"
+            + "From: garage@example.invalid\r\nSent: today\r\nTo: desk@example.com\r\nSubject: Reply\r\n\r\n"
+            + "From: handler@qdosassist.co.uk\r\nSent: yesterday\r\nTo: desk@example.com\r\nSubject: Request\r\n\r\nPlease inspect.");
+        Assert.NotEqual(MailRouteDisposition.Accepted, new PrincipalMailRoutePolicy().Evaluate(result).Disposition);
+    }
+
     [Fact]
     public async Task TwoMatchingForwardedSendersRemainAmbiguous()
     {

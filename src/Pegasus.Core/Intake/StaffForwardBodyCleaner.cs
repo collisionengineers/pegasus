@@ -162,8 +162,12 @@ public static partial class StaffForwardBodyCleaner
         string body, string? originalSender = null)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var boundary = ForwardedHeaderRegex().Matches(body).Cast<Match>()
-            .FirstOrDefault(match => originalSender is null || HeaderAddresses(match.Groups["from"].Value)
+        var blocks = ForwardedHeaderRegex().Matches(body).Cast<Match>().ToArray();
+        var outsideSenders = blocks.SelectMany(match => HeaderAddresses(match.Groups["from"].Value))
+            .Where(address => !address.EndsWith("@collisionengineers.co.uk", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count();
+        var boundary = outsideSenders < 2 ? blocks.FirstOrDefault() : blocks.FirstOrDefault(match =>
+            originalSender is null || HeaderAddresses(match.Groups["from"].Value)
                 .Any(address => string.Equals(address, originalSender, StringComparison.OrdinalIgnoreCase)));
         if (boundary is null)
         {
@@ -174,6 +178,14 @@ public static partial class StaffForwardBodyCleaner
             HeaderAddresses(boundary.Groups["to"].Value),
             HeaderAddresses(string.Join(' ', boundary.Groups["cc"].Captures.Select(capture => capture.Value))));
     }
+
+    /// <summary>Whether a sender-like line is outside every readable forwarded header.</summary>
+    public static bool HasUnreadForwardedHeader(string body, MatchCollection blocks) =>
+        SenderHeaderLineRegex().Matches(body).Any(line =>
+            !blocks.Any(block => line.Index >= block.Index && line.Index < block.Index + block.Length));
+
+    [GeneratedRegex(@"(?im)^[ \t]*(?:>[ \t]*)*(?:from|von|de):", RegexOptions.CultureInvariant)]
+    private static partial Regex SenderHeaderLineRegex();
 
     /// <summary>
     /// The distinct addresses on one header line, in first-seen order. It

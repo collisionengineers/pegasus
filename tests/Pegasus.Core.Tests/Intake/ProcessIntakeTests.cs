@@ -1430,6 +1430,7 @@ public sealed class ProcessIntakeTests
         });
         Assert.Equal("handler@qdosassist.co.uk", result.MailRouteDecision?.EffectiveSender?.Address);
         Assert.DoesNotContain("AB12 CDE", matchPolicy.Content, StringComparison.Ordinal);
+        Assert.Contains("Please inspect.", matchPolicy.Content, StringComparison.Ordinal);
         Assert.Null(result.InstructionDraft?.VehicleRegistration);
     }
 
@@ -1517,6 +1518,23 @@ public sealed class ProcessIntakeTests
         Assert.Equal(1, registry.Loads);
         Assert.Same(loaded, Assert.Single(routePolicy.Intermediaries));
         Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
+    }
+
+    [Fact]
+    public async Task SeveralForwardedSendersLoadIntermediariesWithoutAProfile()
+    {
+        var registry = new FixedIntermediaryRegistry(new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]));
+        var read = Readable(transportEvidence:
+        [
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
+            new(IntakeEvidenceSource.Sender, "desk@connexus.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+        ], content: [new(IntakeEvidenceSource.EmailBody, "body", "Please see attached.")]);
+        var result = await CreateSut(new StubReader(read), new RecordingStore(), intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with { FileName = "forward.eml", MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "multi-intermediary") });
+        Assert.Equal(1, registry.Loads);
+        Assert.Equal(IntakeDecision.NeedsSorting, result.Decision);
     }
 
     [Fact]
