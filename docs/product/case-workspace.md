@@ -401,7 +401,10 @@ the same on both [views](#inspection-and-audit-views).
   guide's name and the printed adjustments are shown as printed. Assessors
   are offered from Core's third-party report profiles, others typed; a new
   firm is a code change.
-- Every value belongs to its own report: a second report never changes the
+- On a PCH Inspection the recognised report that came with the instruction
+  is here for reference. Its details stay with that report, separate from
+  our own findings.
+- Every value belongs to its own report. A second report never changes the
   first one's. A value somebody typed or cleared is never replaced by a later
   reading.
 

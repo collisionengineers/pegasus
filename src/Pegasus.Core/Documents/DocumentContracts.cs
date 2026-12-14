@@ -426,13 +426,14 @@ public sealed record FiledOriginalReportCandidate(
 public sealed record FiledOriginalReportLookup(Guid IntakeAssetId, string Sha256);
 
 /// <summary>
-/// Whether the Case is an open Audit awaiting its report, and which of the
+/// Whether the Case awaits an original report from this receipt, and which of the
 /// asked-for files are filed on it. The two are told apart so a caller can
 /// wait for a filing that has not happened yet rather than give up.
 /// </summary>
 public sealed record FiledOriginalReportCandidates(
     bool CaseAwaitsReport,
-    IReadOnlyList<FiledOriginalReportCandidate> Filed);
+    IReadOnlyList<FiledOriginalReportCandidate> Filed,
+    bool IsStandaloneAudit);
 
 public sealed record RecordRecognisedOriginalReport(
     Guid CaseId,

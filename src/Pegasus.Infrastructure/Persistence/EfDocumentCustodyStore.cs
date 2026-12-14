@@ -933,16 +933,17 @@ internal sealed class EfDocumentCustodyStore(
         ArgumentNullException.ThrowIfNull(assets);
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         var workflow = await context.CaseWorkflows.AsNoTracking()
-            .Include(value => value.Case)
+            .Include(value => value.Case).ThenInclude(item => item.Principal)
             .SingleOrDefaultAsync(value => value.CaseId == caseId, cancellationToken);
-        if (workflow is null || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+        if (workflow is null || !await AwaitsRecognitionAsync(context, workflow, receiptId, cancellationToken))
         {
-            return new(false, []);
+            return new(false, [], IsStandaloneAudit: false);
         }
 
+        var isAudit = CaseTypeCodes.Parse(workflow.Case.Type) == CaseType.Audit;
         if (assets.Count == 0)
         {
-            return new(true, []);
+            return new(true, [], isAudit);
         }
 
         // The receipt's files are found on the Case by the hash of their bytes,
@@ -971,7 +972,8 @@ internal sealed class EfDocumentCustodyStore(
                     .Where(item => assetsByHash.ContainsKey(item.Sha256.Trim().ToLowerInvariant()))
                     .Select(item => new FiledOriginalReportCandidate(
                         assetsByHash[item.Sha256.Trim().ToLowerInvariant()], item.OccurrenceId, item.VersionId))
-            ]);
+            ],
+            isAudit);
     }
 
     Task<OriginalReportRecorded?> IRecogniseOriginalReportStore.RecordRecognisedAsync(
@@ -1027,7 +1029,7 @@ internal sealed class EfDocumentCustodyStore(
         // records nothing.
         var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
         if (authority?.Workflow is not { } workflow
-            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+            || !await AwaitsRecognitionAsync(context, workflow, command.IntakeReceiptId, cancellationToken))
         {
             return null;
         }
@@ -1105,7 +1107,7 @@ internal sealed class EfDocumentCustodyStore(
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
         var authority = await CaseMutationGuard.LoadAsync(context, command.CaseId, cancellationToken);
         if (authority?.Workflow is not { } workflow
-            || !await AwaitsRecognitionAsync(context, workflow, cancellationToken))
+            || !await AwaitsRecognitionAsync(context, workflow, command.IntakeReceiptId, cancellationToken))
         {
             return;
         }
@@ -1877,6 +1879,7 @@ internal sealed class EfDocumentCustodyStore(
     private static async Task<bool> AwaitsRecognitionAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
+        Guid receiptId,
         CancellationToken cancellationToken) =>
         OriginalReportPolicy.AwaitsRecognition(
             CaseTypeCodes.Parse(workflow.Case.Type),
@@ -1884,7 +1887,8 @@ internal sealed class EfDocumentCustodyStore(
             LifecycleStateOf(workflow),
             workflow.ArchivedAtUtc is not null,
             workflow.Case.StandaloneAuditEvidenceId,
-            await CurrentAuditReports(context, workflow.CaseId).AnyAsync(cancellationToken));
+            await CurrentAuditReports(context, workflow.CaseId).AnyAsync(cancellationToken),
+            workflow.Case.OriginIntakeReceiptId == receiptId ? workflow.Case.Principal.Code : null);
 
     private static CaseLifecycleState LifecycleStateOf(CaseWorkflowEntity workflow) =>
         Enum.TryParse<CaseLifecycleState>(workflow.State, out var parsedState)

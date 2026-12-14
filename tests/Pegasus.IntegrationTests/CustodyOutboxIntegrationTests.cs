@@ -2569,9 +2569,9 @@ public sealed class CustodyOutboxIntegrationTests
             + $"route={receipt.MailRouteDecision?.Reason}; profile={receipt.ExtractionPolicyKey}; "
             + $"classification={receipt.MailClassificationDecision?.CaseType}.");
         Assert.Equal(QdosInstructionExtractionPolicy.Key, receipt.ExtractionPolicyKey);
-        Assert.Equal(CaseType.InspectionAndAudit, receipt.MailClassificationDecision?.CaseType);
+        Assert.Equal(CaseType.Inspection, receipt.MailClassificationDecision?.CaseType);
         Assert.Equal("AMA/47857/1", receipt.InstructionDraft?.ClaimNumber);
-        var outcome = await AcceptAsync(services, receipt.Id, caseType: CaseType.InspectionAndAudit);
+        var outcome = await AcceptAsync(services, receipt.Id, caseType: CaseType.Inspection);
         await services.GetRequiredService<IProcessQueuedCustody>()
             .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
 
@@ -3755,19 +3755,69 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(0, (await RetryOwedRecognitionAsync(services)).Candidates);
     }
 
+    [Fact]
+    public async Task APchInspectionKeepsItsInstructionsReportWithItsOwnValues()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (caseId, filed) = await FileInstructionWithReportsAsync(
+            services, "PCH", CaseType.Inspection, MontgomeryReport("MontgomeryReport.pdf"));
+        Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["InspectionRequest.pdf"]);
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var inspection = await context.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId);
+        Assert.Equal("inspection", inspection.Type);
+        Assert.Null(inspection.StandaloneAuditEvidenceId);
+        var recognition = services.GetRequiredService<IRecogniseOriginalReportStore>();
+        Assert.True((await recognition.FindAwaitingCandidatesAsync(
+            caseId, inspection.OriginIntakeReceiptId!.Value, [], CancellationToken.None)).CaseAwaitsReport);
+        Assert.False((await recognition.FindAwaitingCandidatesAsync(
+            caseId, Guid.NewGuid(), [], CancellationToken.None)).CaseAwaitsReport);
+
+        Assert.Equal(1, (await RetryOwedRecognitionAsync(services)).Settled);
+        Assert.Equal(DocumentSemanticRole.AuditReport, (await FiledRolesAsync(context, caseId))["MontgomeryReport.pdf"]);
+        const string assessor = Pegasus.Core.Assessment.AssessmentVocabulary.OriginalReportAssessor;
+        Assert.Equal("Montgomery Assessors", await (
+                from value in context.OriginalReportValues.AsNoTracking()
+                join occurrence in context.Set<DocumentOccurrenceEntity>() on value.OccurrenceId equals occurrence.Id
+                where occurrence.CaseId == caseId && value.FieldPath == assessor
+                select value.Value)
+            .SingleAsync());
+        Assert.False(await context.CaseAssessmentFields.AnyAsync(item => item.WorkId == caseId && item.FieldPath == assessor));
+        Assert.Equal(0, (await RetryOwedRecognitionAsync(services)).Candidates);
+    }
+
+    [Fact]
+    public async Task AnotherPrincipalsInspectionKeepsItsCurrentFilingRule()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (_, filed) = await FileInstructionWithReportsAsync(
+            services, QdosPrincipal.Code, CaseType.Inspection, MontgomeryReport("MontgomeryReport.pdf"));
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["MontgomeryReport.pdf"]);
+        Assert.Equal(0, (await RetryOwedRecognitionAsync(services)).Candidates);
+    }
+
     /// <summary>
     /// Two recognised reports are staff's to choose between: both are filed
     /// as Other, neither as an Instruction, and recognition records neither.
     /// </summary>
-    [Fact]
-    public async Task AnAuditsTwoRecognisedReportsAreBothOtherForStaffToChoose()
+    [Theory]
+    [InlineData(QdosPrincipal.Code, CaseType.Audit)]
+    [InlineData("PCH", CaseType.Inspection)]
+    public async Task TwoRecognisedReportsAreBothOtherForStaffToChoose(string principalCode, CaseType caseType)
     {
         using var factory = new IntakeWebApplicationFactory();
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
 
-        var (caseId, filed) = await FileAuditWithReportsAsync(
-            services, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
+        var (caseId, filed) = await FileInstructionWithReportsAsync(
+            services, principalCode, caseType, MontgomeryReport("MontgomeryReport.pdf"), MontgomeryReport("MontgomerySupplementary.pdf"));
         Assert.Equal(DocumentSemanticRole.Other, filed["MontgomeryReport.pdf"]);
         Assert.Equal(DocumentSemanticRole.Other, filed["MontgomerySupplementary.pdf"]);
 
@@ -4012,27 +4062,40 @@ public sealed class CustodyOutboxIntegrationTests
             "The damage found at inspection is recorded in the photographs that follow this page."
         ]);
 
-    /// <summary>
-    /// A QDOS Audit instruction with <paramref name="reports"/> attached, none
-    /// of which intake names as the original report; staff accept it as an
-    /// Audit and its custody files the message. Returns the Case and each
-    /// filed file's type.
-    /// </summary>
-    private static async Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileAuditWithReportsAsync(
+    private static Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileAuditWithReportsAsync(
         IServiceProvider services,
+        params (string FileName, string[] Lines)[] reports) =>
+        FileInstructionWithReportsAsync(services, QdosPrincipal.Code, CaseType.Audit, reports);
+
+    /// <summary>File a reviewed instruction with reports that intake has not named as standalone evidence.</summary>
+    private static async Task<(Guid CaseId, Dictionary<string, DocumentSemanticRole> Filed)> FileInstructionWithReportsAsync(
+        IServiceProvider services,
+        string principalCode,
+        CaseType caseType,
         params (string FileName, string[] Lines)[] reports)
     {
         var fixtureId = Guid.NewGuid().ToString("N");
-        var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
-            claimantName: $"Audit Original {fixtureId}", claimNumber: $"AUD-ORIG-{fixtureId}",
-            notificationTitle: "AUDIT REPORT NOTIFICATION");
+        var pch = principalCode == "PCH";
+        var instruction = pch
+            ? IntakeTestEvidence.CreatePdf([
+                "URGENT NEW INSTRUCTION (Connexus Audit Report)",
+                "Claim Number: 573942",
+                "Policyholder Name: Example Claimant",
+                "Vehicle Make: BMW X6",
+                "Registration No: F11RWC",
+                "Audit Report needed - please find original engineers report"])
+            : IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                claimantName: $"Audit Original {fixtureId}", claimNumber: $"AUD-ORIG-{fixtureId}",
+                notificationTitle: caseType == CaseType.Audit ? "AUDIT REPORT NOTIFICATION" : "ENGINEER NOTIFICATION");
         var message = new MimeKit.MimeMessage();
-        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.From.Add(new MimeKit.MailboxAddress(
+            "Synthetic sender", pch ? "claims@pch-ltd.com" : "instructions@qdosassist.co.uk"));
         message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
-        message.Subject = "QDOS audit instruction with the original report";
-        var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached audit instruction." };
+        message.Subject = $"{principalCode} instruction with the original report";
+        var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached instruction." };
         builder.Attachments.Add(
-            "AuditReportNotification.pdf", instruction, MimeKit.ContentType.Parse("application/pdf"));
+            caseType == CaseType.Audit ? "AuditReportNotification.pdf" : "InspectionRequest.pdf",
+            instruction, MimeKit.ContentType.Parse("application/pdf"));
         foreach (var (fileName, lines) in reports)
         {
             builder.Attachments.Add(
@@ -4057,11 +4120,16 @@ public sealed class CustodyOutboxIntegrationTests
             CancellationToken.None);
         Assert.Null(await services.GetRequiredService<IStandaloneAuditEvidenceQueries>()
             .GetForReceiptAsync(receipt.Id, CancellationToken.None));
+        if (pch)
+        {
+            Assert.Equal(CaseType.Inspection, receipt.MailClassificationDecision?.CaseType);
+        }
         var outcome = await AcceptAsync(
             services,
             receipt.Id,
-            caseType: CaseType.Audit,
-            expectedVersion: receipt.Version);
+            caseType: caseType,
+            expectedVersion: receipt.Version,
+            principalCode: principalCode);
 
         await services.GetRequiredService<IProcessQueuedCustody>()
             .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
@@ -4294,9 +4362,9 @@ public sealed class CustodyOutboxIntegrationTests
         CaseCompleteness? completeness = null,
         long expectedVersion = 0,
         CaseType caseType = CaseType.Inspection,
-        Guid? standaloneAuditEvidenceId = null)
+        Guid? standaloneAuditEvidenceId = null,
+        string principalCode = QdosPrincipal.Code)
     {
-        const string principalCode = QdosPrincipal.Code;
         await SeedPrincipalAsync(services, principalCode);
         // Acceptance must carry the reviewed inspection date, which the draft
         // defaults to the received date when the letter states none.

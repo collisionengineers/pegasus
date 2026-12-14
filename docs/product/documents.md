@@ -198,13 +198,12 @@ for it, never from its file name:
   invoice.
 - A photo sheet, a PDF whose pages carry only photographs, is Other. Each
   photograph in it is still filed as an Image.
-- On an Audit of an original engineer's report, a third-party engineer's
-  report Pegasus recognises (any known report signature, Audaglass included,
-  in the reading intake recorded from the file's text or its OCR) is the
-  report being audited, never an Instruction: it is filed as Other, and
-  once the message's files are filed the Worker records the one report among
-  them as the Original report ([Original report](#original-report)). Two or
-  more stay Other for staff to choose with Mark as original report.
+- For an Audit of an original engineer's report, and for the instruction
+  that created a PCH Inspection, a recognised third-party report is filed as
+  Other. This includes every known report signature, Audaglass included,
+  that intake read from the file's text or OCR. Once the files are filed the
+  Worker records the one recognised report as the [Original report](#original-report).
+  Two or more stay Other for staff to choose with Mark as original report.
 - On any other Case, a document a report signature claims stays Instruction,
   and an Audaglass report's signature takes no part in filing, so an
   Audaglass report that lists its photographs by file name is Other by the
@@ -293,12 +292,14 @@ box.
   assessor, date, outcome and roadworthiness.
 - A new version of a marked report is a report of its own: it starts unread
   and takes none of the earlier version's values.
-- Only an Audit has its report recognised by Pegasus. On every other Case
-  staff or the Automation Actor mark it.
-- The Worker recognises it among files filed on an open Audit whose original
-  report is missing, the files its instruction e-mail filed when the Case was
-  created included: exactly one file matching a known report signature is
-  recorded, as a staff Mark would be. None, two or more, or an unreadable
+- On an open PCH Inspection the Worker recognises a report only among the
+  files of the instruction the Case came from. Staff can mark one from a
+  later e-mail. A PCH Inspection never shows Original report missing.
+- On an open Audit of an original engineer's report the Worker also checks
+  later filings while the report is missing. Elsewhere staff or the
+  Automation Actor mark the report.
+- In both cases the Worker records exactly one file matching a known report
+  signature, as a staff Mark would. None, two or more, or an unreadable
   file leave it for staff. Two or more are each Other: one still filed as an
   Instruction (a scan whose OCR completed after filing) is changed to Other
   by the system, on the Document type changed line a Change type writes, with
@@ -312,9 +313,9 @@ box.
   or changed since.
 - Where the Worker cannot tell (the same file filed twice, a file that could
   not be read, staff marking an original before the Worker read the files),
-  it records and changes nothing more: the Case shows Original report
-  missing until staff use Mark as original report, and staff change any
-  other report's type themselves.
+  it records and changes nothing more. Only an Audit awaiting that report
+  shows Original report missing. Staff can mark it or change the type of
+  another report themselves.
 - While the Case is being edited the recording, or the change to Other, waits
   for the editor and retries; the filing that found it does not wait.
 - A standalone Audit's original report identified at intake is filed as the
@@ -326,12 +327,11 @@ box.
   scanned pages still wait for OCR, leave it unidentified, and the Worker's
   recognition decides once the files are filed.
 - When intake left it unidentified only because a scan waited for OCR, the
-  Worker applies the same rule once the scans are read, on the Audit that
-  message created: with no recognised report among the message's files, the
-  one file other than the instruction (the QDOS `AUDIT REPORT NOTIFICATION`
-  or PCH's Connexus Audit Report request) that states an outcome is recorded
-  as the Original report, and its outcome fills that report's outcome.
-  Two such files, or none, leave it for staff.
+  Worker applies the same rule once the scans are read on the standalone
+  Audit that message created. With no recognised report, the one file
+  besides the instruction that states an outcome becomes the Original
+  report and supplies its outcome. Two such files, or none, leave it for
+  staff. An outcome alone never identifies a report on an Inspection.
 - On an Audit of an original engineer's report, a mileage its first report
   states is a document figure sourced to the report, placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup

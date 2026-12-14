@@ -62,14 +62,24 @@ public static class OriginalReportPolicy
         CaseType caseType,
         AuditWorkflowKind auditWorkflow,
         Guid? standaloneAuditEvidenceId) =>
-        caseType == CaseType.Audit
-        && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport
+        RecognisesReports(caseType, auditWorkflow, instructionPrincipal: null)
         && standaloneAuditEvidenceId is null;
 
     /// <summary>
-    /// Whether a report filed on the Case now is recognised as its original
-    /// report: the report is missing and the Audit is still open. Staff may
-    /// mark one on any open Case.
+    /// Recognise an original on an Audit of another firm's work and among the
+    /// files that brought a PCH instruction. A PCH Inspection may have a report
+    /// for reference without ever needing one for Review.
+    /// </summary>
+    public static bool RecognisesReports(
+        CaseType caseType,
+        AuditWorkflowKind auditWorkflow,
+        string? instructionPrincipal) =>
+        caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.OriginalEngineerReport
+        || caseType is (CaseType.Inspection or CaseType.InspectionAndAudit) && IntakeCaseCreation.IsPch(instructionPrincipal);
+
+    /// <summary>
+    /// The instruction's Principal is supplied only for the receipt the Case
+    /// was created from. A later PCH document is still staff's to mark.
     /// </summary>
     public static bool AwaitsRecognition(
         CaseType caseType,
@@ -77,8 +87,10 @@ public static class OriginalReportPolicy
         CaseLifecycleState state,
         bool isArchived,
         Guid? standaloneAuditEvidenceId,
-        bool hasCurrentAuditReport) =>
-        IsMissing(caseType, auditWorkflow, standaloneAuditEvidenceId, hasCurrentAuditReport)
+        bool hasCurrentAuditReport,
+        string? instructionPrincipal = null) =>
+        RecognisesReports(caseType, auditWorkflow, instructionPrincipal)
+        && standaloneAuditEvidenceId is null && !hasCurrentAuditReport
         && !isArchived
         && !CaseLifecycleRules.IsTerminal(state);
 

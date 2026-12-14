@@ -8,12 +8,12 @@ namespace Pegasus.Core.Documents;
 
 /// <summary>
 /// Recognises the original report among the files an intake receipt filed on
-/// an open Audit whose original report is missing: the uploaded
-/// file, an e-mail's attachments, whichever route filed them. Exactly one file
+/// an open Audit missing its original, or with the instruction that created
+/// a PCH Inspection. Exactly one file
 /// matching a catalogued report signature is recorded as the original report
 /// and fills the Original report cells, as a staff Mark does. None, two or
-/// more, or a file that could not be read leave the requirement for staff to
-/// mark (operator, 28 September 2026). Two or more are each Other, so one
+/// more, or a file that could not be read leave the choice to staff
+/// (operator, 28 September 2026). Two or more are each Other, so one
 /// still filed as an Instruction (a scan read only by its OCR) is changed to
 /// Other (operator, 11 December 2026). While the Case is being edited,
 /// recording waits for the editor and retries: the recording is
@@ -100,7 +100,10 @@ public sealed class RecogniseFiledOriginalReport(
 
         if (recognised.Count == 0)
         {
-            if (IntakesOutcomeStatingOriginal(caseId, receipt, assets, stated) is not { } outcomeStating)
+            // An earlier Audit classification can have created a PCH
+            // Inspection. Only a standalone Audit takes the outcome alone.
+            if (!found.IsStandaloneAudit
+                || IntakesOutcomeStatingOriginal(caseId, receipt, assets, stated) is not { } outcomeStating)
             {
                 return Result(OriginalReportRecognitionResult.NoneRecognised);
             }

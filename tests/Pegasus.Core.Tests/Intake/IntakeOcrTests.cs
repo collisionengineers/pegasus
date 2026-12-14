@@ -995,7 +995,8 @@ public sealed class IntakeOcrTests
                 true,
                 Filed
                     ? [.. assets.Select(asset => new FiledOriginalReportCandidate(asset.IntakeAssetId, Guid.NewGuid(), Guid.NewGuid()))]
-                    : []));
+                    : [],
+                IsStandaloneAudit: true));
 
         public Task<OriginalReportRecorded?> RecordRecognisedAsync(
             RecordRecognisedOriginalReport command, OriginalReportRead read,

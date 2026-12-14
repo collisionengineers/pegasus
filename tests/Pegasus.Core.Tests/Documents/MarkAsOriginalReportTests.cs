@@ -134,7 +134,7 @@ public sealed class MarkAsOriginalReportTests
     [InlineData(CaseLifecycleState.ReportSent, false, true)]
     [InlineData(CaseLifecycleState.PrincipalCancelled, false, false)]
     [InlineData(CaseLifecycleState.NotReady, true, false)]
-    public void OnlyAnOpenAuditMissingItsReportAwaitsRecognition(
+    public void ThePchInstructionAndAnAuditAwaitRecognitionOnlyWhileOpenWithoutAReport(
         CaseLifecycleState state, bool archived, bool awaits)
     {
         Assert.Equal(
@@ -143,6 +143,14 @@ public sealed class MarkAsOriginalReportTests
                 CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, false));
         Assert.False(OriginalReportPolicy.AwaitsRecognition(
             CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, true));
+        Assert.Equal(awaits, OriginalReportPolicy.AwaitsRecognition(
+            CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, false, "PCH"));
+        Assert.False(OriginalReportPolicy.AwaitsRecognition(
+            CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, true, "PCH"));
+        Assert.False(OriginalReportPolicy.AwaitsRecognition(
+            CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, false, "QDOS"));
+        Assert.False(OriginalReportPolicy.AwaitsRecognition(
+            CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, false));
     }
 
     [Theory]

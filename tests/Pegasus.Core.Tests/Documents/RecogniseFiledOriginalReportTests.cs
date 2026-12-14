@@ -159,6 +159,18 @@ public sealed class RecogniseFiledOriginalReportTests
     }
 
     [Fact]
+    public async Task AnInspectionFromAnEarlierAuditClassificationNeedsARecognisedReportEvenAfterOcr()
+    {
+        var (harness, _, _) = AuditWaitingForAScan(scanStates: null);
+        harness.Store.IsStandaloneAudit = false;
+
+        Assert.Equal(
+            OriginalReportRecognitionResult.NoneRecognised,
+            await harness.Sut.ExecuteAsync(CaseId, harness.Receipt));
+        Assert.Empty(harness.Store.Recorded);
+    }
+
+    [Fact]
     public async Task AnOutcomeStatingAttachmentIsNotNamedWhereIntakeWaitedForNoScan()
     {
         var (waiting, _, _) = AuditWaitingForAScan(scanStates: null);
@@ -449,6 +461,7 @@ public sealed class RecogniseFiledOriginalReportTests
 
         /// <summary>Whether the asked-for files are on the Case yet; false models custody still in flight.</summary>
         public bool AnythingFiled { get; set; } = true;
+        public bool IsStandaloneAudit { get; set; } = true;
 
         public Task<FiledOriginalReportCandidates> FindAwaitingCandidatesAsync(
             Guid caseId, Guid receiptId, IReadOnlyCollection<FiledOriginalReportLookup> assets,
@@ -457,12 +470,12 @@ public sealed class RecogniseFiledOriginalReportTests
             AskedFor = assets.Select(asset => asset.IntakeAssetId).ToArray();
             if (!awaiting)
             {
-                return Task.FromResult(new FiledOriginalReportCandidates(false, []));
+                return Task.FromResult(new FiledOriginalReportCandidates(false, [], IsStandaloneAudit));
             }
 
             if (!AnythingFiled)
             {
-                return Task.FromResult(new FiledOriginalReportCandidates(true, []));
+                return Task.FromResult(new FiledOriginalReportCandidates(true, [], IsStandaloneAudit));
             }
 
             foreach (var asset in assets)
@@ -472,7 +485,7 @@ public sealed class RecogniseFiledOriginalReportTests
 
             return Task.FromResult(new FiledOriginalReportCandidates(
                 true,
-                assets.Select(asset => Filed[asset.IntakeAssetId]).ToArray()));
+                assets.Select(asset => Filed[asset.IntakeAssetId]).ToArray(), IsStandaloneAudit));
         }
 
         public Task<OriginalReportRecorded?> RecordRecognisedAsync(
