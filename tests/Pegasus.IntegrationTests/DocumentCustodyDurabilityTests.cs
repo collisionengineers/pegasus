@@ -2336,6 +2336,76 @@ public sealed class DocumentCustodyDurabilityTests
             .Select(item => item.Value).SingleAsync());
     });
 
+    [Fact]
+    public Task AnOriginalReportAddedBeforeTheFolderCountsAtOnceAndIsReadFromStorageOnlyAfterFiling() =>
+        WithDatabaseAsync(async database =>
+        {
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+            await database.ExecuteAsync(
+                $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+            await using var scope = database.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var factory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var content = new ManagedOnlyDocumentContentStore(services.GetRequiredService<IDocumentContentStore>())
+            {
+                RequiresCaseRootFolder = true
+            };
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var store = new EfDocumentCustodyStore(factory, content, TimeProvider.System, cache,
+                quarantineArtifactStore: services.GetRequiredService<IIntakeQuarantineArtifactStore>());
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, services, caseId, actor);
+            var command = new AddCaseDocumentCommand(
+                caseId, "report.pdf", "application/pdf", "%PDF original report"u8.ToArray(),
+                DocumentSemanticRole.AuditReport, DocumentSource.StaffUpload, "added-report", actor,
+                "pending-original", lease.Version, lease.Token);
+            var token = CancellationToken.None;
+            var reports = UnreadReports(database);
+            Assert.True(await MissingAsync());
+
+            var added = await store.AddAsync(command, OriginalReportRead.FailedForNow, token);
+
+            Assert.False(await MissingAsync());
+            Assert.Equal(DocumentCustodyStatus.Pending, added.Version.CustodyStatus);
+            Assert.Empty(content.Addresses);
+            var replay = await store.FindReplayAsync(command, token);
+            Assert.NotNull(replay);
+            Assert.True(replay.IsReplay);
+            Assert.Equal(added.Occurrence.Id, replay.Occurrence.Id);
+            Assert.Equal(added.Version.Id, replay.Version.Id);
+            Assert.Empty(await reports.ListAsync(1, token));
+            var report = new UnreadOriginalReport(caseId, added.Occurrence.Id, added.Version.DocumentId,
+                added.Version.Id, command.FileName, command.MediaType, command.Content.Length, added.Version.Sha256);
+            var reading = Read(ConnexusReading with { Sha256 = report.Sha256 });
+            Assert.False(await reports.RecordAsync(report, reading, token));
+
+            await database.ExecuteAsync(
+                $"UPDATE Cases SET CustodyRootRemoteId = N'case-root', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+            var clock = new FilingClock(added.Version.CreatedAtUtc + PendingCustodyRetryPolicy.InlineFilingGrace + TimeSpan.FromMinutes(1));
+            var filing = new ReconcilePendingArtifactCustody(
+                factory, content, services.GetRequiredService<IIntakeArtifactStore>(), clock);
+            Assert.Equal(1, (await filing.ExecuteAsync(1, token)).Confirmed);
+            Assert.Equal(report, Assert.Single(await reports.ListAsync(1, token)));
+            Assert.True(await reports.RecordAsync(report, reading, token));
+            Assert.Empty(await reports.ListAsync(1, token));
+            Assert.False(await MissingAsync());
+            await using var verify = await database.CreateContextAsync();
+            Assert.Single(await verify.CaseWorkflowEvents
+                .Where(item => item.CaseId == caseId && item.EventType == "original_report_recorded").ToArrayAsync());
+
+            async Task<bool> MissingAsync()
+            {
+                var readiness = await services.GetRequiredService<ICaseReadinessQueries>().GetAsync([caseId], token);
+                return readiness[caseId].Lacks(CaseReadinessItemKey.OriginalReport);
+            }
+        });
+
+    private sealed class FilingClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     /// <summary>
     /// A Garage authorisation and invoice Audit's report prints from its
     /// Repair invoice, so marking that file as an original report stales it.
@@ -3989,6 +4059,8 @@ public sealed class DocumentCustodyDurabilityTests
     private sealed class ManagedOnlyDocumentContentStore(IDocumentContentStore inner)
         : IDocumentContentStore
     {
+        public bool RequiresCaseRootFolder { get; init; }
+
         public List<ManagedDocumentContentAddress> Addresses { get; } = [];
 
         public List<ManagedDocumentContentAddress> ReadAddresses { get; } = [];

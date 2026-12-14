@@ -84,9 +84,9 @@ internal sealed class EfUnreadOriginalReports(
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, report.CaseId, cancellationToken);
 
         // Everything the reading was made on is read again under the lock.
-        var occurrence = await EfDocumentCustodyStore.CurrentAuditReports(db, report.CaseId)
+        var occurrence = await EfDocumentCustodyStore.CurrentAuditReports(db, confirmedOnly: true)
             .SingleOrDefaultAsync(
-                item => item.Id == report.OccurrenceId && item.VersionId == report.VersionId,
+                item => item.CaseId == report.CaseId && item.Id == report.OccurrenceId && item.VersionId == report.VersionId,
                 cancellationToken);
         if (occurrence is not { OriginalReportReadState: null or OriginalReportReadState.AwaitingOcr })
         {

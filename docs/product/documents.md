@@ -282,6 +282,9 @@ box.
   report. The document is read first; a document that cannot be read is still
   marked and its values are typed. On a closed Case it is refused with "An
   original report can be recorded only for an open case."
+- Adding an Original report marks it from the uploaded bytes even while
+  filing waits for the Case folder. It clears Original report missing at
+  once. The Worker waits for confirmed storage before reading the file.
 - The Worker reads the figures of every marked report nobody has read: one
   filed as the original report at intake, one whose reading failed for now,
   and a scan once its OCR completes. It fills only values nobody typed or

@@ -1862,12 +1862,14 @@ internal sealed class EfDocumentCustodyStore(
     internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(PegasusDbContext context, Guid caseId) =>
         CurrentAuditReports(context).Where(item => item.CaseId == caseId);
 
-    /// <summary>The same for every Case, for a query to join.</summary>
-    internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(PegasusDbContext context) =>
+    /// <summary>A mark counts immediately. A Worker reading from storage needs the confirmed version.</summary>
+    internal static IQueryable<DocumentOccurrenceEntity> CurrentAuditReports(
+        PegasusDbContext context, bool confirmedOnly = false) =>
         from item in context.Set<DocumentOccurrenceEntity>()
         join itemVersion in context.Set<DocumentVersionEntity>()
             on item.VersionId equals itemVersion.Id
         where item.SemanticRole == DocumentSemanticRole.AuditReport
+            && (!confirmedOnly || itemVersion.CustodyStatus == DocumentCustodyStatus.Confirmed)
             && itemVersion.IsCurrent
             && !itemVersion.IsLogicallyRemoved
         select item;

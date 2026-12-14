@@ -27,6 +27,30 @@ public sealed class AddCaseDocumentTests
     }
 
     [Fact]
+    public async Task FindingAReplayPassesTheCommandStraightToTheStoreWithoutReadingTheReport()
+    {
+        var command = Command(DocumentSemanticRole.AuditReport);
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var replay = new AddCaseDocumentResult(
+            new(Guid.NewGuid(), command.CaseId, documentId, versionId, command.SemanticRole,
+                command.Source, command.SourceOccurrenceIdentity, DateTimeOffset.UnixEpoch, []),
+            new(versionId, documentId, 1, command.FileName, command.MediaType, command.Content.Length,
+                new string('a', 64), DocumentCustodyStatus.Pending, DateTimeOffset.UnixEpoch, command.Actor.SubjectId, true, false, null),
+            true);
+        var store = new RecordingStore { Replay = replay };
+        var reader = new RecordingReader();
+        using var source = new CancellationTokenSource();
+
+        var found = await new AddCaseDocument(store, reader).FindReplayAsync(command, source.Token);
+
+        Assert.Same(replay, found);
+        Assert.Equal((command, source.Token), Assert.Single(store.ReplayRequests));
+        Assert.Empty(reader.Reads);
+        Assert.Empty(store.Reads);
+    }
+
+    [Fact]
     public async Task PerformCaseworkIsRequiredBeforeTheFileIsRead()
     {
         var store = new RecordingStore();
@@ -57,9 +81,15 @@ public sealed class AddCaseDocumentTests
     {
         public List<OriginalReportRead?> Reads { get; } = [];
 
+        public AddCaseDocumentResult? Replay { get; init; }
+        public List<(AddCaseDocumentCommand, CancellationToken)> ReplayRequests { get; } = [];
+
         public Task<AddCaseDocumentResult?> FindReplayAsync(
-            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
-            Task.FromResult<AddCaseDocumentResult?>(null);
+            AddCaseDocumentCommand command, CancellationToken cancellationToken)
+        {
+            ReplayRequests.Add((command, cancellationToken));
+            return Task.FromResult(Replay);
+        }
 
         public Task<AddCaseDocumentResult> AddAsync(
             AddCaseDocumentCommand command, OriginalReportRead? read, CancellationToken cancellationToken = default)
