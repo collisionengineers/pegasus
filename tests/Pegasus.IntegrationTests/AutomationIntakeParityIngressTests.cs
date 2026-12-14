@@ -407,6 +407,7 @@ public sealed class AutomationIntakeParityIngressTests
             || cleared.ValueKind == JsonValueKind.Null);
         version = Version(detail);
 
+        var noteVersion = version;
         detail = await MutateAsync(client, token, 44, "pegasus_triage_note_add", new
         {
             caseId = triageId,
@@ -418,6 +419,30 @@ public sealed class AutomationIntakeParityIngressTests
             entry => entry.GetProperty("reason").GetString() == "Repairer says the vehicle is off the road."
                 && entry.GetProperty("actor").GetString() == ClientId);
         version = Version(detail);
+        var replayed = await MutateAsync(client, token, 45, "pegasus_triage_note_add", new
+        {
+            caseId = triageId, expectedVersion = noteVersion,
+            note = "Repairer says the vehicle is off the road.", operationKey = "mcp:triage-note"
+        });
+        Assert.Equal(version, Version(replayed));
+        Assert.Single(replayed.GetProperty("history").EnumerateArray(),
+            entry => entry.GetProperty("reason").GetString() == "Repairer says the vehicle is off the road.");
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(46, "pegasus_triage_note_add", new
+        {
+            caseId = triageId, expectedVersion = noteVersion,
+            note = "Changed note.", operationKey = "mcp:triage-note"
+        })))
+        {
+            _ = await ReadErrorTextAsync(changed);
+        }
+        using (var neverLanded = await PostMcpAsync(client, token, ToolCallPayload(47, "pegasus_triage_note_add", new
+        {
+            caseId = triageId, expectedVersion = noteVersion,
+            note = "New note.", operationKey = "mcp:triage-new-stale"
+        })))
+        {
+            _ = await ReadErrorTextAsync(neverLanded);
+        }
 
         detail = await MutateAsync(client, token, 29, "pegasus_triage_complete", new
         {

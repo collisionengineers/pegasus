@@ -320,9 +320,12 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key, and a repeat with the same key and
-  details replays the first answer. Writes take the version the caller
-  observed; a stale version is refused and nothing is written.
+- Every change takes an operation key. Document add, Mark report sent, and
+  Triage note, finding, response-evidence and state changes check an identical
+  repeat before claiming a one-command lease; a changed request with the same
+  key is refused. Other one-command writes still need their lease before their
+  own replay check. A new write with a stale version is refused and nothing
+  is written.
 - A write given no edit lease token claims the record's lease through the
   same Core port as staff, runs its one command and releases it. While
   another editor holds the record, or the expected version is newer than the
