@@ -100,6 +100,7 @@ public sealed class LogsWebTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.Contains(OperatorLabels.WorkCentre.ActivityUnavailable, html, StringComparison.Ordinal);
         Assert.Matches($"<input[^>]*type=\"hidden\"[^>]*name=\"Actor\"[^>]*value=\"{actor}\"", html);
+        Assert.Equal(1, Regex.Matches(html, Regex.Escape(OperatorLabels.WorkCentre.ActivityUnavailable)).Count);
         Assert.DoesNotContain("<select id=\"actor\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("No actions match these filters.", html, StringComparison.Ordinal);
     }

@@ -24,8 +24,8 @@ public sealed class ActionLogPagingPersistenceTests
         {
             for (var index = 0; index < 6; index++)
             {
-                var id = Guid.Parse($"00000000-0000-0000-0000-{index + 1:000000000000}");
-                var at = start;
+                var id = Guid.Parse($"00000000-0000-0000-0000-{index * 2 + 1:000000000000}");
+                var at = index == 0 ? start.AddSeconds(30) : start;
                 expected.Add((id, at));
                 db.ActionHistory.Add(new ActionHistoryEntity
                 {
@@ -36,8 +36,8 @@ public sealed class ActionLogPagingPersistenceTests
             }
             for (var index = 0; index < 5; index++)
             {
-                var id = Guid.Parse($"00000000-0000-0000-0000-{index + 7:000000000000}");
-                var at = start;
+                var id = Guid.Parse($"00000000-0000-0000-0000-{index * 2 + 2:000000000000}");
+                var at = index == 4 ? start.AddSeconds(-30) : start;
                 expected.Add((id, at));
                 db.SecurityEvents.Add(new SecurityEventEntity
                 {

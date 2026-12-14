@@ -143,14 +143,15 @@
                     <div class="field"><label for="search">Search</label><input id="search" asp-for="Search" /></div>
                     <div class="field"><label for="operation">Action</label><input id="operation" asp-for="Operation" /></div>
                     <div class="field">
-                        <label for="actor">Person</label>
                         @if (Model.PeopleUnavailable)
                         {
-                            <input id="actor" type="hidden" asp-for="Actor" />
-                            <span>@OperatorLabels.WorkCentre.ActivityUnavailable</span>
+                            <span class="label">Person</span>
+                            <input type="hidden" asp-for="Actor" />
+                            <span>@OperatorLabels.Reports.Unavailable</span>
                         }
                         else
                         {
+                        <label for="actor">Person</label>
                         <select id="actor" asp-for="Actor">
                             <option value="">All people</option>
                             @foreach (var person in Model.People)
