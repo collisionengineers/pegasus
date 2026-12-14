@@ -1434,6 +1434,98 @@ public sealed class ProcessIntakeTests
         Assert.Null(result.InstructionDraft?.VehicleRegistration);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AForwardWithTwoOutsideSendersIsImageOnlyMaterialOnlyWithoutAnInstructionInItsBody(
+        bool instructionInBody)
+    {
+        const string header = "From: handler@example.invalid\nSent: today\nTo: desk@collisionengineers.co.uk\nSubject: Request\n\n";
+        const string older = "\n\nFrom: claimant@example.test\nSent: yesterday\nTo: handler@example.invalid\nSubject: Claim\n\nPlease help.";
+        var body = header + (instructionInBody ? SyntheticFwInstruction : "Please see attached images.") + older;
+        var read = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+                new(IntakeEvidenceSource.Sender, "handler@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "message"),
+                new(IntakeEvidenceSource.Sender, "claimant@example.test", IntakeSenderIdentityKind.InlineForwardedOriginal, "message")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.EmailBody, "message, quoted history", body,
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
+            ]) with { Assets = SixPhotographs() };
+
+        var receipt = await CreateSut(new StubReader(read), new RecordingStore(),
+                extractionPolicy: new FwInstructionExtractionPolicy())
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "forward.eml", MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "two-sender-forward")
+            });
+
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Equal(MailRouteDisposition.NeedsSorting, receipt.MailRouteDecision?.Disposition);
+        Assert.Null(receipt.InstructionDraft);
+        Assert.Empty(receipt.Fields);
+        Assert.Equal(6, InstructionEvidenceImages.Select(receipt.AssetRecords).Count);
+        Assert.Equal(!instructionInBody, ImageIntakeLifecycleRules.IsImageOnlyMaterial(receipt));
+        Assert.Equal(!instructionInBody, ImageIntakeLifecycleRules.IsImageAutomationEligible(receipt));
+        Assert.Equal(!instructionInBody, ImageIntakeLifecycleRules.IsImageRegistrationEligible(receipt));
+        Assert.Equal(!instructionInBody, ProcessIntake.IsDeferredForAutomation(receipt));
+        Assert.False(ProcessIntake.IsUnidentifiedEligible(receipt));
+    }
+
+    [Fact]
+    public async Task AProvedSenderQuotingAnEarlierInstructionStaysImageOnlyMaterial()
+    {
+        var read = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "handler@fairwaylegal.co.uk", IntakeSenderIdentityKind.Transport, "message")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.EmailBody, "message, message body", "Please see attached images.",
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.CurrentBody)),
+                new(IntakeEvidenceSource.EmailBody, "message, quoted history", SyntheticFwInstruction,
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
+            ]) with { Assets = SixPhotographs() };
+
+        var receipt = await CreateSut(new StubReader(read), new RecordingStore(),
+                extractionPolicy: new FwInstructionExtractionPolicy())
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "reply.eml", MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "proved-sender-reply")
+            });
+
+        Assert.Equal(MailRouteDisposition.Accepted, receipt.MailRouteDecision?.Disposition);
+        Assert.True(ImageIntakeLifecycleRules.IsImageOnlyMaterial(receipt));
+    }
+
+    private const string SyntheticFwInstruction =
+        "NEW INSTRUCTIONS:\nInspection Location: 1 Example Road\n"
+        + "Vehicle Registration Number: AB12 CDE\nMake/Model: Example Saloon";
+
+    private static IntakeAssetCandidate[] SixPhotographs() =>
+        Enumerable.Range(1, 6)
+            .Select(number =>
+            {
+                var bytes = new byte[121_652];
+                bytes[0] = (byte)number;
+                return new IntakeAssetCandidate(
+                    $"message, attachment {number}: photo-{number}.jpg",
+                    $"photo-{number}.jpg",
+                    "image/jpeg",
+                    bytes,
+                    IntakeAssetKind.Attachment,
+                    IntakeAssetDisposition.Attachment,
+                    WidthPixels: 547,
+                    HeightPixels: 650);
+            })
+            .ToArray();
+
     private sealed class CapturingMatchPolicy : IPrincipalCaseMatchPolicy
     {
         public string PrincipalCode => "QDOS";

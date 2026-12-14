@@ -212,6 +212,13 @@ public static class IntakeEvidenceSignals
         "conflicting-instruction-selection";
 
     /// <summary>
+    /// The e-mail matches no accepted mail route, so no field was read, and a
+    /// Principal's instruction profile recognises its body. Its photographs
+    /// are not image-only material.
+    /// </summary>
+    public const string InstructionInBody = "instruction-in-body";
+
+    /// <summary>
     /// The reader could not complete the source within its safe limits. An
     /// incomplete read never enters image automation.
     /// </summary>
