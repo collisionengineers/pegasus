@@ -1775,54 +1775,106 @@ public sealed class ProductionBoxCustodyTests
     }
 
     [Fact]
-    public async Task IncompleteBoxListingNeverMarksAFolderReadInFull()
+    public async Task BoxListingPagesPastShortAndEmptyMiddlePagesAndDoesNotReleaseWithoutTotalCount()
     {
         var box = new StatefulBox { AllowDeletes = true };
         var bytes = Encoding.UTF8.GetBytes("image bytes");
-        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var client = CreateClient(box);
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), client);
         var source = await custody.CreateCaseRootAsync(
             Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
         var destination = await custody.CreateCaseRootAsync(
             Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
         var first = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 1.jpg"), 1, "photo-1", default);
-        var second = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+        var middle = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+        var last = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 3.jpg"), 3, "photo-3", default);
 
-        // A short page carrying total_count keeps paging instead of ending early.
-        box.ListingPageLimit = 1;
-        var paged = new ImageCaseFold(
-            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, second.RemoteId },
+        static object FileEntry(CustodyDocumentVersion file, string parentId, string name) => new
+        {
+            id = file.RemoteId,
+            name,
+            type = "file",
+            etag = "1",
+            file_version = new { id = file.BoxVersionId },
+            parent = new { id = parentId }
+        };
+
+        // 1. A short page in the middle with more after it advances by the page limit and reads to the end.
+        var shortPageOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            shortPageOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 => [FileEntry(first, source.RemoteId, "001 photo 1.jpg")],
+                1000 => [FileEntry(middle, source.RemoteId, "002 photo 2.jpg")],
+                2000 => [FileEntry(last, source.RemoteId, "003 photo 3.jpg")],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 2005, entries }));
+        };
+        var shortMiddle = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, middle.RemoteId, last.RemoteId, "missing" },
             new HashSet<string>(StringComparer.Ordinal));
-        paged.Moving(first.RemoteId);
-        paged.Moving(second.RemoteId);
-        await custody.LocateImageCaseFilesAsync(source, destination, paged, default);
-        Assert.Contains(first.RemoteId, paged.AtSource);
-        Assert.Contains(second.RemoteId, paged.AtSource);
-        Assert.Empty(paged.Unproved);
-        box.ListingPageLimit = null;
+        shortMiddle.Moving(first.RemoteId);
+        shortMiddle.Moving(middle.RemoteId);
+        shortMiddle.Moving(last.RemoteId);
+        shortMiddle.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, shortMiddle, default);
+        Assert.Equal(new[] { 0L, 1000L, 2000L }, shortPageOffsets);
+        Assert.Contains(first.RemoteId, shortMiddle.AtSource);
+        Assert.Contains(middle.RemoteId, shortMiddle.AtSource);
+        Assert.Contains(last.RemoteId, shortMiddle.AtSource);
+        Assert.Empty(shortMiddle.Unproved);
 
-        // A listing that ends before total_count fails without marking the folder read in full.
+        // 2. An empty middle page with more after it likewise advances by the page limit and reads to the end.
+        var emptyPageOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            emptyPageOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 => [FileEntry(first, source.RemoteId, "001 photo 1.jpg")],
+                1000 => [],
+                2000 => [FileEntry(last, source.RemoteId, "003 photo 3.jpg")],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 2005, entries }));
+        };
+        var emptyMiddle = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, last.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        emptyMiddle.Moving(first.RemoteId);
+        emptyMiddle.Moving(last.RemoteId);
+        emptyMiddle.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, emptyMiddle, default);
+        Assert.Equal(new[] { 0L, 1000L, 2000L }, emptyPageOffsets);
+        Assert.Contains(first.RemoteId, emptyMiddle.AtSource);
+        Assert.Contains(last.RemoteId, emptyMiddle.AtSource);
+        Assert.Empty(emptyMiddle.Unproved);
+
+        // 3. A listing without total_count still lists under the short-page fallback and never releases claims.
         box.OverrideFolderListing = (parent, _) => parent == source.RemoteId
-            ? Json("""{"total_count":2,"entries":[]}""")
+            ? Json(JsonSerializer.Serialize(new { entries = new[] { FileEntry(first, source.RemoteId, "001 photo 1.jpg") } }))
             : null;
-        var truncated = new ImageCaseFold(
-            new HashSet<string>(StringComparer.Ordinal) { "missing" },
+        var listed = await client.ListChildrenAsync(source.RemoteId, default);
+        Assert.Equal(first.RemoteId, Assert.Single(listed).Id);
+        var noCount = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, "missing" },
             new HashSet<string>(StringComparer.Ordinal));
-        truncated.Moving("missing");
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            custody.LocateImageCaseFilesAsync(source, destination, truncated, default));
-        Assert.Contains("missing", truncated.Unproved);
-
-        // A listing without total_count cannot prove a folder was read in full either.
-        box.OverrideFolderListing = (parent, _) => parent == source.RemoteId
-            ? Json("""{"entries":[]}""")
-            : null;
-        var missingCount = new ImageCaseFold(
-            new HashSet<string>(StringComparer.Ordinal) { "missing" },
-            new HashSet<string>(StringComparer.Ordinal));
-        missingCount.Moving("missing");
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            custody.LocateImageCaseFilesAsync(source, destination, missingCount, default));
-        Assert.Contains("missing", missingCount.Unproved);
+        noCount.Moving(first.RemoteId);
+        noCount.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, noCount, default);
+        Assert.Contains(first.RemoteId, noCount.AtSource);
+        Assert.Contains("missing", noCount.Unproved);
     }
 
     [Theory]
@@ -2397,8 +2449,7 @@ public sealed class ProductionBoxCustodyTests
 
         public bool LoseNextFolderCreateResponse { get; set; }
         public string? LoseNextFileUploadResponseForName { get; set; }
-        public int? ListingPageLimit { get; set; }
-        public Func<string, int, HttpResponseMessage?>? OverrideFolderListing { get; set; }
+        public Func<string, long, HttpResponseMessage?>? OverrideFolderListing { get; set; }
 
         /// <summary>When set, the next upload is refused with a 409 carrying this Box error code.</summary>
         public string? NextUploadConflictCode { get; set; }
@@ -2548,9 +2599,9 @@ public sealed class ProductionBoxCustodyTests
             {
                 var parent = path["/2.0/folders/".Length..^"/items".Length];
                 var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
-                var offset = int.TryParse(query["offset"], System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
+                var offset = long.TryParse(query["offset"], System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
                     ? parsedOffset
-                    : 0;
+                    : 0L;
                 var limit = int.TryParse(query["limit"], System.Globalization.CultureInfo.InvariantCulture, out var parsedLimit)
                     ? parsedLimit
                     : 1000;
@@ -2558,15 +2609,11 @@ public sealed class ProductionBoxCustodyTests
                 {
                     return overridden;
                 }
-                if (ListingPageLimit is { } pageCap)
-                {
-                    limit = Math.Min(limit, pageCap);
-                }
                 var all = nodes.Values.Where(node => node.ParentId == parent)
                     .OrderBy(node => node.Name, StringComparer.Ordinal)
                     .ToArray();
                 var entries = all
-                    .Skip(offset)
+                    .Skip((int)offset)
                     .Take(limit)
                     .Select(node => new
                     {

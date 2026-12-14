@@ -454,12 +454,17 @@ internal sealed partial class BoxContentClient(
 
     public string RootFolderId => options.RootFolderId;
 
-    public Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+    public async Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+        string parentId,
+        CancellationToken cancellationToken) =>
+        (await CollectChildrenAsync(parentId, nameFilter: null, cancellationToken)).Children;
+
+    internal Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ListChildrenWithCompletenessAsync(
         string parentId,
         CancellationToken cancellationToken) =>
         CollectChildrenAsync(parentId, nameFilter: null, cancellationToken);
 
-    private async Task<IReadOnlyList<BoxItem>> CollectChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> CollectChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
@@ -470,9 +475,13 @@ internal sealed partial class BoxContentClient(
 
     /// <summary>
     /// The children of a folder whose ancestry the caller has already proved,
-    /// listed without walking it again.
+    /// listed without walking it again. Follows Box's offset paging contract:
+    /// advance by the requested page limit and stop once the next offset
+    /// reaches <c>total_count</c>; short or empty middle pages are normal.
+    /// When <c>total_count</c> is absent or invalid, falls back to stopping at
+    /// the first short page and marks the listing as not proven complete.
     /// </summary>
-    private async Task<IReadOnlyList<BoxItem>> ReadChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ReadChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
@@ -480,33 +489,38 @@ internal sealed partial class BoxContentClient(
         const int pageLimit = 1000;
         long offset = 0;
         var children = new List<BoxItem>();
+        var provenComplete = true;
         while (true)
         {
             var uri = new Uri(options.BaseUri,
                 $"folders/{Uri.EscapeDataString(parentId)}/items?fields=id,name,type,etag,file_version,size,content_type,parent&limit={pageLimit}&offset={offset}");
             using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
             using var document = await ReadSuccessJsonAsync(response, cancellationToken);
-            if (!document.RootElement.TryGetProperty("total_count", out var totalProperty)
-                || !totalProperty.TryGetInt64(out var totalCount)
-                || totalCount < 0)
-            {
-                throw new InvalidDataException("Box folder listing did not include a valid total_count.");
-            }
             var entries = document.RootElement.GetProperty("entries").EnumerateArray().ToArray();
             children.AddRange(entries
                 .Where(item => nameFilter is null || ReadString(item, "name") == nameFilter)
                 .Select(ParseItem));
-            offset += entries.Length;
-            if (offset >= totalCount)
+            if (document.RootElement.TryGetProperty("total_count", out var totalProperty)
+                && totalProperty.TryGetInt64(out var totalCount)
+                && totalCount >= 0)
             {
-                break;
+                offset += pageLimit;
+                if (offset >= totalCount)
+                {
+                    break;
+                }
             }
-            if (entries.Length == 0)
+            else
             {
-                throw new InvalidDataException("Box folder listing ended before total_count was reached.");
+                provenComplete = false;
+                if (entries.Length < pageLimit)
+                {
+                    break;
+                }
+                offset += pageLimit;
             }
         }
-        return children;
+        return (children, provenComplete);
     }
 
     public async Task<BoxItem?> FindChildAsync(
@@ -514,7 +528,7 @@ internal sealed partial class BoxContentClient(
         string name,
         string type,
         CancellationToken cancellationToken) =>
-        SelectChild(await CollectChildrenAsync(parentId, name, cancellationToken), name, type);
+        SelectChild((await CollectChildrenAsync(parentId, name, cancellationToken)).Children, name, type);
 
     /// <summary>
     /// The one child with this exact name and type, or null — the duplicate and
@@ -1177,7 +1191,7 @@ internal sealed partial class BoxContentClient(
     {
         // The folder was proved for this upload, so its own ancestry is not
         // walked again; only its items are listed.
-        var existing = SelectChild(await ReadChildrenAsync(folder.Id, name, cancellationToken), name, "file")
+        var existing = SelectChild((await ReadChildrenAsync(folder.Id, name, cancellationToken)).Children, name, "file")
             ?? throw new HttpRequestException(
                 "Box reported an occupied file name but the exact existing file could not be resolved.",
                 null,
@@ -2633,6 +2647,7 @@ internal sealed partial class BoxCaseCustody(
         // folder no longer exists. No file name is evidence of a move.
         // Check the destination again only for a file absent from both
         // listings. A move could have landed between the first two reads.
+        var allListingsComplete = true;
         foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
         {
             if (files.Unproved.Count == 0)
@@ -2640,10 +2655,14 @@ internal sealed partial class BoxCaseCustody(
                 return;
             }
             var proof = await ProveRootAsync(root, cancellationToken);
-            var children = await client.ListChildrenAsync(proof.Id, cancellationToken);
+            var (children, provenComplete) = await client.ListChildrenWithCompletenessAsync(proof.Id, cancellationToken);
+            allListingsComplete &= provenComplete;
             files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
         }
-        files.BothFoldersRead();
+        if (allListingsComplete)
+        {
+            files.BothFoldersRead();
+        }
     }
 
     public async Task MergeImageCaseContentsAsync(
