@@ -899,10 +899,25 @@ categories are [mailbox](mailbox.md)'s. Source:
 
 **How it runs.**
 
-- A Functions timer runs one sweep every 15 minutes, never two at once. Its
-  activation and its dry run are deployment parameters; activation is off
-  unless approved. Production runs it in write mode; dry run records what it
-  would do and writes nothing.
+- A Functions timer wakes every minute. On quarter-hours it runs the same
+  sweep as before; an Administrator can also request a whole sweep from
+  Administration › Mail classifier in production. A request is consumed
+  before the sweep starts, so a request while one is running queues one
+  further sweep; another request is refused while that request is pending.
+  If request storage is unavailable, scheduled sweeps still run. A lost
+  delete response or an unavailable Pegasus can consume a request without a
+  completed sweep; the next scheduled sweep still runs. A tick
+  without a request or scheduled sweep reads the request marker and the last
+  scheduled sweep slot, and makes no Pegasus call; the Functions host also
+  persists timer status. The classifier records the current slot before a
+  scheduled sweep and uses its in-process slot if storage cannot be reached.
+  A restart during a storage outage loses that in-process slot and can repeat a
+  sweep in the same quarter-hour. A crash after recording the slot but before
+  starting the sweep can leave that slot recorded without a sweep. The test
+  instance's local timer does not read request markers, so its page has no
+  start control. The first press is in the production release smoke. Activation and dry run are deployment parameters;
+  activation is off unless approved. Production runs in write mode; dry run
+  records what it would do and writes nothing.
 - It holds `automation.mail`, `automation.intake` and `automation.cases`
   only, by client credentials, and calls the Automation MCP like any
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail
@@ -1056,6 +1071,10 @@ e-mail unchanged it is set aside until it changes. A sweep cut short by a
 cap writes nothing for e-mails it did not reach. A completed sweep that
 decided nothing ends `failed: no verdicts`. A write whose answer was lost
 is settled by reading the e-mail again.
+
+Manual sweeps also count toward the four runs that flag hidden candidates and
+the three failed attempts that set a message aside, so either threshold may
+be reached sooner than under the scheduled cadence alone.
 
 **Run record.** Each sweep Pegasus answers is recorded through
 `pegasus_classifier_run_record`: opened with its settings, closed with how

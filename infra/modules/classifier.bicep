@@ -9,6 +9,7 @@ param tags object
   'approved'
 ])
 param classifierActivation string
+param webIdentityPrincipalId string
 @allowed([
   'true'
   'false'
@@ -26,6 +27,7 @@ var suffix = take(uniqueString(subscription().subscriptionId, resourceGroup().id
 var prefix = 'pegasus-prod'
 var classifierStorageName = 'pegclass${suffix}'
 var classifierActivationApproved = classifierActivation == 'approved'
+var blobDataContributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
 var blobDataOwnerRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b')
 var tableDataContributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
 var monitoringMetricsPublisherRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
@@ -69,6 +71,20 @@ resource classifierPackageContainer 'Microsoft.Storage/storageAccounts/blobServi
   parent: classifierBlobService
   name: 'app-package'
   properties: { publicAccess: 'None' }
+}
+
+// The Web writes sweep-requested; the classifier records last-scheduled-sweep.
+// Its existing Storage Blob Data Owner role also covers this container.
+resource classifierRequestsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: classifierBlobService
+  name: 'classifier-requests'
+  properties: { publicAccess: 'None' }
+}
+
+resource webClassifierRequestsWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (classifierActivationApproved) {
+  name: guid(classifierRequestsContainer.id, webIdentityPrincipalId, blobDataContributorRole)
+  scope: classifierRequestsContainer
+  properties: { roleDefinitionId: blobDataContributorRole, principalId: webIdentityPrincipalId, principalType: 'ServicePrincipal' }
 }
 
 resource classifierTableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = {
@@ -145,7 +161,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
       }
       runtime: { name: 'node', version: '22' }
       scaleAndConcurrency: {
-        // One timer function; a single instance is all it ever needs.
+        // The classifier runs as one timer function.
         maximumInstanceCount: 1
         instanceMemoryMB: 2048
       }
@@ -168,6 +184,8 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'ANTHROPIC_API_KEY', value: '@Microsoft.KeyVault(SecretUri=${anthropicApiKeySecretUri})' }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
         { name: 'CLASSIFIER_CRON', value: '0 */15 * * * *' }
+        { name: 'CLASSIFIER_TICK_CRON', value: '0 * * * * *' }
+        { name: 'CLASSIFIER_SWEEP_INTERVAL_MINUTES', value: '15' }
         { name: 'CLASSIFIER_DRY_RUN', value: classifierDryRun }
       ]
     }
@@ -176,6 +194,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
     classifierStorageBlobOwner
     classifierStorageTableContributor
     classifierTelemetryPublisher
+    classifierRequestsContainer
     reviewedTable
     runsTable
   ]
