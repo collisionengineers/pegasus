@@ -371,6 +371,50 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.NotNull(Assert.Single(await LinksOfAsync(database, "after")).UnlinkedAtUtc);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewMergeChecksEarlierWindowsForAChatMessageThatHasNotYetBeenSwept(bool sameCase)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var first = await SeedCaseAsync(database, 81, registration: "ST34 UVW");
+        var second = sameCase ? first : await SeedCaseAsync(database, 82, registration: "AB12 CDE");
+        await ApplyAsync(database, Image("earlier", At, null));
+        await AddMergedRecordAsync(database, "earlier", first);
+        // The first merge is on disk. Its photograph still has no link.
+        // Now another burst merges before the next sweep.
+        await ApplyAsync(database,
+            Message("between", At.AddMinutes(5), "Can you see these?"),
+            Image("newer", At.AddMinutes(10), null),
+            Message("only-newer", At.AddMinutes(20), "Thank you"));
+        var receipt = await AddReceiptAsync(database, await MessageIdAsync(database, "newer"));
+        await PointMessageAtReceiptAsync(database, "newer", receipt);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await EfWhatsAppCaseAssociationStore.LinkAtMergeAsync(
+                context, second, [receipt], At.AddMinutes(25), CancellationToken.None);
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        var earlier = Assert.Single(await LinksOfAsync(database, "earlier"));
+        Assert.Equal(first, earlier.CaseId);
+        Assert.Equal("image_on_case", earlier.LinkReason);
+        var newer = Assert.Single(await LinksOfAsync(database, "newer"));
+        Assert.Equal(second, newer.CaseId);
+        Assert.Equal("image_on_case", newer.LinkReason);
+        Assert.Equal(second, Assert.Single(await LinksOfAsync(database, "only-newer")).CaseId);
+        var common = await LinksOfAsync(database, "between");
+        if (sameCase)
+        {
+            Assert.Equal(first, Assert.Single(common).CaseId);
+        }
+        else
+        {
+            Assert.Empty(common);
+        }
+    }
+
     [Fact]
     public async Task ARecordWhoseMergeDidNotCompleteLinksNothingThoughItsReceiptStandsAssociated()
     {

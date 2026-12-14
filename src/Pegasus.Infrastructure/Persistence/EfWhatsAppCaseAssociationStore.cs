@@ -122,7 +122,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         {
             // A guarded staff/Automation command asks the same question while
             // holding this message. There was no preceding sweep page for it.
-            var windows = await CompletedWindowsAsync(context, [messageId], cancellationToken);
+            var windows = await CompletedWindowsAsync(context,
+                context.Set<RetainedWhatsAppMessageEntity>().Where(row => row.Id == messageId), cancellationToken);
             var evidence = MergeEvidence(message.Id, message.ChatId, message.TimestampUtc,
                 message.IntakeReceiptId, windows);
             if (evidence is not null)
@@ -229,8 +230,17 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             return;
         }
 
-        var ids = await chat.Messages(context).Select(message => message.Id).ToArrayAsync(cancellationToken);
-        await LinkWindowsAsync(context, ids, [new(caseId, chat, receiptIds.ToHashSet())], nowUtc, cancellationToken);
+        var messages = chat.Messages(context);
+        var ids = await messages.Select(message => message.Id).ToArrayAsync(cancellationToken);
+        // A message can arrive between two merges, before the sweep sees
+        // it. Give its own photograph priority and leave an unlinked
+        // neighbour shared by different destinations for staff, as the
+        // sweep does. The current merge is not saved yet.
+        var earlier = ids.All(chat.Members.Contains)
+            ? []
+            : await CompletedWindowsAsync(context, messages, cancellationToken);
+        await LinkWindowsAsync(context, ids,
+            [.. earlier, new(caseId, chat, receiptIds.ToHashSet())], nowUtc, cancellationToken);
     }
 
     public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
@@ -243,7 +253,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        var windows = await CompletedWindowsAsync(context, messageIds, cancellationToken);
+        var windows = await CompletedWindowsAsync(context,
+            context.Set<RetainedWhatsAppMessageEntity>().Where(row => messageIds.Contains(row.Id)), cancellationToken);
         var result = await LinkWindowsAsync(context, messageIds, windows, nowUtc, cancellationToken);
         if (result.Linked > 0)
         {
@@ -258,9 +269,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     // own sent time. These are only bounds. The record's registered members,
     // retained anchor and actual window below decide the match.
     private static async Task<MergeWindow[]> CompletedWindowsAsync(
-        PegasusDbContext context, IReadOnlyList<Guid> messageIds, CancellationToken cancellationToken)
+        PegasusDbContext context, IQueryable<RetainedWhatsAppMessageEntity> messages, CancellationToken cancellationToken)
     {
-        var messages = context.Set<RetainedWhatsAppMessageEntity>().Where(row => messageIds.Contains(row.Id));
         var minutes = ImageIntakeSource.CorrespondenceWindow.TotalMinutes;
         var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
         var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
@@ -349,10 +359,12 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 row.Id, row.ChatId, row.TimestampUtc, row.IntakeReceiptId, row.RevokedAtUtc, row.TriageDisposition
             })
             .ToArrayAsync(cancellationToken);
-        var prior = await context.Set<WhatsAppMessageCaseLinkEntity>()
-            .Where(link => messageIds.Contains(link.MessageId)).Select(link => link.MessageId)
-            .ToArrayAsync(cancellationToken);
-        var handled = prior.ToHashSet();
+        // Use the same single JSON parameter for the prior-link read.
+        // A busy chat's full window can exceed SQL Server's parameter limit.
+        var handled = await (
+            from row in WhatsAppMessageEligibility.Locked(context, messageIds)
+            join link in context.Set<WhatsAppMessageCaseLinkEntity>() on row.Id equals link.MessageId
+            select row.Id).ToHashSetAsync(cancellationToken);
         var linked = 0;
         foreach (var message in messages)
         {
