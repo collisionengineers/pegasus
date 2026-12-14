@@ -608,8 +608,9 @@ Send report, the Case rejection reply to the instruction e-mail, a Reply or
 Reply all answering a query (where Mark query done is), and Reply with finding
 carry an optional **Delete case correspondence** tick. It starts ticked on
 Send report and the rejection reply, and unticked on the query and Triage
-replies. A refused rejection reply keeps the staff member's choice; the other
-composers return to their usual default. A rejection sent as a new message
+replies. A rejection reply refused by validation or by the mail provider
+reopens with the staff member's choice; the other composers return to their
+usual default. A rejection sent as a new message
 because the Case has no instruction e-mail has no tick. Any other send naming
 it is refused (Automation: `deleteCaseCorrespondence`, off unless the caller
 sets it).
@@ -626,8 +627,9 @@ sets it).
   that mailbox; its Sent copy stays. Earlier thread messages go
   only if linked; an original linked to another Case stays; a forward sent
   as an attachment goes alone.
-- If the query was resolved before Send, the Inbox reply still goes without
-  either tick; the Automation tool refuses.
+- If the query was resolved before Send, an ordinary Inbox query reply goes
+  without either tick and the Automation tool refuses the query-only request.
+  A verified rejection reply still takes its correspondence tick.
 - One failed move leaves the rest moved; later runs retry, stopping after
   three failed runs. Throttling and a Graph server error are not failures
   ([mailbox](mailbox.md) says what each leaves).

@@ -73,8 +73,8 @@ public static class StaffMailCorrelationHeaders
 /// accepts completes that job, as **Use repair spec** completes an Estimate
 /// job. It is left out of the payload hash while absent, for the same reason.
 /// <paramref name="TidiesCaseCorrespondence"/> is the **Delete case
-/// correspondence** tick of Send report, a query reply and the Triage
-/// outcome reply: once
+/// correspondence** tick of Send report, a rejection reply, a query reply
+/// and the Triage outcome reply: once
 /// the Sent item is observed, the Worker moves the Case's received e-mails to
 /// Deleted Items. It is left out of the payload hash while false, for the
 /// same reason.

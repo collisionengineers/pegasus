@@ -29,6 +29,7 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class AutomationSendIngressTests
 {
+    private static readonly CaseLifecycleState[] NonRejectedStates = [CaseLifecycleState.PrincipalCancelled, CaseLifecycleState.Review];
     private static readonly string[] Handler = ["handler@principal.example"];
     private static readonly string[] Desk = ["desk@principal.example"];
     private static readonly string[] Invoice = ["Invoice"];
@@ -773,7 +774,7 @@ public sealed class AutomationSendIngressTests
         })))
         {
             Assert.Contains(
-                "deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.",
+                "deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case, or a reply to the instruction e-mail of a Case closed as Collision Engineers rejected.",
                 await ReadErrorTextAsync(noQuery),
                 StringComparison.Ordinal);
         }
@@ -893,6 +894,25 @@ public sealed class AutomationSendIngressTests
             operationKey = "mcp:rejection-other-delete", deleteCaseCorrespondence = true,
         }));
         Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(other), StringComparison.Ordinal);
+        instructions.Value = instructions.Value! with { RetainedMessageId = messageId };
+        foreach (var state in NonRejectedStates)
+        {
+            await using (var scope = mcpFactory.Services.CreateAsyncScope())
+            {
+                var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+                await using var context = await contextFactory.CreateDbContextAsync();
+                var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+                workflow.State = state.ToString();
+                await context.SaveChangesAsync();
+            }
+            version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+            using var refusedState = await PostMcpAsync(client, token, ToolCallPayload(71, "pegasus_mail_send", new
+            {
+                mode = "reply", caseId, expectedVersion = version, messageId, subject = "Re: instruction", body = "Reply.",
+                operationKey = $"mcp:rejection-{state}-delete", deleteCaseCorrespondence = true,
+            }));
+            Assert.Contains("deleteCaseCorrespondence applies", await ReadErrorTextAsync(refusedState), StringComparison.Ordinal);
+        }
         Assert.Equal(2, mail.Commands.Count);
     }
 

@@ -26,6 +26,7 @@ public sealed class DeleteCaseCorrespondenceTickScriptContractTests
         Assert.True(listener >= 0, "The ticks are read when a dialog opens.");
         var end = site.IndexOf("})();", ticks, StringComparison.Ordinal);
         Assert.Contains("tick.checked = tick.defaultChecked;", site[ticks..end], StringComparison.Ordinal);
+        Assert.Contains("'template', 'rejectionDeleteCaseCorrespondence'", site, StringComparison.Ordinal);
         Assert.DoesNotContain("tick.checked = false;", site[listener..end], StringComparison.Ordinal);
         Assert.DoesNotContain("tick.checked = true;", site[listener..end], StringComparison.Ordinal);
         // Nothing between the listener and the reset opens another listener.

@@ -112,7 +112,7 @@
         hidden.Add(new("returnCase", returnCaseId.ToString("D")));
         hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
     }
-    if (Model.IsRejectionInstructionReply)
+    if (Model.Template is not null)
     {
         hidden.Add(new("template", Model.Template));
     }

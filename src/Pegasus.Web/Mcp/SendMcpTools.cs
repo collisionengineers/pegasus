@@ -276,7 +276,7 @@ internal sealed class SendMcpTools(
                     throw new McpException("deleteCaseCorrespondence applies to reply, reply_all and triage_reply only.");
                 }
 
-                var (command, message) = verb switch
+                var (command, message, caseHeader) = verb switch
                 {
                     "chaser" => await ChaserAsync(
                         context.Actor, caseId, expectedVersion, to, cc, fromMailbox, attachments, cancellationToken),
@@ -302,14 +302,12 @@ internal sealed class SendMcpTools(
                         var isRejection = false;
                         if (!holdsQuery && command.ComposeMode == StaffMailComposeMode.Reply)
                         {
-                            var header = await getCaseHeader.ExecuteAsync(new(command.ContextId, context.Actor), cancellationToken);
                             var instruction = await caseSendFrom.GetAsync(command.ContextId, cancellationToken);
-                            isRejection = header?.Workflow.Version == command.ExpectedContextVersion
-                                && CaseRejectionFacts.IsInstructionReply(header, command.ComposeMode, message, instruction);
+                            isRejection = CaseRejectionFacts.IsInstructionReply(caseHeader, command.ComposeMode, message, instruction);
                         }
                         if (!holdsQuery && !isRejection)
                         {
-                            throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.");
+                            throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case, or a reply to the instruction e-mail of a Case closed as Collision Engineers rejected.");
                         }
                     }
                 }
@@ -380,7 +378,7 @@ internal sealed class SendMcpTools(
     /// message when there is none to reply to, from the named Outgoing
     /// mailbox or else the default (<see cref="ResolveCaseMailSender"/>).
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> ChaserAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> ChaserAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -415,7 +413,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            sender.ReplyTo?.RetainedMessageId);
+            sender.ReplyTo?.RetainedMessageId, header);
     }
 
     /// <summary>The send-ready Outgoing mailbox among <paramref name="sending"/> at <paramref name="address"/>.</summary>
@@ -446,7 +444,7 @@ internal sealed class SendMcpTools(
     }
 
     /// <summary>The message page's Reply, Reply all or Forward of one retained message.</summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> RetainedReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> RetainedReplyAsync(
         ActionActor actor,
         string verb,
         Guid caseId,
@@ -514,7 +512,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, header);
     }
 
     /// <summary>
@@ -523,7 +521,7 @@ internal sealed class SendMcpTools(
     /// null means the outcome reply of the current completion is already Sent,
     /// which a repeated call reads back rather than sending twice.
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> TriageReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> TriageReplyAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -549,7 +547,7 @@ internal sealed class SendMcpTools(
             ?? throw new McpException("The Triage's originating retained message was not found.");
         if (TriageLifecycleRules.OutcomeReplySent(triage))
         {
-            return (null, detail.Summary.Id);
+            return (null, detail.Summary.Id, null);
         }
         if (triage.Record.Version != expectedVersion)
         {
@@ -601,7 +599,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 resolved,
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, null);
     }
 
     /// <summary>

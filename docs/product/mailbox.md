@@ -504,7 +504,8 @@ not for a report sent without a retained instruction.
 instruction e-mail, a reply that answers a query and a Triage Case's Reply
 with finding offer an optional **Delete case correspondence** tick. It starts
 ticked on Send report and the rejection reply, unticked on the other two; a
-refused rejection reply keeps the staff member's choice. A rejection new
+rejection reply refused by validation or by the mail provider keeps the staff
+member's choice. A rejection new
 message with no instruction e-mail has no tick
 ([reports-and-sending](reports-and-sending.md)). Once a ticked send's Sent
 item is confirmed, the Worker moves the Case's received e-mails, after the
