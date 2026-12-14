@@ -428,6 +428,32 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// over file is named once on the Case's history, in the reader's words.
     /// </summary>
     [Fact]
+    public async Task ASecondMailWithFourHeldPhotosFilesItsCarrierAndOnlyOneDuplicateHistoryLine()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services,
+            FollowUp() with { FileName = "second.eml" });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider
+            .GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, default));
+        Assert.Equal(caseId, receipt.CurrentCaseId);
+        await scope.ServiceProvider.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>().ExecuteAsync(receipt);
+
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var filed = db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == caseId);
+        Assert.Equal(4, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.Image));
+        Assert.Equal(2, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.OriginalSource));
+        Assert.Equal(2, await filed.CountAsync(row => row.SemanticRole == DocumentSemanticRole.Correspondence));
+        Assert.Equal(4, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId && !row.OwnsHash));
+        Assert.Single(await db.CaseWorkflowEvents.Where(row =>
+            row.CaseId == caseId && row.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+        Assert.Single(await db.IntakeMutationHistory.Where(row => row.IntakeReceiptId == receiptId
+            && row.EventType == "intake_case_evidence_promotion_completed").ToListAsync());
+    }
+
+    [Fact]
     public async Task AMatchedFollowUpNamesItsPassedOverFileOnTheCaseHistory()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -1668,8 +1694,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         {
             var embedded = await db.IntakeAssets.Where(item => item.IntakeReceiptId == receiptId
                 && item.MediaType == "image/jpeg").FirstAsync();
-            attachmentId = Guid.NewGuid();
+            // Receipt reads order by asset id. Make the invalid embedded
+            // placement come first every time, independent of random ids.
+            attachmentId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
             duplicateId = embedded.Id;
+            Assert.True(duplicateId.CompareTo(attachmentId) < 0);
             db.IntakeAssets.Add(new IntakeAssetEntity
             {
                 Id = attachmentId, IntakeReceiptId = receiptId, SourceLabel = "fixture attachment",
@@ -1986,6 +2015,89 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         await using var verify = await factory.Database.CreateContextAsync();
         Assert.Equal(2, await verify.IntakeMutationHistory.CountAsync(item => item.IntakeReceiptId == receiptId
             && item.EventType == "intake_case_evidence_promotion_completed"));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task FailedMailPendingPhotographsResumeUnderANewLinkToTheSameCase(
+        bool beforeReservations, bool withdrawSuccessor, bool arriveWhileUnlinked)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (receiptId, _) = await SeedTerminalMailAsync(factory);
+        var otherReceiptId = withdrawSuccessor ? (await SeedTerminalMailAsync(factory)).ReceiptId : Guid.Empty;
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        await LinkAsync(factory.Services, receiptId, caseId);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var box = new CaseFolderBox();
+        await ReplayWithBox(services, box).ExecuteAsync(50);
+        await using var db = await factory.Database.CreateContextAsync();
+        var photos = db.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId
+            && item.SemanticRole == DocumentSemanticRole.Image);
+        var ids = await photos.Select(item => item.VersionId).ToArrayAsync();
+        Assert.Equal(4, ids.Length);
+        Assert.Equal(4, await db.Set<DocumentVersionEntity>().CountAsync(item => ids.Contains(item.Id)
+            && item.CustodyStatus == DocumentCustodyStatus.Pending));
+        if (beforeReservations)
+        {
+            // Simulate the database immediately after the additive migration.
+            await db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId).ExecuteDeleteAsync();
+        }
+        if (withdrawSuccessor && !arriveWhileUnlinked)
+        {
+            // B's photographs are passed over for A's pending copies.
+            await LinkAsync(factory.Services, otherReceiptId, caseId);
+            await ReplayWithBox(services, box).ExecuteAsync(50);
+            Assert.Equal(4, await photos.CountAsync());
+        }
+        await UnlinkAsync(factory.Services, receiptId, caseId);
+        if (arriveWhileUnlinked)
+        {
+            // B can also arrive independently while A is away.
+            await LinkAsync(factory.Services, otherReceiptId, caseId);
+            await ReplayWithBox(services, box).ExecuteAsync(50);
+        }
+        if (withdrawSuccessor)
+        {
+            Assert.Equal(4, await photos.CountAsync(item => !ids.Contains(item.VersionId)));
+        }
+        await LinkAsync(factory.Services, receiptId, caseId);
+        await ReplayWithBox(services, box).ExecuteAsync(50);
+        if (withdrawSuccessor)
+        {
+            // A now defers to B. Removing B must hand the same four
+            // versions back to A without recreating any occurrence.
+            var claims = db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId
+                && row.ReleasedAtUtc == null);
+            Assert.Equal(4, await claims.CountAsync(row => !row.OwnsHash));
+            await UnlinkAsync(factory.Services, otherReceiptId, caseId);
+            Assert.Equal(4, await claims.CountAsync(row => row.OwnsHash && row.VersionId != null
+                && ids.Contains(row.VersionId.Value)));
+            Assert.Equal(8, await photos.CountAsync());
+        }
+        Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync(row => row.CaseId == caseId
+            && row.ReleasedAtUtc == null && !row.OwnsHash));
+        await db.Cases.Where(row => row.Id == caseId).ExecuteUpdateAsync(set =>
+            set.SetProperty(row => row.CustodyRootRemoteId, "case-root"));
+        await AgePastInlineFilingGraceAsync(db);
+        var reconcile = new ReconcilePendingArtifactCustody(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), BoxStore(box),
+            services.GetRequiredService<IIntakeArtifactStore>(), services.GetRequiredService<TimeProvider>());
+        Assert.Equal(6, (await reconcile.ExecuteAsync(50, default)).Confirmed);
+        if (withdrawSuccessor)
+        {
+            Assert.False(await db.Cases.AnyAsync(row => row.Id == caseId && row.ImagesComplete));
+        }
+        Assert.Equal(1, (await ReplayWithBox(services, box).ExecuteAsync(50)).Filed);
+        Assert.Equal(4, await photos.CountAsync(item => ids.Contains(item.VersionId)));
+        Assert.Equal(withdrawSuccessor ? 12 : 6,
+            await db.Set<DocumentOccurrenceEntity>().CountAsync(value => value.CaseId == caseId));
+        Assert.Equal(6, box.FileCount);
     }
 
     [Theory]
@@ -3815,7 +3927,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                     || path == $"/2.0/folders/{CaseBFolderId}/items"))
                 {
                     var parent = path.Contains(CaseBFolderId, StringComparison.Ordinal) ? CaseBFolderId : CaseFolderId;
-                    return Json(new { entries = files.Where(file => file.ParentId == parent).Select(FileJson) });
+                    var entries = files.Where(file => file.ParentId == parent).Select(FileJson).ToArray();
+                    return Json(new { total_count = entries.Length, entries });
                 }
                 if (request.Method == HttpMethod.Get
                     && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}") is { } found)

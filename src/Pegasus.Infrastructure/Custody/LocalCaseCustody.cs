@@ -161,39 +161,100 @@ internal sealed class LocalCaseCustody(
         return new(root.CaseId, relativeId, expectedHash, expectedHash, expectedHash);
     }
 
-    public async Task MergeImageCaseContentsAsync(
+    public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
+        {
+            if (files.Unproved.Count == 0)
+            {
+                return;
+            }
+            await ValidateRootAsync(root, cancellationToken);
+            // Enumerate the parent as well. A valid empty root can have no
+            // images directory, but a failed listing is never proof of absence.
+            var entries = Directory.GetDirectories(Resolve(root.RemoteId), "images")
+                .SelectMany(path => Directory.GetDirectories(path))
+                .Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
+            var requested = files.Unproved.ToArray();
+            files.Locate(requested.Where(id => entries.Contains(Path.GetFileName(id))
+                || root == caseRoot && entries.Contains($"{imageRoot.Reference} {Path.GetFileName(id)}")), root == caseRoot);
+        }
+        files.BothFoldersRead();
+    }
+
+    public Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
         string operationKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        MergeAsync(imageRoot, caseRoot, operationKey, null, null, cancellationToken);
+
+    public Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken) =>
+        MergeAsync(imageRoot, caseRoot, operationKey, files, leaseGuard, cancellationToken);
+
+    private async Task MergeAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold? files, CustodyEffectLeaseGuard? leaseGuard, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(imageRoot);
         ArgumentNullException.ThrowIfNull(caseRoot);
         ValidateOperationKey(operationKey);
         var imageDirectory = Resolve(imageRoot.RemoteId);
+        var imagesDirectory = Path.Combine(imageDirectory, "images");
+        var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
+        if (Directory.Exists(imageDirectory))
+        {
+            await ValidateRootAsync(imageRoot, cancellationToken);
+        }
+        await ValidateRootAsync(caseRoot, cancellationToken);
+        if (files is not null)
+        {
+            var present = Directory.Exists(imagesDirectory)
+                ? Directory.EnumerateDirectories(imagesDirectory)
+                    .Select(entry => $"{imageRoot.RemoteId}/images/{Path.GetFileName(entry)}").ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            files.Observe(present, files.Move.Concat(files.Keep).Where(id => !present.Contains(id)
+                && (Directory.Exists(Path.Combine(destination, Path.GetFileName(id)))
+                    || Directory.Exists(Path.Combine(destination, $"{imageRoot.Reference} {Path.GetFileName(id)}")))));
+        }
         if (!Directory.Exists(imageDirectory))
         {
-            // A previous fold already emptied and removed the image-case
-            // location but could not persist its completion; replay-safe.
             return;
         }
-        await ValidateRootAsync(imageRoot, cancellationToken);
-        await ValidateRootAsync(caseRoot, cancellationToken);
-
-        var imagesDirectory = Path.Combine(imageDirectory, "images");
         if (Directory.Exists(imagesDirectory))
         {
-            var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
             Directory.CreateDirectory(destination);
             foreach (var entry in Directory.EnumerateDirectories(imagesDirectory))
             {
                 var name = Path.GetFileName(entry);
+                var id = $"{imageRoot.RemoteId}/images/{name}";
+                if (files?.Keep.Contains(id) == true)
+                {
+                    continue;
+                }
+                if (files is not null && !files.Move.Contains(id))
+                {
+                    throw new InvalidDataException("The image folder contains an unexpected file.");
+                }
+                if (leaseGuard is not null)
+                {
+                    await leaseGuard.RequireCurrentAsync(cancellationToken);
+                }
                 var target = Path.Combine(destination, name);
                 if (Directory.Exists(target))
                 {
                     target = Path.Combine(destination, $"{imageRoot.Reference} {name}");
                 }
+                files?.Moving(id);
                 Directory.Move(entry, target);
+                files?.Moved(id);
+            }
+            if (files?.AtSource.Count > 0)
+            {
+                return;
             }
             // Non-recursive: anything unexpectedly left fails the fold closed.
             Directory.Delete(imagesDirectory);

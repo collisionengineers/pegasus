@@ -17,6 +17,10 @@ namespace Pegasus.Web.Presentation;
 
 public static partial class OperatorLabels
 {
+    public const string DuplicateImageNotice = "A duplicate image was found.";
+    public const string DuplicateImageOverride = "Override";
+    public const string DuplicateImageHistory = "A duplicate image was found.";
+
     public const string AssociationResultUnconfirmed =
         "The association result could not be confirmed. Retry this same confirmation.";
 

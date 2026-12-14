@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.ImageIntake;
@@ -337,6 +338,26 @@ public sealed class EfIntakeSubmissionGroupStore(
         }
 
         await context.SaveChangesAsync(cancellationToken);
+        if (ordinal == group.ExpectedMemberCount - 1 && group.SourceChannel is "manual_upload" or "whatsapp")
+        {
+            var roster = await (
+                from item in context.IntakeSubmissionGroupMembers
+                join staged in context.IntakeStagedReceipts on item.StagedReceiptId equals staged.Id
+                where item.GroupId == groupId && staged.DeclaredCaseId != null
+                orderby item.Ordinal
+                select new { staged.Id, staged.DeclaredCaseId, staged.DeclaredDocumentType, staged.MediaType, staged.SourceHash })
+                .ToArrayAsync(cancellationToken);
+            if (roster.Length == group.ExpectedMemberCount && roster[0].DeclaredCaseId is { } caseId
+                && roster.All(item => item.DeclaredCaseId == caseId))
+            {
+                await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, caseId,
+                    roster.Select(item => new CaseImageCandidate($"upload:{item.Id:N}",
+                        IntakeCaseEvidenceRoles.ForDeclaredUpload(item.MediaType,
+                            EfIntakeReceiptStore.ParseDeclaredDocumentType(item.DeclaredDocumentType)),
+                        item.MediaType, item.SourceHash, StagedReceiptId: item.Id)),
+                    member.AddedAtUtc, cancellationToken);
+            }
+        }
         await transaction.CommitAsync(cancellationToken);
         return new(groupId, ordinal, member.StagedReceiptId, member.SourceFileName, member.SourceHash, received.IsDuplicate);
     }

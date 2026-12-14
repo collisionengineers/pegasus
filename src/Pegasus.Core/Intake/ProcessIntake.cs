@@ -329,7 +329,8 @@ public sealed class ProcessIntake(
         PhotoCapture.PhotoCaptureIntakeRules.IsHeld(receipt.SourceIdentity.Channel)
         && receipt.AcceptedCaseId is null
         && receipt.Decision != IntakeDecision.ImageIntakeRegistered
-        && promotion is not (AutomaticCaseEvidencePromotionOutcome.Confirmed
+        && promotion is not (AutomaticCaseEvidencePromotionOutcome.AlreadyHeld
+            or AutomaticCaseEvidencePromotionOutcome.Confirmed
             or AutomaticCaseEvidencePromotionOutcome.Pending);
 
     /// <summary>

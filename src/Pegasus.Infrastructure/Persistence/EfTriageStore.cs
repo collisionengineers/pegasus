@@ -1918,6 +1918,20 @@ public sealed class EfTriageStore(
         string requestHash,
         long? beforeVersion = null)
     {
+        AppendHistoryAt(context, triage, eventType, actor, operationKey, reason, requestHash, UtcNow(), beforeVersion);
+    }
+
+    internal static void AppendHistoryAt(
+        PegasusDbContext context,
+        TriageEntity triage,
+        string eventType,
+        ActionActor actor,
+        string operationKey,
+        string reason,
+        string requestHash,
+        DateTimeOffset now,
+        long? beforeVersion = null)
+    {
         var before = beforeVersion ?? triage.Version;
         if (beforeVersion is null)
         {
@@ -1935,7 +1949,7 @@ public sealed class EfTriageStore(
             Reason = reason,
             OperationKey = operationKey,
             RequestHash = requestHash,
-            OccurredAtUtc = UtcNow(),
+            OccurredAtUtc = now,
             BeforeVersion = before,
             AfterVersion = triage.Version,
             AfterState = triage.State,
@@ -1943,7 +1957,6 @@ public sealed class EfTriageStore(
             AfterLinkedInstructionCaseId = triage.LinkedInstructionCaseId
         });
     }
-
 
     private static void EnsureVersion(TriageEntity triage, long expectedVersion)
     {

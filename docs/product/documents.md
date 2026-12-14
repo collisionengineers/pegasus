@@ -17,6 +17,8 @@ the Automation Actor all file and read documents through the same rules.
   estimates never do.
 - Every document has one type. Staff and the Automation Actor may change it,
   with a reason, to anything but Original source.
+- An [image already on the Case](#images-already-on-the-case) stays out
+  when it arrives again, even after removal. Staff can override on Upload.
 - A regenerated document is the next Box version of the same file.
 
 ## Readable files and extraction
@@ -170,7 +172,8 @@ staff-added custom types.
   valuation report and market research findings and files. Market research
   is not a type of its own. Valuation Evidence the Automation Actor filed is
   marked as AI.
-- **Image**: only a JPEG or PNG file.
+- **Image** is the type for a photograph. The routes below decide which
+  files they accept as Image.
 
 ### Type at filing
 
@@ -195,8 +198,8 @@ for it, never from its file name:
 - An Audatex costing that prints no assessment number (the invoice form
   Exclusive Repair Network sends) is an External estimate, never a Repair
   invoice.
-- A photo sheet, a PDF whose pages carry only photographs, is Other. Each
-  photograph in it is still filed as an Image.
+- A photo sheet, a PDF whose pages carry only photographs, is Other. Its
+  photographs are checked individually for filing as Images.
 - On an Audit of an original engineer's report, a third-party engineer's
   report Pegasus recognises (any known report signature, Audaglass included,
   in the reading intake recorded from the file's text or its OCR) is the
@@ -261,6 +264,37 @@ Staff and the Automation Actor may change a filed document's type.
   ([reports-and-sending](reports-and-sending.md#the-initial-report)).
 - The type control is on the Case page's Documents tab; a Triage Case's Files
   tab offers view and download only.
+
+### Images already on the Case
+
+Before filing an incoming **Image**, Pegasus checks the SHA-256 of its
+stored bytes against the destination Case. The check applies whatever the
+declared media type, including WebP if filed as Image. It leaves each
+route's accepted file types alone. A file filed as Other, Valuation
+Evidence or any other type goes through as usual. This includes research
+screenshots, photo link paperwork and the documents photographs came from.
+
+- The same bytes under another name, in another message, in the same batch
+  or from another route are the same picture. A different Case can take
+  it. Cropping, rotation and tags leave the stored bytes alone. Previews
+  and thumbnails play no part. A compressed copy and its full-size original
+  can have different bytes and both file. There is no visual matching.
+- Any current Case document with those bytes counts, even if its type has
+  changed. Earlier image versions and pictures staff removed still count.
+  A pending copy counts while Pegasus keeps its bytes for filing on this
+  Case. Pending mail that has moved to another Case no longer counts here.
+  Pegasus then files the oldest eligible copy still linked here. A receipt
+  that has used up its filing attempts stays out. A hand add, a completed
+  Vehicle images merge and the instruction that created the Case do not run
+  again when the pending copy goes away. Staff can add the picture again.
+  A failed version does not count.
+- **Take snapshot** in the viewer still files the frame staff chose.
+  **Change type** to Image creates no new filing. Both count in later
+  checks. Changing a picture away from Image leaves its bytes on the Case.
+- Pegasus leaves out a repeat and files the rest. It leaves existing
+  copies alone. Staff can [override on Upload](intake.md#duplicate-pictures-on-upload)
+  to add a separate copy, including after removal. The removed version
+  stays removed.
 
 ### Images complete
 
@@ -394,7 +428,8 @@ files from 2; the numbers are part of their Box names.
   still yield to a live lease ([intake](intake.md),
   [image-intake](image-intake.md)).
 - A follow-up matched to a Case files its message, attachments and selected
-  photographs as Case documents with intake provenance. A partial write keeps
+  photographs as Case documents with intake provenance, leaving out
+  [images already on the Case](#images-already-on-the-case). A partial write keeps
   its pending identities and resumes through reconciliation; a replay never
   duplicates files or repeats the readiness change. Association, Case
   eligibility and edit authority are checked again when delayed custody
@@ -409,11 +444,11 @@ files from 2; the numbers are part of their Box names.
   Case's images or ends a garage wait when the file qualifies. If someone
   is editing the Case, the garage wait ends on a later sweep once the edit
   lease is no longer held.
-- A file still pending on a Case when its mail is linked to another Case is
-  not filed on the first Case and is not removed from it. Once the first
-  Case has its Box folder, reconciliation records that once, then stops
-  trying; it files the file only if the mail comes back to that Case. The
-  other Case files the mail's files as its own.
+- When mail moves to another Case its pending records stay on the first
+  Case. Once that Case has a Box folder, reconciliation records the move
+  once and stops trying. Filing can resume if the mail returns and the
+  picture has not arrived by another route. The other Case checks the
+  pictures against its own files.
 - Box offers no way around Pegasus's authorisation. Report sent does not
   lock a Case's files ([cases](cases.md)).
 
@@ -434,8 +469,9 @@ allocation, and material a member of staff links later.
   content and confirmed Box file and version ids. Holding requires Box's
   `sha1` on the uploaded file and fails closed when Box omits it; there is no
   fallback read-back.
-- When staff link held material to a Case, copies are filed on the Case and
-  the holding copies stay as retained intake.
+- When staff link held material to a Case, Pegasus files it on the Case,
+  leaving out pictures the Case already holds. The holding copies stay
+  as retained intake.
 - Each intake asset records the folder its confirmed copy is in (holding, the
   Case folder or the Vehicle images folder), and reads expect that folder.
   Unknown or pending holding custody is unfinished work, not success.
@@ -460,11 +496,12 @@ its asset.
 - Storing it is queued work. A Box failure never blocks or rolls back a
   registration or a merge; it retries on its own schedule
   ([Retries](#retries)), then the failure is recorded on the record.
-- When the record merges into a Case ([image-intake](image-intake.md)), the
-  folder's files move into the Case folder and the emptied folder is
-  removed. A name the Case folder already holds takes the record's reference
-  in front. Removal is non-recursive, so unexpected content makes the fold
-  fail closed.
+- When the record merges into a Case ([image-intake](image-intake.md)),
+  photographs the Case already holds stay in the record's folder with its
+  Box binding. The other files move into the Case folder. Only an emptied
+  folder is removed. A name the Case folder already holds takes the
+  record's reference in front. Removal is non-recursive, so unexpected
+  content makes the fold fail closed.
 - Moved files keep their Box file and version ids. The fold records each
   photograph as a Case image and each other file the record came from (such
   as the source PDF) as a Case document. Nothing is uploaded again and a
@@ -532,14 +569,12 @@ below it. Nothing outside the root is written.
   ([Regenerated documents](#regenerated-documents)).
 - **Renames files.** Only a series file whose document's name changed, as
   part of its new version.
-- **Moves files.** Only a Vehicle images fold: each file moves from the
-  Vehicle images folder into the Case folder, keeping its Box file and
-  version ids, and takes the record's reference in front of its name when
-  the Case folder already holds that name.
+- **Moves files.** Only a [Vehicle images fold](#vehicle-images-folders)
+  moves files. Pictures the Case already holds stay in the source folder.
 - **Deletes**, and only these:
-  - after a fold, the emptied Vehicle images folder (non-recursive, so
-    anything left inside makes the fold fail closed) and the
-    `pegasus-case-binding.json` file in it, if there is one;
+  - after a fold that moved all the files, the empty Vehicle images folder
+    and its `pegasus-case-binding.json` file, if there is one. Unexpected
+    contents prevent removal.
   - a file Pegasus has just created whose record then failed to save and
     that no saved version references. It is deleted only while it is still
     in its folder at the version Pegasus created, with the same bytes;

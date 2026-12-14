@@ -9,17 +9,18 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Web.Mcp;
 
 internal sealed record DocumentAddToolResult(
-    Guid OccurrenceId,
-    Guid VersionId,
-    Guid DocumentId,
-    int Version,
+    Guid? OccurrenceId,
+    Guid? VersionId,
+    Guid? DocumentId,
+    int? Version,
     string FileName,
     string Sha256,
     long ContentLength,
     string SourceOccurrenceIdentity,
     string CustodyState,
     bool IsReplay,
-    string OperationKey);
+    string OperationKey,
+    IReadOnlyList<string>? FilesAlreadyHeld = null);
 
 /// <summary>
 /// The structured half of a download: the file's identity, size and hash,
@@ -157,6 +158,12 @@ internal sealed class DocumentMcpTools(
                     OneCommandEditAuthority.DeriveOperationKey(normalizedKey, $":{Guid.NewGuid():N}"),
                     token => addDocument.ExecuteAsync(command with { EditLeaseToken = token }, cancellationToken),
                     cancellationToken);
+                if (result.AlreadyHeld)
+                {
+                    return new DocumentAddToolResult(null, null, null, null, safeFileName,
+                        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(command.Content.Span)),
+                        command.Content.Length, identity, "AlreadyHeld", result.IsReplay, normalizedKey, [safeFileName]);
+                }
                 return new DocumentAddToolResult(
                     result.Occurrence.Id,
                     result.Version.Id,

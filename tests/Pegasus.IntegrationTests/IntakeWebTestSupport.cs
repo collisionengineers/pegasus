@@ -988,11 +988,16 @@ internal static partial class IntakeWebDriver
         string antiforgeryToken,
         string externalReceiptToken,
         IReadOnlyList<(string Name, string MediaType, byte[] Bytes)> files,
+        Guid? declaredCaseId = null,
         CancellationToken cancellationToken = default)
     {
         using var multipart = new MultipartFormDataContent();
         multipart.Add(new StringContent(antiforgeryToken), "__RequestVerificationToken");
         multipart.Add(new StringContent(externalReceiptToken), "ExternalReceiptToken");
+        if (declaredCaseId is { } declared)
+        {
+            multipart.Add(new StringContent(declared.ToString("D")), "DeclaredCaseId");
+        }
         foreach (var item in files)
         {
             var content = new ByteArrayContent(item.Bytes);

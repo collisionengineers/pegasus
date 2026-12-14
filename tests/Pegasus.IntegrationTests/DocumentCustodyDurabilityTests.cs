@@ -19,7 +19,7 @@ using Pegasus.Infrastructure.Persistence.Migrations;
 namespace Pegasus.IntegrationTests;
 
 [Trait("Category", "SqlServer")]
-public sealed class DocumentCustodyDurabilityTests
+public sealed partial class DocumentCustodyDurabilityTests
 {
     [Fact]
     public async Task CaseDocumentsOriginalReportMarkIsDurableReplaySafeAndUnique()
@@ -2801,6 +2801,14 @@ public sealed class DocumentCustodyDurabilityTests
         var documentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         var occurrenceId = Guid.NewGuid();
+        await StageImageAsync(context, caseId, documentId, versionId, occurrenceId);
+        await context.SaveChangesAsync();
+        return occurrenceId;
+    }
+
+    private static async Task StageImageAsync(PegasusDbContext context, Guid caseId,
+        Guid documentId, Guid versionId, Guid occurrenceId)
+    {
         // Each seeded image is the Case's next document.
         var ordinal = await context.Set<CaseDocumentEntity>().CountAsync(document => document.CaseId == caseId);
         context.AddRange(
@@ -2837,8 +2845,6 @@ public sealed class DocumentCustodyDurabilityTests
                 RecordedAtUtc = DateTimeOffset.UtcNow,
                 OperationKey = $"seed-image:{occurrenceId:N}"
             });
-        await context.SaveChangesAsync();
-        return occurrenceId;
     }
 
     private sealed class FailNextDocumentSaveInterceptor : SaveChangesInterceptor

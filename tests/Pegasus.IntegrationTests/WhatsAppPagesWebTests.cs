@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
@@ -9,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
@@ -1565,14 +1567,16 @@ public sealed class WhatsAppPagesWebTests
     private const string DocumentKeySuffix = "-document";
 
     /// <summary>A second ready file on the business chat: a kept image on a message no Case holds, under the SHA-256 of its bytes.</summary>
-    private static async Task<Guid> SeedReadyImageAsync(IServiceProvider services, string providerId, string mimeType)
+    private static async Task<Guid> SeedReadyImageAsync(
+        IServiceProvider services, string providerId, string mimeType, byte[]? content = null)
     {
+        content ??= PngBytes;
         await using var scope = services.CreateAsyncScope();
         var staging = scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>();
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(3);
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(PngBytes));
-        var key = await staging.StoreAsync(hash, new ReadOnlyMemory<byte>(PngBytes), mimeType, CancellationToken.None);
+        var hash = Convert.ToHexString(SHA256.HashData(content));
+        var key = await staging.StoreAsync(hash, new ReadOnlyMemory<byte>(content), mimeType, CancellationToken.None);
         var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
@@ -1588,7 +1592,7 @@ public sealed class WhatsAppPagesWebTests
                 MessageType = "image",
                 FileName = "extra.png",
                 MimeType = mimeType,
-                FileSize = PngBytes.Length,
+                FileSize = content.Length,
                 FileHash = hash,
                 IsMediaLocallyCachedOnHost = true,
                 TriageDisposition = "Undecided",
@@ -1598,7 +1602,7 @@ public sealed class WhatsAppPagesWebTests
             await context.SaveChangesAsync();
         }
 
-        await store.RecordStagedMediaAsync("default", providerId, key, hash, PngBytes.Length, now, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", providerId, key, hash, content.Length, now, CancellationToken.None);
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
             return await context.Set<RetainedWhatsAppMessageEntity>()
@@ -4522,6 +4526,155 @@ public sealed class WhatsAppPagesWebTests
         var link = await verifyScope.ServiceProvider.GetRequiredService<IWhatsAppCaseActionLinks>().ReadAsync(caseId, secondId, CancellationToken.None);
         Assert.NotNull(link);
         Assert.Null(link.PromotedCaseDocumentId);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPictureMergedFromVehicleImagesShowsFiledInImagesOnTheCaseConversation()
+    {
+        var counter = new SqlStatementCounter();
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: counter);
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "WA-MERGE-BADGE-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(baseFactory, ExternalWorkKinds.CreateCaseCustody);
+
+        var pngBytes = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        var pngShaHex = Convert.ToHexString(SHA256.HashData(pngBytes));
+        await using var setup = factory.Services.CreateAsyncScope();
+        var services = setup.ServiceProvider;
+        var (record, members) = await ImageCaseCustodyIntegrationTests.RegisterTwoPhotographsAsync(
+            factory, client, services);
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(baseFactory);
+        var (otherCase, _, unfiledMsgId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var mergedMsgId = await SeedReadyImageAsync(factory.Services, "wa-merged-shot", "image/png", pngBytes);
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var chatId = await db.Set<RetainedWhatsAppMessageEntity>()
+            .Where(message => message.Id == mergedMsgId).Select(message => message.ChatId).SingleAsync();
+        var staff = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        await services.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+            new(staff, caseId, [mergedMsgId, unfiledMsgId], "Linked for merge badge test.", "wa-merge-badge-link"),
+            CancellationToken.None);
+
+        // Before the Vehicle images record merges, both kept pictures say Ready to file.
+        var beforeHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
+        var beforeMergedCard = MessageCardHtml(beforeHtml, mergedMsgId);
+        Assert.Contains("data-media-state=\"ready\"", beforeMergedCard, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, beforeMergedCard, StringComparison.Ordinal);
+
+        // A record merge or a failed fold is not evidence of a Case file.
+        var mergeId = await ImageCaseCustodyIntegrationTests.LinkAndMergeAsync(
+            services, record, members, caseId);
+        var work = db.ExternalWorkItems.Where(item => item.Id == mergeId);
+        foreach (var state in new[] { "pending", "failed" })
+        {
+            await work.ExecuteUpdateAsync(set => set.SetProperty(item => item.State, state));
+            var waiting = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
+            Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, MessageCardHtml(waiting, mergedMsgId), StringComparison.Ordinal);
+        }
+        await work.ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "pending"));
+        await services.GetRequiredService<IProcessQueuedCustody>().ExecuteAsync(mergeId, default);
+
+        var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, caseId, "wa-merge-badge-lease");
+        using var tabRequest = new HttpRequestMessage(HttpMethod.Get, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
+        tabRequest.Headers.Add("X-Pegasus-Edit-Lease", leaseToken);
+        counter.Reset();
+        using var tabResponse = await client.SendAsync(tabRequest);
+        tabResponse.EnsureSuccessStatusCode();
+        var afterHtml = await tabResponse.Content.ReadAsStringAsync();
+        Assert.Equal(1, counter.CountMatching(sql => sql.Contains("[CaseImageFilings]", StringComparison.Ordinal)));
+
+        var mergedCard = MessageCardHtml(afterHtml, mergedMsgId);
+        Assert.Contains("data-media-state=\"filed\"", mergedCard, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, mergedCard, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.ReadyToFile, mergedCard, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-case-wa-file=\"{mergedMsgId:D}\"", mergedCard, StringComparison.Ordinal);
+
+        var unfiledCard = MessageCardHtml(afterHtml, unfiledMsgId);
+        Assert.Contains("data-media-state=\"ready\"", unfiledCard, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, unfiledCard, StringComparison.Ordinal);
+        Assert.Contains($"data-case-wa-file=\"{unfiledMsgId:D}\"", unfiledCard, StringComparison.Ordinal);
+
+        // The WhatsApp page and the bulk dialogue use the same per-Case answer.
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/WhatsApp?chatId={chatId:D}");
+        var article = Regex.Match(page, $"<article[^>]*data-wa-message=\"{mergedMsgId:D}\"[^>]*>.*?</article>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant).Value;
+        Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, article, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-msg-file", article, StringComparison.Ordinal);
+        Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(article), StringComparison.Ordinal);
+
+        var single = await services.GetRequiredService<FileWhatsAppMediaToCase>().ExecuteAsync(
+            new(staff, caseId, mergedMsgId, WhatsAppFileTarget.Image, "wa-same-file", version, leaseToken), default);
+        Assert.Null(single.DocumentOccurrenceId);
+        await services.GetRequiredService<ILeaseCaseForEdit>().ReleaseAsync(
+            new(caseId, staff, "wa-badge-release", leaseToken), default);
+        var count = await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == caseId);
+        // A stale dialogue still posts both ids. Only the new picture files.
+        using var bulk = await client.PostAsync("/WhatsApp?handler=FileToCase", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", ExtractAntiforgery(page)),
+            new("ChatId", chatId.ToString("D")),
+            new("caseId", caseId.ToString("D")),
+            new("messageIds", mergedMsgId.ToString("D")),
+            new("messageIds", unfiledMsgId.ToString("D")),
+            new("operationKey", "wa-badge-bulk")
+        ]));
+        Assert.Equal(HttpStatusCode.Redirect, bulk.StatusCode);
+        using var afterBulk = await client.GetAsync(bulk.Headers.Location!);
+        var bulkHtml = WebUtility.HtmlDecode(await afterBulk.Content.ReadAsStringAsync());
+        Assert.Contains("1 file filed to Images", bulkHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Already filed on", bulkHtml, StringComparison.Ordinal);
+        Assert.Equal(count + 1, await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == caseId));
+        var links = services.GetRequiredService<IWhatsAppCaseActionLinks>();
+        Assert.Null((await links.ReadAsync(caseId, mergedMsgId, default))!.PromotedCaseDocumentId);
+        Assert.NotNull((await links.ReadAsync(caseId, unfiledMsgId, default))!.PromotedCaseDocumentId);
+
+        await services.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+            new(staff, otherCase, [mergedMsgId], "Another Case.", "wa-badge-another"), default);
+        var other = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{otherCase:D}?handler=WhatsAppTab&mode=linked");
+        Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, MessageCardHtml(other, mergedMsgId), StringComparison.Ordinal);
+
+        var hash = pngShaHex.ToLowerInvariant();
+        var versionId = await db.Set<CaseImageFilingEntity>().Where(row =>
+            row.CaseId == caseId && row.OwnsHash && row.Sha256 == hash).Select(row => row.VersionId).SingleAsync();
+        Assert.NotNull(versionId);
+        var copy = db.Set<DocumentVersionEntity>().Where(row => row.Id == versionId);
+        await copy.ExecuteUpdateAsync(set => set.SetProperty(row => row.CustodyStatus, DocumentCustodyStatus.Failed));
+        var failed = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
+        Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, MessageCardHtml(failed, mergedMsgId), StringComparison.Ordinal);
+        await copy.ExecuteUpdateAsync(set => set.SetProperty(row => row.CustodyStatus, DocumentCustodyStatus.Confirmed)
+            .SetProperty(row => row.IsLogicallyRemoved, true).SetProperty(row => row.IsCurrent, false));
+        // A pre-migration merge has no decision rows. Neither removal
+        // nor the lack of a row should offer staff a second filing.
+        await db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId && row.Sha256 == hash)
+            .ExecuteDeleteAsync();
+        counter.Reset();
+        var removed = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
+        Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, MessageCardHtml(removed, mergedMsgId), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-file=", MessageCardHtml(removed, mergedMsgId), StringComparison.Ordinal);
+        Assert.Equal(1, counter.CountMatching(sql => sql.Contains("[CaseImageFilings]", StringComparison.Ordinal)));
+        await copy.ExecuteUpdateAsync(set => set.SetProperty(row => row.IsLogicallyRemoved, false)
+            .SetProperty(row => row.IsCurrent, true));
+        var historical = await IntakeWebDriver.GetHtmlAsync(client, $"/WhatsApp?chatId={chatId:D}");
+        var historicalCard = Regex.Match(historical, $"<article[^>]*data-wa-message=\"{mergedMsgId:D}\"[^>]*>.*?</article>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant).Value;
+        Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, historicalCard, StringComparison.Ordinal);
+        Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(historicalCard), StringComparison.Ordinal);
+    }
+
+    private static string MessageCardHtml(string html, Guid messageId)
+    {
+        var match = Regex.Match(
+            html,
+            $"<article[^>]*data-case-wa-msg=\"{messageId:D}\"[^>]*>.*?</article>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(match.Success, $"Expected WhatsApp message card for {messageId:D}.");
+        return match.Value;
     }
 
     private sealed class VersionConflictSwitch { public bool Reject { get; set; } }

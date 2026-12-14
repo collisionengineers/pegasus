@@ -51,6 +51,11 @@ internal sealed class EfTriageCaseFilesCopy(
         {
             await CopyAsync(claim, cancellationToken);
         }
+        catch (CaseImagePendingException)
+        {
+            await workStore.DeferProcessingAsync(claim.Id, claim.LeaseToken,
+                timeProvider.GetUtcNow().Add(ImageCustodyRetryPolicy.FolderWait), cancellationToken);
+        }
         catch (Exception exception)
         {
             await workStore.FailProcessingAsync(
@@ -114,6 +119,7 @@ internal sealed class EfTriageCaseFilesCopy(
         var prefix = FileKeyPrefix(claim.TriageCaseId);
         IReadOnlyList<SourceFile> files;
         IReadOnlyList<TriageCaseFile> selected;
+        CaseImageBatch reservations;
         await using (var context = await dbContextFactory.CreateDbContextAsync(cancellationToken))
         {
             // The Triage Case's own files land first: its custody, a vehicle
@@ -129,6 +135,8 @@ internal sealed class EfTriageCaseFilesCopy(
             }
 
             files = await ReadTriageFilesAsync(context, claim.TriageCaseId, cancellationToken);
+            await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, claim.CaseId, cancellationToken);
             // A file this copy filed before is not "already held": its replay
             // returns the same document and its preparation is applied again.
             var held = await (
@@ -141,9 +149,23 @@ internal sealed class EfTriageCaseFilesCopy(
                         && !occurrence.OperationKey.StartsWith(prefix)
                     select version.Sha256)
                 .ToArrayAsync(cancellationToken);
-            selected = TriageCaseFilesPolicy.SelectFilesToCopy(
-                [.. files.Select(file => new TriageCaseFile(file.Occurrence.Id, file.Sha256, file.Occurrence.SemanticRole))],
-                held);
+            var replay = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Where(item => item.CaseId == claim.CaseId && item.OperationKey.StartsWith(prefix))
+                .Select(item => item.OperationKey).ToArrayAsync(cancellationToken);
+            reservations = await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, claim.CaseId,
+                files.Select(file => new CaseImageCandidate(prefix + file.Occurrence.Id.ToString("N"),
+                    file.Occurrence.SemanticRole, file.Address.MediaType, file.Sha256))
+                    .Where(item => !replay.Contains(item.OperationKey)),
+                timeProvider.GetUtcNow(), cancellationToken);
+            var roster = files.Select(file =>
+                new TriageCaseFile(file.Occurrence.Id, file.Sha256, file.Occurrence.SemanticRole)).ToArray();
+            var ordinary = TriageCaseFilesPolicy.SelectFilesToCopy(roster, held)
+                .Select(file => file.OccurrenceId).ToHashSet();
+            selected = [.. roster.Where(file => !reservations.Waiting.Contains(prefix + file.OccurrenceId.ToString("N")))
+                .Where(file => reservations.Rows.TryGetValue(prefix + file.OccurrenceId.ToString("N"), out var reservation)
+                    ? reservation.OwnsHash
+                    : ordinary.Contains(file.OccurrenceId))];
+            await transaction.CommitAsync(cancellationToken);
         }
 
         var sources = files.ToDictionary(file => file.Occurrence.Id);
@@ -174,14 +196,22 @@ internal sealed class EfTriageCaseFilesCopy(
                         source.Sha256,
                         content,
                         source.Occurrence.SemanticRole,
-                        source.Occurrence.Source),
+                        source.Occurrence.Source,
+                        ImageReservationId: reservations.Rows.GetValueOrDefault(prefix + file.OccurrenceId.ToString("N"))?.Id),
                     cancellationToken);
                 copied.Add((source, result.OccurrenceId
                     ?? throw new InvalidDataException("The copied Triage file has no Case occurrence.")));
             }
         }
 
-        await RecordAsync(claim, copied, TriageCaseFilesPolicy.CompletesImages(selected), cancellationToken);
+        if (reservations.Waiting.Count != 0)
+        {
+            await workStore.DeferProcessingAsync(claim.Id, claim.LeaseToken,
+                timeProvider.GetUtcNow().Add(ImageCustodyRetryPolicy.FolderWait), cancellationToken);
+            return;
+        }
+        await RecordAsync(claim, copied, TriageCaseFilesPolicy.CompletesImages(selected),
+            reservations.Rows.Values.Any(row => !row.OwnsHash), cancellationToken);
     }
 
     private static async Task<bool> TriageFilesArePendingAsync(
@@ -274,6 +304,7 @@ internal sealed class EfTriageCaseFilesCopy(
         Claim claim,
         IReadOnlyList<(SourceFile Source, Guid OccurrenceId)> copied,
         bool completesImages,
+        bool alreadyHeld,
         CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -289,6 +320,12 @@ internal sealed class EfTriageCaseFilesCopy(
             throw new CustodyProcessingLeaseLostException();
         }
 
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, claim.CaseId, cancellationToken);
+        if (alreadyHeld)
+        {
+            await EfDocumentCustodyStore.RecordDuplicateAsync(
+                context, claim.CaseId, claim.OperationKey, now, cancellationToken);
+        }
         if (copied.Count > 0)
         {
             var authority = await CaseMutationGuard.LoadAsync(context, claim.CaseId, cancellationToken)

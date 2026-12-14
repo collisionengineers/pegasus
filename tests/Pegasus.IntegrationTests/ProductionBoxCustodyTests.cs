@@ -18,6 +18,9 @@ namespace Pegasus.IntegrationTests;
 
 public sealed class ProductionBoxCustodyTests
 {
+    private static readonly long[] ThreePageOffsets = [0L, 1000L, 2000L];
+    private static readonly long[] BoundedPageOffsets = [0L, 1000L, 2000L, 3000L, 4000L, 5000L, 6000L, 7000L, 8000L, 9000L];
+
     private const string BoxConfigJson = """
         {"boxAppSettings":{"clientID":"client-id","appAuth":{"publicKeyID":"key-id","privateKey":"private-key","passphrase":"passphrase"}},"enterpriseID":"enterprise-id"}
         """;
@@ -254,7 +257,7 @@ public sealed class ProductionBoxCustodyTests
         var expectedName = "QDOS31001";
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/2.0/folders/405543781910/items" => Json($$"""{"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
+            "/2.0/folders/405543781910/items" => Json($$"""{"total_count":1,"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
             "/2.0/folders/case-folder" => Json($$"""{"id":"case-folder","name":"{{expectedName}}","type":"folder","parent":{"id":"405543781910"},"trashed_at":null}"""),
             _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
         });
@@ -274,7 +277,7 @@ public sealed class ProductionBoxCustodyTests
         var expectedName = "QDOS31001";
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/2.0/folders/405543781910/items" => Json($$"""{"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
+            "/2.0/folders/405543781910/items" => Json($$"""{"total_count":1,"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
             "/2.0/folders/case-folder" => Json($$"""{"id":"case-folder","name":"{{expectedName}}","type":"folder","parent":{"id":"outside"},"trashed_at":null}"""),
             _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
         });
@@ -1704,6 +1707,303 @@ public sealed class ProductionBoxCustodyTests
     }
 
     [Fact]
+    public async Task PartialFoldResumesByFileIdAndNeverMovesOrDeletesTheSkippedPictureOrBinding()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("retained image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var imageRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        for (var ordinal = 1; ordinal <= 3; ordinal++)
+        {
+            await custody.RetainImageCaseAssetAsync(
+                imageRoot, ImagePhoto(bytes, $"photo {ordinal}.jpg"), ordinal, $"retain-{ordinal}", default);
+        }
+        var caseRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var held = box.IdAt("AB12CDE-01/001 photo 1.jpg");
+        var second = box.IdAt("AB12CDE-01/002 photo 2.jpg");
+        var third = box.IdAt("AB12CDE-01/003 photo 3.jpg");
+        box.SeedBinding(imageRoot.RemoteId);
+        var plan = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { second, third },
+            new HashSet<string>(StringComparer.Ordinal) { held });
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        Task FoldAsync() => custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", plan, lease, default);
+
+        box.MakeFileMetadataOutside("AB12CDE-01/003 photo 3.jpg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(FoldAsync);
+        Assert.Equal(second, box.IdAt("QDOS31001/002 photo 2.jpg"));
+        box.RestoreFileMetadata("AB12CDE-01/003 photo 3.jpg");
+        await FoldAsync();
+        var before = box.MutationCount;
+        await FoldAsync();
+        Assert.Equal(before, box.MutationCount);
+        Assert.True(box.PathExists("AB12CDE-01/pegasus-case-binding.json"));
+        Assert.Equal(held, box.IdAt("AB12CDE-01/001 photo 1.jpg"));
+        Assert.False(box.PathExists("QDOS31001/001 photo 1.jpg"));
+        Assert.Equal(third, box.IdAt("QDOS31001/003 photo 3.jpg"));
+    }
+
+    [Fact]
+    public async Task AStrayBoxFileRejectsTheFolderBeforeAnyMoveAndDoesNotHideAnEarlierRequest()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var photo = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo.jpg"), 1, "photo", default);
+        await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "stray.jpg"), 2, "stray", default);
+        var files = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { photo.RemoteId },
+            new HashSet<string>(StringComparer.Ordinal));
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        var before = box.MutationCount;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            custody.MergeImageCaseContentsAsync(source, destination, "fold", files, lease, default));
+        Assert.Empty(files.Unproved);
+        files.Moving(photo.RemoteId);
+        await custody.LocateImageCaseFilesAsync(source, destination, files, default);
+        Assert.Contains(photo.RemoteId, files.AtSource);
+        Assert.Empty(files.Unproved);
+        var missing = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        missing.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, missing, default);
+        Assert.Empty(missing.AtSource);
+        Assert.Empty(missing.AtDestination);
+        Assert.Empty(missing.Unproved);
+        Assert.Equal(before, box.MutationCount);
+    }
+
+    [Fact]
+    public async Task BoxListingPagesPastShortAndEmptyMiddlePagesAndDoesNotReleaseWithoutTotalCount()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var client = CreateClient(box);
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), client);
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var first = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 1.jpg"), 1, "photo-1", default);
+        var middle = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+        var last = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 3.jpg"), 3, "photo-3", default);
+
+        static object FileEntry(CustodyDocumentVersion file, string parentId, string name) => new
+        {
+            id = file.RemoteId,
+            name,
+            type = "file",
+            etag = "1",
+            file_version = new { id = file.BoxVersionId },
+            parent = new { id = parentId }
+        };
+
+        // 1. A short page in the middle with more after it advances by the page limit and reads to the end.
+        var shortPageOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            shortPageOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 => [FileEntry(first, source.RemoteId, "001 photo 1.jpg")],
+                1000 => [FileEntry(middle, source.RemoteId, "002 photo 2.jpg")],
+                2000 => [FileEntry(last, source.RemoteId, "003 photo 3.jpg")],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 2005, entries }));
+        };
+        var shortMiddle = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, middle.RemoteId, last.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        shortMiddle.Moving(first.RemoteId);
+        shortMiddle.Moving(middle.RemoteId);
+        shortMiddle.Moving(last.RemoteId);
+        shortMiddle.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, shortMiddle, default);
+        Assert.Equal(ThreePageOffsets, shortPageOffsets);
+        Assert.Contains(first.RemoteId, shortMiddle.AtSource);
+        Assert.Contains(middle.RemoteId, shortMiddle.AtSource);
+        Assert.Contains(last.RemoteId, shortMiddle.AtSource);
+        Assert.Empty(shortMiddle.Unproved);
+
+        // 2. An empty middle page with more after it likewise advances by the page limit and reads to the end.
+        var emptyPageOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            emptyPageOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 => [FileEntry(first, source.RemoteId, "001 photo 1.jpg")],
+                1000 => [],
+                2000 => [FileEntry(last, source.RemoteId, "003 photo 3.jpg")],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 2005, entries }));
+        };
+        var emptyMiddle = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, last.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        emptyMiddle.Moving(first.RemoteId);
+        emptyMiddle.Moving(last.RemoteId);
+        emptyMiddle.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, emptyMiddle, default);
+        Assert.Equal(ThreePageOffsets, emptyPageOffsets);
+        Assert.Contains(first.RemoteId, emptyMiddle.AtSource);
+        Assert.Contains(last.RemoteId, emptyMiddle.AtSource);
+        Assert.Empty(emptyMiddle.Unproved);
+
+        // 3. A listing without total_count still lists under the short-page fallback and never releases claims.
+        box.OverrideFolderListing = (parent, _) => parent == source.RemoteId
+            ? Json(JsonSerializer.Serialize(new { entries = new[] { FileEntry(first, source.RemoteId, "001 photo 1.jpg") } }))
+            : null;
+        var listed = await client.ListChildrenAsync(source.RemoteId, default);
+        Assert.Equal(first.RemoteId, Assert.Single(listed).Id);
+        var noCount = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        noCount.Moving(first.RemoteId);
+        noCount.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, noCount, default);
+        Assert.Contains(first.RemoteId, noCount.AtSource);
+        Assert.Contains("missing", noCount.Unproved);
+    }
+
+    [Fact]
+    public async Task BoxListingStopsAtBoxsMaximumOffsetAndDoesNotReleaseWhenMoreRemains()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var client = CreateClient(box);
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), client);
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var first = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 1.jpg"), 1, "photo-1", default);
+        var last = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+
+        var requestedOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            requestedOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 =>
+                [
+                    new
+                    {
+                        id = first.RemoteId,
+                        name = "001 photo 1.jpg",
+                        type = "file",
+                        etag = "1",
+                        file_version = new { id = first.BoxVersionId },
+                        parent = new { id = source.RemoteId }
+                    }
+                ],
+                9000 =>
+                [
+                    new
+                    {
+                        id = last.RemoteId,
+                        name = "002 photo 2.jpg",
+                        type = "file",
+                        etag = "1",
+                        file_version = new { id = last.BoxVersionId },
+                        parent = new { id = source.RemoteId }
+                    }
+                ],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 50_000, entries }));
+        };
+
+        var listed = await client.ListChildrenAsync(source.RemoteId, default);
+        Assert.Equal(BoundedPageOffsets, requestedOffsets);
+        Assert.Contains(listed, item => item.Id == first.RemoteId);
+        Assert.Contains(listed, item => item.Id == last.RemoteId);
+
+        requestedOffsets.Clear();
+        var bounded = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, last.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        bounded.Moving(first.RemoteId);
+        bounded.Moving(last.RemoteId);
+        bounded.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, bounded, default);
+        Assert.Equal(BoundedPageOffsets, requestedOffsets);
+        Assert.Contains(first.RemoteId, bounded.AtSource);
+        Assert.Contains(last.RemoteId, bounded.AtSource);
+        Assert.Contains("missing", bounded.Unproved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FoldResumesWhenAnAlreadyMovedFileIsNowASkip(bool beforeDeployment)
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("resumed image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        for (var ordinal = 1; ordinal <= 2; ordinal++)
+        {
+            await custody.RetainImageCaseAssetAsync(
+                source, ImagePhoto(bytes, $"photo {ordinal}.jpg"), ordinal, $"retain-{ordinal}", default);
+        }
+        box.SeedBinding(source.RemoteId);
+        var first = box.IdAt("AB12CDE-01/001 photo 1.jpg");
+        var second = box.IdAt("AB12CDE-01/002 photo 2.jpg");
+        var original = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { first, second },
+            new HashSet<string>(StringComparer.Ordinal));
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        box.MakeFileMetadataOutside("AB12CDE-01/002 photo 2.jpg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => beforeDeployment
+            ? custody.MergeImageCaseContentsAsync(source, destination, "fold", default)
+            : custody.MergeImageCaseContentsAsync(source, destination, "fold", original, lease, default));
+        Assert.Equal(first, box.IdAt("QDOS31001/001 photo 1.jpg"));
+        if (!beforeDeployment)
+        {
+            Assert.Contains(first, original.AtDestination);
+            Assert.Contains(second, original.Unproved);
+        }
+        box.RestoreFileMetadata("AB12CDE-01/002 photo 2.jpg");
+        var retry = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { second },
+            new HashSet<string>(StringComparer.Ordinal) { first });
+        await custody.MergeImageCaseContentsAsync(source, destination, "fold", retry, lease, default);
+        Assert.False(box.PathExists("AB12CDE-01"));
+        Assert.Equal(second, box.IdAt("QDOS31001/002 photo 2.jpg"));
+        var mutations = box.MutationCount;
+        await custody.MergeImageCaseContentsAsync(source, destination, "fold", retry, lease, default);
+        Assert.Equal(mutations, box.MutationCount);
+        Assert.Contains(first, retry.AtDestination);
+        Assert.Contains(second, retry.AtDestination);
+        retry.Moving(second);
+        await custody.LocateImageCaseFilesAsync(source, destination, retry, default);
+        Assert.Empty(retry.Unproved);
+        Assert.Contains(second, retry.AtDestination);
+        Assert.Equal(mutations, box.MutationCount);
+    }
+
+    [Fact]
     public async Task MergeFoldsImageFilesIntoTheCaseEvidenceAndRemovesTheEmptiedFolder()
     {
         var box = new StatefulBox { AllowDeletes = true };
@@ -2224,6 +2524,7 @@ public sealed class ProductionBoxCustodyTests
 
         public bool LoseNextFolderCreateResponse { get; set; }
         public string? LoseNextFileUploadResponseForName { get; set; }
+        public Func<string, long, HttpResponseMessage?>? OverrideFolderListing { get; set; }
 
         /// <summary>When set, the next upload is refused with a 409 carrying this Box error code.</summary>
         public string? NextUploadConflictCode { get; set; }
@@ -2285,6 +2586,9 @@ public sealed class ProductionBoxCustodyTests
 
         public void SeedEmptyCase(string name) => Add("folder", Root, name, null, countMutation: false);
         public void SeedFileAtRoot(string name, byte[] bytes) => Add("file", Root, name, bytes, countMutation: false);
+        public void SeedBinding(string folderId) =>
+            Add("file", folderId, "pegasus-case-binding.json", "{}"u8.ToArray(), countMutation: false);
+
         public void SeedBoundCase(string name, byte[] binding)
         {
             var root = Add("folder", Root, name, null, countMutation: false);
@@ -2369,7 +2673,23 @@ public sealed class ProductionBoxCustodyTests
                 && path.EndsWith("/items", StringComparison.Ordinal))
             {
                 var parent = path["/2.0/folders/".Length..^"/items".Length];
-                var entries = nodes.Values.Where(node => node.ParentId == parent)
+                var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
+                var offset = long.TryParse(query["offset"], System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
+                    ? parsedOffset
+                    : 0L;
+                var limit = int.TryParse(query["limit"], System.Globalization.CultureInfo.InvariantCulture, out var parsedLimit)
+                    ? parsedLimit
+                    : 1000;
+                if (OverrideFolderListing?.Invoke(parent, offset) is { } overridden)
+                {
+                    return overridden;
+                }
+                var all = nodes.Values.Where(node => node.ParentId == parent)
+                    .OrderBy(node => node.Name, StringComparer.Ordinal)
+                    .ToArray();
+                var entries = all
+                    .Skip((int)offset)
+                    .Take(limit)
                     .Select(node => new
                     {
                         id = node.Id,
@@ -2383,7 +2703,7 @@ public sealed class ProductionBoxCustodyTests
                             : null,
                         parent = node.ParentId is null ? null : new { id = node.ParentId }
                     });
-                return Json(JsonSerializer.Serialize(new { entries }));
+                return Json(JsonSerializer.Serialize(new { total_count = all.Length, entries }));
             }
             if (request.Method == HttpMethod.Get && path.EndsWith("/content", StringComparison.Ordinal))
             {

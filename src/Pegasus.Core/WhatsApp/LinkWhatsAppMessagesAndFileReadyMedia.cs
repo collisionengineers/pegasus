@@ -252,6 +252,11 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                         version,
                         token),
                     cancellationToken);
+                if (filing.DocumentOccurrenceId is null)
+                {
+                    // Held by content. No message was filed and no notice is due.
+                    continue;
+                }
                 files.Add(filing.AlreadyFiled
                     ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, message.FileName)
                     : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, message.FileName));

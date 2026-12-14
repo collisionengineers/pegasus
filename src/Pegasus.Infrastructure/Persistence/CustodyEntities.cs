@@ -23,6 +23,29 @@ internal sealed class CaseDocumentEntity
     public string? SeriesIdentity { get; set; }
 }
 
+/// <summary>
+/// One Case image arrival. An owner can precede the Box write and keeps its
+/// hash on removal. Only a proved abandonment can release it. A duplicate
+/// keeps its own identity so a staff override can file it exactly once,
+/// without taking the first arrival's ownership.
+/// </summary>
+internal sealed class CaseImageFilingEntity
+{
+    public Guid Id { get; set; }
+    public Guid CaseId { get; set; }
+    public string OperationKey { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public Guid? IntakeAssetId { get; set; }
+    public Guid? StagedReceiptId { get; set; }
+    public string? RequestFingerprint { get; set; }
+    public bool OwnsHash { get; set; }
+    public DateTimeOffset RecordedAtUtc { get; set; }
+    public Guid? VersionId { get; set; }
+    public DateTimeOffset? ReleasedAtUtc { get; set; }
+    public string? OverriddenBy { get; set; }
+    public DateTimeOffset? OverriddenAtUtc { get; set; }
+}
+
 internal sealed class DocumentVersionEntity
 {
     public Guid Id { get; set; }

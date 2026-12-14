@@ -179,6 +179,7 @@ public sealed class VideoSnapshotWebTests
             Assert.Equal(DocumentSource.StaffUpload, item.Source);
             Assert.True(item.InReport);
         });
+        await AssertImageHeldAsync(afterContext, caseId, jpegBytes, "image/jpeg");
     }
 
     [Fact]
@@ -381,6 +382,18 @@ public sealed class VideoSnapshotWebTests
                 .Select(row => row.Reason)
                 .ToListAsync(),
             reason => reason == "still-frame.png changed to Image completed the Case's images.");
+        await AssertImageHeldAsync(afterContext, caseId, SamplePngBytes(), "image/png");
+    }
+
+    private static async Task AssertImageHeldAsync(PegasusDbContext context, Guid caseId, byte[] bytes, string type)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, CancellationToken.None);
+        var decisions = await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, caseId,
+            [new("later", DocumentSemanticRole.Image, type, EfDocumentCustodyStore.ComputeSha256(bytes))],
+            DateTimeOffset.UtcNow, CancellationToken.None);
+        Assert.False(decisions["later"].OwnsHash);
+        await transaction.RollbackAsync();
     }
 
     [Fact]

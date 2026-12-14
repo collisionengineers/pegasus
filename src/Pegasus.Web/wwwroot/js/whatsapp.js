@@ -45,12 +45,12 @@
       let unitHasReady = false;
       unit.files.forEach((f) => {
         if (!Array.isArray(f.cases) || !f.cases.includes(caseId)) return;
+        if (Array.isArray(f.filedCases) && f.filedCases.includes(caseId)) return;
         targetMsgIds.push(f.id);
-        const alreadyFiled = Array.isArray(f.filedCases) && f.filedCases.includes(caseId);
-        if (f.kept && !alreadyFiled) {
+        if (f.kept) {
           unitHasReady = true;
           readyFiles++;
-        } else if (!f.kept && !alreadyFiled && f.unreadyReason) {
+        } else if (f.unreadyReason) {
           unready.push(`${f.name} (${f.unreadyReason})`);
         }
       });

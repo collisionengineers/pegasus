@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -14,6 +15,7 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -26,6 +28,7 @@ internal sealed class EfIntakeMutationStore(
       IAutomaticCaseEvidencePromotionStore
 {
     private readonly TimeProvider timeProvider = timeProvider ?? TimeProvider.System;
+
     public async Task<AutomaticCaseEvidencePromotionPreparation> PrepareAsync(
         AutomaticCaseEvidencePromotionRequest request,
         CancellationToken cancellationToken)
@@ -54,6 +57,7 @@ internal sealed class EfIntakeMutationStore(
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.IntakeReceiptId, cancellationToken);
 
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
         var receipt = await context.IntakeReceipts
             .SingleOrDefaultAsync(item => item.Id == request.IntakeReceiptId, cancellationToken)
             ?? throw new KeyNotFoundException("The intake receipt does not exist.");
@@ -110,22 +114,87 @@ internal sealed class EfIntakeMutationStore(
             {
                 return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
             }
-
-            return new(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, request.CaseId, target.Version);
         }
 
-        var actualAssetIds = await context.IntakeAssets.AsNoTracking()
-            .Where(asset => asset.IntakeReceiptId == request.IntakeReceiptId
-                && assetIds.Contains(asset.Id))
-            .Select(asset => asset.Id)
+        var actualAssets = await context.IntakeAssets
+            .Where(asset => asset.IntakeReceiptId == request.IntakeReceiptId && assetIds.Contains(asset.Id))
+            .Select(asset => new
+            {
+                Asset = asset,
+                Prior = context.Set<CaseImageFilingEntity>().Where(row =>
+                    row.CaseId == request.CaseId && row.ReleasedAtUtc == null
+                    && (row.IntakeAssetId == asset.Id && row.OperationKey.StartsWith("case-intake:")
+                        || asset.Kind == "source" && row.StagedReceiptId != null && row.OperationKey.StartsWith("upload:")
+                            && context.IntakeStagedReceipts.Any(staged => staged.Id == row.StagedReceiptId
+                                && staged.SourceChannel == receipt.SourceChannel
+                                && staged.ExternalReceiptToken == receipt.ExternalReceiptToken)))
+                    .FirstOrDefault()
+            })
+            .AsTracking()
             .ToArrayAsync(cancellationToken);
-        if (actualAssetIds.Length != assetIds.Length)
+        if (actualAssets.Length != assetIds.Length)
         {
             throw new IntakeAssociationConflictException(
                 "The retained evidence changed before automatic Case filing began.");
         }
 
-        context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+        var now = timeProvider.GetUtcNow();
+        var candidates = new List<CaseImageCandidate>();
+        var decisions = new Dictionary<Guid, CaseImageFilingEntity>();
+        var mapped = actualAssets.ToDictionary(item => item.Asset.Id);
+        foreach (var id in request.AssetIds)
+        {
+            var item = mapped[id];
+            var asset = item.Asset;
+            if (!CaseImageFiling.IsCaseImage(RoleFor(receipt, EfIntakeReceiptStore.MapAsset(asset))))
+            {
+                continue;
+            }
+            if (item.Prior is { } prior)
+            {
+                if (!string.Equals(prior.Sha256, asset.ContentHash, StringComparison.OrdinalIgnoreCase)
+                    || (prior.IntakeAssetId.HasValue && prior.IntakeAssetId != id))
+                {
+                    throw new IntakeOperationConflictException();
+                }
+                prior.IntakeAssetId = id;
+                decisions.Add(id, prior);
+                continue;
+            }
+            candidates.Add(new(AutomaticCaseEvidencePromotionOperationKey.For(request.CaseId, receipt.Id, id),
+                DocumentSemanticRole.Image, asset.MediaType, asset.ContentHash, id));
+        }
+        var recordedImage = false;
+        if (candidates.Count != 0)
+        {
+            // Even a new association plan can resume this very occurrence.
+            // A pending version from before reservations has no prior filing.
+            var keys = candidates.Select(item => item.OperationKey).ToArray();
+            var recorded = await context.Set<DocumentOccurrenceEntity>()
+                .Where(row => row.CaseId == request.CaseId && keys.Contains(row.OperationKey))
+                .Select(row => row.OperationKey).ToArrayAsync(cancellationToken);
+            recordedImage = candidates.RemoveAll(item => recorded.Contains(item.OperationKey)) > 0;
+        }
+        var fresh = await EfDocumentCustodyStore.ReserveCaseImagesAsync(
+            context, request.CaseId, candidates, now, cancellationToken);
+        var waiting = candidates.Where(item => fresh.Waiting.Contains(item.OperationKey))
+            .Select(item => item.IntakeAssetId!.Value).ToArray();
+        foreach (var decision in fresh.Rows.Values)
+        {
+            decisions.Add(decision.IntakeAssetId!.Value, decision);
+        }
+        var skipped = decisions.Where(item => !item.Value.OwnsHash).Select(item => item.Key).ToArray();
+        var reservations = decisions.Where(item => item.Value.OwnsHash)
+            .ToDictionary(item => item.Key, item => item.Value.Id);
+        var plan = new AutomaticCaseEvidencePromotionPlan(
+            [.. assetIds.Except(skipped)], request.HasSelectedPhotographs
+                && (waiting.Length != 0 || reservations.Count != 0 || recordedImage),
+            request.DefersCaseImageCompletion, reservations, skipped, waiting.Length != 0);
+        if (skipped.Length != 0)
+        {
+            await RecordImageSkipAsync(context, request.CaseId, receipt, now, cancellationToken);
+        }
+        var started = replay ?? new IntakeMutationHistoryEntity
         {
             Id = Guid.NewGuid(),
             IntakeReceiptId = request.IntakeReceiptId,
@@ -146,15 +215,84 @@ internal sealed class EfIntakeMutationStore(
             AfterCaseVersion = target.Version,
             // The plan carries the photo link hold-back to the confirmation
             // that would otherwise complete the Case's images.
-            AfterJson = JsonSerializer.Serialize(
-                new AutomaticCaseEvidencePromotionPlan(
-                    assetIds,
-                    request.HasSelectedPhotographs,
-                    request.DefersCaseImageCompletion))
-        });
+            AfterJson = JsonSerializer.Serialize(plan)
+        };
+        if (replay is null)
+        {
+            context.IntakeMutationHistory.Add(started);
+        }
         await context.SaveChangesAsync(cancellationToken);
+        if (plan.AssetIds.Count == 0 && !await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
+            context, request.CaseId, receipt.Id, target.Version, now, cancellationToken, request.AssociationVersion))
+        {
+            throw new IntakeOperationConflictException();
+        }
+        if (replay is not null && plan.AssetIds.Count != 0 && waiting.Length == 0
+            && skipped.Length != 0 && request.AssociationVersion is null)
+        {
+            // This arrival may only just have learned its last picture was
+            // held. Its other files may already have been confirmed.
+            await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
+                context, request.CaseId, receipt.Id, target.Version, now, cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
-        return new(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, request.CaseId, target.Version);
+        return new(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, request.CaseId,
+            target.Version, reservations, skipped, waiting);
+    }
+
+    private static DocumentSemanticRole RoleFor(IntakeReceiptEntity receipt, IntakeAssetRecord asset) =>
+        IntakeCaseEvidenceRoles.ForReceipt(asset, EfIntakeReceiptStore.ParseSourceChannel(receipt.SourceChannel),
+            receipt.DeclaredCaseId.HasValue, EfIntakeReceiptStore.ParseDeclaredDocumentType(receipt.DeclaredDocumentType));
+
+    // The connector submits a normal staff link. A group decision has
+    // derived member keys, so use its recorded provenance, never a key prefix.
+    internal static IQueryable<IntakeManualAssociationEntity> AutomatedLinks(PegasusDbContext context) =>
+        context.IntakeManualAssociations.Where(link => link.IsActive &&
+            (link.ActorKind == nameof(ActorKind.Automation) || context.IntakeMutationHistory.Any(history =>
+                history.OperationKey == link.LastOperationKey && history.IntakeReceiptId == link.IntakeReceiptId
+                && history.AfterJson != null && history.AfterJson.Contains("\"ViaConnector\":true"))));
+
+    internal static async Task RecordImageSkipAsync(PegasusDbContext context, Guid caseId,
+        IntakeReceiptEntity receipt, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (receipt.SourceChannel == "whatsapp")
+        {
+            return;
+        }
+        var arrival = $"receipt:{receipt.Id:N}";
+        if (receipt.SourceChannel == "manual_upload")
+        {
+            var group = await (from staged in context.IntakeStagedReceipts
+                join member in context.IntakeSubmissionGroupMembers on staged.Id equals member.StagedReceiptId
+                where staged.SourceChannel == receipt.SourceChannel && staged.ExternalReceiptToken == receipt.ExternalReceiptToken
+                select (Guid?)member.GroupId).FirstOrDefaultAsync(cancellationToken);
+            var unidentified = await context.UnidentifiedItems.Where(row =>
+                row.OriginId == receipt.Id || row.OriginId == group).Select(row => (Guid?)row.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (unidentified.HasValue)
+            {
+                arrival = $"unidentified:{unidentified:N}";
+            }
+            else if (await AutomatedLinks(context).AnyAsync(link =>
+                link.IntakeReceiptId == receipt.Id && link.CaseId == caseId, cancellationToken))
+            {
+                arrival = $"upload:{group ?? receipt.Id:N}";
+            }
+            else
+            {
+                return;
+            }
+        }
+        if (receipt.SourceChannel == "photo_capture")
+        {
+            var item = await context.PhotoCaptureItems.Where(row => row.IntakeReceiptId == receipt.Id)
+                .Select(row => new { row.CaptureId, row.Batch }).FirstOrDefaultAsync(cancellationToken);
+            if (item is not null)
+            {
+                arrival = FormattableString.Invariant($"capture:{item.CaptureId:N}:{item.Batch}");
+            }
+        }
+        await EfDocumentCustodyStore.RecordDuplicateAsync(context, caseId, arrival, now, cancellationToken);
     }
 
     /// <summary>
@@ -640,11 +778,44 @@ internal sealed class EfIntakeMutationStore(
             request.CaseId,
             request.ExpectedCaseVersion,
             request.EditLeaseToken,
-            (context, receipt, @case, _, token) =>
-                ApplyLinkAsync(context, receipt, @case, request, reason, occurredAtUtc, token),
+            async (context, receipt, @case, _, token) =>
+            {
+                // The tool returns the linked receipt before the filing worker
+                // runs. Record already-held pictures now. Leave new claims to
+                // the worker, which knows the final list of retained files.
+                if ((request.Actor.Kind == ActorKind.Automation || request.Actor.ViaConnector
+                    || receipt.ManualAssociation is { IsActive: false }) && receipt.Decision != "image_intake_registered")
+                {
+                    var candidates = LinkCandidates(receipt, request.CaseId);
+                    if (receipt.ManualAssociation is { IsActive: false })
+                    {
+                        // A link back to the original Case resumes its confirmed
+                        // occurrences. Its withdrawn pending ones must yield to
+                        // a new copy filed there in the meantime. Check while
+                        // the old link is still inactive, under the Case lock.
+                        var prefix = $"case-intake:{request.CaseId:N}:{receipt.Id:N}:";
+                        var confirmed = await (
+                            from occurrence in context.Set<DocumentOccurrenceEntity>()
+                            join version in context.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                            where occurrence.CaseId == request.CaseId && occurrence.OperationKey.StartsWith(prefix)
+                                && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                            select occurrence.OperationKey).ToArrayAsync(token);
+                        candidates = candidates.Where(item => !confirmed.Contains(item.OperationKey));
+                    }
+                    await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, request.CaseId,
+                        candidates, occurredAtUtc, token, existingOnly: true);
+                }
+                await ApplyLinkAsync(context, receipt, @case, request, reason, occurredAtUtc, token);
+            },
             occurredAtUtc,
             cancellationToken);
     }
+
+    private static IEnumerable<CaseImageCandidate> LinkCandidates(IntakeReceiptEntity receipt, Guid caseId) =>
+        IntakeFileIdentity.Ordered(EfIntakeReceiptStore.Map(receipt, isDuplicate: false))
+            .Select(asset => new CaseImageCandidate(
+                AutomaticCaseEvidencePromotionOperationKey.For(caseId, receipt.Id, asset.Id),
+                RoleFor(receipt, asset), asset.MediaType, asset.ContentHash, asset.Id));
 
     public async Task LinkGroupAsync(
         LinkIntakeGroupRequest request,
@@ -687,6 +858,11 @@ internal sealed class EfIntakeMutationStore(
         {
             throw new IntakeUnidentifiedClosedException();
         }
+
+        await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, request.CaseId,
+            ids.Where(receipts.ContainsKey).Where(id => receipts[id].Decision != "image_intake_registered")
+                .SelectMany(id => LinkCandidates(receipts[id], request.CaseId)),
+            occurredAtUtc, cancellationToken);
 
         for (var index = 0; index < request.Members.Count; index++)
         {
@@ -804,6 +980,8 @@ internal sealed class EfIntakeMutationStore(
                         "The requested active intake-to-case association does not exist.");
                 }
 
+                await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                    context, request.CaseId, receipt.Id, occurredAtUtc, token, withdrawing: true);
                 association.IsActive = false;
                 association.Version++;
                 association.UnlinkedAtUtc = occurredAtUtc;
@@ -1126,6 +1304,7 @@ internal sealed class EfIntakeMutationStore(
         {
             await AcquireCaseQueryLockAsync(
                 context, transaction, lockedCaseId, receiptId, cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, lockedCaseId, cancellationToken);
         }
 
         var replay = await context.IntakeMutationHistory
@@ -1351,7 +1530,7 @@ internal sealed class EfIntakeMutationStore(
             BeforeCaseVersion = beforeCaseVersion,
             AfterCaseVersion = caseAuthority?.Version,
             BeforeJson = beforeJson,
-            AfterJson = eventType == "intake_case_linked" ? LinkSnapshot(receipt) : Snapshot(receipt)
+            AfterJson = eventType == "intake_case_linked" ? LinkSnapshot(receipt, actor) : Snapshot(receipt)
         });
     }
 
@@ -1622,10 +1801,14 @@ internal sealed class EfIntakeMutationStore(
     private static InstructionFieldCandidate StaffCandidate(string value) =>
         new(value, IntakeEvidenceSource.StaffCorrection, "keyed by staff");
 
-    private static string LinkSnapshot(IntakeReceiptEntity receipt)
+    private static string LinkSnapshot(IntakeReceiptEntity receipt, ActionActor actor)
     {
         var snapshot = JsonNode.Parse(Snapshot(receipt))!.AsObject();
         snapshot["TerminalFilingAuthorized"] = true;
+        if (actor.ViaConnector)
+        {
+            snapshot["ViaConnector"] = true;
+        }
         return snapshot.ToJsonString();
     }
 

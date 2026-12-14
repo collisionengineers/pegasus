@@ -81,11 +81,17 @@ public sealed record UploadReviewFile(
     /// custody, so the page should look again. An uploaded image file itself
     /// never waits: it is drawn from the bytes intake holds.
     /// </summary>
-    public static bool AwaitsCustody(IntakeReceipt? receipt) =>
-        receipt is not null
-        && InstructionEvidenceImages.Select(receipt.AssetRecords).Any(asset =>
-            asset.Kind == IntakeAssetKind.EmbeddedImage
-            && asset.CustodyState == IncomingArtifactCustodyState.Pending);
+    public static bool AwaitsCustody(IntakeReceipt? receipt) => AwaitsCustody(receipt, []);
+
+    public static bool AwaitsCustody(IntakeReceipt? receipt, IReadOnlyList<UploadImageOffer> pictures)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+        return receipt is not null
+            && InstructionEvidenceImages.Select(receipt.AssetRecords).Any(asset =>
+                (asset.Kind == IntakeAssetKind.EmbeddedImage || receipt.CurrentCaseId.HasValue)
+                && asset.CustodyState == IncomingArtifactCustodyState.Pending
+                && !pictures.Any(item => item.IntakeAssetId == asset.Id));
+    }
 }
 
 /// <summary>One photograph pulled out of an uploaded document.</summary>
@@ -150,6 +156,8 @@ public sealed record UploadReviewView(
     Guid OperationId,
     IReadOnlyDictionary<Guid, long> ReceiptVersions)
 {
+    public IReadOnlyList<UploadImageOffer> Pictures { get; init; } = [];
+
     public DateTimeOffset NowUtc { get; init; } = DateTimeOffset.UtcNow;
 
     public int? AutoRefreshMilliseconds { get; init; }

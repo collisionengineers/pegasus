@@ -77,7 +77,8 @@ internal sealed record WhatsAppLinkToolResult(
     [property: Description("query: the query the Case opened.")] Guid? QueryId,
     string OperationKey,
     [property: Description("With eligibleOnly: how many messages were left as ineligible.")] int Left = 0,
-    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null);
+    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null,
+    bool ImageAlreadyHeld = false);
 
 /// <summary>One message's outcome in a link, as the tool reports it.</summary>
 internal sealed record WhatsAppLinkedMessageToolItem(Guid MessageId, string Outcome);
@@ -680,7 +681,8 @@ internal sealed class WhatsAppMcpTools(
                 return new WhatsAppLinkToolResult(
                     caseId, linked.Linked, linked.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
                     Left: linked.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
-                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))]);
+                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
+                    ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true);
             },
             cancellationToken);
     }

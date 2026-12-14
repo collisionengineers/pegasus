@@ -65,6 +65,17 @@ public sealed class UploadScriptContractTests
         Assert.Contains(IntakeUploadFilePolicy.OdtMediaType, tokens, StringComparer.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void UploadStatusUpdateNeverOverwritesADuplicateNoticeOrAnOmittedLabel()
+    {
+        var script = Read("src/Pegasus.Web/wwwroot/js/upload.js");
+        var review = Read("src/Pegasus.Web/Pages/Shared/_UploadReview.cshtml");
+
+        Assert.Contains("if (!member || !member.id || !member.label) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("cell.hasAttribute('data-upload-file-notice')", script, StringComparison.Ordinal);
+        Assert.Contains("data-upload-file-notice", review, StringComparison.Ordinal);
+    }
+
     private static string Read(string relativePath) =>
         File.ReadAllText(Path.Combine(RepositoryRoot.Find(), relativePath));
 }

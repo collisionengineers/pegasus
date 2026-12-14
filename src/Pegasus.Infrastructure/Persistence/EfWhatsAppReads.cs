@@ -11,7 +11,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// What the Case page and the WhatsApp page read of the retained messages.
 /// Every read is one page of at most 100 messages, newest first, and one
-/// more read for the Case chips of that page.
+/// more read for the Case chips of that page. Kept pictures without a
+/// direct filing share one custody lookup across the page.
 /// </summary>
 internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppReads
 {
@@ -1030,6 +1031,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         FileHash = message.FileHash,
                         IsMediaLocallyCachedOnHost = message.IsMediaLocallyCachedOnHost,
                         StagedBlobKey = message.StagedBlobKey,
+                        StagedBlobSha256 = message.StagedBlobSha256,
                         LocationText = message.LocationText,
                         Latitude = message.Latitude,
                         Longitude = message.Longitude,
@@ -1075,27 +1077,43 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         }
 
         var ids = rows.Select(row => row.Message.Id).ToList();
-        var chips = (await (
-                    from link in context.Set<WhatsAppMessageCaseLinkEntity>()
-                    join kase in context.Cases on link.CaseId equals kase.Id
-                    where ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null
-                    orderby link.LinkedAtUtc
-                    select new
-                    {
-                        link.MessageId,
-                        link.Id,
-                        link.CaseId,
-                        kase.Reference,
-                        link.LinkReason,
-                        link.LinkedAtUtc,
-                        link.LinkedByActor,
-                        link.PromotedCaseDocumentId,
-                        link.CaseManualChaseId,
-                        link.CaseQueryId
-                    })
-                .AsNoTracking()
-                .ToListAsync(cancellationToken))
-            .ToLookup(
+        var standing = await (
+                from link in context.Set<WhatsAppMessageCaseLinkEntity>()
+                join kase in context.Cases on link.CaseId equals kase.Id
+                where ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null
+                orderby link.LinkedAtUtc
+                select new
+                {
+                    link.MessageId,
+                    link.Id,
+                    link.CaseId,
+                    kase.Reference,
+                    link.LinkReason,
+                    link.LinkedAtUtc,
+                    link.LinkedByActor,
+                    link.PromotedCaseDocumentId,
+                    link.CaseManualChaseId,
+                    link.CaseQueryId
+                })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        // Use the hash of Pegasus's staged bytes, never WhatsApp's file
+        // metadata. The unique owner index is keyed by Case and hash.
+        var pictures = rows.Select(row => row.Message)
+            .Where(message => message.RevokedAtUtc == null && message.StagedBlobKey != null
+                && message.StagedBlobSha256 != null && InstructionEvidenceImages.IsImage(message.MimeType?.Trim()))
+            .ToDictionary(message => message.Id, message => message.StagedBlobSha256!.ToLowerInvariant());
+        var wanted = standing.Where(link => link.PromotedCaseDocumentId == null && pictures.ContainsKey(link.MessageId))
+            .Select(link => new EfDocumentCustodyStore.HeldImage(link.CaseId, pictures[link.MessageId]))
+            .Distinct().ToArray();
+        var held = new HashSet<(Guid CaseId, string Hash)>();
+        if (wanted.Length > 0)
+        {
+            var matches = await EfDocumentCustodyStore.HeldImagesAsync(context, wanted, cancellationToken);
+            held.UnionWith(matches.Select(item => (item.CaseId, item.Sha256.ToLowerInvariant())));
+        }
+        var chips = standing.ToLookup(
                 item => item.MessageId,
                 item => new WhatsAppCaseChip(
                     item.Id,
@@ -1106,7 +1124,11 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     item.LinkedByActor == EfWhatsAppCaseAssociationStore.SystemActorId,
                     item.PromotedCaseDocumentId,
                     item.CaseManualChaseId,
-                    item.CaseQueryId));
+                    item.CaseQueryId)
+                {
+                    HeldOnCaseByContent = item.PromotedCaseDocumentId is null
+                        && pictures.TryGetValue(item.MessageId, out var hash) && held.Contains((item.CaseId, hash))
+                });
         var ended = (await (
                     from link in context.Set<WhatsAppMessageCaseLinkEntity>()
                     join kase in context.Cases on link.CaseId equals kase.Id

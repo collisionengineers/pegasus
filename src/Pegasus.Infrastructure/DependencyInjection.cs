@@ -116,6 +116,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseFilingReplayStore, EfCaseFilingReplayStore>();
         services.AddScoped<IThreadSiblingAssociationCandidates, EfThreadSiblingAssociationCandidates>();
         services.AddScoped<IQueuedIntakeStatusQueries, EfQueuedIntakeStatusQueries>();
+        services.AddScoped<IUploadImageReview, EfUploadImageReview>();
         services.AddScoped<IIntakeReceiptStore>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         services.AddScoped<IIntakeReceiptQueries>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         // Composed once for both hosts: the audit writer, the intake work store

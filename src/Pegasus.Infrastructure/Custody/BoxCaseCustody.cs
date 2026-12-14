@@ -454,12 +454,17 @@ internal sealed partial class BoxContentClient(
 
     public string RootFolderId => options.RootFolderId;
 
-    public Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+    public async Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+        string parentId,
+        CancellationToken cancellationToken) =>
+        (await CollectChildrenAsync(parentId, nameFilter: null, cancellationToken)).Children;
+
+    internal Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ListChildrenWithCompletenessAsync(
         string parentId,
         CancellationToken cancellationToken) =>
         CollectChildrenAsync(parentId, nameFilter: null, cancellationToken);
 
-    private async Task<IReadOnlyList<BoxItem>> CollectChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> CollectChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
@@ -470,16 +475,23 @@ internal sealed partial class BoxContentClient(
 
     /// <summary>
     /// The children of a folder whose ancestry the caller has already proved,
-    /// listed without walking it again.
+    /// listed without walking it again. Follows Box's offset paging contract:
+    /// advance by the requested page limit and stop once the next offset
+    /// reaches <c>total_count</c> or exceeds Box's 9,999 offset maximum; short
+    /// or empty middle pages are normal. When <c>total_count</c> is absent or
+    /// invalid, or when more items remain beyond the maximum offset, stops
+    /// without throwing and marks the listing as not proven complete.
     /// </summary>
-    private async Task<IReadOnlyList<BoxItem>> ReadChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ReadChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
     {
         const int pageLimit = 1000;
-        var offset = 0;
+        const long maxOffset = 9999;
+        long offset = 0;
         var children = new List<BoxItem>();
+        var provenComplete = true;
         while (true)
         {
             var uri = new Uri(options.BaseUri,
@@ -490,13 +502,34 @@ internal sealed partial class BoxContentClient(
             children.AddRange(entries
                 .Where(item => nameFilter is null || ReadString(item, "name") == nameFilter)
                 .Select(ParseItem));
-            if (entries.Length < pageLimit)
+            // Box caps offset-based pagination at 9,999; offset stays within
+            // [0, maxOffset], so adding pageLimit cannot overflow.
+            var nextOffset = offset + pageLimit;
+            if (document.RootElement.TryGetProperty("total_count", out var totalProperty)
+                && totalProperty.TryGetInt64(out var totalCount)
+                && totalCount >= 0)
             {
-                break;
+                if (nextOffset >= totalCount)
+                {
+                    break;
+                }
+                if (nextOffset > maxOffset)
+                {
+                    provenComplete = false;
+                    break;
+                }
             }
-            offset += entries.Length;
+            else
+            {
+                provenComplete = false;
+                if (entries.Length < pageLimit || nextOffset > maxOffset)
+                {
+                    break;
+                }
+            }
+            offset = nextOffset;
         }
-        return children;
+        return (children, provenComplete);
     }
 
     public async Task<BoxItem?> FindChildAsync(
@@ -504,7 +537,7 @@ internal sealed partial class BoxContentClient(
         string name,
         string type,
         CancellationToken cancellationToken) =>
-        SelectChild(await CollectChildrenAsync(parentId, name, cancellationToken), name, type);
+        SelectChild((await CollectChildrenAsync(parentId, name, cancellationToken)).Children, name, type);
 
     /// <summary>
     /// The one child with this exact name and type, or null — the duplicate and
@@ -1167,7 +1200,7 @@ internal sealed partial class BoxContentClient(
     {
         // The folder was proved for this upload, so its own ancestry is not
         // walked again; only its items are listed.
-        var existing = SelectChild(await ReadChildrenAsync(folder.Id, name, cancellationToken), name, "file")
+        var existing = SelectChild((await ReadChildrenAsync(folder.Id, name, cancellationToken)).Children, name, "file")
             ?? throw new HttpRequestException(
                 "Box reported an occupied file name but the exact existing file could not be resolved.",
                 null,
@@ -2616,6 +2649,31 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
     }
 
+    public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        // The destination can prove a move even if the emptied source
+        // folder no longer exists. No file name is evidence of a move.
+        // Check the destination again only for a file absent from both
+        // listings. A move could have landed between the first two reads.
+        var allListingsComplete = true;
+        foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
+        {
+            if (files.Unproved.Count == 0)
+            {
+                return;
+            }
+            var proof = await ProveRootAsync(root, cancellationToken);
+            var (children, provenComplete) = await client.ListChildrenWithCompletenessAsync(proof.Id, cancellationToken);
+            allListingsComplete &= provenComplete;
+            files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
+        }
+        if (allListingsComplete)
+        {
+            files.BothFoldersRead();
+        }
+    }
+
     public async Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
@@ -2633,12 +2691,18 @@ internal sealed partial class BoxCaseCustody(
         => await MergeImageCaseContentsCoreAsync(
             imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken);
 
+    public Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken) =>
+        MergeImageCaseContentsCoreAsync(imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken, files);
+
     private async Task MergeImageCaseContentsCoreAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
         string operationKey,
         CustodyEffectLeaseGuard? leaseGuard,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ImageCaseFold? files = null)
     {
         ArgumentNullException.ThrowIfNull(imageRoot);
         ArgumentNullException.ThrowIfNull(caseRoot);
@@ -2653,6 +2717,12 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
         if (imageFolder is null)
         {
+            if (files is not null)
+            {
+                var destinationFiles = await client.ListChildrenAsync(
+                    (await ProveRootAsync(caseRoot, cancellationToken)).Id, cancellationToken);
+                files.Observe([], destinationFiles.Where(file => file.Type == "file").Select(file => file.Id));
+            }
             return;
         }
         ValidateCase(imageRoot.CaseId, imageRoot.Reference);
@@ -2673,9 +2743,11 @@ internal sealed partial class BoxCaseCustody(
         var destination = caseRoot.RemoteId;
 
         var children = await client.ListChildrenAsync(imageRoot.RemoteId, cancellationToken);
+        var destinationFilesNow = await client.ListChildrenAsync(destination, cancellationToken);
+        files?.Observe(children.Where(child => child.Name != CaseBindingFileName).Select(child => child.Id),
+            destinationFilesNow.Where(child => child.Type == "file").Select(child => child.Id));
         var destinationNames = new HashSet<string>(
-            (await client.ListChildrenAsync(destination, cancellationToken))
-                .Select(item => item.Name),
+            destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
         try
         {
@@ -2686,7 +2758,8 @@ internal sealed partial class BoxCaseCustody(
                     throw new InvalidDataException(
                         "The image-case custody folder holds an unexpected non-file child; the fold fails closed.");
                 }
-                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal))
+                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal)
+                    || files?.Keep.Contains(child.Id) == true)
                 {
                     continue;
                 }
@@ -2704,7 +2777,9 @@ internal sealed partial class BoxCaseCustody(
                     destinationNames.Add(targetName);
                 }
                 await RequireLeaseAsync(leaseGuard, cancellationToken);
+                files?.Moving(child.Id);
                 await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                files?.Moved(child.Id);
             }
         }
         catch (Exception exception) when (BoxContentClient.IsFenceFailure(exception))
@@ -2717,6 +2792,10 @@ internal sealed partial class BoxCaseCustody(
             throw;
         }
 
+        if (files?.AtSource.Count > 0)
+        {
+            return;
+        }
         var binding = BoxContentClient.SelectChild(children, CaseBindingFileName, "file");
         if (binding is not null)
         {

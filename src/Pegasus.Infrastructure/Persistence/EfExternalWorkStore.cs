@@ -433,6 +433,20 @@ internal sealed class EfExternalWorkStore(
         }
     }
 
+    private static async Task LockFailureAsync(PegasusDbContext context, Guid workItemId,
+        CancellationToken cancellationToken)
+    {
+        var destination = await context.ExternalWorkItems.Where(row => row.Id == workItemId
+                && (row.Kind == ExternalWorkKinds.CreateCaseCustody || row.Kind == ExternalWorkKinds.MergeImageCaseCustody
+                    || row.Kind == ExternalWorkKinds.CopyTriageCaseFiles))
+            .Select(row => row.CaseId).SingleOrDefaultAsync(cancellationToken);
+        if (destination is { } caseId)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        }
+        await LockAsync(context, workItemId, cancellationToken);
+    }
+
     public async Task MarkPoisonedAsync(
         Guid workItemId,
         DateTimeOffset failedAtUtc,
@@ -447,7 +461,7 @@ internal sealed class EfExternalWorkStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockAsync(context, workItemId, cancellationToken);
+        await LockFailureAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -602,6 +616,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -626,7 +641,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await LockAsync(context, workItemId, cancellationToken);
+        await LockFailureAsync(context, workItemId, cancellationToken);
         var work = await context.ExternalWorkItems
             .Include(item => item.Case)
             .Include(item => item.ImageIntake)
@@ -770,6 +785,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
         }
 
+        await EfDocumentCustodyStore.ReleaseFailedWorkAsync(context, work, failedAtUtc, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }

@@ -1915,8 +1915,11 @@ public sealed class ImageIntakePersistenceTests
     /// photographs, crop and tags included, onto that Case, completing its
     /// images (operator, 26 October 2026).
     /// </summary>
-    [Fact]
-    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase(bool held, bool failedFold)
     {
         var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
         using var factory = new IntakeWebApplicationFactory(
@@ -2021,7 +2024,42 @@ public sealed class ImageIntakePersistenceTests
                 .SingleAsync();
         }
 
+        if (held)
+        {
+            var picture = Convert.FromBase64String(TinyPngBase64);
+            await using var bytes = new MemoryStream(picture);
+            var result = await services.GetRequiredService<ICaseArtifactCustody>().RetainAsync(
+                new(StaffActor(), instruction.CaseId, null, "earlier", "earlier", "earlier.png", "image/png",
+                    picture.Length, EfDocumentCustodyStore.ComputeSha256(picture), bytes,
+                    DocumentSemanticRole.Image, DocumentSource.StaffUpload), CancellationToken.None);
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
+        }
         var copy = services.GetRequiredService<Pegasus.Core.Triage.IProcessQueuedTriageCaseFiles>();
+        if (failedFold)
+        {
+            // The first photograph has the same bytes as the Triage photograph.
+            var (record, members) = await ImageCaseCustodyIntegrationTests.RegisterTwoPhotographsAsync(factory, client, services);
+            await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateImageCaseCustody, imageIntakeId: record.Id);
+            var mergeId = await ImageCaseCustodyIntegrationTests.LinkAndMergeAsync(services, record, members, instruction.CaseId);
+            await ImageCaseCustodyIntegrationTests.FailWithUnansweredMovesAsync(services, mergeId);
+            await using var waiting = await contexts.CreateDbContextAsync();
+            Assert.Equal("failed", await waiting.ExternalWorkItems.Where(row => row.Id == mergeId)
+                .Select(row => row.State).SingleAsync());
+            await copy.ExecuteAsync(copyWorkId, default);
+            var deferred = await waiting.ExternalWorkItems.AsNoTracking().SingleAsync(row => row.Id == copyWorkId);
+            Assert.Equal("pending", deferred.State);
+            Assert.Equal(0, deferred.AttemptCount);
+            Assert.False(await waiting.Set<DocumentOccurrenceEntity>().AnyAsync(row =>
+                row.CaseId == instruction.CaseId && row.SemanticRole == DocumentSemanticRole.Image));
+
+            var failures = new List<Guid>();
+            await services.GetRequiredService<ICaseFilingReplayStore>().ResolveFailedImageMovesAsync(
+                clock.GetUtcNow(), 10, (id, _) => failures.Add(id), default);
+            Assert.Empty(failures);
+            Assert.Equal(2, await waiting.Set<CaseImageFilingEntity>().CountAsync(row =>
+                row.CaseId == instruction.CaseId && row.ReleasedAtUtc != null));
+            clock.Advance(ImageCustodyRetryPolicy.FolderWait);
+        }
         await copy.ExecuteAsync(copyWorkId, CancellationToken.None);
         // A replay of completed work copies nothing again.
         await copy.ExecuteAsync(copyWorkId, CancellationToken.None);
@@ -2035,6 +2073,17 @@ public sealed class ImageIntakePersistenceTests
                     && occurrence.SemanticRole == DocumentSemanticRole.Image
                 select new { Occurrence = occurrence, version.FileName, version.CustodyStatus })
             .ToListAsync());
+        if (held)
+        {
+            Assert.Equal("earlier.png", copied.FileName);
+            Assert.Single(await context.CaseWorkflowEvents.Where(item =>
+                item.CaseId == instruction.CaseId && item.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+            Assert.False(await context.Cases.Where(item => item.Id == instruction.CaseId)
+                .Select(item => item.ImagesComplete).SingleAsync());
+            Assert.Equal("completed", await context.ExternalWorkItems.Where(item => item.Id == copyWorkId)
+                .Select(item => item.State).SingleAsync());
+            return;
+        }
         Assert.Equal("vehicle.png", copied.FileName);
         Assert.Equal(DocumentCustodyStatus.Confirmed, copied.CustodyStatus);
         Assert.Equal(ImageTagVocabulary.OverviewId, Assert.Single(await context.Set<DocumentOccurrenceTagEntity>()

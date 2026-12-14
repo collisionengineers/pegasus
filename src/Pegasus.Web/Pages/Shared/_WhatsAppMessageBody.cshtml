@@ -69,8 +69,8 @@ else
         var fileName = string.IsNullOrWhiteSpace(msg.FileName) ? "File" : msg.FileName;
         var sizeText = Wa.FormatFileSizeMb(msg.FileSize);
         var isFiled = Model.CaseId is { } cid
-            ? msg.Cases.Any(c => c.CaseId == cid && c.PromotedCaseDocumentId is not null)
-            : msg.Cases.Any(c => c.PromotedCaseDocumentId is not null);
+            ? msg.Cases.Any(c => c.CaseId == cid && c.IsFiledOnCase)
+            : msg.Cases.Any(c => c.IsFiledOnCase);
         if (msg.FileKept)
         {
             var viewHref = Url.Page("/WhatsApp/Media", new { messageId = msg.MessageId })!;
