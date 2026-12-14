@@ -907,9 +907,12 @@ categories are [mailbox](mailbox.md)'s. Source:
   without a request or scheduled sweep reads the request marker and the last
   scheduled sweep slot, and makes no Pegasus call; the Functions host also
   persists timer status. The classifier records the current slot before a
-  scheduled sweep and uses its in-process slot if storage cannot be reached. The test instance's
-  local timer does not read request markers, so its page has no start control. The first press is in the production release
-  smoke. Activation and dry run are deployment parameters;
+  scheduled sweep and uses its in-process slot if storage cannot be reached.
+  A restart during a storage outage loses that in-process slot and can repeat a
+  sweep in the same quarter-hour. A crash after recording the slot but before
+  starting the sweep can leave that slot recorded without a sweep. The test
+  instance's local timer does not read request markers, so its page has no
+  start control. The first press is in the production release smoke. Activation and dry run are deployment parameters;
   activation is off unless approved. Production runs in write mode; dry run
   records what it would do and writes nothing.
 - It holds `automation.mail`, `automation.intake` and `automation.cases`

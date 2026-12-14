@@ -3,13 +3,18 @@ import type { Logger } from "./tools.js";
 
 export type MarkerRead = { kind: "present"; etag: string } | { kind: "absent" } | { kind: "unavailable" };
 
+function currentSlot(now: Date, intervalMinutes: number): number {
+  const intervalMs = intervalMinutes * 60_000;
+  return Math.floor(now.getTime() / intervalMs) * intervalMs;
+}
+
 /** The UTC interval containing this instant and why this tick should sweep. */
 export function sweepDecision(now: Date, intervalMinutes: number, recorded: number | undefined,
   inMemory: number | undefined, marker: MarkerRead): { slot: number; scheduled: boolean; reasons: string[] } {
-  const intervalMs = intervalMinutes * 60_000;
-  const slot = Math.floor(now.getTime() / intervalMs) * intervalMs;
+  const slot = currentSlot(now, intervalMinutes);
+  const hasFuture = (recorded !== undefined && recorded > slot) || (inMemory !== undefined && inMemory > slot);
   const last = Math.max(recorded ?? Number.NEGATIVE_INFINITY, inMemory ?? Number.NEGATIVE_INFINITY);
-  const scheduled = last < slot;
+  const scheduled = hasFuture || last < slot;
   const reasons: string[] = [];
   if (scheduled) reasons.push("scheduled");
   if (marker.kind === "present") reasons.push("requested");
@@ -34,6 +39,13 @@ export async function handleTick(now: Date, interval: number, marker: SweepMarke
   let recorded: number | undefined;
   try { recorded = await marker.readSlot(); }
   catch (error) { log("classifier scheduled slot read failed", { error: String(error) }); }
+  const slot = currentSlot(now, interval);
+  if ((recorded !== undefined && recorded > slot)
+      || (memory.lastScheduledSlot !== undefined && memory.lastScheduledSlot > slot)) {
+    log("classifier scheduled slot is in the future", { recorded, inMemory: memory.lastScheduledSlot });
+    recorded = undefined;
+    memory.lastScheduledSlot = undefined;
+  }
   if (recorded !== undefined && recorded > (memory.lastScheduledSlot ?? Number.NEGATIVE_INFINITY)) {
     memory.lastScheduledSlot = recorded;
   }
