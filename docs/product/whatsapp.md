@@ -23,9 +23,10 @@ never creates a Case.
   and of messages that stand linked to a Case.
 - A phone number may suggest that a chat belongs to a contact; staff confirm
   or dismiss the suggestion.
-- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless at
-  least one reader is configured under `WhatsApp:Readers:<id>:Token`
-  ([configuration](../engineering/configuration.md)).
+- The WhatsApp pages and feeds require at least one reader configured
+  under `WhatsApp:Readers:<id>:Token` ([configuration](../engineering/configuration.md)).
+  Otherwise the endpoints answer 404 and a record that came from WhatsApp
+  shows an unavailable conversation.
 
 ## What Pegasus keeps
 
@@ -190,29 +191,42 @@ stands, by the system or by staff. A link records who made it, why and when,
 and who ended it and why; ending one keeps the row, so the message is kept
 past retention with it and the system never links it again.
 
-- **The system** links a message that has no Case link in any state, is
-  not revoked and is undecided (not marked, below), every minute: first up to
-  50 newest messages retained since three minutes before the last run (or the newest
-  50 retained overall on the first run after a restart), so up to 50 new
-  messages a minute are tried within a minute of arriving, and then up to 50
-  oldest-first messages resuming where the last pass stopped, so larger batches
-  and Cases made after a message are still found. It
-  asks each of five signals for the Cases it points at, counting only Cases
-  that are not archived (a Triage Case counts): the message quotes a message
-  already linked to a Case; another message of the same album, or from the
-  same sender within 75 seconds, is linked to a Case; the message's own text
-  names a Case's reference or a claim reference; the message's own text
-  names exactly one vehicle registration and a Case carries it (a reference
-  that is shaped like a plate is not a registration, and a registration
-  staff cleared on a Case matches nothing); and the message's own photograph
-  is on a Case, meaning a Vehicle images record made from it has merged into
-  that Case. Only a completed merge counts: a record whose pairing linked its
-  receipts but whose merge failed or gave way links nothing, a merge is never
-  undone, and staff end such a link by hand as any other. The signals that
-  offer anything are intersected, as mail is, and the message is linked only
-  when exactly one Case is left. A registration two Cases share waits for
-  staff unless the message's own photograph is on one of them; the chat's
-  contact does not narrow it.
+- **At a Vehicle images merge** the Case takes the correspondence the
+  record shows. In the merge transaction Pegasus links the photographs'
+  own messages and the retained conversation in that chat from 15 minutes
+  before the burst's first message through 15 minutes after its last,
+  both ends included. The burst's members set the times, including those
+  whose receipt is ready before the reader has marked the message. A
+  neighbour never extends the interval. A pending or failed merge supplies
+  no link.
+- These are ordinary standing links by `whatsapp-association`, with reason
+  `image_on_case` for the photographs' messages and `image_correspondence`
+  for the others. Even **No Case needed** or **Pre-Pegasus** keeps its mark
+  and gets the link. A revoked message takes no new link. A link already
+  made stands, even if it is to another Case. In that case the record
+  still shows the message and its Case link, and the destination Case's
+  linked feed omits it. Staff can Unlink as usual. An ended link prevents
+  any further automatic link.
+- **Late messages and earlier merges.** Every minute the same association
+  sweep looks for retained, unrevoked messages with no Case link in any
+  state. It takes up to 50 newest retained since three minutes before the
+  last run (the newest 50 on restart), then up to 50 oldest first from
+  where it stopped, starting again after the last page. A message sent
+  inside the interval qualifies even when retained later. This also links
+  the still-retained correspondence of records merged before this rule
+  applied. Expired text is gone.
+- A completed merge takes precedence over text, quotation and sibling
+  matches. A photograph follows its own merge. Where the surrounding
+  message has no link and two completed merges would put it on different
+  Cases, staff decide. An archived Case takes no link.
+- **Other automatic links** require an undecided message. Pegasus looks
+  for non-archived Cases (including Triage) linked to a quoted message,
+  linked to a message of the same album or from the same sender within 75
+  seconds, named by Case or claim reference in the text, or matching the
+  text's one vehicle registration. A reference shaped like a plate does
+  not count as a registration. A registration staff cleared matches
+  nothing. The sets that offer a Case must have exactly one Case in
+  common. The chat's contact never breaks a tie.
 - **A plate read is evidence, not a signal.** A raw photographic plate read
   supplies evidence to staff and the classifier, as a term to search Cases
   with; the automatic association does not link a message from that read
@@ -242,8 +256,8 @@ past retention with it and the system never links it again.
   messages that need a Case. Up to 100 are marked at once, either through the
   Automation or by casework staff on `/WhatsApp` via the bulk selection bar's
   **No Case needed** and **Pre-Pegasus** buttons (one click, no Case edit
-  lease). A message that already carries a decision, or stands linked to a
-  Case, is never changed; marked messages show a grey triage pill
+  lease). Mark leaves a message with a decision or a standing Case link
+  alone. Marked messages show a grey triage pill
   (**No Case needed** or **Pre-Pegasus**) in the thread, mixed selections
   report what was marked and left unchanged, re-marking an already-marked
   message reports nothing changed, and marking changes how long a message is
@@ -269,15 +283,9 @@ past retention with it and the system never links it again.
   the Case the rule names proceeds, since it is the rule's own effect. Every other message is left and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
-  `ineligible_type`. Such a link asks for no follow-on. The rule's own link
-  reads the decision too, so it never links over a mark made while it was
-  reading.
-- A Vehicle images record made from a chat carries the record's page to the
-  messages ([image-intake](image-intake.md#image-intake-records)); once the
-  record merges, this sweep links the burst's messages to the Case by the
-  fifth signal, so the Case's **Files › WhatsApp** tab shows them, Chase and
-  Query work from them, and the chat's contact may fill the Case's parties
-  as for any linked message.
+  `ineligible_type`. Such a link asks for no follow-on. Ordinary automatic
+  matching checks for a mark again under the message lock. Only a completed
+  Vehicle images merge supplies an automatic link regardless of the mark.
 
 ## Classifier
 
@@ -542,7 +550,9 @@ what they made.
   names.
 - A message that has a Case link in any state, a message an Image Intake
   item was made from, the files filed from them, and everything in the
-  directory are kept permanently.
+  directory are kept permanently. A merge link protects surrounding chat
+  in just the same way, even after Unlink. Appearing on a record before
+  merge gives a neighbouring message no extension.
 - **Automatic image intake** is the standing setting for chats linked to a
   contact, on by default, a tick box in the WhatsApp panel of
   Administration › Configuration that saves with the retention days and
@@ -561,14 +571,18 @@ About every minute the system fills a Case's empty Claim Source or Repairer
 from the contact of the chats its messages stand linked from.
 
 - A chat's contact fills a Case when a message of that chat stands linked to
-  it (whoever linked it), the chat's link to a Claim Source or Repairer is
+  it (including the links made at merge or by the sweep), the chat's link
+  to a Claim Source or Repairer is
   confirmed and that contact is active. A Principal's chat fills nothing. A
   Claim Source must also be linked to the Case's Principal, checked as the
   candidates are counted and again as the fill is written, so one linked and
   one unlinked contact is no tie; a Repairer needs no such link.
 - Only an empty party is filled. Where the Case already holds a Claim Source
   or Repairer, or only its name, or staff emptied the box, nothing is written.
-  Two different contacts of one type leave that party empty for staff.
+  Two different eligible contacts of one type leave that party empty for
+  staff. This count includes a firm named by a merged
+  [standing photo link](photo-capture.md#case-fields). An existing phone
+  number, e-mail or address, or one staff cleared, also stays as it is.
 - None of this happens without a link: a chat's confirmed contact fills no
   party of a Case that none of its messages stands linked to, and it never
   breaks a tie between two Cases a message could belong to.
@@ -584,6 +598,15 @@ from the contact of the chats its messages stand linked from.
 
 ## Where it appears
 
+- **Correspondence on a record.** Vehicle images and Unidentified show
+  the [burst and surrounding chat](#case-links) with the Case's pictures,
+  replies, reactions and receipts. Opening the tab loads the latest page,
+  then earlier messages as on the Case. With no reader configured or no
+  surviving first message to identify the chat, the record shows a failed
+  read. The record offers no Case actions. On the Case the links count
+  under **Files › WhatsApp** and the usual File to Case, Record chase,
+  Open query and Unlink rules apply. Linking a message alone puts no
+  picture in Images.
 - **Vehicle images and Unidentified records.** A Vehicle images record made
   from a chat, and an Unidentified item made from one, show their **Image
   Source** (the chat's confirmed contacts by type, who sent and the chat, or
