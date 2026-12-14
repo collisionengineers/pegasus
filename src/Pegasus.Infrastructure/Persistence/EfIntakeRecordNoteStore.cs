@@ -1,0 +1,130 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Cases;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+
+namespace Pegasus.Infrastructure.Persistence;
+
+internal sealed class EfIntakeRecordNoteStore(IDbContextFactory<PegasusDbContext> contextFactory)
+    : IIntakeRecordNoteStore
+{
+    public Task AddAsync(
+        AddIntakeRecordNoteRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => AddOnceAsync(request, occurredAtUtc, token), cancellationToken);
+
+    private async Task AddOnceAsync(
+        AddIntakeRecordNoteRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var actor = request.Actor;
+        var actorKind = actor.Kind.ToString();
+        var roles = actor.Roles.OrderBy(role => role).ToArray();
+        var hash = CaseOperationReplay.Hash(JsonSerializer.Serialize(new
+        {
+            request.Record,
+            actorKind,
+            actor.SubjectId,
+            roles,
+            request.OperationKey,
+            request.Note
+        }));
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // Serialize with the outcome on the owner itself. An exact retry of a note
+        // that won the race still succeeds after the outcome, without writing again.
+        var record = request.Record;
+        string state;
+        if (record.ImageIntakeId is { } imageId)
+        {
+            state = await context.ImageIntakes
+                .FromSqlInterpolated($"SELECT * FROM [ImageIntakes] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {imageId}")
+                .Select(image => image.LifecycleState)
+                .SingleOrDefaultAsync(cancellationToken)
+                ?? throw new KeyNotFoundException("The Image Intake record does not exist.");
+        }
+        else
+        {
+            state = (await EfUnidentifiedStore.LockItemAsync(
+                context, record.UnidentifiedItemId!.Value, cancellationToken))?.State
+                ?? throw new KeyNotFoundException("The Unidentified item does not exist.");
+        }
+
+        var replay = await Notes(context, record)
+            .Where(note => note.OperationKey == request.OperationKey)
+            .Select(note => note.RequestHash)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (replay is not null)
+        {
+            if (!CaseOperationReplay.FixedTimeEquals(replay, hash))
+            {
+                throw new InvalidOperationException("This operation key is already associated with a different note.");
+            }
+
+            return;
+        }
+
+        if (record.ImageIntakeId.HasValue)
+        {
+            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(state));
+        }
+        else
+        {
+            AddIntakeRecordNote.RequireOpen(Enum.Parse<UnidentifiedState>(state));
+        }
+
+        context.IntakeRecordNotes.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            ImageIntakeId = record.ImageIntakeId,
+            UnidentifiedItemId = record.UnidentifiedItemId,
+            Note = request.Note,
+            ActorKind = actorKind,
+            ActorSubjectId = actor.SubjectId,
+            ActorRolesJson = JsonSerializer.Serialize(roles),
+            ViaConnector = actor.ViaConnector,
+            OccurredAtUtc = occurredAtUtc,
+            OperationKey = request.OperationKey,
+            RequestHash = hash
+        });
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<CaseTimelinePage> ListAsync(IntakeRecord record, int page, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var notes = Notes(context, record);
+        var total = await notes.CountAsync(cancellationToken);
+        if (total == 0)
+        {
+            return CaseTimelinePage.Empty;
+        }
+
+        page = CaseTimelinePage.Clamp(page, total);
+        var entries = await notes
+            .OrderByDescending(note => note.OccurredAtUtc)
+            .ThenByDescending(note => note.Id)
+            .Skip((page - 1) * CaseTimelinePage.Size)
+            .Take(CaseTimelinePage.Size)
+            .Select(note => new CaseHistoryEntry(
+                AddCaseNote.EventType, note.ActorSubjectId, note.ActorKind, note.OccurredAtUtc, note.Note, 0, 0)
+            {
+                EntryId = note.Id,
+                ViaConnector = note.ViaConnector
+            })
+            .ToArrayAsync(cancellationToken);
+        return new(entries, total, page);
+    }
+
+    private static IQueryable<IntakeRecordNoteEntity> Notes(PegasusDbContext context, IntakeRecord record) =>
+        record.ImageIntakeId is { } id
+            ? context.IntakeRecordNotes.Where(note => note.ImageIntakeId == id)
+            : context.IntakeRecordNotes.Where(note => note.UnidentifiedItemId == record.UnidentifiedItemId);
+}

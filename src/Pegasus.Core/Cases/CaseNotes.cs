@@ -103,23 +103,28 @@ public sealed class AddCaseNote(ICaseNoteStore store, TimeProvider timeProvider)
             CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
         }
 
-        var note = request.Note?.Trim();
+        return store.AddAsync(
+            request with { Note = Normalize(request.Note, nameof(request)), OperationKey = request.OperationKey.Trim() },
+            timeProvider.GetUtcNow(),
+            cancellationToken);
+    }
+
+    internal static string Normalize(string? text, string parameterName)
+    {
+        var note = text?.Trim();
         if (string.IsNullOrWhiteSpace(note))
         {
-            throw new ArgumentException("A note is required.", nameof(request));
+            throw new ArgumentException("A note is required.", parameterName);
         }
 
         if (note.Length > MaximumLength)
         {
             throw new ArgumentException(
                 $"A note cannot exceed {MaximumLength} characters.",
-                nameof(request));
+                parameterName);
         }
 
-        return store.AddAsync(
-            request with { Note = note, OperationKey = request.OperationKey.Trim() },
-            timeProvider.GetUtcNow(),
-            cancellationToken);
+        return note;
     }
 }
 

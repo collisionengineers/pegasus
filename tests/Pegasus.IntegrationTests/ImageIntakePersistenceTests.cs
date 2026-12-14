@@ -34,6 +34,45 @@ public sealed class ImageIntakePersistenceTests
         [StaffRole.Administrator]);
 
     [Fact]
+    public async Task ARecordNoteAppendsOnceWithoutALeaseAndClosingLeavesItReadable()
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("record-note");
+        using var host = factory;
+        var id = detail.Record.Id;
+        var record = IntakeRecord.VehicleImages(id);
+        var add = services.GetRequiredService<AddIntakeRecordNote>();
+        var notes = services.GetRequiredService<IIntakeRecordNoteStore>();
+        var actor = StaffActor();
+        var body = new string('a', AddCaseNote.MaximumLength);
+        var request = new AddIntakeRecordNoteRequest(record, actor, "record-note", $" {body} ");
+        var token = CancellationToken.None;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => add.ExecuteAsync(request with { Note = " " }, token));
+        await Assert.ThrowsAsync<ArgumentException>(() => add.ExecuteAsync(request with { Note = body + "a" }, token));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => add.ExecuteAsync(
+            request with { Actor = ActionActor.Principal(Guid.NewGuid()) }, token));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => add.ExecuteAsync(
+            request with { Actor = ActionActor.SystemWorker("worker") }, token));
+        await Task.WhenAll(add.ExecuteAsync(request, token), add.ExecuteAsync(request, token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => add.ExecuteAsync(
+            request with { Note = "Changed" }, token));
+
+        var lease = await ClaimImageEditLeaseAsync(services, id, detail.LifecycleVersion, actor, "record-note-lease");
+        await services.GetRequiredService<IImageIntakeStore>().CloseAsync(
+            new(id, actor, "record-note-close", "No instructions.", detail.LifecycleVersion) { EditLeaseToken = lease },
+            token);
+        await add.ExecuteAsync(request, token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => add.ExecuteAsync(
+            request with { OperationKey = "after-close" }, token));
+        var note = Assert.Single((await notes.ListAsync(record, 1, token)).Items);
+        Assert.Equal(body, note.Reason);
+        Assert.Equal(actor.SubjectId, note.Actor);
+        Assert.Equal(nameof(ActorKind.Staff), note.ActorKind);
+        Assert.NotEqual(Guid.Empty, note.EntryId);
+        Assert.Empty((await notes.ListAsync(IntakeRecord.Unidentified(id), 1, token)).Items);
+    }
+
+    [Fact]
     public async Task RegistrationAllocatesSequentialReferencesAndMovesTheReceiptDecision()
     {
         using var factory = new IntakeWebApplicationFactory(

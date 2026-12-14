@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
@@ -19,6 +20,56 @@ public sealed class UnidentifiedPersistenceTests
 {
     private static readonly DateTimeOffset CreatedAtUtc =
         new(2031, 8, 9, 10, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ResolutionStopsNotesUntilReopenAndKeepsEarlierPagesAndAuthors()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var item = await RegisterAsync(services.GetRequiredService<IRegisterUnidentified>(), Guid.NewGuid());
+        var store = services.GetRequiredService<IUnidentifiedStore>();
+        var add = services.GetRequiredService<AddIntakeRecordNote>();
+        var notes = services.GetRequiredService<IIntakeRecordNoteStore>();
+        var record = IntakeRecord.Unidentified(item.Id);
+        var request = new AddIntakeRecordNoteRequest(record, ActionActor.Automation("test-worker"), "first", "First");
+        var token = CancellationToken.None;
+        await add.ExecuteAsync(request, token);
+        var (resolved, _) = await TransitionAsync(store, "resolve", item, "resolve-item");
+        await add.ExecuteAsync(request, token);
+        var next = request with { OperationKey = "next", Note = "Next" };
+        await Assert.ThrowsAsync<UnidentifiedVersionConflictException>(() => add.ExecuteAsync(next, token));
+        var first = Assert.Single((await notes.ListAsync(record, 1, token)).Items);
+        Assert.Equal(nameof(ActorKind.Automation), first.ActorKind);
+        Assert.Equal("test-worker", first.Actor);
+
+        await TransitionAsync(store, "reopen", resolved, "reopen-item");
+        await add.ExecuteAsync(next, token);
+        await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync(token);
+        context.IntakeRecordNotes.AddRange(Enumerable.Range(1, CaseTimelinePage.Size - 1).Select(index =>
+            new IntakeRecordNoteEntity
+            {
+                Id = Guid.NewGuid(),
+                UnidentifiedItemId = item.Id,
+                Note = "Earlier",
+                ActorKind = first.ActorKind,
+                ActorSubjectId = first.Actor,
+                ActorRolesJson = "[]",
+                OccurredAtUtc = first.OccurredAtUtc.AddDays(-index),
+                OperationKey = $"earlier-{index}",
+                RequestHash = new string('0', 64)
+            }));
+        await context.SaveChangesAsync(token);
+        var newest = await notes.ListAsync(record, 0, token);
+        var oldest = await notes.ListAsync(record, 99, token);
+        Assert.Equal(CaseTimelinePage.Size + 1, newest.Total);
+        Assert.Equal(CaseTimelinePage.Size, newest.Items.Count);
+        Assert.Contains(newest.Items, note => note.EntryId == first.EntryId);
+        Assert.Contains(newest.Items, note => note.Reason == "Next");
+        Assert.Equal(2, oldest.Page);
+        Assert.Equal(first.OccurredAtUtc.AddDays(1 - CaseTimelinePage.Size), Assert.Single(oldest.Items).OccurredAtUtc);
+    }
 
     [Fact]
     public async Task RegisteringAnOverlongSafeDetailTruncatesTheHistoryReasonInsteadOfFailing()

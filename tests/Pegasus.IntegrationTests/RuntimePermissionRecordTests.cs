@@ -48,6 +48,15 @@ public sealed class RuntimePermissionRecordTests : IAsyncLifetime
             """);
 
         AssertSameRows(recorded, actual, "permission rows");
+        AssertSameRows(
+            [
+                $"{WebRole}|G|SELECT|IntakeRecordNotes",
+                $"{WebRole}|G|INSERT|IntakeRecordNotes",
+                $"{WebRole}|D|DELETE|IntakeRecordNotes",
+                $"{WorkerRole}|D|DELETE|IntakeRecordNotes"
+            ],
+            actual.Where(row => row.EndsWith("|IntakeRecordNotes", StringComparison.Ordinal)),
+            "append-only record notes");
     }
 
     [Fact]

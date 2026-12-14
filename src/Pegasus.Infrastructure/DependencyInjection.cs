@@ -218,6 +218,8 @@ public static class DependencyInjection
         // The Image Source of a record's photographs, read from the chats its
         // messages came from: for both hosts, as the WhatsApp reads are.
         services.AddScoped<IImageIntakeSourceReads, EfImageIntakeSourceReads>();
+        services.AddScoped<IIntakeRecordNoteStore, EfIntakeRecordNoteStore>();
+        services.AddScoped<AddIntakeRecordNote>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
