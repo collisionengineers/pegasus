@@ -992,11 +992,12 @@ Ordered switch-over steps (on operator approval):
      with each reader's bearer token and confirm HTTP `200` with both
      `mediaEligibleChatJids` and `requestedMedia` empty (`[]`).
 7. **[PC write]** Switch one office PC at a time (`CEALEX-MAY25`, then
-   `CE-LISA-OCT2025`) with the commands below. After each PC, read back
-   `sync.log` (`took in and protected: token`, `sent N parts, M messages`, no
-   `failed:` lines), production **Administration › Health** (row healthy, zero
-   decrypt failures), `/WhatsApp` chats populated, and **Image Intake** showing
-   no unwanted bursts.
+   `CE-LISA-OCT2025`) with the commands below. After each PC, read back the
+   lines in `sync.log` after the last `started` entry (`took in and protected:
+   token`, `sent N parts, M messages`, no `failed:` lines), production
+   **Administration › Health** (row healthy, zero decrypt failures),
+   `/WhatsApp` chats populated, and **Image Intake** showing no unwanted
+   bursts.
 8. **[Docs]** Update [operations](operations.md) with the active production and
    test-instance readers.
 
@@ -1015,72 +1016,89 @@ two readers doubles memory use to roughly 600 MiB.)
 Switch one PC to production (run as its signed-in Windows account; replace
 `<READER_TOKEN>` with that PC's production token, and omit the `Remove-Item`
 line only if starting from now without replaying the directory and last 14
-days). The script refuses to run if `backup-test` already holds a backed-up
-token, stops on the first error, and enables the task only after verifying the
-registered arguments point at production:
+days). Wrapped in `& { ... }` so pasting line by line stops the whole block on
+any error: it refuses to run if `backup-test` already holds a backed-up token,
+refuses if `WhatsAppSync` fails to stop, and starts the task only after
+verifying the registered arguments point at production. To retry a switch after
+a failed run or a rollback, run the rollback block below, confirm the reader is
+running against the test instance, and rename `backup-test` first:
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
-$bak = Join-Path $dir 'backup-test'
-$prodServer = 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/'
-if (Test-Path (Join-Path $bak 'bridge-token.dpapi')) {
-    throw "Refusing to overwrite existing test backup at '$bak'."
-}
-Disable-ScheduledTask -TaskName PegasusWhatsAppSync
-Stop-ScheduledTask -TaskName PegasusWhatsAppSync
-Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $bak | Out-Null
-foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
-    if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) (Join-Path $bak $f) -Force }
-}
-Remove-Item (Join-Path $dir 'cursor.json.gz'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
-Set-Content -LiteralPath (Join-Path $dir 'bridge-token.txt') -Value '<READER_TOKEN>' -NoNewline -Encoding ascii
-try {
-    & (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $prodServer -Start
-    $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
-    $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
-    if ($argsText -notlike "*--server $prodServer*") {
-        throw "Task arguments do not point at production: $argsText"
+& {
+    $ErrorActionPreference = 'Stop'
+    $dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
+    $bak = Join-Path $dir 'backup-test'
+    $prodServer = 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/'
+    if (Test-Path (Join-Path $bak 'bridge-token.dpapi')) {
+        throw "Refusing to overwrite existing test backup at '$bak'."
     }
+    Disable-ScheduledTask -TaskName PegasusWhatsAppSync
+    Stop-ScheduledTask -TaskName PegasusWhatsAppSync
+    Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
+    if (Get-Process -Name WhatsAppSync -ErrorAction SilentlyContinue) {
+        throw 'WhatsAppSync is still running; stop it before continuing.'
+    }
+    New-Item -ItemType Directory -Force -Path $bak | Out-Null
+    foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
+        if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) (Join-Path $bak $f) -Force }
+    }
+    Remove-Item (Join-Path $dir 'cursor.json.gz'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath (Join-Path $dir 'bridge-token.txt') -Value '<READER_TOKEN>' -NoNewline -Encoding ascii
+    try {
+        & (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $prodServer
+        $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
+        $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
+        if ($argsText -notlike "*--server $prodServer*") {
+            throw "Task arguments do not point at production: $argsText"
+        }
+    }
+    catch {
+        Remove-Item (Join-Path $dir 'bridge-token.txt') -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    Start-ScheduledTask -TaskName PegasusWhatsAppSync
+    Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
+    Get-Content (Join-Path $dir 'sync.log') -Tail 25
 }
-catch {
-    Remove-Item (Join-Path $dir 'bridge-token.txt') -Force -ErrorAction SilentlyContinue
-    throw
-}
-Enable-ScheduledTask -TaskName PegasusWhatsAppSync
-Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
-Get-Content (Join-Path $dir 'sync.log') -Tail 25
 ```
 
 Wait 60 seconds and check `Test-Path (Join-Path $dir 'bridge-token.txt')`
 (expect `False` once the reader's 60-second import tick takes it in). In
-`sync.log`, expect `took in and protected: token`, `sent N parts, M messages`,
-and no `failed:` lines.
+`sync.log`, inspect only the lines after the last `started` entry (older lines
+belong to earlier test runs): expect `took in and protected: token`, `sent N
+parts, M messages`, and no `failed:` lines.
 
 Roll one PC back to the test instance (`https://cemattypc-1.tail432b53.ts.net/`):
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
-$bak = Join-Path $dir 'backup-test'
-$testServer = 'https://cemattypc-1.tail432b53.ts.net/'
-Disable-ScheduledTask -TaskName PegasusWhatsAppSync
-Stop-ScheduledTask -TaskName PegasusWhatsAppSync
-Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $dir 'bridge-token.txt'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
-foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
-    if (Test-Path (Join-Path $bak $f)) { Copy-Item (Join-Path $bak $f) (Join-Path $dir $f) -Force }
+& {
+    $ErrorActionPreference = 'Stop'
+    $dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
+    $bak = Join-Path $dir 'backup-test'
+    $testServer = 'https://cemattypc-1.tail432b53.ts.net/'
+    if (-not (Test-Path (Join-Path $bak 'bridge-token.dpapi'))) {
+        throw "Refusing rollback: no backed-up test token at '$bak\bridge-token.dpapi'."
+    }
+    Disable-ScheduledTask -TaskName PegasusWhatsAppSync
+    Stop-ScheduledTask -TaskName PegasusWhatsAppSync
+    Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
+    if (Get-Process -Name WhatsAppSync -ErrorAction SilentlyContinue) {
+        throw 'WhatsAppSync is still running; stop it before continuing.'
+    }
+    Remove-Item (Join-Path $dir 'bridge-token.txt'), (Join-Path $dir 'cursor.json.gz'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
+    foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
+        if (Test-Path (Join-Path $bak $f)) { Copy-Item (Join-Path $bak $f) (Join-Path $dir $f) -Force }
+    }
+    & (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $testServer
+    $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
+    $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
+    if ($argsText -notlike "*--server $testServer*") {
+        throw "Task arguments do not point at the test instance: $argsText"
+    }
+    Start-ScheduledTask -TaskName PegasusWhatsAppSync
+    Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
+    Get-Content (Join-Path $dir 'sync.log') -Tail 15
 }
-& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $testServer -Start
-$task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
-$argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
-if ($argsText -notlike "*--server $testServer*") {
-    throw "Task arguments do not point at the test instance: $argsText"
-}
-Enable-ScheduledTask -TaskName PegasusWhatsAppSync
-Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
-Get-Content (Join-Path $dir 'sync.log') -Tail 15
 ```
 
 Rolling back the PCs stops ingestion into production immediately. To switch
