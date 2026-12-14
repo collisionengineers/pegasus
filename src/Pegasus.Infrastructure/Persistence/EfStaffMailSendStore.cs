@@ -88,7 +88,8 @@ internal sealed class EfStaffMailSendStore(
             // neither report in this envelope can send the retired work.
             var reports = db.Set<CaseReportGenerationEntity>().AsNoTracking();
             var caseId = await reports.Where(item => item.Id == command.ContextId)
-                .Select(item => item.CaseId).SingleAsync(cancellationToken);
+                .Select(item => (Guid?)item.CaseId).SingleOrDefaultAsync(cancellationToken)
+                ?? throw new InvalidOperationException("The case report generation is unavailable.");
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
             var secondId = command.SecondReport?.ContextId;
             var matching = await reports.CountAsync(item =>
