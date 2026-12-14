@@ -85,10 +85,27 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("abandonWaiters();", block, StringComparison.Ordinal);
         Assert.Contains("commitPending = false;", block, StringComparison.Ordinal);
         Assert.Contains("command.estimateMappingOwed = estimateMappingOwed(body, estimateGrid, command.estimateRows);", script, StringComparison.Ordinal);
-        Assert.Contains("if (selector === '#case-main') { blockedEstimate = false; }", script, StringComparison.Ordinal);
+        Assert.Contains("if (selector === '#case-main') { blockedEstimate = false; preserveRecoveryEdits = false;", script, StringComparison.Ordinal);
         Assert.Contains("section.replaceWith.apply(section, incoming);\n            blockedEstimate = false;", script, StringComparison.Ordinal);
         Assert.Contains("generation !== heartbeatGeneration || pendingSave", script, StringComparison.Ordinal);
         Assert.DoesNotContain("if (pendingSave || (commitTimer", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecoveryReadsPhotoBaselinesBeforeQueuedSavesAndComparesPostedEstimateFields()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var refresh = FunctionBody(script, "function refreshRecovery() {", "    ");
+        var snapshot = FunctionBody(script, "function estimateSnapshot(body) {", "    ");
+        Assert.Contains("if (recoveryCatchUp && (catchUpWanted || commitPending)) { refreshRecovery(); return; }", script, StringComparison.Ordinal);
+        Assert.Contains("pending.ack ? pending.command.preparation : null", refresh, StringComparison.Ordinal);
+        Assert.Contains("preserveSections: true", refresh, StringComparison.Ordinal);
+        Assert.Contains("recoveryQueued = recoveryQueued || commitPending;", refresh, StringComparison.Ordinal);
+        Assert.Contains("return [name, body.getAll(name)];", snapshot, StringComparison.Ordinal);
+        Assert.Contains("JSON.stringify(estimateSnapshot(body)) !== JSON.stringify(acknowledgedEstimate)", script, StringComparison.Ordinal);
+        Assert.Contains("blockedEstimate || commitPending || commitTimer !== null || recoveryQueued || heldEdit", script, StringComparison.Ordinal);
+        Assert.Contains("applyAcknowledgement(pendingSave);", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1171,7 +1188,7 @@ public sealed class CaseWorkspaceScriptContractTests
         var catchUp = FunctionBody(script, "function catchUp(options) {", "    ");
         var waits = catchUp.IndexOf("if (commitTimer !== null || commitPending) {", StringComparison.Ordinal);
         Assert.True(waits >= 0, "A catch up must look for a change waiting to be sent.");
-        Assert.True(waits < catchUp.IndexOf("swap(html, null, null, { catchUp: true, afterSave: afterSave })", StringComparison.Ordinal));
+        Assert.True(waits < catchUp.IndexOf("swap(html, null, null, { catchUp: true, afterSave: afterSave, preserveSections: preserveRecoveryEdits })", StringComparison.Ordinal));
         Assert.Contains("if (afterSave) { redrawWanted = true; } else { catchUpWanted = true; }", catchUp, StringComparison.Ordinal);
     }
 
