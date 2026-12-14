@@ -2709,7 +2709,7 @@ internal sealed partial class BoxCaseCustody(
             {
                 return;
             }
-            var proof = await ProveRootAsync(root, cancellationToken);
+            var proof = await ProveRootAsync(root, cancellationToken: cancellationToken);
             var (children, provenComplete) = await client.ListChildrenWithCompletenessAsync(proof.Id, cancellationToken);
             allListingsComplete &= provenComplete;
             files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
@@ -2766,7 +2766,7 @@ internal sealed partial class BoxCaseCustody(
             if (files is not null)
             {
                 var destinationFiles = await client.ListChildrenAsync(
-                    (await ProveRootAsync(caseRoot, cancellationToken)).Id, cancellationToken);
+                    (await ProveRootAsync(caseRoot, cancellationToken: cancellationToken)).Id, cancellationToken);
                 files.Observe([], destinationFiles.Where(file => file.Type == "file").Select(file => file.Id));
             }
             return;
