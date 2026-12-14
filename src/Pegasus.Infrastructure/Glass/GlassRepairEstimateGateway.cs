@@ -785,16 +785,16 @@ public sealed partial class GlassRepairEstimateGateway(
                 }
                 catch (GlassMvaStageException notFound) when (notFound.FailureCode == GlassFailure.LookupNotFound)
                 {
-                    if (provider.MayPick
-                        && GlassVehiclePick.PicksFor((await caseAuthority.ReadVehicleFactsAsync(
-                            session.CaseId, provider.Registration, cancellationToken)).VehicleType))
+                    var facts = provider.MayPick
+                        ? await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken)
+                        : null;
+                    if (facts is not null && GlassVehiclePick.VehicleTypeFor(facts.VehicleType) is { } vehicleType)
                     {
-                        // A member of staff chooses a car from Glass's search
-                        // tree before anything is made (round v65, operator,
-                        // 10 December 2026). The tree is read once now, so a tree
-                        // Glass's will not answer fails the launch here; the
-                        // session then waits, Active and holding the account.
-                        await StageAsync(session, "Tree", () => PickerAsync(client, session, provider, null, cancellationToken));
+                        // Read the Case's tree before anything is made. A failed
+                        // read fails the launch. Otherwise the session waits,
+                        // Active and holding the account, for the Engineer.
+                        await StageAsync(session, "Tree", () => PickerAsync(
+                            client, session, provider, facts, vehicleType, null, cancellationToken));
                         provider.AwaitingPick = true;
                         LogVehiclePickAwaited(logger, session.Id, session.CaseId, notFound.Detail ?? string.Empty);
                         return await WriteAsync(session, GlassRepairEstimateSessionState.Active,

@@ -169,7 +169,7 @@ public sealed class VehicleModel(
             : Request.Query.ContainsKey(Field.Year);
         return asked
             ? new GlassTreeQuery(
-                GlassVehiclePick.CarVehicleType,
+                VehicleType: null, // The Case supplies the tree on every read.
                 Number(Field.Year),
                 Number(Field.Month),
                 Value(Field.Make),

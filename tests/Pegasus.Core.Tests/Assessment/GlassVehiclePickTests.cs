@@ -106,37 +106,56 @@ public sealed class GlassVehiclePickTests
     }
 
     [Theory]
-    [InlineData("car", true)]
-    [InlineData(" CAR ", true)]
-    [InlineData(null, true)]
-    [InlineData("", true)]
-    [InlineData("van", false)]
-    [InlineData("motorcycle", false)]
-    [InlineData("scooter", false)]
-    [InlineData("trailer", false)]
-    [InlineData("other", false)]
-    public void OnlyACarOrNoRecordedTypeIsPicked(string? recorded, bool picks) =>
-        Assert.Equal(picks, GlassVehiclePick.PicksFor(recorded));
-
-    [Theory]
     [InlineData("car", "10")]
-    [InlineData(" Car ", "10")]
-    [InlineData("van", null)]
-    [InlineData(null, null)]
-    public void OnlyACarIsGlassesCarType(string? recorded, string? expected) =>
+    [InlineData(" CAR ", "10")]
+    [InlineData(null, "10")]
+    [InlineData(" ", "10")]
+    [InlineData("van", "20")]
+    [InlineData(" Van ", "20")]
+    [InlineData("motorcycle", null)]
+    [InlineData("scooter", null)]
+    [InlineData("bicycle", null)]
+    [InlineData("caravan", null)]
+    [InlineData("trailer", null)]
+    [InlineData("other", null)]
+    public void TheCaseTypeSelectsTheTreeOrLeavesTheVehicleBlank(string? recorded, string? expected) =>
         Assert.Equal(expected, GlassVehiclePick.VehicleTypeFor(recorded));
+
+    [Fact]
+    public void AKeptChoiceOnTheSamePlateBelongsToItsOwnTree()
+    {
+        var choice = new GlassVehicleChoice("AB12CDE", "912345671", "typeId_20_9314_9472_912345671__2018_03",
+            new GlassTreeQuery(GlassVehiclePick.VanVehicleType, 2018, 3, "9314", "9472", null, null, null, null, null));
+        var facts = Facts(kept: choice);
+
+        Assert.Null(GlassVehiclePick.KeptFor(facts));
+        Assert.Same(choice, GlassVehiclePick.KeptFor(facts with { VehicleType = "van" }));
+    }
 
     [Theory]
     [InlineData(0, GlassTreeAnswer.None)]
     [InlineData(1, GlassTreeAnswer.List)]
     [InlineData(200, GlassTreeAnswer.List)]
     [InlineData(201, GlassTreeAnswer.TooMany)]
-    public void TheCountSaysWhatThePickerShows(long count, GlassTreeAnswer expected) =>
-        Assert.Equal(expected, GlassVehiclePick.Answer(Listed, count));
+    public void TheCountSaysWhatThePickerShowsWhileTheEngineerCanNarrow(long count, GlassTreeAnswer expected)
+    {
+        var doors = new GlassTreeFilterView([new("2", "2"), new("5", "5")], null, GlassPresetSource.None);
+        Assert.Equal(expected, GlassVehiclePick.Answer(Listed, count, [doors]));
+    }
+
+    [Fact]
+    public void ASetFilterAndAnUnsetFilterWithOneOptionCannotNarrowALargeList()
+    {
+        var doors = new GlassTreeFilterView([new("2", "2"), new("5", "5")], "5", GlassPresetSource.None);
+        var fuel = new GlassTreeFilterView([new("12", "Diesel")], null, GlassPresetSource.None);
+
+        Assert.Equal(GlassTreeAnswer.List, GlassVehiclePick.Answer(Listed with { Doors = "5" }, 249, [doors, fuel]));
+        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed, 249, [fuel, doors with { Value = null }]));
+    }
 
     [Fact]
     public void NoCountFromGlassIsNoVehicle() =>
-        Assert.Equal(GlassTreeAnswer.None, GlassVehiclePick.Answer(Listed, null));
+        Assert.Equal(GlassTreeAnswer.None, GlassVehiclePick.Answer(Listed, null, []));
 
     [Fact]
     public void WithMakeOrModelAtAnyGlassCountsNothingAndThePickerSaysNarrow()
@@ -145,18 +164,18 @@ public sealed class GlassVehiclePickTests
         Assert.False(GlassVehiclePick.Countable(Listed with { Model = null }));
         Assert.False(GlassVehiclePick.Countable(Listed with { Make = null }));
         Assert.False(GlassVehiclePick.Countable(Listed with { PlateMonth = null }));
-        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Model = null }, null));
-        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Make = null, Model = null }, null));
-        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { Model = null, PlateMonth = null }, null));
+        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Model = null }, null, []));
+        Assert.Equal(GlassTreeAnswer.TooMany, GlassVehiclePick.Answer(Listed with { Make = null, Model = null }, null, []));
+        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { Model = null, PlateMonth = null }, null, []));
     }
 
     [Fact]
     public void NoPlateYearAsksForTheYearAndNoMonthForTheMonth()
     {
-        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { PlateMonth = null }, 20));
-        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null }, 20));
+        Assert.Equal(GlassTreeAnswer.MonthNeeded, GlassVehiclePick.Answer(Listed with { PlateMonth = null }, 20, []));
+        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null }, 20, []));
         // The year is asked for first when both are missing (operator, 10 December 2026).
-        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null, PlateMonth = null }, null));
+        Assert.Equal(GlassTreeAnswer.YearNeeded, GlassVehiclePick.Answer(Listed with { PlateYear = null, PlateMonth = null }, null, []));
     }
 
     [Theory]

@@ -20,7 +20,7 @@ public enum GlassTreeAnswer
     /// <summary>No row fits the filters.</summary>
     None,
 
-    /// <summary>More rows fit than Glass's will list.</summary>
+    /// <summary>A make, model or further choice is needed to narrow the list.</summary>
     TooMany,
 
     /// <summary>No plate month is chosen, and Glass's tree needs one.</summary>
@@ -138,14 +138,15 @@ public sealed record GlassVehiclePickRequest(
 /// </summary>
 public static class GlassVehiclePick
 {
-    /// <summary>The most rows the picker lists. Pegasus's own limit: Glass's lists every row it has (fifth read).</summary>
+    /// <summary>Above this count, narrow the list while another choice is available.</summary>
     public const int TreeListLimit = 200;
 
-    /// <summary>Glass's vehicle type for cars, the one type the tree has been read for.</summary>
+    /// <summary>Glass's Passenger Car and Light Commercial Vehicle search trees.</summary>
     public const string CarVehicleType = "10";
+    public const string VanVehicleType = "20";
 
-    /// <summary>The Case's vehicle type code for a car.</summary>
     public const string CaseCarCode = "car";
+    public const string CaseVanCode = "van";
 
     /// <summary>
     /// Whether a launch that met "not found" shows the picker: only a member of
@@ -172,35 +173,31 @@ public static class GlassVehiclePick
 
     /// <summary>
     /// The vehicle last chosen for the Case, while the Case still records the
-    /// registration it was chosen for; after a change the picker starts from the
-    /// Case's facts again (operator, 10 December 2026).
+    /// registration it was chosen for (operator, 10 December 2026).
+    /// The kept filters and row belong to one vehicle tree only.
     /// </summary>
     public static GlassVehicleChoice? KeptFor(GlassVehicleFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
         return facts.Kept is { } kept
+            && kept.Query.VehicleType is { } type
+            && type == VehicleTypeFor(facts.VehicleType)
             && GlassRepairEstimateSessionPolicy.SameRegistration(kept.Registration, facts.Registration)
                 ? kept
                 : null;
     }
 
     /// <summary>
-    /// Whether the picker is offered for the Case's vehicle type: a car, or a
-    /// Case with no type recorded yet. Any other type opens on a blank vehicle
-    /// as before the picker ("Blank vehicle as today", operator, 10 December
-    /// 2026); vans can follow as their own work.
-    /// </summary>
-    public static bool PicksFor(string? caseVehicleType) =>
-        string.IsNullOrWhiteSpace(caseVehicleType) || VehicleTypeFor(caseVehicleType) is not null;
-
-    /// <summary>
-    /// Glass's vehicle type for the Case's: a car is Glass's car type; any other
-    /// type has not been read from the tree and starts unset.
+    /// The search tree for the Case's recorded vehicle type. An unrecorded
+    /// type still opens the car tree. Other recorded types start blank.
     /// </summary>
     public static string? VehicleTypeFor(string? caseVehicleType) =>
-        string.Equals(caseVehicleType?.Trim(), CaseCarCode, StringComparison.OrdinalIgnoreCase)
-            ? CarVehicleType
-            : null;
+        caseVehicleType?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or CaseCarCode => CarVehicleType,
+            CaseVanCode => VanVehicleType,
+            _ => null
+        };
 
     /// <summary>
     /// The plate's year and month. With a first-use date both come from it,
@@ -332,16 +329,15 @@ public static class GlassVehiclePick
     }
 
     /// <summary>
-    /// What the picker shows for the count Glass's gave, or null when it gave
-    /// none: no month asks for one; no make or model chosen says to narrow the
-    /// choices ("Same line for both", operator, 10 December 2026), told apart
-    /// from no match by the filters, not by the count; no count or none says no
-    /// vehicle matches; and more than Pegasus lists (Glass's has no cap) says
-    /// to narrow the choices.
+    /// Make or model left at Any asks the Engineer to narrow the choices.
+    /// Once both are set, even a large result must be listed if Body type,
+    /// Doors, Fuel, Transmission and Engine offer no further choice.
     /// </summary>
-    public static GlassTreeAnswer Answer(GlassTreeQuery query, long? count)
+    public static GlassTreeAnswer Answer(
+        GlassTreeQuery query, long? count, IReadOnlyList<GlassTreeFilterView> filters)
     {
         ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(filters);
         // A missing year is asked for first ("A year line beside it",
         // operator, 10 December 2026), then a missing month.
         if (query.PlateYear is null)
@@ -360,7 +356,8 @@ public static class GlassVehiclePick
         return count switch
         {
             null or <= 0 => GlassTreeAnswer.None,
-            > TreeListLimit => GlassTreeAnswer.TooMany,
+            > TreeListLimit when filters.Any(filter => filter.Value is null && filter.Options.Count > 1)
+                => GlassTreeAnswer.TooMany,
             _ => GlassTreeAnswer.List,
         };
     }

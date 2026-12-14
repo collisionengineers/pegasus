@@ -78,8 +78,8 @@ internal sealed partial class GlassMvaClient
 
     /// <summary>
     /// The vehicles the filters leave, as Glass's lists them, valued at the
-    /// Case's mileage as the portal values them. A read; call it only when
-    /// <see cref="TreeCountAsync"/> found no more than Pegasus lists.
+    /// Case's mileage as the portal values them. Read only when the picker
+    /// has decided to list the result of <see cref="TreeCountAsync"/>.
     /// </summary>
     public async Task<IReadOnlyList<GlassTreeRow>> TreeRowsAsync(
         GlassTreeQuery query, long mileageMiles, CancellationToken cancellationToken)
