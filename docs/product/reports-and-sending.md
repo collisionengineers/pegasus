@@ -120,10 +120,20 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   order; with none the block is not offered. The Case's Incident narrative
   reads this block.
 - Engineer's Comments composes the mileage sentence for the recorded source
-  (an estimate prints "The mileage has been calculated from online data.")
-  and, when unroadworthy, "Please note the vehicle is unroadworthy" then the
-  reason and one full stop. The Engineer's comments are its wording; there
-  is no separate field.
+  (an estimate prints "The mileage has been calculated from online data."),
+  then, when unroadworthy, "Please note the vehicle is unroadworthy" with the
+  reason and one full stop, then the charges sentence, each its own
+  paragraph. The Engineer's comments are its wording; there is no separate
+  field.
+- The charges sentence follows the recovery charge and storage per day. A
+  figure prints with the pound sign, thousands separators and pence; blank or
+  zero is not a charge, and with neither there is no line:
+  - Both: "We understand recovery and storage charges are accruing at
+    {recovery} and {storage}pd, plus VAT."
+  - Recovery charge only: "We understand recovery charges of {recovery} have
+    been incurred, plus VAT."
+  - Storage per day only: "We understand storage charges are accruing at
+    {storage}pd, plus VAT."
 - Supplementary damage is the Current repair spec's statement, Vehicle
   History Check the recorded check verbatim, Salvage the category's
   paragraph. A value the wording does not cover fails before rendering.

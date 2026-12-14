@@ -254,7 +254,9 @@ public static class AssessmentReportProjection
             InitialReport: input.InitialReport,
             ReportFaoTheCourt: input.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: input.FeeNoteFaoTheCourt,
-            TypedAddressee: input.TypedAddressee);
+            TypedAddressee: input.TypedAddressee,
+            RecoveryCharge: ParseMoney(Field(fields, AssessmentVocabulary.CostRecoveryCharge)),
+            StoragePerDay: ParseMoney(Field(fields, AssessmentVocabulary.SettlementStoragePerDay)));
 
         return new(snapshot, []);
     }

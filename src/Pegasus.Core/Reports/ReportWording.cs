@@ -401,9 +401,25 @@ public static class ReportWordingComposition
     }
 
     /// <summary>
-    /// The Engineer's Comments block composes the mileage and unroadworthy
-    /// sentences only; the Engineer's own comments are the block's wording,
-    /// with no separate field.
+    /// The storage and recovery charges sentence, as the manager's case page
+    /// words it; null when neither figure is above zero.
+    /// </summary>
+    private static string? ChargesSentence(decimal? recoveryCharge, decimal? storagePerDay) =>
+        (recoveryCharge, storagePerDay) switch
+        {
+            (decimal recovery and > 0m, decimal storage and > 0m) =>
+                $"We understand recovery and storage charges are accruing at {Money(recovery)} and {Money(storage)}pd, plus VAT.",
+            (decimal recovery and > 0m, _) =>
+                $"We understand recovery charges of {Money(recovery)} have been incurred, plus VAT.",
+            (_, decimal storage and > 0m) =>
+                $"We understand storage charges are accruing at {Money(storage)}pd, plus VAT.",
+            _ => null,
+        };
+
+    /// <summary>
+    /// The Engineer's Comments block composes the mileage, unroadworthy and
+    /// charges sentences only, in that order; the Engineer's own comments are
+    /// the block's wording, with no separate field.
     /// </summary>
     private static string Comments(AssessmentReportSnapshot snapshot)
     {
@@ -411,6 +427,10 @@ public static class ReportWordingComposition
         if (snapshot.IsUnroadworthy)
         {
             parts.Add(UnroadworthySentence(snapshot.UnroadworthyReason ?? string.Empty));
+        }
+        if (ChargesSentence(snapshot.RecoveryCharge, snapshot.StoragePerDay) is { } charges)
+        {
+            parts.Add(charges);
         }
         return string.Join("\n\n", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
