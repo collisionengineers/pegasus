@@ -70,6 +70,11 @@ public sealed class MaintenanceScriptContractTests
         Assert.DoesNotContain("window.location.hash", returnBody, StringComparison.Ordinal);
         Assert.DoesNotContain("stopped = true", returnBody, StringComparison.Ordinal);
         Assert.DoesNotContain("clearInterval(interval)", returnBody, StringComparison.Ordinal);
+        Assert.Contains("var returnRetryMs = 60000;", site, StringComparison.Ordinal);
+        Assert.Contains("if (returnStartedAt !== null && now - returnStartedAt < returnRetryMs) { return; }", returnBody, StringComparison.Ordinal);
+        Assert.True(
+            returnBody.IndexOf("returnStartedAt = now;", StringComparison.Ordinal) < returnBody.IndexOf("window.location.replace(target);", StringComparison.Ordinal),
+            "returnToPage() must record the return before it navigates, so a later 204 cannot cancel a page that is still loading.");
         Assert.Contains("window.location.replace(target);", returnBody, StringComparison.Ordinal);
         Assert.DoesNotContain("window.location.reload()", returnBody, StringComparison.Ordinal);
 

@@ -4282,6 +4282,8 @@ window.pegasusPreferences = (function () {
     var confirmingZero = false, pastKnownDeadline = false, requestsSilenced = false;
     var maintenancePollMs = 10000 + Math.floor(Math.random() * 2000);
     var zeroConfirmTimeoutMs = 1500;
+    var returnRetryMs = 60000;
+    var returnStartedAt = null;
     function dismissed(mark) {
         try { return window.sessionStorage.getItem('pegasus.shutdown.' + id) === String(mark); }
         catch (error) { return false; }
@@ -4322,6 +4324,11 @@ window.pegasusPreferences = (function () {
         // search only (never a #fragment) so location.replace() is always a
         // full cross-document navigation, and keep the poll interval alive
         // until the page unloads so a blocked navigation retries on the next 204.
+        // Start at most one return a minute: a second replace() would cancel
+        // a page that is still loading (a first load after a release is slow).
+        var now = performance.now();
+        if (returnStartedAt !== null && now - returnStartedAt < returnRetryMs) { return; }
+        returnStartedAt = now;
         var raw = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search);
         var target = safeReturnUrl(raw);
         window.location.replace(target);
