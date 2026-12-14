@@ -47,7 +47,7 @@ internal sealed class EfReportOutcomeQueries(
             ? new Dictionary<Guid, CaseListWorkFacts>()
             : (await (
                 from field in db.CaseAssessmentFields.AsNoTracking()
-                join work in db.CaseWorks.AsNoTracking() on field.WorkId equals work.Id
+                join work in db.ActiveCaseWorks.AsNoTracking() on field.WorkId equals work.Id
                 where auditCaseIds.Contains(work.CaseId)
                     && work.Kind == CaseWorkKinds.Primary
                     && paths.Contains(field.FieldPath)

@@ -119,6 +119,9 @@ internal sealed record CaseGetToolResult(
     [Description("The current Case details accepted by pegasus_case_update_details.")]
     public required CaseGetDetailsToolItem Details { get; init; }
 
+    [Description("The current further Audit for pegasus_case_action undo_audit.")]
+    public Guid? AuditWorkId { get; init; }
+
     [Description("What a standalone Audit works from: OriginalEngineerReport, or GarageAuthorisationAndInvoice, which waits for the garage's estimate, the Engineer's authorisation of the garage and the repairer's invoice, and is never missing an original report. Every other Case type reads OriginalEngineerReport.")]
     public string AuditWorkflow { get; init; } = nameof(AuditWorkflowKind.OriginalEngineerReport);
 
@@ -364,6 +367,7 @@ internal sealed class CaseMcpTools(
                     historyPage.NextCursor,
                     context.TraceIdentifier)
                 {
+                    AuditWorkId = header.Frame.Works?.Audit?.Id,
                     AuditWorkflow = header.Workflow.AuditWorkflow.ToString(),
                     GarageAuthorisedAtUtc = header.Workflow.GarageAuthorisedAtUtc,
                     ThirdPartyInsurer = Accepted(data.Claim.ThirdPartyInsurer),

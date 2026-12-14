@@ -492,6 +492,19 @@
 @* Tasks, the Actions menu's dialog on every standard Case (operator, 13 October 2026). *@
 <partial name="Cases/Shared/_CaseTasks" model="Model" />
 
+@if (Model.CanUndoAudit && Model.Works?.Audit is { } auditToUndo)
+{
+    var undoFields = LeaseFields();
+    undoFields["auditWorkId"] = auditToUndo.Id.ToString("D");
+    <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
+    {
+        ["DialogId"] = "case-undo-audit-dialog",
+        ["DialogTitle"] = Frame.UndoAudit,
+        ["DialogActionUrl"] = Url.Page("/Cases/Details", "UndoAudit", new { id = workflow.CaseId }),
+        ["DialogHiddenFields"] = undoFields
+    })" />
+}
+
 @if (Model.CanCreateAudit)
 {
     @* Create audit (v29 P5): the Case, the Audit reference it gains and the

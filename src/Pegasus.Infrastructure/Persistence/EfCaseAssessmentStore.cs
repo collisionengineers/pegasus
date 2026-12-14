@@ -103,7 +103,7 @@ public sealed class EfCaseAssessmentStore(
         AssessmentPolicy.RefuseOriginalReportPaths(request.Fields.Keys);
         if (request.HistoryCheckPreviousTotalLoss is { } historyCheckPreviousTotalLoss)
         {
-            var work = await context.CaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);
+            var work = await context.ActiveCaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);
             work.HistoryCheckPreviousTotalLoss = historyCheckPreviousTotalLoss;
         }
         var fields = await context.CaseAssessmentFields

@@ -70,6 +70,32 @@ public sealed class CreateAuditTests
         Assert.Empty(AuditPolicy.OpenedFieldPaths(AuditPolicy.ResetsFor("repairable")));
     }
 
+    [Theory]
+    [InlineData(CaseLifecycleState.NotReady, false, true, false, true)]
+    [InlineData(CaseLifecycleState.Review, false, true, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, true, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, false, false, false)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, true, true, false)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, true, false, false)]
+    [InlineData(CaseLifecycleState.ReportSent, false, true, false, false)]
+    [InlineData(CaseLifecycleState.Held, false, true, false, false)]
+    [InlineData(CaseLifecycleState.CreatedInError, false, true, false, false)]
+    public void UndoNeedsAnOpenUnsentAuditOutsideHeld(
+        CaseLifecycleState state, bool archived, bool paired, bool sending, bool expected)
+    {
+        Assert.Equal(expected, AuditPolicy.CanUndo(state, archived, paired, sending));
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.ReportSent, true, CaseLifecycleState.ReportSent)]
+    [InlineData(CaseLifecycleState.ReportSent, false, CaseLifecycleState.ReportPreparation)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, CaseLifecycleState.ReportSent)]
+    [InlineData(CaseLifecycleState.Review, false, CaseLifecycleState.Review)]
+    [InlineData(CaseLifecycleState.NotReady, false, CaseLifecycleState.NotReady)]
+    public void UndoRestoresTheStandingPrimaryReport(
+        CaseLifecycleState previous, bool sent, CaseLifecycleState restored) =>
+        Assert.Equal(restored, AuditPolicy.RestoredState(previous, sent));
+
     [Fact]
     public void AHeldCaseIsRefused()
     {

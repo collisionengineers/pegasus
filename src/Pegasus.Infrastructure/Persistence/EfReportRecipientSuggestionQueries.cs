@@ -42,8 +42,8 @@ public sealed class EfReportRecipientSuggestionQueries(
                              @case.AuditWorkflow,
                              @case.Year,
                              @case.Sequence,
-                             HasPrimaryWork = context.CaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Primary),
-                             HasAuditWork = context.CaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Audit),
+                             HasPrimaryWork = context.ActiveCaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Primary),
+                             HasAuditWork = context.ActiveCaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Audit),
                              PrincipalCode = principal.Code,
                              PrincipalName = principal.Organization.Name,
                              principal.ReportSendingRulesJson,
@@ -227,7 +227,7 @@ public sealed class EfReportRecipientSuggestionQueries(
         PegasusDbContext context, Guid caseId, Guid principalId, string vehicle, CancellationToken cancellationToken)
     {
         var sameVehicle =
-            from work in context.CaseWorks.AsNoTracking()
+            from work in context.ActiveCaseWorks.AsNoTracking()
             join field in context.CaseDataFields.AsNoTracking() on work.Id equals field.WorkId
             where work.CaseId != caseId
                 && field.FieldName == CaseDataFieldNames.VehicleRegistration

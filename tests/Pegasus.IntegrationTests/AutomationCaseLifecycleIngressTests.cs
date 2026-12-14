@@ -1041,6 +1041,68 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(firstEvidence, first.ReportSentEvidenceId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UndoFromAutomationNamesTheActiveAuditAndWaitsForEitherAttachmentToSettle(bool pairedSend)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp, caseType: CaseType.Inspection);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var engineerId = await SeedEngineerAsync(mcp, "undo-audit-engineer");
+        await using var scope = mcp.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+
+        using var create = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_case_action", new
+        {
+            caseId, expectedVersion = await GetWorkflowVersionAsync(mcp, caseId),
+            operationKey = "mcp:create-before-undo", action = "create_audit"
+        }));
+        var workId = (await ReadStructuredContentAsync(create)).GetProperty("auditWorkId").GetGuid();
+        using var get = await PostMcpAsync(client, token, ToolCallPayload(22, "pegasus_case_get", new { caseId }));
+        Assert.Equal(workId, (await ReadStructuredContentAsync(get)).GetProperty("auditWorkId").GetGuid());
+        var primary = await SeedInitialReportAsync(mcp, caseId, initial: false);
+        var further = await SeedInitialReportAsync(mcp, caseId, initial: false, workId: workId);
+        var sendId = await SeedInitialReportSendAsync(mcp, pairedSend ? primary : further,
+            Pegasus.Core.Operations.StaffMailState.Prepared, pairedSend ? further : null);
+        var expectedVersion = await GetWorkflowVersionAsync(mcp, caseId);
+
+        Task<HttpResponseMessage> UndoAsync(int id, Guid auditWorkId, string reason) =>
+            PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_action", new
+            {
+                caseId, expectedVersion, auditWorkId, reason,
+                operationKey = $"mcp:undo-{id}", action = "undo_audit"
+            }));
+
+        using (var refused = await UndoAsync(23, workId, "Created in error"))
+        {
+            Assert.NotEmpty(await ReadErrorTextAsync(refused));
+        }
+        Assert.Equal(expectedVersion, await GetWorkflowVersionAsync(mcp, caseId));
+        await db.Set<StaffMailSendOperationEntity>().Where(item => item.Id == sendId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, Pegasus.Core.Operations.StaffMailState.Cancelled));
+        using (var stale = await UndoAsync(24, Guid.NewGuid(), "Wrong work"))
+        {
+            Assert.NotEmpty(await ReadErrorTextAsync(stale));
+        }
+        using (var missing = await UndoAsync(25, workId, "  "))
+        {
+            Assert.Contains("needs a reason", await ReadErrorTextAsync(missing), StringComparison.Ordinal);
+        }
+        using var undone = await UndoAsync(26, workId, "Created in error");
+        Assert.Equal("undo_audit", (await ReadStructuredContentAsync(undone)).GetProperty("action").GetString());
+        Assert.Equal(caseId, await CaseWorkScope.CurrentIdAsync(db, caseId, default));
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), await db.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == further).Select(item => item.State).SingleAsync());
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await db.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == primary).Select(item => item.State).SingleAsync());
+    }
+
     private static CaseReportWordingEntity Paragraph(Guid workId, string text) => new()
     {
         Id = Guid.NewGuid(),
@@ -2090,7 +2152,7 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A confirmed report of the Case's work, initial unless said otherwise.</summary>
     private static async Task<Guid> SeedInitialReportAsync(
-        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false)
+        WebApplicationFactory<Program> factory, Guid caseId, bool initial = true, bool supersede = false, Guid? workId = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -2100,7 +2162,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             Id = id,
             CaseId = caseId,
-            WorkId = caseId,
+            WorkId = workId ?? caseId,
             CaseVersion = 1,
             SnapshotHash = id.ToString("N").PadRight(64, '0'),
             SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"seed-initial-{id:N}"),
@@ -2115,7 +2177,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         if (supersede)
         {
             await db.Set<CaseReportGenerationEntity>()
-                .Where(item => item.CaseId == caseId && item.Id != id && item.SupersededById == null)
+                .Where(item => item.WorkId == (workId ?? caseId) && item.Id != id && item.SupersededById == null)
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(item => item.State, nameof(Pegasus.Core.Reports.CaseReportGenerationState.Stale))
                     .SetProperty(item => item.SupersededById, id));
@@ -2204,7 +2266,8 @@ public sealed class AutomationCaseLifecycleIngressTests
 
     /// <summary>A staff send of the generation, in <paramref name="state"/>.</summary>
     private static async Task<Guid> SeedInitialReportSendAsync(
-        WebApplicationFactory<Program> factory, Guid generationId, Pegasus.Core.Operations.StaffMailState state)
+        WebApplicationFactory<Program> factory, Guid generationId, Pegasus.Core.Operations.StaffMailState state,
+        Guid? second = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -2223,6 +2286,8 @@ public sealed class AutomationCaseLifecycleIngressTests
             Purpose = Pegasus.Core.Operations.StaffMailPurpose.CaseReport,
             ContextId = generationId,
             ContextVersion = 1,
+            SecondContextId = second,
+            SecondContextVersion = second.HasValue ? 1 : null,
             ComposeMode = Pegasus.Core.Operations.StaffMailComposeMode.New,
             RecipientsJson = "[]",
             Subject = "initial report",

@@ -139,6 +139,23 @@ internal sealed class EfCaseReportSendHistoryQueries(
         return observed.Concat(declared).CountAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The current work's workflow evidence is checked by the caller. A
+    /// standing mark, Sent e-mail or an operation that could still send
+    /// either attachment also prevents Undo, even before a poll links it.
+    /// </summary>
+    internal static Task<bool> SentOrSendingAsync(
+        PegasusDbContext context, Guid workId, CancellationToken cancellationToken) =>
+        context.Set<CaseReportGenerationEntity>().AsNoTracking()
+            .AnyAsync(generation => generation.WorkId == workId
+                && (context.CaseDeclaredReportSends.Any(mark => mark.WorkId == workId
+                    && mark.GenerationId == generation.Id && mark.UndoneAtUtc == null)
+                    || context.Set<StaffMailSendOperationEntity>().Any(mail =>
+                        mail.Purpose == StaffMailPurpose.CaseReport
+                        && mail.State != StaffMailState.Cancelled && mail.State != StaffMailState.Failed
+                        && (mail.ContextId == generation.Id || mail.SecondContextId == generation.Id))),
+                cancellationToken);
+
     internal static async Task<bool> InitialAndRealReportSentAsync(
         PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
     {

@@ -81,7 +81,7 @@ internal static class IntakePromotionTarget
                         row.ReportSentEvidenceId,
                         HasActiveDeclaredSend = db.CaseDeclaredReportSends.Any(declaration =>
                             declaration.UndoneAtUtc == null
-                            && declaration.WorkId == (db.CaseWorks
+                            && declaration.WorkId == (db.ActiveCaseWorks
                                 .Where(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)
                                 .Select(work => (Guid?)work.Id)
                                 .SingleOrDefault() ?? caseId))

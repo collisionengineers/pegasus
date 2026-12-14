@@ -36,7 +36,7 @@ public sealed record CreateAuditResult(
 /// What the store committed: the result and the custody work item that
 /// creates the Audit's <c>a.</c> folder, published after the commit.
 /// </summary>
-public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId);
+public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId, bool PublishCustody = true);
 
 /// <summary>
 /// The Inspection decisions the Audit's copy starts without, so that the
@@ -143,6 +143,22 @@ public static class AuditPolicy
 {
     private const string AuditStepPrincipalCode = "PCH";
     private const string TotalLossOutcomeCode = "total_loss";
+
+    /// <summary>Anyone who may act on the Case can undo its unsent Audit outside a hold.</summary>
+    public static bool CanUndo(
+        CaseLifecycleState state, bool archived, bool hasAudit, bool sentOrSending) =>
+        hasAudit && !sentOrSending && !archived
+        && state is not (CaseLifecycleState.Held or CaseLifecycleState.ReportSent)
+        && !CaseLifecycleRules.IsTerminal(state);
+
+    /// <summary>The primary may have been sent, or its mark withdrawn, since Create audit.</summary>
+    public static CaseLifecycleState RestoredState(CaseLifecycleState beforeCreate, bool primarySent) =>
+        primarySent ? CaseLifecycleState.ReportSent
+        : beforeCreate == CaseLifecycleState.ReportSent ? CaseLifecycleState.ReportPreparation
+        : beforeCreate;
+
+    public static string UndoHistoryLine(string auditReference, string actorName) =>
+        $"Audit {auditReference} undone by {actorName}";
 
     public static bool OffersCreate(CaseType type) =>
         type is CaseType.Inspection or CaseType.InspectionAndAudit or CaseType.Audit;
@@ -363,7 +379,7 @@ public sealed class CreateAudit(
         var outcome = await _store.CreateAsync(
             request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken },
             cancellationToken);
-        if (!outcome.Result.IsReplay)
+        if (!outcome.Result.IsReplay && outcome.PublishCustody)
         {
             await _committedExternalWorkPublisher.PublishAsync(outcome.CustodyWorkId, cancellationToken);
         }

@@ -765,6 +765,8 @@ public static class DependencyInjection
         services.AddScoped<ICreateLinkedReplacement, CreateLinkedReplacement>();
         services.AddScoped<ICreateAuditStore, EfCreateAuditStore>();
         services.AddScoped<ICreateAudit, CreateAudit>();
+        services.AddScoped<IUndoAuditStore, EfCreateAuditStore>();
+        services.AddScoped<UndoAudit>();
         services.AddScoped<IPutCaseOnHold, PutCaseOnHold>();
         services.AddScoped<ReleaseCaseHold>();
         services.AddScoped<ReturnCaseToReview>();

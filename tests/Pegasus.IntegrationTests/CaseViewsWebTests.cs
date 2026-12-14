@@ -541,6 +541,60 @@ public sealed class CaseViewsWebTests
         Assert.Equal(0, staff.SummaryReads);
     }
 
+    [Fact]
+    public async Task UndoAuditUsesTheReasonDialogAndNamesTheWorkThatWasShown()
+    {
+        var store = AuditedCase();
+        var work = store.Works!.Audit!;
+        var undo = new RecordingUndoAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IUndoAuditStore>(services, undo));
+        var page = await workspace.GetWorkspaceAsync();
+        Assert.Contains("data-dialog-open=\"case-undo-audit-dialog\"", page, StringComparison.Ordinal);
+        Assert.Contains($"name=\"auditWorkId\" value=\"{work.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains("case-undo-audit-dialog_reason", page, StringComparison.Ordinal);
+        Assert.Contains("handler=UndoAudit", page, StringComparison.Ordinal);
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=UndoAudit",
+            Form(workspace.AntiforgeryToken,
+                ("id", store.CaseId.ToString("D")),
+                ("auditWorkId", work.Id.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "6b6b6c6d6e6f60616263646566676869"),
+                ("reason", "  Created in error  "),
+                ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        var request = Assert.Single(undo.Requests);
+        Assert.Equal("Created in error", request.Reason);
+        Assert.Equal(work.Id, request.AuditWorkId);
+        AssertClaimant(workspace, request.Actor);
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.Held)]
+    [InlineData(CaseLifecycleState.ReportSent)]
+    public async Task AHoldOrASentAuditRemovesUndo(CaseLifecycleState state)
+    {
+        var store = AuditedCase();
+        store.State = state;
+        using var host = new ReadingHost(store);
+        Assert.DoesNotContain("case-undo-audit-dialog", await host.ReadAsync($"/Cases/{store.CaseId:D}"),
+            StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingUndoAudit : IUndoAuditStore
+    {
+        public List<UndoAuditRequest> Requests { get; } = [];
+
+        public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new UndoAuditResult(request.CaseId, request.AuditWorkId,
+                AuditReference, CaseLifecycleState.ReportSent, request.ExpectedVersion + 1, false));
+        }
+    }
+
     /// <summary>
     /// The dialog's one primary posts the session's envelope to the use case
     /// and lands back on this Case's default view with no notice; a refusal

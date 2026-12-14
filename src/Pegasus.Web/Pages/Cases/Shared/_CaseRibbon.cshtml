@@ -470,7 +470,7 @@
                     {
                         @if (Model.CreateAuditCondition is { } createAuditCondition)
                         {
-                            @* Listed on every Inspection + Audit and Audit Case; greyed out with
+                            @* Listed on every instructed Case, greyed out with
                                its blocker on hover (operator, 1 October 2026). The
                                wrapper carries the title: a disabled button takes no
                                pointer events. *@
@@ -488,6 +488,13 @@
                                 <span>@Frame.CreateAudit</span>
                             </button>
                         }
+                    }
+                    @if (Model.CanUndoAudit)
+                    {
+                        <button type="button" class="btn" data-dialog-open="case-undo-audit-dialog">
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
+                            <span>@Frame.UndoAudit</span>
+                        </button>
                     }
                 }
                 @if (offersAdverseClosure)

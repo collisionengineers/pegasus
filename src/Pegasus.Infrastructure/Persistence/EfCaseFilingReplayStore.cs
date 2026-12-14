@@ -124,7 +124,7 @@ internal sealed class EfCaseFilingReplayStore(
                             || (automaticStates.Contains(workflow.State)
                                 && workflow.ReportSentEvidenceId == null
                                 && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
-                                    && declaration.WorkId == (context.CaseWorks
+                                    && declaration.WorkId == (context.ActiveCaseWorks
                                         .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
                                         .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)))))
                     || (workflow == null

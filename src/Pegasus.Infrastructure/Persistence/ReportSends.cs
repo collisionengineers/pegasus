@@ -100,7 +100,7 @@ internal static class ReportSends
                         AND [d].[MarkedAtUtc] < {toUtc}
                 ) AS [sends]
             ) AS [h]
-            INNER JOIN [CaseWorks] AS [c0] ON [h].[WorkId] = [c0].[Id]
+            INNER JOIN [CaseWorks] AS [c0] ON [h].[WorkId] = [c0].[Id] AND [c0].[UndoneAtUtc] IS NULL
             INNER JOIN [Cases] AS [c1] ON [h].[CaseId] = [c1].[Id]
             INNER JOIN [Principals] AS [p] ON [c1].[PrincipalId] = [p].[Id]
             WHERE [h].[LastSendBeforeEnd] >= {fromUtc}

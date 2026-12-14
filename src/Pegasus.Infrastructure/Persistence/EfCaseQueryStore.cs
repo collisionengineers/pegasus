@@ -531,9 +531,18 @@ public sealed class EfCaseQueryStore(
         WorkflowProfileEntity profile,
         CancellationToken cancellationToken)
     {
-        if (frame.Works is not { HasAudit: false } works)
+        if (frame.Works is not { } works)
         {
             return frame;
+        }
+        if (works.Audit is { } audit)
+        {
+            return frame with
+            {
+                AuditSentOrSending = frame.Workflow.ReportSentEvidence is not null
+                    || audit.DeclaredReportSent is not null
+                    || await EfCaseReportSendHistoryQueries.SentOrSendingAsync(context, audit.Id, cancellationToken)
+            };
         }
 
         var primaryId = works.Primary.Id;
@@ -559,7 +568,7 @@ public sealed class EfCaseQueryStore(
         var originalInAssessment = OriginalReportPolicy.KeepsFirstReportsDetails(frame.Summary.CaseType);
         var marked = OriginalReportValueStore.InMarkOrder(
             EfDocumentCustodyStore.CurrentAuditReports(context, primaryId));
-        var outcomes = await context.CaseWorks.AsNoTracking().Where(work => work.Id == primaryId)
+        var outcomes = await context.ActiveCaseWorks.AsNoTracking().Where(work => work.Id == primaryId)
             .Select(work => new
             {
                 Ce = assessment.Where(field => field.FieldPath == AssessmentVocabulary.Outcome)
@@ -944,7 +953,7 @@ public sealed class EfCaseQueryStore(
             {
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
-                HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
+                HasAuditWork = item.Works.Any(work => work.UndoneAtUtc == null && work.Kind == CaseWorkKinds.Audit),
                 CaseFolderWaits = item.ExternalWork.Any(work =>
                     work.Kind == ExternalWorkKinds.CreateCaseCustody
                     && work.State != ExternalWorkStatePersistence.Failed

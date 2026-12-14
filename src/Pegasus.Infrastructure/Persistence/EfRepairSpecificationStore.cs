@@ -914,7 +914,7 @@ public sealed class EfRepairSpecificationStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var entity = await context.CaseRepairSpecifications.AsNoTracking().Include(item => item.Lines)
-            .SingleOrDefaultAsync(item => item.Work.CaseId == caseId && item.Id == specificationId, cancellationToken);
+            .SingleOrDefaultAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == specificationId, cancellationToken);
         return entity is null ? null : Map(entity);
     }
 
@@ -1127,7 +1127,7 @@ public sealed class EfRepairSpecificationStore(
             ?? throw new InvalidOperationException("The estimate operation has no recorded result identity."));
         var estimateId = result.RootElement.GetProperty("id").GetGuid();
         return Map(await context.CaseRepairSpecifications.AsNoTracking().Include(item => item.Lines)
-            .SingleAsync(item => item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken));
+            .SingleAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken));
     }
 
     private static async Task<EstimateImportResult> ReadSourceHashReplayAsync(
@@ -1165,7 +1165,7 @@ public sealed class EfRepairSpecificationStore(
 
         var estimate = await context.CaseRepairSpecifications.AsNoTracking()
             .SingleOrDefaultAsync(
-                item => item.Work.CaseId == caseId && item.Id == snapshot.EstimateId,
+                item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == snapshot.EstimateId,
                 cancellationToken);
         if (estimate is null)
         {
@@ -1203,7 +1203,7 @@ public sealed class EfRepairSpecificationStore(
     private static async Task<CaseRepairSpecificationEntity> RequiredEstimateOfCaseAsync(
         PegasusDbContext context, Guid caseId, Guid estimateId, CancellationToken cancellationToken) =>
         await context.CaseRepairSpecifications.Include(item => item.Lines)
-            .SingleOrDefaultAsync(item => item.Id == estimateId && item.Work.CaseId == caseId, cancellationToken)
+            .SingleOrDefaultAsync(item => item.Id == estimateId && item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId, cancellationToken)
         ?? throw new InvalidOperationException("The estimate was not found on this case.");
 
     private static async Task<CaseReportEstimateDependencies> ReadReportEstimateDependenciesAsync(

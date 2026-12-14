@@ -349,6 +349,9 @@ public sealed record CaseSectionFrame(
     /// <summary>Matched Sent or a standing mark for the primary garage Audit's non-initial report.</summary>
     public bool FinalReportSent { get; init; }
 
+    /// <summary>The Audit has Sent evidence, an active mark or a send that has yet to settle.</summary>
+    public bool AuditSentOrSending { get; init; }
+
     /// <summary>The first marked third-party report's outcome for an On Total loss prompt.</summary>
     public string? PrimaryOriginalReportOutcome { get; init; }
 

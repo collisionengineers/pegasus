@@ -150,6 +150,14 @@ public sealed partial class DetailsModel
     /// <summary>The listed Create audit is live: its dialog renders and its button opens it.</summary>
     public bool CanCreateAudit => OffersCreateAudit && CreateAuditCondition is null;
 
+    public bool CanUndoAudit => !ColleagueIsEditing && Case is { } details
+        && AuditPolicy.CanUndo(
+            details.Workflow.State,
+            details.Workflow.Archive is not null,
+            Works?.HasAudit == true,
+            details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
+                || Works?.Audit?.DeclaredReportSent is not null);
+
     /// <summary>
     /// Assign Engineer is live: a Review or With Engineer Case (#1213) whose
     /// data the viewer may act on, with an eligible Engineer to choose. Its
@@ -467,6 +475,28 @@ public sealed partial class DetailsModel
             exception => exception is AuditCreationException refusal
                 ? refusal.Message
                 : CaseCommandRefused);
+
+    public Task<IActionResult> OnPostUndoAuditAsync(
+        Guid id,
+        Guid auditWorkId,
+        long expectedVersion,
+        string operationKey,
+        string reason,
+        string? editLeaseToken,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "undo_audit",
+            async (actor, lease) =>
+            {
+                await undoAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), reason, lease, auditWorkId),
+                    cancellationToken);
+                return null;
+            },
+            exception => exception is UndoAuditConflictException ? exception.Message : CaseCommandRefused);
 
     /// <summary>
     /// Every lease-carrying store mutation consumes the lease. An immediate

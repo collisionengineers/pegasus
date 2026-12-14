@@ -647,7 +647,7 @@ public sealed class EfValuationStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
-        var state = await context.CaseWorks.AsNoTracking()
+        var state = await context.ActiveCaseWorks.AsNoTracking()
             .Where(item => selectedWorkIds.Contains(item.Id))
             .Select(item => new
             {

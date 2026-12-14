@@ -33,7 +33,7 @@ internal sealed class EfAiDraftAdoptionQueries(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var specifications = await context.CaseRepairSpecifications.AsNoTracking()
-            .Where(item => item.AiJobId != null
+            .Where(item => item.Work.UndoneAtUtc == null && item.AiJobId != null
                 && jobIds.Contains(item.AiJobId.Value)
                 && item.SourceRoute == AiDraftRoute)
             .Select(item => new SpecificationRow(

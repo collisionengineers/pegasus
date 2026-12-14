@@ -384,6 +384,104 @@ public sealed class CreateAuditPersistenceTests
             .AnyAsync(item => item.WorkId == result.AuditWorkId));
     }
 
+    [Theory]
+    [InlineData("before")]
+    [InlineData("between")]
+    [InlineData("after")]
+    public async Task UndoAndRecreateKeepOneFolderAndReplayEachActAgainstItsOwnWork(string confirm)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var createA = await harness.RequestAsync("create-a");
+        var a = await harness.CreateAudit.ExecuteAsync(createA, default);
+        var custody = await harness.AuditCustodyWorkIdAsync();
+        var processor = harness.CustodyProcessor(new AuditFolderCustody());
+        await using var read = await harness.ContextAsync();
+        var owner = await read.ExternalWorkItems.AsNoTracking().Where(item => item.Id == custody)
+            .Select(item => item.AuditFolderCreationToken).SingleAsync();
+        Assert.NotNull(owner);
+        if (confirm == "before")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var undoA = await harness.UndoRequestAsync(a.AuditWorkId, "undo-a");
+        var undone = await undo.ExecuteAsync(undoA, default);
+        Assert.False(undone.IsReplay);
+        Assert.Equal(CaseLifecycleState.ReportSent, undone.State);
+        Assert.Equal(a with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createA, default));
+        Assert.Equal(undone with { IsReplay = true }, await undo.ExecuteAsync(undoA, default));
+        Assert.Equal(harness.CaseId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+        Assert.False((await CaseWorkScope.LoadSetAsync(read, harness.CaseId, default)).HasAudit);
+        var restored = await read.CaseWorkflows.AsNoTracking().Include(item => item.Case)
+            .SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Null(restored.Case.AuditReference);
+        Assert.Equal(harness.ApprovalId, restored.ReportApprovalId);
+        Assert.Equal(harness.EvidenceId, restored.ReportSentEvidenceId);
+        Assert.Equal($"Audit {AuditReference} undone by {harness.EngineerUserName}", await read.CaseHistory
+            .Where(row => row.CaseId == harness.CaseId && row.EventType == "audit_undone")
+            .Select(row => row.Reason).SingleAsync());
+        Assert.Equal(undoA.Reason, await read.ActionHistory.Where(row => row.CorrelationId == undoA.OperationKey)
+            .Select(row => row.Reason).SingleAsync());
+        if (confirm == "between")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        var createB = await harness.RequestAsync("create-b");
+        var b = await harness.CreateAudit.ExecuteAsync(createB, default);
+        Assert.NotEqual(a.AuditWorkId, b.AuditWorkId);
+        Assert.Equal(a.AuditReference, b.AuditReference);
+        Assert.Equal(custody, await harness.AuditCustodyWorkIdAsync());
+        Assert.Single(harness.Publisher.Published);
+        if (confirm == "after")
+        {
+            await processor.ExecuteAsync(custody, default);
+        }
+
+        Assert.Equal(a with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createA, default));
+        Assert.Equal(b with { IsReplay = true }, await harness.CreateAudit.ExecuteAsync(createB, default));
+        Assert.Equal(undone with { IsReplay = true }, await undo.ExecuteAsync(undoA, default));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(undoA with { Reason = "Other reason" }, default));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(
+            () => undo.ExecuteAsync(undoA with { AuditWorkId = b.AuditWorkId }, default));
+        var stale = await harness.UndoRequestAsync(a.AuditWorkId, "undo-a-too-late");
+        await Assert.ThrowsAsync<UndoAuditConflictException>(() => undo.ExecuteAsync(stale, default));
+
+        Assert.NotNull(await read.CaseWorks.Where(row => row.Id == a.AuditWorkId)
+            .Select(row => row.UndoneAtUtc).SingleAsync());
+        Assert.Equal(b.AuditWorkId, await CaseWorkScope.CurrentIdAsync(read, harness.CaseId, default));
+        Assert.Equal(b.AuditWorkId, (await CaseWorkScope.LoadSetAsync(read, harness.CaseId, default)).Current.Id);
+        Assert.Equal(b.AuditWorkId, await CaseWorkScope.SelectedIds(
+            read, harness.CaseId, CaseWorkSelector.Current).SingleAsync());
+        Assert.Equal(owner, await read.ExternalWorkItems.Where(item => item.Id == custody)
+            .Select(item => item.AuditFolderCreationToken).SingleAsync());
+        Assert.Equal($"case-{Reference}/{AuditReference}", await read.Cases.Where(item => item.Id == harness.CaseId)
+            .Select(item => item.AuditCustodyRemoteId).SingleAsync());
+        Assert.Equal(1, await read.CaseHistory.CountAsync(
+            row => row.CaseId == harness.CaseId && row.EventType == "audit_custody_confirmed"));
+    }
+
+    [Fact]
+    public async Task UndoRestoresThePrimaryEvidenceLinkedAfterCreation()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ResetToReportPreparationAsync(DateTimeOffset.UtcNow.AddHours(-3));
+        var created = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-before-send"), default);
+        var now = DateTimeOffset.UtcNow;
+        var evidence = await harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>()
+            .ExecuteAsync(Evidence("late-primary", now.AddHours(-2), now.AddHours(-1)), default);
+        var link = await harness.LinkRequestAsync("late-primary", evidence.EvidenceId);
+        await harness.Workflows.LinkReportEvidenceAsync(link with { Work = CaseWorkSelector.Primary }, default);
+
+        var undo = harness.Services.GetRequiredService<UndoAudit>();
+        var result = await undo.ExecuteAsync(await harness.UndoRequestAsync(created.AuditWorkId, "undo-late"), default);
+        Assert.Equal(CaseLifecycleState.ReportSent, result.State);
+        var workflow = await harness.Workflows.GetAsync(harness.CaseId, default);
+        Assert.Equal(evidence.EvidenceId, workflow?.ReportSentEvidence?.EvidenceId);
+    }
+
     [Fact]
     public async Task AReplayReturnsTheCommittedAuditAndASecondCreateIsRefused()
     {
@@ -2061,6 +2159,12 @@ public sealed class CreateAuditPersistenceTests
                 $"INSERT INTO PrincipalSequenceLineages (Id, CreatedAtUtc) VALUES ('{lineageId:D}', '2026-01-01 00:00:00 +00:00')");
             await ExecuteSqlAsync(
                 $"INSERT INTO Principals (Id, OrganizationId, Code, SequenceLineageId, PredecessorId, SuccessorId, IsActive, Version) VALUES ('{Guid.NewGuid():D}', '{organizationId:D}', N'{code}', '{lineageId:D}', NULL, NULL, 1, 0)");
+        }
+
+        public async Task<UndoAuditRequest> UndoRequestAsync(Guid workId, string operationKey)
+        {
+            var (version, token) = await ClaimAsync(operationKey);
+            return new(CaseId, version, Actor, operationKey, "Created in error", token, workId);
         }
 
         public async Task<CreateAuditRequest> RequestAsync(string operationKey)

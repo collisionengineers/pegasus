@@ -1577,7 +1577,7 @@ public sealed partial class EfCaseWorkflowStore(
         PegasusDbContext context,
         Guid workId,
         CancellationToken cancellationToken) =>
-        context.CaseWorks
+        context.ActiveCaseWorks
             .Include(work => work.ReportApproval)
             .Include(work => work.ReportSentEvidence)
             .SingleAsync(work => work.Id == workId, cancellationToken);
@@ -1701,7 +1701,7 @@ public sealed partial class EfCaseWorkflowStore(
                 // The Sent item of a send that carried both reports also proves
                 // the Inspection's: unlinking the current work's leaves that link,
                 // and the evidence stays the Case's while it holds.
-                if (!await context.CaseWorks.AnyAsync(
+                if (!await context.ActiveCaseWorks.AnyAsync(
                         work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id,
                         cancellationToken))
                 {
@@ -2389,7 +2389,7 @@ public sealed partial class EfCaseWorkflowStore(
 
                 // The Inspection report's evidence, linked on its own work
                 // once the Audit drives the Case.
-                if (await context.CaseWorks
+                if (await context.ActiveCaseWorks
                         .AsNoTracking()
                         .AnyAsync(
                             work => work.CaseId == request.CaseId
@@ -2604,7 +2604,7 @@ public sealed partial class EfCaseWorkflowStore(
         CancellationToken cancellationToken)
     {
         var declarations = await context.CaseDeclaredReportSends
-            .Where(declaration => declaration.Work.CaseId == caseId
+            .Where(declaration => declaration.Work.CaseId == caseId && declaration.Work.UndoneAtUtc == null
                 && (declaration.ReplacementEvidenceId == evidence.Id
                     || (declaration.ReplacementEvidenceId == null
                         && declaration.UndoneAtUtc != null
@@ -2666,7 +2666,7 @@ public sealed partial class EfCaseWorkflowStore(
         CaseReportSentEvidenceEntity evidence,
         CancellationToken cancellationToken)
     {
-        var linkedWorkIds = await context.CaseWorks.AsNoTracking()
+        var linkedWorkIds = await context.ActiveCaseWorks.AsNoTracking()
             .Where(work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id)
             .Select(work => work.Id)
             .ToListAsync(cancellationToken);
@@ -2823,7 +2823,7 @@ public sealed partial class EfCaseWorkflowStore(
         // Create audit is itself a transition into Report preparation, and the
         // Audit's report is sent after it: evidence older than the Audit work
         // belongs to the Inspection.
-        var auditCreatedAtUtc = await context.CaseWorks
+        var auditCreatedAtUtc = await context.ActiveCaseWorks
             .AsNoTracking()
             .Where(item => item.CaseId == workflow.CaseId && item.Kind == CaseWorkKinds.Audit)
             .Select(item => (DateTimeOffset?)item.CreatedAtUtc)
@@ -3114,7 +3114,7 @@ public sealed partial class EfCaseWorkflowStore(
     {
         // A Case with an Audit work also needs its Audit's a. folder confirmed;
         // a standalone Audit keeps its files in its own Case folder.
-        var hasAuditWork = await context.CaseWorks
+        var hasAuditWork = await context.ActiveCaseWorks
             .AsNoTracking()
             .AnyAsync(
                 item => item.CaseId == caseEntity.Id && item.Kind == CaseWorkKinds.Audit,
