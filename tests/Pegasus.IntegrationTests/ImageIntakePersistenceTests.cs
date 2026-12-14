@@ -2355,7 +2355,14 @@ public sealed class ImageIntakePersistenceTests
                     new WhatsAppChatInput(unlinkedChat, "Oakwood group", true, null, null, null, null, null, false, at, 0, 0, null, false, false)
                 ],
                 null,
-                [Message("m-principal", principalChat, at, "Sam"), Message("m-unlinked", unlinkedChat, at, "Pat")],
+                [
+                    Message("m-principal", principalChat, at, "Sam"),
+                    Message("just-before", principalChat, at.AddMinutes(-15), "Sam"),
+                    Message("marked-nearby", principalChat, at.AddMinutes(15), "Sam"),
+                    Message("standing", principalChat, at.AddMinutes(6), "Sam"),
+                    Message("outside", principalChat, at.AddMinutes(15).AddSeconds(1), "Sam"),
+                    Message("m-unlinked", unlinkedChat, at, "Pat")
+                ],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             at,
@@ -2396,6 +2403,17 @@ public sealed class ImageIntakePersistenceTests
             services, otherPrincipalOrigin, "IMG26051", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
         var unlinkedChatCase = await SeedCaseAsync(
             services, unlinkedOrigin, "IMG26053", nameof(CaseLifecycleState.Review), "CD62EFG", CreatedAfterRegistration);
+
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var ids = await context.Set<RetainedWhatsAppMessageEntity>()
+                .ToDictionaryAsync(message => message.ProviderMessageId, message => message.Id);
+            await services.GetRequiredService<IWhatsAppCaseAssociationStore>().LinkAsync(
+                new(StaffActor(), otherPrincipalsCase, [ids["standing"]], null, "standing-link"), at, CancellationToken.None);
+            await new EfWhatsAppTriageStore(contextFactory).MarkAsync(
+                new(StaffActor(), [ids["marked-nearby"]], WhatsAppTriageDecision.NoCaseNeeded, null, "marked-before-merge"),
+                at, CancellationToken.None);
+        }
 
         // The first chat is confirmed to a Principal of its own, whose Case does
         // not carry the plate yet.
@@ -2446,6 +2464,24 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
         Assert.Equal(principalsCase, merged.MergedIntoCaseId);
         Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
+        // The real links exist at commit, before the association sweep runs.
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var links = await (
+                from message in context.Set<RetainedWhatsAppMessageEntity>()
+                join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
+                where message.ChatId == principalChatId
+                select new { message.ProviderMessageId, link.CaseId, link.LinkReason, message.TriageDisposition })
+                .ToDictionaryAsync(row => row.ProviderMessageId);
+            Assert.Equal(4, links.Count);
+            Assert.Equal(principalsCase, links["m-principal"].CaseId);
+            Assert.Equal("image_on_case", links["m-principal"].LinkReason);
+            Assert.Equal("image_correspondence", links["just-before"].LinkReason);
+            Assert.Equal(principalsCase, links["marked-nearby"].CaseId);
+            Assert.Equal("NoCaseNeeded", links["marked-nearby"].TriageDisposition);
+            Assert.Equal(otherPrincipalsCase, links["standing"].CaseId);
+            Assert.DoesNotContain("outside", links.Keys);
+        }
         Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
     }
 
@@ -3410,7 +3446,7 @@ public sealed class ImageIntakePersistenceTests
             CancellationToken.None));
     }
 
-    private static async Task<(IntakeWebApplicationFactory Factory, IServiceProvider Services, ImageIntakeDetail Detail)>
+    internal static async Task<(IntakeWebApplicationFactory Factory, IServiceProvider Services, ImageIntakeDetail Detail)>
         RegisteredRecordAsync(string key, TimeProvider? clock = null)
     {
         var factory = new IntakeWebApplicationFactory(
@@ -3483,7 +3519,7 @@ public sealed class ImageIntakePersistenceTests
             CancellationToken.None);
     }
 
-    private static async Task<CaseEditLease> ClaimLeaseAsync(
+    internal static async Task<CaseEditLease> ClaimLeaseAsync(
         IServiceProvider services,
         Guid caseId,
         ActionActor actor,

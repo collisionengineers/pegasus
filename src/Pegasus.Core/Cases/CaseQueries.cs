@@ -222,6 +222,10 @@ public sealed record CaseHistoryEntry(
     /// </summary>
     public Guid EntryId { get; init; }
 
+    /// <summary>On a merged record's note, the record that still owns it.</summary>
+    public Guid? ImageIntakeId { get; init; }
+    public string? ImageIntakeReference { get; init; }
+
     /// <summary>The member of staff did it through their connector.</summary>
     public bool ViaConnector { get; init; }
 
@@ -675,7 +679,7 @@ public interface ICaseQueryStore
 
     /// <summary>
     /// Reads the Notes section's two tabs, each newest first and
-    /// <see cref="CaseTimelinePage.Size"/> at a time: the Case notes, and
+    /// <see cref="CaseTimelinePage.Size"/> at a time: the Case and merged Vehicle images notes, and
     /// every other entry of the timeline. A page past the end reads the last.
     /// </summary>
     Task<CaseTimeline> ListTimelineAsync(

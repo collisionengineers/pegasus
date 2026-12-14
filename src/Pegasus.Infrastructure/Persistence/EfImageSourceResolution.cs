@@ -18,7 +18,7 @@ internal sealed record ResolvedBurstMessage(
     string? SenderPhoneNormalized);
 
 /// <summary>The retained, unrevoked chat the record shows. A triage mark is immaterial.</summary>
-internal sealed record IntakeChatWindow(Guid ChatId, DateTimeOffset From, DateTimeOffset Through, Guid[] Members)
+internal sealed record IntakeChatWindow(Guid ChatId, DateTimeOffset From, DateTimeOffset Through, HashSet<Guid> Members)
 {
     public IQueryable<RetainedWhatsAppMessageEntity> Messages(PegasusDbContext context) =>
         context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
@@ -75,26 +75,40 @@ internal static class EfImageSourceResolution
                 message.SenderPhoneNormalized))
             .ToListAsync(cancellationToken);
 
-        var anchors = firstIds
-            .Select(firstId => rows.FirstOrDefault(message => message.Id == firstId))
-            .Where(message => message is { RevokedAtUtc: null })
-            .Select(message => message!)
-            .ToArray();
-        if (anchors.Length == 0)
-        {
-            return [];
-        }
-
-        var anchorIds = anchors.Select(message => message.Id).ToHashSet();
-        var chats = anchors.Select(message => message.ChatId).ToHashSet();
+        var anchors = rows.Where(message => message.RevokedAtUtc is null).ToDictionary(message => message.Id);
+        var first = firstIds.ToHashSet();
         return [.. rows
-            .Where(message => anchorIds.Contains(message.Id)
-                || (message.MediaBurstKey is { } key
-                    && tokens.Contains(key)
-                    && message.RevokedAtUtc == null
-                    && chats.Contains(message.ChatId)))
+            .Where(message => message.RevokedAtUtc is null
+                && (first.Contains(message.Id)
+                    || (message.MediaBurstKey is { } key
+                        && WhatsAppBurstIntake.TryReadFirstMessageId(key, out var id)
+                        && anchors.TryGetValue(id, out var anchor)
+                        && message.ChatId == anchor.ChatId)))
             .OrderBy(message => message.TimestampUtc)
             .ThenBy(message => message.Id)];
+    }
+
+    /// <summary>Resolve record sources together without letting one burst supply another's anchor.</summary>
+    internal static async Task<Dictionary<Guid, ResolvedBurstMessage[]>> BurstsAsync(
+        PegasusDbContext context,
+        IReadOnlyDictionary<Guid, string[]> byRecord,
+        CancellationToken cancellationToken)
+    {
+        var all = byRecord.Values.SelectMany(tokens => tokens).Distinct(StringComparer.Ordinal).ToArray();
+        var resolved = await ResolveAsync(context, all, cancellationToken);
+        var result = new Dictionary<Guid, ResolvedBurstMessage[]>();
+        foreach (var (id, tokens) in byRecord)
+        {
+            var anchors = tokens.Select(token =>
+                WhatsAppBurstIntake.TryReadFirstMessageId(token, out var first) ? first : Guid.Empty).ToHashSet();
+            var burst = resolved.Where(message => anchors.Contains(message.Id)
+                || (message.MediaBurstKey is { } key && tokens.Contains(key, StringComparer.Ordinal))).ToArray();
+            if (burst.Length > 0)
+            {
+                result.Add(id, burst.Where(message => message.ChatId == burst[0].ChatId).ToArray());
+            }
+        }
+        return result;
     }
 
     internal static async Task<IntakeChatWindow?> WindowAsync(
@@ -117,38 +131,56 @@ internal static class EfImageSourceResolution
         ResolvedBurstMessage[] chatBurst,
         CancellationToken cancellationToken)
     {
-        // Before every burst member is marked, ResolveAsync may return only
-        // the anchored first row. Any remaining canonical member tokens of
-        // that anchored burst carry their actual image time on their
-        // WhatsApp intake receipts (unique index on channel + token), so
-        // the ±15-minute window is still measured from the actual last image.
-        var markedTokens = chatBurst
-            .Where(message => !string.IsNullOrWhiteSpace(message.MediaBurstKey))
-            .Select(message => message.MediaBurstKey!)
-            .ToHashSet(StringComparer.Ordinal);
-        var anchorIds = chatBurst.Select(message => message.Id).ToHashSet();
-        var missingTokens = tokens
-            .Where(token => !markedTokens.Contains(token)
-                && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstId)
-                && anchorIds.Contains(firstId)
-                && !string.Equals(token, WhatsAppBurstIntake.GroupToken(firstId), StringComparison.Ordinal))
-            .ToArray();
-        var burstTimes = chatBurst.Select(message => message.TimestampUtc).ToList();
-        if (missingTokens.Length > 0)
-        {
-            var whatsappChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
-            var receiptTimes = await context.IntakeReceipts
-                .AsNoTracking()
-                .Where(receipt => receipt.SourceChannel == whatsappChannel
-                    && missingTokens.Contains(receipt.ExternalReceiptToken))
-                .Select(receipt => receipt.ReceivedAtUtc)
-                .ToListAsync(cancellationToken);
-            burstTimes.AddRange(receiptTimes);
-        }
+        var missing = MissingTokens(tokens, chatBurst);
+        var times = await ReceiptTimesAsync(context, missing, cancellationToken);
+        return Window(chatBurst, times.Values);
+    }
 
-        var windowFrom = burstTimes.Min() - ImageIntakeSource.CorrespondenceWindow;
-        var windowTo = burstTimes.Max() + ImageIntakeSource.CorrespondenceWindow;
-        return new(chatBurst[0].ChatId, windowFrom, windowTo, [.. anchorIds]);
+    internal static async Task<Dictionary<Guid, IntakeChatWindow>> WindowsAsync(
+        PegasusDbContext context,
+        IReadOnlyDictionary<Guid, string[]> byRecord,
+        CancellationToken cancellationToken)
+    {
+        var bursts = await BurstsAsync(context, byRecord, cancellationToken);
+        var missing = bursts.ToDictionary(pair => pair.Key, pair => MissingTokens(byRecord[pair.Key], pair.Value));
+        var times = await ReceiptTimesAsync(context, missing.Values.SelectMany(keys => keys).Distinct().ToArray(),
+            cancellationToken);
+        return bursts.ToDictionary(pair => pair.Key, pair => Window(pair.Value,
+            missing[pair.Key].Where(times.ContainsKey).Select(key => times[key])));
+    }
+
+    // A burst published before all of its messages are marked still spans
+    // the actual image times. Only the anchored burst's own receipts count.
+    private static string[] MissingTokens(IReadOnlyCollection<string> tokens, ResolvedBurstMessage[] chatBurst)
+    {
+        var marked = chatBurst.Select(message => message.MediaBurstKey).ToHashSet(StringComparer.Ordinal);
+        var members = chatBurst.Select(message => message.Id).ToHashSet();
+        return tokens.Where(token => !marked.Contains(token)
+            && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var first)
+            && members.Contains(first)
+            && !string.Equals(token, WhatsAppBurstIntake.GroupToken(first), StringComparison.Ordinal)).ToArray();
+    }
+
+    private static async Task<Dictionary<string, DateTimeOffset>> ReceiptTimesAsync(
+        PegasusDbContext context, string[] missing, CancellationToken cancellationToken)
+    {
+        if (missing.Length == 0)
+        {
+            return [];
+        }
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        return await context.IntakeReceipts.AsNoTracking()
+            .Where(receipt => receipt.SourceChannel == whatsapp && missing.Contains(receipt.ExternalReceiptToken))
+            .ToDictionaryAsync(receipt => receipt.ExternalReceiptToken, receipt => receipt.ReceivedAtUtc, cancellationToken);
+    }
+
+    private static IntakeChatWindow Window(ResolvedBurstMessage[] chatBurst, IEnumerable<DateTimeOffset> receiptTimes)
+    {
+        var times = chatBurst.Select(message => message.TimestampUtc).Concat(receiptTimes).ToArray();
+        return new(chatBurst[0].ChatId,
+            times.Min() - ImageIntakeSource.CorrespondenceWindow,
+            times.Max() + ImageIntakeSource.CorrespondenceWindow,
+            chatBurst.Select(message => message.Id).ToHashSet());
     }
 
     internal static async Task<string[]> MemberTokensAsync(

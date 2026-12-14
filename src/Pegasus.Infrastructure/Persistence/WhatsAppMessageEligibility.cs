@@ -36,10 +36,7 @@ internal static class WhatsAppMessageEligibility
             return [];
         }
 
-        var ids = JsonSerializer.Serialize(messageIds.Distinct().ToArray());
-        var query = context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
-            "SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN (SELECT value FROM OPENJSON(@ids))",
-            new SqlParameter("ids", System.Data.SqlDbType.NVarChar, -1) { Value = ids });
+        var query = Locked(context, messageIds);
         if (!track)
         {
             query = query.AsNoTracking();
@@ -47,6 +44,17 @@ internal static class WhatsAppMessageEligibility
 
         return await query.ToDictionaryAsync(message => message.Id, cancellationToken);
     }
+
+    // A batch association needs only the identities and timestamps, not
+    // the thumbnails and text the interactive commands also use.
+    internal static IQueryable<RetainedWhatsAppMessageEntity> Locked(
+        PegasusDbContext context, IReadOnlyCollection<Guid> messageIds) =>
+        context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
+            "SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN (SELECT value FROM OPENJSON(@ids))",
+            new SqlParameter("ids", System.Data.SqlDbType.NVarChar, -1)
+            {
+                Value = JsonSerializer.Serialize(messageIds.Distinct().ToArray())
+            });
 
     /// <summary>Which of the chats the chat list shows by default: not one the audit called private or CE internal.</summary>
     internal static async Task<HashSet<Guid>> ShownChatIdsAsync(

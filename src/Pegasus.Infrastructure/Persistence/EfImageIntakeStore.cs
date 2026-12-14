@@ -975,50 +975,6 @@ public sealed class EfImageIntakeStore(
         return ordered.Distinct().ToArray();
     }
 
-    /// <summary>
-    /// The Case a completed merge put this receipt's photographs on, or null:
-    /// the Image intake whose state is merged and whose receipts (its origin
-    /// and its registered group members, the set the gallery shows) include
-    /// this receipt. An active receipt association alone is not evidence, as
-    /// the pairing writes one per member before a merge that can still fail
-    /// or give way; and a later reversal of the association changes nothing,
-    /// because the merge is where the photographs were filed.
-    /// </summary>
-    internal static async Task<Guid?> FindMergedCaseAsync(
-        PegasusDbContext context,
-        Guid receiptId,
-        CancellationToken cancellationToken)
-    {
-        // The receipt is a record's origin, or the processed receipt of a
-        // group member: the latest evaluation of the member's staged receipt.
-        var groupIds = await (
-                from evaluation in context.IntakeEvaluations.AsNoTracking()
-                where evaluation.ProcessedReceiptId == receiptId
-                join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
-                    on evaluation.StagedReceiptId equals member.StagedReceiptId
-                select (Guid?)member.GroupId)
-            .Distinct()
-            .ToArrayAsync(cancellationToken);
-        var candidates = await context.ImageIntakes.AsNoTracking()
-            .Where(item => item.LifecycleState == ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase)
-                && item.MergedIntoCaseId != null
-                && (item.OriginReceiptId == receiptId
-                    || (item.SubmissionGroupId != null && groupIds.Contains(item.SubmissionGroupId))))
-            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId, item.MergedIntoCaseId })
-            .ToArrayAsync(cancellationToken);
-        foreach (var candidate in candidates)
-        {
-            var receipts = await ResolveOrderedImageReceiptIdsAsync(
-                context, candidate.OriginReceiptId, candidate.SubmissionGroupId, cancellationToken);
-            if (receipts.Contains(receiptId))
-            {
-                return candidate.MergedIntoCaseId;
-            }
-        }
-
-        return null;
-    }
-
     public async Task EnsureRegisteredReceiptDecisionAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken)
@@ -1391,6 +1347,7 @@ public sealed class EfImageIntakeStore(
         ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
 
         string? caseReference = null;
+        Guid[] memberIds = [];
         CaseMutationGuard? mergeAuthority = null;
         if (caseId is { } targetCaseId)
         {
@@ -1401,7 +1358,7 @@ public sealed class EfImageIntakeStore(
             caseAuthority.RequireMutable(anyLifecycleState: true);
 
             var images = await ListImagesAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
-            var memberIds = images.Select(image => image.ReceiptId).Prepend(entity.OriginReceiptId).Distinct().ToArray();
+            memberIds = images.Select(image => image.ReceiptId).Prepend(entity.OriginReceiptId).Distinct().ToArray();
             var associations = await context.IntakeManualAssociations.AsNoTracking()
                 .Where(item => memberIds.Contains(item.IntakeReceiptId)).ToArrayAsync(cancellationToken);
             // The recorded association owns the decision, not the actor running
@@ -1483,6 +1440,12 @@ public sealed class EfImageIntakeStore(
         var foldWaitsForAFolder = false;
         if (caseId is { } linkedCaseId)
         {
+            if (ParseChannel(entity.SourceChannel) == IntakeSourceChannel.WhatsApp)
+            {
+                await EfWhatsAppCaseAssociationStore.LinkAtMergeAsync(
+                    context, linkedCaseId, memberIds, now, cancellationToken);
+            }
+
             // Fold the image-case Box folder into the paired case through the
             // same durable outbox that created it: the transition commits here
             // regardless of Box availability, and the queued work moves the
