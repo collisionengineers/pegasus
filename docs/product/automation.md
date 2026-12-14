@@ -238,6 +238,10 @@ and other Case work.
   login. Glass's has its own scope, so a grant can hold casework without acting
   in Glass's. Get valuation uses Pegasus's own valuation account and is not a
   session.
+- `pegasus_work_centre_list` reads the four Work Centre tabs for a staff
+  connector, using the page's ordering, columns, record ids and paging.
+  It does not mark the person's New cases visit. The service Automation Actor
+  does not have the staff application's access right and is refused.
 - Every staff casework act has a tool, for a connector and for the Automation
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
@@ -251,7 +255,8 @@ and other Case work.
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
-  answer again. Read tools say what is offered (`canDismiss` on an
+  answer again, except Triage note, finding, response-evidence and state
+  replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
@@ -320,9 +325,12 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key, and a repeat with the same key and
-  details replays the first answer. Writes take the version the caller
-  observed; a stale version is refused and nothing is written.
+- Every change takes an operation key. Document add, Mark report sent, and
+  Triage note, finding, response-evidence and state changes check an identical
+  repeat before claiming a one-command lease; a changed request with the same
+  key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
+  own replay check. A new write with a stale version is refused and nothing
+  is written.
 - A write given no edit lease token claims the record's lease through the
   same Core port as staff, runs its one command and releases it. While
   another editor holds the record, or the expected version is newer than the

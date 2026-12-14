@@ -59,6 +59,7 @@ internal sealed class TriageMcpTools(
     IAssignTriage assign,
     UnassignTriage unassign,
     AddTriageNote addNote,
+    FindTriageReplay findReplay,
     ICaseEngineerChoices engineerChoices,
     Pegasus.Web.Presentation.OneCommandEdit leases,
     AutomationMcpAuditor auditor)
@@ -66,7 +67,8 @@ internal sealed class TriageMcpTools(
     private const string TriageIdDescription = "The Triage Case identifier (caseId from pegasus_triage_list).";
     private const string VersionDescription = "The Triage version the caller observed; a stale value fails closed.";
     private const string ReasonDescription = "Why, for the Triage history (at most 500 characters).";
-    private const string LeaseDescription = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the Triage lease for this one command.";
+    private const string HeldLeaseDescription = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the Triage lease for this one command.";
+    private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Lists a bounded page of Triage records. Each item carries the Triage Case id, its t. reference, state and version.")]
@@ -139,7 +141,8 @@ internal sealed class TriageMcpTools(
         [Description(LeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_await_information", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => awaitInformation.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken), cancellationToken);
+            (actor, key, token) => awaitInformation.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken), cancellationToken,
+            async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, AwaitTriageInformation.Reason), TriageState.AwaitingInformation, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_record_finding", Title = "Record Triage finding", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Records a Triage finding (roadworthiness and/or assessment) with a reason. Name supersedesFindingId to supersede an earlier finding instead of adding one; the earlier finding stays in history.")]
@@ -157,7 +160,8 @@ internal sealed class TriageMcpTools(
             (actor, key, token) => supersedesFindingId is { } supersedes
                 ? supersedeFinding.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason, roadworthiness, assessment, AutomationMcpErrors.RequireId(supersedes, "superseded finding identifier")) { EditLeaseToken = token }, cancellationToken)
                 : recordFinding.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason, roadworthiness, assessment, null) { EditLeaseToken = token }, cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            async (actor, key) => await findReplay.FindingAsync(new(caseId, expectedVersion, actor, key, reason, roadworthiness, assessment, supersedesFindingId), cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_response_evidence", Title = "Link or unlink Triage response evidence", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Link attaches exact sent evidence (and the poll outcome it answers) to the Triage as its response; Unlink detaches that evidence. The candidates are listed by pegasus_triage_get.")]
@@ -186,7 +190,10 @@ internal sealed class TriageMcpTools(
                 {
                     await unlinkResponse.ExecuteAsync(new(caseId, sentEvidenceId, expectedVersion, actor, key, reason) { EditLeaseToken = token }, cancellationToken);
                 }
-            }, cancellationToken);
+            }, cancellationToken,
+            async (actor, key) => parsedAction == TriageLinkAction.Link
+                ? await findReplay.LinkAsync(new(caseId, AutomationMcpErrors.RequireId(pollOutcomeId ?? throw new McpException("Link needs the pollOutcomeId the evidence answers."), "poll outcome identifier"), sentEvidenceId, expectedVersion, actor, key, reason), cancellationToken) is not null
+                : await findReplay.UnlinkAsync(new(caseId, sentEvidenceId, expectedVersion, actor, key, reason), cancellationToken) is not null);
     }
 
     [McpServerTool(Name = "pegasus_triage_complete", Title = "Complete Triage", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -198,7 +205,8 @@ internal sealed class TriageMcpTools(
         [Description(LeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_complete", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => complete.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken), cancellationToken);
+            (actor, key, token) => complete.ExecuteAsync(new(caseId, expectedVersion, actor, key) { EditLeaseToken = token }, cancellationToken), cancellationToken,
+            async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, CompleteTriage.Reason), TriageState.Completed, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_cancel", Title = "Cancel Triage", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Cancels the Triage with a reason. A cancelled Triage can be reopened.")]
@@ -210,7 +218,8 @@ internal sealed class TriageMcpTools(
         [Description(LeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_cancel", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => cancel.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason) { EditLeaseToken = token }, cancellationToken), cancellationToken);
+            (actor, key, token) => cancel.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason) { EditLeaseToken = token }, cancellationToken), cancellationToken,
+            async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, reason), TriageState.Cancelled, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_reopen", Title = "Reopen Triage", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Reopens a completed or cancelled Triage with a reason.")]
@@ -222,7 +231,8 @@ internal sealed class TriageMcpTools(
         [Description(LeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_reopen", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => reopen.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason) { EditLeaseToken = token }, cancellationToken), cancellationToken);
+            (actor, key, token) => reopen.ExecuteAsync(new(caseId, expectedVersion, actor, key, reason) { EditLeaseToken = token }, cancellationToken), cancellationToken,
+            async (actor, key) => await findReplay.StateAsync(new(caseId, expectedVersion, actor, key, reason), TriageState.Open, cancellationToken) is not null);
 
     [McpServerTool(Name = "pegasus_triage_case_link", Title = "Link or unlink Triage and instruction Case", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Link joins the Triage to the instruction Case it belongs with; Unlink separates them. Both records change, so both versions are checked.")]
@@ -234,7 +244,7 @@ internal sealed class TriageMcpTools(
         [Description("The instruction Case version the caller observed; a stale value fails closed.")] long expectedCaseVersion,
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description(LeaseDescription)] string? editLeaseToken = null,
+        [Description(HeldLeaseDescription)] string? editLeaseToken = null,
         [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool holds the Case lease for this one command.")] string? caseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
@@ -270,7 +280,7 @@ internal sealed class TriageMcpTools(
         [Description("Assign or Unassign.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("Assign only: the staff identifier of an enabled member of staff, from pegasus_vocabulary_get staff.")] Guid? assigneeId = null,
-        [Description(LeaseDescription)] string? editLeaseToken = null,
+        [Description(HeldLeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         var parsedAction = AutomationMcpErrors.ParseName<TriageAssignAction>(action, "action must be Assign or Unassign.");
@@ -311,7 +321,9 @@ internal sealed class TriageMcpTools(
         [Description(LeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_note_add", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => addNote.ExecuteAsync(new(caseId, expectedVersion, actor, key, note) { EditLeaseToken = token }, cancellationToken), cancellationToken);
+            (actor, key, token) => addNote.ExecuteAsync(new(caseId, expectedVersion, actor, key, note) { EditLeaseToken = token }, cancellationToken),
+            cancellationToken,
+            async (actor, key) => await addNote.FindReplayAsync(new(caseId, expectedVersion, actor, key, note), cancellationToken) is not null);
 
     private async Task<TriageDetailToolResult> MutateAsync(
         string tool,
@@ -320,24 +332,30 @@ internal sealed class TriageMcpTools(
         string operationKey,
         string? editLeaseToken,
         Func<ActionActor, string, string, Task> action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<ActionActor, string, Task<bool>>? hasReplay = null)
     {
         return await auditor.CallAsync(tool, AutomationMcpAuditor.Resource(caseId), operationKey,
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "Triage identifier");
-                await leases.RunTriageAsync(
-                    caseId,
-                    expectedVersion,
-                    editLeaseToken,
-                    context.Actor,
-                    key,
-                    async token =>
-                    {
-                        await action(context.Actor, key, token);
-                        return true;
-                    },
-                    cancellationToken);
+                if (!string.IsNullOrWhiteSpace(editLeaseToken)
+                    || hasReplay is null
+                    || !await hasReplay(context.Actor, key))
+                {
+                    await leases.RunTriageAsync(
+                        caseId,
+                        expectedVersion,
+                        editLeaseToken,
+                        context.Actor,
+                        key,
+                        async token =>
+                        {
+                            await action(context.Actor, key, token);
+                            return true;
+                        },
+                        cancellationToken);
+                }
                 var detail = await getTriage.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
                     ?? throw new McpException("The updated Triage record was not found.");
                 return new TriageDetailToolResult(

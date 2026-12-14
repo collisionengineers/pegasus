@@ -312,6 +312,7 @@ public static class DependencyInjection
         services.AddScoped<ITriageCasePairing, TriageCasePairing>();
         services.AddScoped<IAssignTriage, AssignTriage>();
         services.AddScoped<AddTriageNote>();
+        services.AddScoped<FindTriageReplay>();
         services.AddScoped<UnassignTriage>();
         services.AddScoped<IAwaitTriageInformation, AwaitTriageInformation>();
         services.AddScoped<IRecordTriageFinding, RecordTriageFinding>();
