@@ -67,7 +67,8 @@ internal sealed class TriageMcpTools(
     private const string TriageIdDescription = "The Triage Case identifier (caseId from pegasus_triage_list).";
     private const string VersionDescription = "The Triage version the caller observed; a stale value fails closed.";
     private const string ReasonDescription = "Why, for the Triage history (at most 500 characters).";
-    private const string LeaseDescription = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the Triage lease for this one command. An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
+    private const string HeldLeaseDescription = "Edit lease token from pegasus_edit_begin for multi-step work, presented on every write until pegasus_edit_end; omit it and the tool holds the Triage lease for this one command.";
+    private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
 
     [McpServerTool(Name = "pegasus_triage_list", Title = "List Triage work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Lists a bounded page of Triage records. Each item carries the Triage Case id, its t. reference, state and version.")]
@@ -243,7 +244,7 @@ internal sealed class TriageMcpTools(
         [Description("The instruction Case version the caller observed; a stale value fails closed.")] long expectedCaseVersion,
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description(LeaseDescription)] string? editLeaseToken = null,
+        [Description(HeldLeaseDescription)] string? editLeaseToken = null,
         [Description("The instruction Case's edit lease token from pegasus_edit_begin; omit it and the tool holds the Case lease for this one command.")] string? caseEditLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
@@ -279,7 +280,7 @@ internal sealed class TriageMcpTools(
         [Description("Assign or Unassign.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("Assign only: the staff identifier of an enabled member of staff, from pegasus_vocabulary_get staff.")] Guid? assigneeId = null,
-        [Description(LeaseDescription)] string? editLeaseToken = null,
+        [Description(HeldLeaseDescription)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         var parsedAction = AutomationMcpErrors.ParseName<TriageAssignAction>(action, "action must be Assign or Unassign.");
