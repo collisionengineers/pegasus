@@ -222,6 +222,7 @@ internal static partial class CaseWebTestSupport
             SetDocumentTypeCommand command,
             CancellationToken cancellationToken)
         {
+            DocumentTypePolicy.Validate(command);
             ThrowNextFailure();
             DocumentTypeChanges.Add(command);
             ConsumeLease();

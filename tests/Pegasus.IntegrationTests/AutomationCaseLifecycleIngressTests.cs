@@ -1271,8 +1271,11 @@ public sealed class AutomationCaseLifecycleIngressTests
         using (var toolsResponse = await PostMcpAsync(client, token, ToolsListPayload(50)))
         {
             using var tools = await ReadJsonRpcAsync(toolsResponse);
-            var documentAction = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
-                .Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_action");
+            var available = tools.RootElement.GetProperty("result").GetProperty("tools");
+            var documentAction = available.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_action");
+            var documentAdd = available.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_add");
+            Assert.DoesNotContain("EngineerReport", documentAction.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain("EngineerReport", documentAdd.GetRawText(), StringComparison.Ordinal);
             Assert.Contains(listed, documentAction.GetProperty("description").GetString(), StringComparison.Ordinal);
             Assert.Contains(
                 listed,
@@ -1283,6 +1286,15 @@ public sealed class AutomationCaseLifecycleIngressTests
 
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
         var versionId = await VersionIdAsync(mcpFactory, occurrenceId);
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(58, "pegasus_document_add", new
+        {
+            caseId, fileName = "report.pdf", mediaType = "application/pdf", semanticRole = "EngineerReport",
+            expectedCaseVersion = version, operationKey = "mcp:add-retired", contentBase64 = "JVBERi0="
+        })))
+        {
+            Assert.Contains("The document semantic role is not recognized.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
         foreach (var (rpcId, arguments, refusal) in new (int, object, string)[]
         {
             (51, new { caseId, expectedVersion = version, operationKey = "mcp:type-no-reason", action = "set_type",
@@ -1293,6 +1305,8 @@ public sealed class AutomationCaseLifecycleIngressTests
                 occurrenceId, versionId, semanticRole = "OriginalSource", reason }, "The set_type action needs semanticRole"),
             (54, new { caseId, expectedVersion = version, operationKey = "mcp:type-no-version", action = "set_type",
                 occurrenceId, semanticRole = "Other", reason }, "The set_type action needs versionId."),
+            (59, new { caseId, expectedVersion = version, operationKey = "mcp:type-retired", action = "set_type",
+                occurrenceId, versionId, semanticRole = "EngineerReport", reason }, "The set_type action needs semanticRole"),
         })
         {
             using var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_document_action", arguments));

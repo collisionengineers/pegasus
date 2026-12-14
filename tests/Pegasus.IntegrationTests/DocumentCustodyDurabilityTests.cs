@@ -800,6 +800,8 @@ public sealed class DocumentCustodyDurabilityTests
         var candidate = await EstimateCandidateAsync(database, occurrenceId);
         var reading = new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, "WVWZZZ1KZAW000001", 24534, "miles");
 
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => RecordReadingAsync(
+            database, candidate, reading with { HeaderType = DocumentSemanticRole.EngineerReport }));
         await RecordReadingAsync(database, candidate, reading);
         await RecordReadingAsync(database, candidate, reading);
 
@@ -1798,6 +1800,10 @@ public sealed class DocumentCustodyDurabilityTests
                 lease.Version,
                 lease.Token);
 
+            var retired = await CommandAsync(document, DocumentSemanticRole.EngineerReport);
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                store.SetDocumentTypeAsync(retired, read: null, CancellationToken.None));
+
             foreach (var refused in new[]
             {
                 await CommandAsync(otherCaseDocument, DocumentSemanticRole.ExternalEstimate),
@@ -2035,6 +2041,8 @@ public sealed class DocumentCustodyDurabilityTests
             }
 
             var retyped = await AddCommandAsync("retyped.pdf");
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => addDocument.ExecuteAsync(
+                retyped with { SemanticRole = DocumentSemanticRole.EngineerReport }, CancellationToken.None));
             var retypedAdd = await addDocument.ExecuteAsync(retyped, CancellationToken.None);
             var typeLease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
             await scope.ServiceProvider.GetRequiredService<ISetDocumentType>().ExecuteAsync(
@@ -2044,6 +2052,18 @@ public sealed class DocumentCustodyDurabilityTests
 
             var marked = await AddCommandAsync("marked.pdf");
             var markedAdd = await addDocument.ExecuteAsync(marked, CancellationToken.None);
+
+            // A file stored before Engineer report was withdrawn can still be read, marked and replayed.
+            await using (var before = await database.CreateContextAsync())
+            {
+                var occurrence = await before.Set<DocumentOccurrenceEntity>()
+                    .SingleAsync(item => item.Id == markedAdd.Occurrence.Id);
+                occurrence.SemanticRole = DocumentSemanticRole.EngineerReport;
+                await before.SaveChangesAsync();
+            }
+            marked = marked with { SemanticRole = DocumentSemanticRole.EngineerReport };
+            var earlier = await addDocument.FindReplayAsync(marked, CancellationToken.None);
+            Assert.Equal(DocumentSemanticRole.EngineerReport, earlier?.Occurrence.SemanticRole);
             var markLease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
             await scope.ServiceProvider.GetRequiredService<IMarkAsOriginalReportStore>().MarkAsOriginalReportAsync(
                 new(caseId, markLease.Version, actor, $"original-report-replay:{Guid.NewGuid():N}", markLease.Token,
@@ -2060,6 +2080,7 @@ public sealed class DocumentCustodyDurabilityTests
                 var replay = await addDocument.ExecuteAsync(command, CancellationToken.None);
                 Assert.True(replay.IsReplay);
                 Assert.Equal(added.Occurrence.Id, replay.Occurrence.Id);
+                Assert.Equal(current, replay.Occurrence.SemanticRole);
                 // The type it has now is not the type the add filed, so it conflicts too.
                 foreach (var role in new[] { DocumentSemanticRole.Correspondence, current })
                 {

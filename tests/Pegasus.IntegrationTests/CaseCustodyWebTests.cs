@@ -293,7 +293,7 @@ public sealed class CaseCustodyWebTests
 
     /// <summary>
     /// Change type on a Documents row: while editing, a row offers the button and its dialog, whose
-    /// choices are Core's for that row and never Audit report; the dialog
+    /// choices are Core's for that row. A withdrawn type is refused. The dialog
     /// posts the type and a reason under the session's lease and comes back
     /// to Files with the session kept.
     /// </summary>
@@ -328,11 +328,31 @@ public sealed class CaseCustodyWebTests
                 dialog,
                 StringComparison.Ordinal);
         }
-        // Audit report is Mark as original report's alone; a PDF cannot
-        // be an Image; the type the row has is not offered.
-        foreach (var absent in new[] { DocumentSemanticRole.AuditReport, DocumentSemanticRole.Image, DocumentSemanticRole.Other, DocumentSemanticRole.OriginalSource })
+        // Mark as original report owns Audit report. A PDF cannot be
+        // an Image. The current type and the retired type are absent.
+        foreach (var absent in new[]
+        {
+            DocumentSemanticRole.AuditReport, DocumentSemanticRole.EngineerReport,
+            DocumentSemanticRole.Image, DocumentSemanticRole.Other, DocumentSemanticRole.OriginalSource
+        })
         {
             Assert.DoesNotContain($"<option value=\"{absent}\">", dialog, StringComparison.Ordinal);
+        }
+
+        using (var refused = await workspace.PostAsync(
+            "Custody?handler=SetDocumentType",
+            workspace.MutationForm(
+                "set-document-type-retired",
+                "Filed as the wrong type.",
+                ("occurrenceId", occurrenceId.ToString("D")),
+                ("versionId", versionId.ToString("D")),
+                ("semanticRole", "EngineerReport"))))
+        {
+            AssertPrg(refused, store.CaseId);
+            Assert.Empty(store.DocumentTypeChanges);
+            var unchanged = await workspace.GetWorkspaceAsync();
+            Assert.Contains("role=\"alert\"", unchanged, StringComparison.Ordinal);
+            Assert.Equal(store.LeaseToken, InputValue(unchanged, "editLeaseToken"));
         }
 
         using var changed = await workspace.PostAsync(
