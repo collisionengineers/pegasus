@@ -4564,7 +4564,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
                     size = file.Value.Bytes.LongLength,
                     parent = new { id = HoldingFolderId }
                 }).ToArray();
-                return Json(new { entries });
+                return Json(new { total_count = entries.Length, entries });
             }
 
             if (request.Method == HttpMethod.Post && path == "/api/2.0/files/content")

@@ -27,6 +27,17 @@ public abstract partial class UploadReviewPageModel(
     protected bool PictureOmitted(Guid stagedReceiptId) =>
         Pictures.Any(item => item.StagedReceiptId == stagedReceiptId && !item.Overridden);
 
+    /// <summary>
+    /// Whether an attached receipt still carries a selected image whose Case
+    /// custody is not confirmed — including a picture left out as already on
+    /// the Case. Status polls do not query <c>CaseImageFilings</c>, so they
+    /// omit the row label until the full reload brings the notice.
+    /// </summary>
+    protected static bool HasUnconfirmedImage(IntakeReceipt? receipt) =>
+        receipt is not null
+        && InstructionEvidenceImages.Select(receipt.AssetRecords)
+            .Any(asset => asset.CustodyState != IncomingArtifactCustodyState.Confirmed);
+
     protected bool AwaitsCustody(IntakeReceipt? receipt) =>
         UploadReviewFile.AwaitsCustody(receipt, Pictures);
 

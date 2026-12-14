@@ -288,6 +288,104 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.DoesNotContain("1 of 2 files processed", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task TheStatusCallNeverLabelsALeftOutDuplicatePictureAsAddedAndReadsNoFilings()
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"),
+            commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "DUP-POLL-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, Pegasus.Core.Custody.ExternalWorkKinds.CreateCaseCustody);
+
+        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        byte[] photoOne = [.. png, 1];
+        byte[] photoTwo = [.. png, 2];
+
+        var firstForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var prior = await IntakeWebDriver.PostUploadAsync(
+            client, firstForm.AntiforgeryToken, "photo-1.png", "image/png", photoOne,
+            firstForm.ExternalReceiptToken, declaredCaseId: caseId);
+        await IntakeWebDriver.ProcessQueuedAsync(factory, prior);
+
+        var groupForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client,
+            groupForm.AntiforgeryToken,
+            groupForm.ExternalReceiptToken,
+            [("photo-1.png", "image/png", photoOne), ("photo-2.png", "image/png", photoTwo)],
+            declaredCaseId: caseId);
+        Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+
+        Guid duplicateStagedId;
+        Guid secondStagedId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId, CancellationToken.None))!;
+            duplicateStagedId = group.Members.Single(member => member.SourceFileName == "photo-1.png").StagedReceiptId;
+            secondStagedId = group.Members.Single(member => member.SourceFileName == "photo-2.png").StagedReceiptId;
+            var processor = IntakeWebDriver.CreateProcessor(scope.ServiceProvider);
+            Assert.Equal(
+                QueuedIntakeProcessingOutcome.Completed,
+                await processor.ExecuteAsync(duplicateStagedId, CancellationToken.None));
+        }
+
+        // While the second picture is still queued, the status poll must not query
+        // CaseImageFilings and must never label the left-out duplicate as Added.
+        counter.Reset();
+        using (var response = await client.GetAsync(StatusAddress(groupId)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = json.RootElement;
+            Assert.True(root.GetProperty("moving").GetBoolean());
+            var members = root.GetProperty("members").EnumerateArray().ToArray();
+            var duplicateMember = Assert.Single(members, item => item.GetProperty("id").GetGuid() == duplicateStagedId);
+            Assert.Equal("complete", duplicateMember.GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, duplicateMember.GetProperty("label").ValueKind);
+            Assert.Equal(JsonValueKind.Null, duplicateMember.GetProperty("tone").ValueKind);
+            var pendingMember = Assert.Single(members, item => item.GetProperty("id").GetGuid() == secondStagedId);
+            Assert.Equal("received", pendingMember.GetProperty("state").GetString());
+            Assert.Equal(OperatorLabels.Upload.StateReceived, pendingMember.GetProperty("label").GetString());
+        }
+        Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
+
+        // The full page marks the left-out row with its notice so polling never overwrites it.
+        var midHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
+        Assert.Contains(OperatorLabels.DuplicateImageNotice, midHtml, StringComparison.Ordinal);
+        Assert.Contains("data-upload-file-notice", midHtml, StringComparison.Ordinal);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var processor = IntakeWebDriver.CreateProcessor(scope.ServiceProvider);
+            Assert.Equal(
+                QueuedIntakeProcessingOutcome.Completed,
+                await processor.ExecuteAsync(secondStagedId, CancellationToken.None));
+        }
+
+        counter.Reset();
+        using (var doneResponse = await client.GetAsync(StatusAddress(groupId)))
+        {
+            Assert.Equal(HttpStatusCode.OK, doneResponse.StatusCode);
+            using var doneJson = JsonDocument.Parse(await doneResponse.Content.ReadAsStringAsync());
+            var doneRoot = doneJson.RootElement;
+            Assert.False(doneRoot.GetProperty("moving").GetBoolean());
+            var doneMembers = doneRoot.GetProperty("members").EnumerateArray().ToArray();
+            var duplicateMember = Assert.Single(doneMembers, item => item.GetProperty("id").GetGuid() == duplicateStagedId);
+            Assert.Equal(JsonValueKind.Null, duplicateMember.GetProperty("label").ValueKind);
+            var addedMember = Assert.Single(doneMembers, item => item.GetProperty("id").GetGuid() == secondStagedId);
+            Assert.Equal(OperatorLabels.Upload.StateAdded, addedMember.GetProperty("label").GetString());
+            Assert.Equal("is-done", addedMember.GetProperty("tone").GetString());
+        }
+        Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
+    }
+
     private static string StatusAddress(Guid groupId) => $"/Upload/Group/{groupId:D}?handler=Status";
 
     private static Task<(UploadResult Upload, Guid GroupId)> UploadTwoImagesAsync(HttpClient client) =>

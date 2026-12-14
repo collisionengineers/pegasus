@@ -3924,7 +3924,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                     || path == $"/2.0/folders/{CaseBFolderId}/items"))
                 {
                     var parent = path.Contains(CaseBFolderId, StringComparison.Ordinal) ? CaseBFolderId : CaseFolderId;
-                    return Json(new { entries = files.Where(file => file.ParentId == parent).Select(FileJson) });
+                    var entries = files.Where(file => file.ParentId == parent).Select(FileJson).ToArray();
+                    return Json(new { total_count = entries.Length, entries });
                 }
                 if (request.Method == HttpMethod.Get
                     && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}") is { } found)

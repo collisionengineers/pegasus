@@ -478,7 +478,7 @@ internal sealed partial class BoxContentClient(
         CancellationToken cancellationToken)
     {
         const int pageLimit = 1000;
-        var offset = 0;
+        long offset = 0;
         var children = new List<BoxItem>();
         while (true)
         {
@@ -486,15 +486,25 @@ internal sealed partial class BoxContentClient(
                 $"folders/{Uri.EscapeDataString(parentId)}/items?fields=id,name,type,etag,file_version,size,content_type,parent&limit={pageLimit}&offset={offset}");
             using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
             using var document = await ReadSuccessJsonAsync(response, cancellationToken);
+            if (!document.RootElement.TryGetProperty("total_count", out var totalProperty)
+                || !totalProperty.TryGetInt64(out var totalCount)
+                || totalCount < 0)
+            {
+                throw new InvalidDataException("Box folder listing did not include a valid total_count.");
+            }
             var entries = document.RootElement.GetProperty("entries").EnumerateArray().ToArray();
             children.AddRange(entries
                 .Where(item => nameFilter is null || ReadString(item, "name") == nameFilter)
                 .Select(ParseItem));
-            if (entries.Length < pageLimit)
+            offset += entries.Length;
+            if (offset >= totalCount)
             {
                 break;
             }
-            offset += entries.Length;
+            if (entries.Length == 0)
+            {
+                throw new InvalidDataException("Box folder listing ended before total_count was reached.");
+            }
         }
         return children;
     }

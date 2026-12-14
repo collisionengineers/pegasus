@@ -229,6 +229,115 @@ public sealed class ImageCaseCustodyIntegrationTests
         Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync(row => row.OwnsHash));
     }
 
+    [Fact]
+    public async Task ATimedOutMoveCheckStillSavesEarlierProofUnderTheCallersToken()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+        await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+        var (caseId, root) = await SeedCaseWithFolderAsync(services, receipts[0], "IMG26022", imagesComplete: false);
+        var workId = await LinkAndMergeAsync(services, record, receipts, caseId);
+        await FailWithUnansweredMovesAsync(services, workId);
+
+        await using var db = await contexts.CreateDbContextAsync();
+        var ids = await PhotographIdsAsync(services, receipts);
+        var firstAsset = await db.IntakeAssets.AsNoTracking().SingleAsync(row => row.Id == ids[0]);
+        var locatedFileId = firstAsset.BoxFileId!;
+        var failures = new List<(Guid WorkId, Exception Exception)>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+
+        await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+            contexts,
+            new TimedOutAfterLocatingOneCustody(locatedFileId),
+            now,
+            10,
+            (id, exception) => failures.Add((id, exception)),
+            CancellationToken.None,
+            new EfQueuedCustodyProcessor.FailedImageMoveCursor(),
+            batchBudget: TimeSpan.FromSeconds(5),
+            checkLimit: TimeSpan.FromMilliseconds(50));
+
+        var failure = Assert.Single(failures);
+        Assert.Equal(workId, failure.WorkId);
+        Assert.IsAssignableFrom<OperationCanceledException>(failure.Exception);
+        var bound = await db.Set<CaseImageFilingEntity>().AsNoTracking()
+            .SingleAsync(row => row.CaseId == caseId && row.IntakeAssetId == ids[0]);
+        Assert.True(bound.OwnsHash);
+        Assert.NotNull(bound.VersionId);
+        Assert.Equal(root, (await db.IntakeAssets.AsNoTracking().SingleAsync(row => row.Id == ids[0])).BoxParentFolderId);
+        var unproved = await db.Set<CaseImageFilingEntity>().AsNoTracking()
+            .SingleAsync(row => row.CaseId == caseId && row.IntakeAssetId == ids[1]);
+        Assert.True(unproved.OwnsHash);
+        Assert.Null(unproved.VersionId);
+        Assert.NotNull(unproved.RequestFingerprint);
+    }
+
+    [Fact]
+    public async Task AlwaysTimingOutMergesRotateSoLaterFailedMergesAreNotStarved()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        foreach (var reference in new[] { "IMG26023", "IMG26024", "IMG26025" })
+        {
+            var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+            await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+            var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], reference, imagesComplete: false);
+            await FailWithUnansweredMovesAsync(services, await LinkAndMergeAsync(services, record, receipts, caseId));
+        }
+
+        await using var db = await contexts.CreateDbContextAsync();
+        var failed = await db.ExternalWorkItems.AsNoTracking().Where(row =>
+            row.Kind == ExternalWorkKinds.MergeImageCaseCustody && row.State == "failed")
+            .OrderBy(row => row.Id).ToArrayAsync();
+        Assert.Equal(3, failed.Length);
+        var roots = Path.Combine(factory.ArtifactDirectory, "custody", "cases");
+        var thirdImages = Path.Combine(roots, failed[2].ImageIntakeId!.Value.ToString("N"), "images");
+        Directory.Move(thirdImages, thirdImages + "-elsewhere");
+
+        var stalled = new HashSet<Guid> { failed[0].ImageIntakeId!.Value, failed[1].ImageIntakeId!.Value };
+        var checkedOrder = new List<Guid>();
+        var custody = new StallingSelectedMergesCustody(
+            services.GetRequiredService<ICaseCustody>(), stalled, checkedOrder);
+        var cursor = new EfQueuedCustodyProcessor.FailedImageMoveCursor();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var failures = new List<Guid>();
+
+        // Run 1 exhausts its batch budget on the always-timing-out merges before reaching the third.
+        await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+            contexts, custody, now, 10, (id, _) => failures.Add(id), CancellationToken.None,
+            cursor, batchBudget: TimeSpan.FromMilliseconds(160), checkLimit: TimeSpan.FromMilliseconds(100));
+        Assert.DoesNotContain(failed[2].ImageIntakeId!.Value, checkedOrder);
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().AsNoTracking().CountAsync(row =>
+            row.CaseId == failed[2].CaseId && row.OwnsHash && row.RequestFingerprint != null));
+
+        // Subsequent sweep runs resume after the last checked id and resolve the third merge instead of starving it.
+        for (var run = 0; run < 2 && !checkedOrder.Contains(failed[2].ImageIntakeId!.Value); run++)
+        {
+            await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+                contexts, custody, now, 10, (id, _) => failures.Add(id), CancellationToken.None,
+                cursor, batchBudget: TimeSpan.FromMilliseconds(160), checkLimit: TimeSpan.FromMilliseconds(100));
+        }
+
+        Assert.Contains(failed[2].ImageIntakeId!.Value, checkedOrder);
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().AsNoTracking().CountAsync(row =>
+            row.CaseId == failed[2].CaseId && row.ReleasedAtUtc != null));
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().AsNoTracking().CountAsync(row =>
+            row.CaseId == failed[0].CaseId && row.OwnsHash && row.RequestFingerprint != null));
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().AsNoTracking().CountAsync(row =>
+            row.CaseId == failed[1].CaseId && row.OwnsHash && row.RequestFingerprint != null));
+    }
+
     internal static async Task FailWithUnansweredMovesAsync(IServiceProvider services, Guid workId)
     {
         var failing = ProcessorWith(services, new FailingCustody(
@@ -2501,5 +2610,60 @@ public sealed class ImageCaseCustodyIntegrationTests
             string operationKey,
             CancellationToken cancellationToken) =>
             Task.FromException<string>(failure());
+    }
+
+    private sealed class TimedOutAfterLocatingOneCustody(string locatedFileId) : ICaseCustody
+    {
+        public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+            ImageCaseFold files, CancellationToken cancellationToken)
+        {
+            files.Locate([locatedFileId], atDestination: true);
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        public Task<CaseCustodyRoot> CreateCaseRootAsync(Guid caseId, string caseReference, string creationOwnerToken,
+            string operationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid caseId, string caseReference,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<CustodyDocumentVersion> RetainAcceptedIntakeSourceAsync(CaseCustodyRoot root,
+            IntakeSourceCustodyReference source, string operationKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<string> CreateAuditReferenceFolderAsync(CaseCustodyRoot root, string auditReference,
+            string creationOwnerToken, string operationKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class StallingSelectedMergesCustody(
+        ICaseCustody inner, HashSet<Guid> stalledImageIds, List<Guid> checkedOrder) : ICaseCustody
+    {
+        public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+            ImageCaseFold files, CancellationToken cancellationToken)
+        {
+            checkedOrder.Add(imageRoot.CaseId);
+            if (stalledImageIds.Contains(imageRoot.CaseId))
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            await inner.LocateImageCaseFilesAsync(imageRoot, caseRoot, files, cancellationToken);
+        }
+
+        public Task<CaseCustodyRoot> CreateCaseRootAsync(Guid caseId, string caseReference, string creationOwnerToken,
+            string operationKey, CancellationToken cancellationToken) =>
+            inner.CreateCaseRootAsync(caseId, caseReference, creationOwnerToken, operationKey, cancellationToken);
+
+        public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid caseId, string caseReference,
+            CancellationToken cancellationToken) =>
+            inner.GetExistingCaseRootAsync(caseId, caseReference, cancellationToken);
+
+        public Task<CustodyDocumentVersion> RetainAcceptedIntakeSourceAsync(CaseCustodyRoot root,
+            IntakeSourceCustodyReference source, string operationKey, CancellationToken cancellationToken) =>
+            inner.RetainAcceptedIntakeSourceAsync(root, source, operationKey, cancellationToken);
+
+        public Task<string> CreateAuditReferenceFolderAsync(CaseCustodyRoot root, string auditReference,
+            string creationOwnerToken, string operationKey, CancellationToken cancellationToken) =>
+            inner.CreateAuditReferenceFolderAsync(root, auditReference, creationOwnerToken, operationKey, cancellationToken);
     }
 }

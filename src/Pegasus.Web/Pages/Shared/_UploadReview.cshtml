@@ -148,7 +148,7 @@
                                 }
                                 <small>@string.Join(" · ", new[] { file.Size, file.Kind }.Where(part => part.Length > 0))</small>
                             </div>
-                            <span class="up-file-state @file.StateTone" data-upload-file-state>
+                            <span class="up-file-state @file.StateTone" data-upload-file-state @(file.StateLabel == OperatorLabels.DuplicateImageNotice ? Html.Raw("data-upload-file-notice") : null)>
                                 @if (file.StateTone == "is-error")
                                 {
                                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-circle")" /></svg>

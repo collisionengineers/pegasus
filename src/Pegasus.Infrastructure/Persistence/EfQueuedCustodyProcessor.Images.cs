@@ -117,6 +117,36 @@ internal sealed partial class EfQueuedCustodyProcessor
     }
 
     private static readonly TimeSpan ImageMoveCheckLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ImageMoveBatchBudget = TimeSpan.FromSeconds(20);
+    private static readonly FailedImageMoveCursor DefaultFailedImageMoveCursor = new();
+
+    /// <summary>
+    /// Process-local cursor for rotating failed image-merge move checks across
+    /// sweep runs so always-timing-out merges cannot starve later work items.
+    /// </summary>
+    internal sealed class FailedImageMoveCursor
+    {
+        private readonly object gate = new();
+        private Guid? lastCheckedId;
+
+        internal Guid? Get()
+        {
+            lock (gate)
+            {
+                return lastCheckedId;
+            }
+        }
+
+        internal void Set(Guid? value)
+        {
+            lock (gate)
+            {
+                lastCheckedId = value;
+            }
+        }
+    }
+
+    private sealed record FailedImageMoveCandidate(Guid Id, Guid? ImageIntakeId, string OperationKey, Guid? CaseId);
 
     private static async Task LocateUnprovedAsync(ICaseCustody custody, CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot, ImageCaseFold files)
@@ -142,20 +172,51 @@ internal sealed partial class EfQueuedCustodyProcessor
     // reads outside the transaction and recheck the work and both roots inside.
     internal static async Task ResolveFailedImageMovesAsync(IDbContextFactory<PegasusDbContext> factory,
         ICaseCustody custody, DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, FailedImageMoveCursor? cursor = null,
+        TimeSpan? batchBudget = null, TimeSpan? checkLimit = null)
     {
+        if (maximumItems <= 0)
+        {
+            return;
+        }
+        var activeCursor = cursor ?? DefaultFailedImageMoveCursor;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var failed = await db.ExternalWorkItems.Where(work =>
-                work.Kind == ExternalWorkKinds.MergeImageCaseCustody && work.State == ExternalWorkStatePersistence.Failed
-                && work.ImageIntakeId != null && work.CaseId != null
-                && db.Set<CaseImageFilingEntity>().Any(row => row.CaseId == work.CaseId && row.OwnsHash
-                    && row.VersionId == null && row.RequestFingerprint != null
-                    && row.OperationKey.StartsWith(work.OperationKey + ":photograph:")))
-            .OrderBy(work => work.Id).Take(maximumItems)
-            .Select(work => new { work.Id, work.ImageIntakeId, work.OperationKey, work.CaseId })
-            .ToArrayAsync(cancellationToken);
+        var candidates = db.ExternalWorkItems.Where(work =>
+            work.Kind == ExternalWorkKinds.MergeImageCaseCustody && work.State == ExternalWorkStatePersistence.Failed
+            && work.ImageIntakeId != null && work.CaseId != null
+            && db.Set<CaseImageFilingEntity>().Any(row => row.CaseId == work.CaseId && row.OwnsHash
+                && row.VersionId == null && row.RequestFingerprint != null
+                && row.OperationKey.StartsWith(work.OperationKey + ":photograph:")));
+        // Start strictly after the last checked work id and wrap around so two
+        // always-timing-out merges cannot consume the whole batch budget every run.
+        var after = activeCursor.Get();
+        FailedImageMoveCandidate[] afterItems = after is { } lastId
+            ? await candidates
+                .Where(work => work.Id.CompareTo(lastId) > 0)
+                .OrderBy(work => work.Id).Take(maximumItems)
+                .Select(work => new FailedImageMoveCandidate(work.Id, work.ImageIntakeId, work.OperationKey, work.CaseId))
+                .ToArrayAsync(cancellationToken)
+            : [];
+        var remaining = maximumItems - afterItems.Length;
+        FailedImageMoveCandidate[] wrapItems = remaining > 0
+            ? await (after is { } wrapId
+                    ? candidates.Where(work => work.Id.CompareTo(wrapId) <= 0)
+                    : candidates)
+                .OrderBy(work => work.Id).Take(remaining)
+                .Select(work => new FailedImageMoveCandidate(work.Id, work.ImageIntakeId, work.OperationKey, work.CaseId))
+                .ToArrayAsync(cancellationToken)
+            : [];
+        var failed = afterItems.Length == 0 ? wrapItems
+            : wrapItems.Length == 0 ? afterItems
+            : [.. afterItems, .. wrapItems];
+        if (failed.Length == 0)
+        {
+            activeCursor.Set(null);
+            return;
+        }
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(20));
+        budget.CancelAfter(batchBudget ?? ImageMoveBatchBudget);
+        var perMergeLimit = checkLimit ?? ImageMoveCheckLimit;
         foreach (var work in failed)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -163,12 +224,13 @@ internal sealed partial class EfQueuedCustodyProcessor
             {
                 break;
             }
+            activeCursor.Set(work.Id);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
-            limit.CancelAfter(ImageMoveCheckLimit);
+            limit.CancelAfter(perMergeLimit);
             try
             {
                 await ResolveFailedImageMoveAsync(factory, custody, work.Id, work.ImageIntakeId!.Value,
-                    work.CaseId!.Value, work.OperationKey, now, limit.Token);
+                    work.CaseId!.Value, work.OperationKey, now, limit.Token, cancellationToken);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested
                 && (IntakeExceptionPolicy.IsRecoverable(exception) || exception is OperationCanceledException))
@@ -180,10 +242,10 @@ internal sealed partial class EfQueuedCustodyProcessor
 
     private static async Task ResolveFailedImageMoveAsync(IDbContextFactory<PegasusDbContext> factory,
         ICaseCustody custody, Guid workId, Guid imageIntakeId, Guid caseId, string operationKey, DateTimeOffset now,
-        CancellationToken cancellationToken)
+        CancellationToken checkCancellationToken, CancellationToken saveCancellationToken)
     {
-        await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var payload = await LoadImageMergePayloadAsync(db, imageIntakeId, operationKey, cancellationToken);
+        await using var db = await factory.CreateDbContextAsync(checkCancellationToken);
+        var payload = await LoadImageMergePayloadAsync(db, imageIntakeId, operationKey, checkCancellationToken);
         if (payload.CaseId != caseId || payload.ImageCustodyRootRemoteId is not { } source
             || payload.CaseCustodyRootRemoteId is not { } destination)
         {
@@ -196,7 +258,7 @@ internal sealed partial class EfQueuedCustodyProcessor
             where row.CaseId == caseId && row.OwnsHash && row.VersionId == null
                 && row.RequestFingerprint != null && row.OperationKey.StartsWith(prefix)
                 && asset.BoxParentFolderId == source && asset.BoxFileId != null
-            select asset.BoxFileId!).ToArrayAsync(cancellationToken);
+            select asset.BoxFileId!).ToArrayAsync(checkCancellationToken);
         if (ids.Length == 0)
         {
             return;
@@ -209,7 +271,7 @@ internal sealed partial class EfQueuedCustodyProcessor
         try
         {
             await custody.LocateImageCaseFilesAsync(new(imageIntakeId, source, payload.ImageReference),
-                new(caseId, destination, payload.CaseRootReference), files, cancellationToken);
+                new(caseId, destination, payload.CaseRootReference), files, checkCancellationToken);
             if (files.Unproved.Count != 0)
             {
                 throw new IOException("The image fold locations could not be checked.");
@@ -218,11 +280,14 @@ internal sealed partial class EfQueuedCustodyProcessor
         finally
         {
             // A full read can also prove that every requested file is gone.
-            // If a later read failed, keep any earlier positive proof.
+            // If a later read failed or timed out, keep any earlier positive
+            // proof under the caller's token so an expired check limit does
+            // not drop it.
             if (files.Unproved.Count < files.Move.Count)
             {
                 await StoreConcurrencyRetry.ExecuteAsync(token =>
-                    RecordPartialFoldAsync(factory, workId, null, payload, files, () => now, token), cancellationToken);
+                    RecordPartialFoldAsync(factory, workId, null, payload, files, () => now, token),
+                    saveCancellationToken);
             }
         }
     }

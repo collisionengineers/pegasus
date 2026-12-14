@@ -254,7 +254,7 @@ public sealed class ProductionBoxCustodyTests
         var expectedName = "QDOS31001";
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/2.0/folders/405543781910/items" => Json($$"""{"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
+            "/2.0/folders/405543781910/items" => Json($$"""{"total_count":1,"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
             "/2.0/folders/case-folder" => Json($$"""{"id":"case-folder","name":"{{expectedName}}","type":"folder","parent":{"id":"405543781910"},"trashed_at":null}"""),
             _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
         });
@@ -274,7 +274,7 @@ public sealed class ProductionBoxCustodyTests
         var expectedName = "QDOS31001";
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
         {
-            "/2.0/folders/405543781910/items" => Json($$"""{"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
+            "/2.0/folders/405543781910/items" => Json($$"""{"total_count":1,"entries":[{"id":"case-folder","name":"{{expectedName}}","type":"folder","etag":"1"}]}"""),
             "/2.0/folders/case-folder" => Json($$"""{"id":"case-folder","name":"{{expectedName}}","type":"folder","parent":{"id":"outside"},"trashed_at":null}"""),
             _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
         });
@@ -1774,6 +1774,57 @@ public sealed class ProductionBoxCustodyTests
         Assert.Equal(before, box.MutationCount);
     }
 
+    [Fact]
+    public async Task IncompleteBoxListingNeverMarksAFolderReadInFull()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var first = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 1.jpg"), 1, "photo-1", default);
+        var second = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+
+        // A short page carrying total_count keeps paging instead of ending early.
+        box.ListingPageLimit = 1;
+        var paged = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, second.RemoteId },
+            new HashSet<string>(StringComparer.Ordinal));
+        paged.Moving(first.RemoteId);
+        paged.Moving(second.RemoteId);
+        await custody.LocateImageCaseFilesAsync(source, destination, paged, default);
+        Assert.Contains(first.RemoteId, paged.AtSource);
+        Assert.Contains(second.RemoteId, paged.AtSource);
+        Assert.Empty(paged.Unproved);
+        box.ListingPageLimit = null;
+
+        // A listing that ends before total_count fails without marking the folder read in full.
+        box.OverrideFolderListing = (parent, _) => parent == source.RemoteId
+            ? Json("""{"total_count":2,"entries":[]}""")
+            : null;
+        var truncated = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        truncated.Moving("missing");
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            custody.LocateImageCaseFilesAsync(source, destination, truncated, default));
+        Assert.Contains("missing", truncated.Unproved);
+
+        // A listing without total_count cannot prove a folder was read in full either.
+        box.OverrideFolderListing = (parent, _) => parent == source.RemoteId
+            ? Json("""{"entries":[]}""")
+            : null;
+        var missingCount = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        missingCount.Moving("missing");
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            custody.LocateImageCaseFilesAsync(source, destination, missingCount, default));
+        Assert.Contains("missing", missingCount.Unproved);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -2346,6 +2397,8 @@ public sealed class ProductionBoxCustodyTests
 
         public bool LoseNextFolderCreateResponse { get; set; }
         public string? LoseNextFileUploadResponseForName { get; set; }
+        public int? ListingPageLimit { get; set; }
+        public Func<string, int, HttpResponseMessage?>? OverrideFolderListing { get; set; }
 
         /// <summary>When set, the next upload is refused with a 409 carrying this Box error code.</summary>
         public string? NextUploadConflictCode { get; set; }
@@ -2494,8 +2547,27 @@ public sealed class ProductionBoxCustodyTests
                 && path.EndsWith("/items", StringComparison.Ordinal))
             {
                 var parent = path["/2.0/folders/".Length..^"/items".Length];
-                var entries = nodes.Values.Where(node => node.ParentId == parent)
+                var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
+                var offset = int.TryParse(query["offset"], System.Globalization.CultureInfo.InvariantCulture, out var parsedOffset)
+                    ? parsedOffset
+                    : 0;
+                var limit = int.TryParse(query["limit"], System.Globalization.CultureInfo.InvariantCulture, out var parsedLimit)
+                    ? parsedLimit
+                    : 1000;
+                if (OverrideFolderListing?.Invoke(parent, offset) is { } overridden)
+                {
+                    return overridden;
+                }
+                if (ListingPageLimit is { } pageCap)
+                {
+                    limit = Math.Min(limit, pageCap);
+                }
+                var all = nodes.Values.Where(node => node.ParentId == parent)
                     .OrderBy(node => node.Name, StringComparer.Ordinal)
+                    .ToArray();
+                var entries = all
+                    .Skip(offset)
+                    .Take(limit)
                     .Select(node => new
                     {
                         id = node.Id,
@@ -2509,7 +2581,7 @@ public sealed class ProductionBoxCustodyTests
                             : null,
                         parent = node.ParentId is null ? null : new { id = node.ParentId }
                     });
-                return Json(JsonSerializer.Serialize(new { entries }));
+                return Json(JsonSerializer.Serialize(new { total_count = all.Length, entries }));
             }
             if (request.Method == HttpMethod.Get && path.EndsWith("/content", StringComparison.Ordinal))
             {

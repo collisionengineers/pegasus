@@ -155,7 +155,7 @@ public sealed class UploadStatusModel(
 
         var refresh = AutomaticRefreshMilliseconds;
         var retrying = IsRetrying(status);
-        var (label, tone) = FileStatePresentation(unreadable: false);
+        var (label, tone) = FileStatePresentation(unreadable: false, polling: true);
         var phase = refresh is not null ? UploadReviewPhase.Pending.ToString().ToLowerInvariant() : null;
         return new JsonResult(UploadStatusAnswer.Of(
             refresh,
@@ -332,7 +332,7 @@ public sealed class UploadStatusModel(
     private static bool IsRetrying(QueuedIntakeStatus status) =>
         status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
 
-    private (string Label, string Tone) FileStatePresentation(bool unreadable)
+    private (string? Label, string? Tone) FileStatePresentation(bool unreadable, bool polling = false)
     {
         if (_isDiscarded)
         {
@@ -354,7 +354,9 @@ public sealed class UploadStatusModel(
             (QueuedIntakeStatusKind.Processing, _, _, _) => (Labels.StateProcessing, "is-running"),
             (QueuedIntakeStatusKind.Failed, _, _, _) => (Labels.StateFailed, "is-error"),
             (_, UploadOutcomeKind.Working, _, _) => (Labels.StateProcessing, "is-running"),
+            (_, UploadOutcomeKind.Attached, _, _) when polling && HasUnconfirmedImage(Receipt) => (null, null),
             (_, UploadOutcomeKind.Attached, _, _) => (Labels.StateAdded, "is-done"),
+            (_, null, not null, _) when polling && HasUnconfirmedImage(Receipt) => (null, null),
             (_, null, not null, _) => (Labels.StateAdded, "is-done"),
             (_, null, null, IntakeDecision.Unsupported or IntakeDecision.TechnicalFailure) => (Labels.StateCouldNotBeRead, "is-error"),
             (_, null, null, null) => (Labels.StateProcessing, "is-running"),
@@ -377,8 +379,8 @@ public sealed class UploadStatusModel(
             Labels.Kind(mediaType, Status.SourceFileName),
             UploadReviewFile.ImageUrlOf(Status.StagedReceiptId, mediaType, Status.SourceHash ?? Receipt?.SourceHash),
             Receipt is null ? null : $"/Received/{Receipt.Id:D}/Source",
-            label,
-            tone,
+            label!,
+            tone!,
             unreadable)
         {
             Photographs = UploadReviewFile.PhotographsOf(Receipt)
