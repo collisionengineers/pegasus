@@ -514,27 +514,31 @@ public sealed class EfCaseQueryStore(
             return null;
         }
 
-        var summary = MapSearchItem(await SearchRows(context)
-            .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
-        return await WithAuditFactsAsync(
-            context,
-            CreateSectionFrame(
-                summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
-            workflow.Case.Principal.WorkflowProfile,
-            cancellationToken);
+        return await ReadSectionFrameAsync(context, workflow, cancellationToken);
     }
 
-    /// <summary>The command reads the same limits under lock. A profile affects only the suggestion.</summary>
-    private static async Task<CaseSectionFrame> WithAuditFactsAsync(
+    /// <summary>
+    /// The page, edit basis and commit answer read the primary work's Claim
+    /// Source in the summary statement. Create audit reads it again under lock.
+    /// </summary>
+    private async Task<CaseSectionFrame> ReadSectionFrameAsync(
         PegasusDbContext context,
-        CaseSectionFrame frame,
-        WorkflowProfileEntity profile,
+        CaseWorkflowEntity workflow,
         CancellationToken cancellationToken)
     {
-        if (frame.Works is not { } works)
-        {
-            return frame;
-        }
+        var claimSources = EfCaseDataStore.ClaimSourceFields(context);
+        var row = await SearchRows(context)
+            .Where(item => item.CaseId == workflow.CaseId)
+            .Select(item => new
+            {
+                Summary = item,
+                // The primary work's id is the Case id, whichever work is open.
+                ClaimSourceId = claimSources.Where(field => field.WorkId == item.CaseId)
+                    .Select(field => field.Value).FirstOrDefault()
+            })
+            .SingleAsync(cancellationToken);
+        var works = await CaseWorkScope.LoadSetAsync(context, workflow.CaseId, cancellationToken);
+        var frame = CreateSectionFrame(MapSearchItem(row.Summary, timeProvider.GetUtcNow()), workflow, works);
         if (works.Audit is { } audit)
         {
             return frame with
@@ -546,10 +550,10 @@ public sealed class EfCaseQueryStore(
         }
 
         var primaryId = works.Primary.Id;
-        var prompt = CreateAuditPrompts.Parse(profile.CreateAuditPrompt);
+        var prompt = CreateAuditPrompts.Parse(workflow.Case.Principal.WorkflowProfile.CreateAuditPrompt);
         frame = frame with
         {
-            AuditLimit = await EfCaseAuditLimit.ReadAsync(context, primaryId, cancellationToken),
+            AuditLimit = await EfCaseAuditLimit.ForClaimSourceAsync(context, primaryId, row.ClaimSourceId, cancellationToken),
             CreateAuditPrompt = prompt,
             FinalReportSent = frame.Workflow.AuditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice
                 && await EfCaseReportSendHistoryQueries.SentCountAsync(context, primaryId, cancellationToken) > 0
@@ -659,14 +663,7 @@ public sealed class EfCaseQueryStore(
         Guid caseId,
         CancellationToken cancellationToken)
     {
-        var summary = MapSearchItem(await SearchRows(context)
-            .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
-        var frame = await WithAuditFactsAsync(
-            context,
-            CreateSectionFrame(
-                summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
-            workflow.Case.Principal.WorkflowProfile,
-            cancellationToken);
+        var frame = await ReadSectionFrameAsync(context, workflow, cancellationToken);
         // The Next action's cancellation row reads the linked mail's current
         // classification on every render, and only while the Case can show one.
         return (
@@ -1076,17 +1073,14 @@ public sealed class EfCaseQueryStore(
         // the work being edited; the claim source's own notes follow only when
         // there is one.
         var currentWorkIds = CaseWorkScope.SelectedIds(context, caseId, CaseWorkSelector.Current);
+        var claimSources = EfCaseDataStore.ClaimSourceFields(context);
         var principal = await context.Organizations.AsNoTracking()
             .Where(item => item.Id == workflow.Case.Principal.OrganizationId)
             .Select(item => new
             {
                 item.NotesOnEveryCase,
-                ClaimSourceId = context.CaseDataFields
-                    .Where(field => currentWorkIds.Contains(field.WorkId)
-                        && field.FieldName == CaseDataFieldNames.ClaimSourceId
-                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                    // Staff's confirmed row (an emptied box reads as none) before a fill's fact.
-                    .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
+                ClaimSourceId = claimSources
+                    .Where(field => currentWorkIds.Contains(field.WorkId))
                     .Select(field => field.Value)
                     .FirstOrDefault()
             })

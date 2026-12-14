@@ -22,14 +22,16 @@ internal static class EfCaseAuditLimit
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var recorded = await context.CaseDataFields.AsNoTracking()
-            .Where(field => field.WorkId == workId
-                && field.FieldName == CaseDataFieldNames.ClaimSourceId
-                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-            // Staff's confirmed row (an emptied box reads as none) before a fill's fact.
-            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
+        var recorded = await EfCaseDataStore.ClaimSourceFields(context)
+            .Where(field => field.WorkId == workId)
             .Select(field => field.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        return await ForClaimSourceAsync(context, workId, recorded, cancellationToken);
+    }
+
+    public static async Task<CaseAuditLimit?> ForClaimSourceAsync(
+        PegasusDbContext context, Guid workId, string? recorded, CancellationToken cancellationToken)
+    {
         if (!Guid.TryParse(recorded, out var claimSourceId))
         {
             return null;

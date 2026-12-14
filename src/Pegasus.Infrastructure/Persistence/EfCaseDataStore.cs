@@ -20,6 +20,16 @@ public sealed class EfCaseDataStore(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
+    /// Take the first value for the work. Staff's confirmed choice, including
+    /// a cleared box, takes precedence over a fill's fact.
+    /// </summary>
+    internal static IQueryable<CaseDataFieldEntity> ClaimSourceFields(PegasusDbContext context) =>
+        context.CaseDataFields.AsNoTracking()
+            .Where(field => field.FieldName == CaseDataFieldNames.ClaimSourceId
+                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
+            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1);
+
+    /// <summary>
     /// The figures staff may pick for the work's mileage, from its mileage
     /// ledger (<see cref="WorkMileageSources"/>). None for a missing Case.
     /// </summary>

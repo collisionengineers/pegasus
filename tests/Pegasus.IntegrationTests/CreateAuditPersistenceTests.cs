@@ -852,6 +852,9 @@ public sealed class CreateAuditPersistenceTests
         Assert.NotNull(frame);
         Assert.NotNull(frame.AuditLimit);
         Assert.True(frame.AuditLimit.Withholds);
+        var page = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.NotNull(page);
+        Assert.Equal(frame.AuditLimit, page.Frame.AuditLimit);
         var request = await harness.RequestAsync("create-audit-claim-source");
         var refusal = await Assert.ThrowsAsync<AuditCreationException>(
             () => harness.CreateAudit.ExecuteAsync(request, default));
