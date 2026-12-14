@@ -554,6 +554,7 @@ internal sealed class EfQueuedCustodyProcessor(
                 continue;
             }
 
+            DocumentTypePolicy.RequireFilingType(file.SemanticRole);
             var document = new CaseDocumentEntity
             {
                 Id = Guid.NewGuid(),

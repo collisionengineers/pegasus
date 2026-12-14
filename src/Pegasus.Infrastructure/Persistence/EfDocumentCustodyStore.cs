@@ -1467,6 +1467,7 @@ internal sealed class EfDocumentCustodyStore(
         var retyped = new List<(Guid Id, DocumentSemanticRole Before)>();
         if (reading.HeaderType is { } headerType)
         {
+            DocumentTypePolicy.RequireFilingType(headerType);
             var caseKey = candidate.CaseId.ToString("D");
             var occurrences = await context.Set<DocumentOccurrenceEntity>()
                 .Where(item => item.CaseId == candidate.CaseId && item.VersionId == version.Id)
@@ -2619,6 +2620,7 @@ internal sealed class EfDocumentCustodyStore(
         CancellationToken cancellationToken,
         bool markSourceDocumentChanged = true)
     {
+        DocumentTypePolicy.RequireFilingType(command.SemanticRole);
         var document = await context.Set<CaseDocumentEntity>()
             .SingleOrDefaultAsync(
                 value => value.CaseId == command.CaseId

@@ -94,7 +94,7 @@ internal sealed class DocumentMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The leaf file name; path components are rejected.")] string fileName,
         [Description("The document media type.")] string mediaType,
-        [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other. AuditReport is an original report, another firm's report on the vehicle, shown to staff as Original report: a document added as one is marked and read as pegasus_document_action mark_original_report does.")] string semanticRole,
+        [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other. AuditReport is an original report, another firm's report on the vehicle, shown to staff as Original report: a document added as one is marked and read as pegasus_document_action mark_original_report does.")] string semanticRole,
         [Description("The case version observed by the caller; a stale value fails closed.")] long expectedCaseVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The complete document content encoded as base64; omit it when using uploadId or the intake asset identifiers.")] string? contentBase64 = null,
@@ -114,9 +114,8 @@ internal sealed class DocumentMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var safeFileName = AutomationMcpErrors.RequireFileName(fileName);
                 var safeMediaType = AutomationMcpErrors.RequireMediaType(mediaType);
-                var parsedRole = AutomationMcpErrors.ParseName<DocumentSemanticRole>(
-                    semanticRole,
-                    "The document semantic role is not recognized.");
+                const string unknownRole = "The document semantic role is not recognized.";
+                var parsedRole = AutomationMcpErrors.ParseName<DocumentSemanticRole>(semanticRole, unknownRole);
                 if (expectedCaseVersion < 0)
                 {
                     throw new McpException("The expected case version cannot be negative.");
@@ -149,9 +148,15 @@ internal sealed class DocumentMcpTools(
                     expectedCaseVersion, editLeaseToken ?? string.Empty);
                 // A document outlives the one-command lease. A retry with no saved
                 // document needs a fresh claim even when the last attempt failed.
-                var replay = string.IsNullOrWhiteSpace(editLeaseToken)
+                // A retired type can still identify an earlier filing, with or without a lease.
+                var canFile = DocumentTypePolicy.CanFile(parsedRole);
+                var replay = !canFile || string.IsNullOrWhiteSpace(editLeaseToken)
                     ? await addDocument.FindReplayAsync(command, cancellationToken)
                     : null;
+                if (replay is null && !canFile)
+                {
+                    throw new McpException(unknownRole);
+                }
                 var result = replay ?? await leases.RunCaseAsync(
                     caseId, expectedCaseVersion, editLeaseToken, context.Actor,
                     OneCommandEditAuthority.DeriveOperationKey(normalizedKey, $":{Guid.NewGuid():N}"),

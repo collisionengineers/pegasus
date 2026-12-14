@@ -100,6 +100,8 @@ public enum DocumentSemanticRole
     Instruction,
     Image,
     Correspondence,
+
+    /// <summary>Readable on earlier filings and declarations. No new occurrence may take this type.</summary>
     EngineerReport,
 
     /// <summary>The original report an Audit audits, shown to staff as Original report.</summary>

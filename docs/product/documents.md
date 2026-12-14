@@ -149,10 +149,17 @@ recorded on the receipt.
 
 ## Document types
 
-A Case document's type is one of: Original source, Instruction, Image,
-Correspondence, Engineer report, Original report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no
-staff-added custom types.
+The current Case document types are Original source, Instruction, Image,
+Correspondence, Original report, CE estimate, External estimate, Repair
+invoice, Valuation Evidence and Other. Staff cannot add custom types.
+
+Earlier files labelled Engineer report stay readable. Staff can mark
+another firm's report as an [Original report](#original-report) on an
+open Case. Nobody can file a new document as Engineer report or change a
+file to that type. If an earlier upload declared that type, the Worker
+can find the same filing again, including after a change of type. A JPEG
+or PNG still files as Image. An unfiled document that would take the
+withdrawn type stays unfiled until its disposition is settled.
 
 - **Original report**: another firm's report on the vehicle, on any Case;
   on an Audit of an original engineer's report, the report it audits
@@ -181,12 +188,12 @@ staff-added custom types.
 | A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Original report |
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
-| A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Original report); Other when none was chosen |
+| A staff upload to a declared Case | A current type chosen for that file (except Original source, Image and Original report). Other when none was chosen |
 | A WhatsApp file filed to its Case (File to Case, or File ready media to Case from a contact's feed) | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
 | A guide valuation report or market research | Valuation Evidence |
-| `pegasus_document_add` | The type it names; it takes every type, and Image needs JPEG or PNG bytes. Original report is marked and read as it is filed, on an open Case |
+| `pegasus_document_add` | The current type it names. Image needs JPEG or PNG bytes. Original report is marked and read as it is filed, on an open Case |
 
 What a new Case's mailed attachment prints is read from the text intake kept
 for it, never from its file name:
@@ -242,8 +249,8 @@ External estimate, and a header that cannot be read leaves the type as filed.
 
 Staff and the Automation Actor may change a filed document's type.
 
-- Any type but Original source may be chosen. A typed reason of up to 500
-  characters is required.
+- Any current type except Original source may be chosen. A typed reason of
+  up to 500 characters is required.
 - Only a JPEG or PNG file may become an Image. A file already of the chosen
   type is refused.
 - An issued report's documents and an Original report document may be

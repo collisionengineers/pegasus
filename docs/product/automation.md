@@ -405,6 +405,12 @@ content is read. A download returns native MCP content:
   token, give the SHA-256 as ETag and support ranges. There are no public or
   signed links and no fetching of arbitrary URLs.
 
+`pegasus_document_add` and `pegasus_document_action` (`set_type`) use the
+[current document types](documents.md#document-types). An earlier
+`EngineerReport` can still be read. Repeating its original add returns the
+same filing, including after staff mark it as an original report. Reusing
+the key with a different type conflicts.
+
 **Large documents** are staged in parts.
 
 `pegasus_document_add` takes exactly one content source: `contentBase64`,

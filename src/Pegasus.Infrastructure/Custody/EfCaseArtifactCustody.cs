@@ -561,6 +561,13 @@ internal sealed partial class EfCaseArtifactCustody(
                 }
             }
         }
+        else if (!DocumentTypePolicy.CanFile(request.SemanticRole))
+        {
+            // Earlier declarations can replay their filing even after staff
+            // mark it as an original report. A new occurrence, including a
+            // Triage copy, needs a current type.
+            throw new IntakeDependencyUnavailableException(DocumentTypePolicy.TypeCannotBeChosen);
+        }
         if (request.ExpectedAssociationVersion is { } associationGeneration)
         {
             await RecordVerifiedIntakeFileAsync(
