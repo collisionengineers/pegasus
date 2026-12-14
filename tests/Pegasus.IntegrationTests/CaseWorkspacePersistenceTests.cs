@@ -772,6 +772,14 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         Assert.Equal(corrected, saved.Data.Instruction.ReceivedDate);
         Assert.Equal(corrected, (await harness.GetRequiredDataAsync()).Instruction.ReceivedDate);
+        var caseList = new EfCaseListQueries(harness.Factory);
+        var dates = new CaseListQuery(received, received, false, CaseListFacts.None,
+            new HashSet<string>(), new HashSet<string>());
+        var listed = Assert.Single(await caseList.GetAsync(dates, default), item => item.CaseId == harness.CaseId);
+        Assert.Equal(received, listed.CreatedDate);
+        Assert.Equal(corrected, listed.ReceivedDate);
+        Assert.DoesNotContain(await caseList.GetAsync(dates with { CreatedFrom = corrected, CreatedTo = corrected }, default),
+            item => item.CaseId == harness.CaseId);
         var store = new EfCaseQueryStore(harness.Factory, harness.TimeProvider);
         var frame = Assert.IsType<CasePageFrameData>(
             await store.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None));

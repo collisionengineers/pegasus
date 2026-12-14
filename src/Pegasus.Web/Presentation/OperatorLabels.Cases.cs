@@ -23,8 +23,8 @@ public static partial class OperatorLabels
     public static class CaseList
     {
         public const string Title = "Case list";
-        public const string ReceivedFrom = "Received from";
-        public const string ReceivedTo = "Received to";
+        public const string CreatedFrom = "Created from";
+        public const string CreatedTo = "Created to";
         public const string AllTime = "All time";
         public const string IncludeTriage = "Include Triage Cases";
         public const string Preset = "Preset";
@@ -37,7 +37,7 @@ public static partial class OperatorLabels
         public const string PresetsUnavailable = "Presets are unavailable.";
         public const string Unavailable = "The Case list is unavailable.";
         public const string ChooseColumns = "Choose at least one column.";
-        public const string ChoosePeriod = "Choose both received dates, the first no later than the second, or All time.";
+        public const string ChoosePeriod = "Choose both created dates, the first no later than the second, or All time.";
         public const string PresetCreated = "The preset was saved.";
         public const string PresetSaved = "The preset was updated.";
         public const string PresetRemoved = "The preset was removed.";

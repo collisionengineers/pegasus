@@ -75,6 +75,7 @@ public sealed record CaseListRecord(
     string PrincipalCode,
     CaseType Type,
     DateOnly ReceivedDate,
+    DateOnly CreatedDate,
     CaseLifecycleState? State,
     TriageState? TriageState,
     Guid? AssignedEngineerId,
@@ -118,8 +119,8 @@ public sealed record CaseListRow(
 /// name exactly what the chosen columns read.
 /// </summary>
 public sealed record CaseListQuery(
-    DateOnly? ReceivedFrom,
-    DateOnly? ReceivedTo,
+    DateOnly? CreatedFrom,
+    DateOnly? CreatedTo,
     bool IncludeTriage,
     CaseListFacts Needs,
     IReadOnlySet<string> ClaimFields,
@@ -295,19 +296,19 @@ public static class CaseListPolicy
 
 public sealed record CaseListRequest(
     ActionActor Actor,
-    DateOnly? ReceivedFrom,
-    DateOnly? ReceivedTo,
+    DateOnly? CreatedFrom,
+    DateOnly? CreatedTo,
     bool IncludeTriage,
     IReadOnlyCollection<string> ColumnKeys);
 
 public sealed record CaseListResult(
-    DateOnly? ReceivedFrom,
-    DateOnly? ReceivedTo,
+    DateOnly? CreatedFrom,
+    DateOnly? CreatedTo,
     IReadOnlyList<CaseListColumn> Columns,
     IReadOnlyList<CaseListRow> Rows);
 
 /// <summary>
-/// One row per report of each Case received in the period (or ever),
+/// One row per report of each Case created in the period (or ever),
 /// open and closed, with the columns the Administrator chose. An
 /// Inspection + Audit Case has two rows, its Inspection's then its Audit's;
 /// a standalone Audit has one row before Create audit and two Audit rows
@@ -320,18 +321,18 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
     {
         ArgumentNullException.ThrowIfNull(request);
         StaffAuthorization.Require(request.Actor, StaffAccessRight.ViewOperationalReports);
-        if (request.ReceivedFrom.HasValue != request.ReceivedTo.HasValue
-            || request.ReceivedFrom > request.ReceivedTo)
+        if (request.CreatedFrom.HasValue != request.CreatedTo.HasValue
+            || request.CreatedFrom > request.CreatedTo)
         {
-            throw new ArgumentOutOfRangeException(nameof(request), "Choose both received dates, the first no later than the second, or All time.");
+            throw new ArgumentOutOfRangeException(nameof(request), "Choose both created dates, the first no later than the second, or All time.");
         }
 
         var columns = CaseListColumns.Resolve(request.ColumnKeys);
         var needs = columns.Aggregate(CaseListFacts.None, (all, column) => all | column.Needs);
         var records = await queries.GetAsync(
             new(
-                request.ReceivedFrom,
-                request.ReceivedTo,
+                request.CreatedFrom,
+                request.CreatedTo,
                 request.IncludeTriage,
                 needs,
                 columns.SelectMany(column => column.ClaimFields).ToHashSet(StringComparer.Ordinal),
@@ -352,7 +353,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
             ? await staffAccounts.ListSignOffEngineersAsync(cancellationToken)
             : [];
         var rows = records
-            .OrderByDescending(record => record.ReceivedDate)
+            .OrderByDescending(record => record.CreatedDate)
             .ThenBy(record => record.Reference, StringComparer.OrdinalIgnoreCase)
             .SelectMany(record => Sides(record).Select(entry =>
             {
@@ -367,7 +368,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
                     entry.WorkKind);
             }))
             .ToArray();
-        return new(request.ReceivedFrom, request.ReceivedTo, columns, rows);
+        return new(request.CreatedFrom, request.CreatedTo, columns, rows);
     }
 
     /// <summary>

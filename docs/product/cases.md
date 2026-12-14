@@ -154,9 +154,11 @@ creation when staff create it directly.
   change as for other Case data.
 - Everything that gives a Case's Received date takes the changed one: the Case
   record, the lists with their received filters and order, Work Centre, a
-  Contact's latest Case, the Case list report, the Case export's
+  Contact's latest Case, the Case list report's Instructed date, the Case export's
   `Instruction Date`, the date the report says instructions were received, and
   the Automation tools' Case search and reads.
+- The Case list spreadsheet shows Received as Instructed date beside a Created
+  date no edit changes, and filters by Created date.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
