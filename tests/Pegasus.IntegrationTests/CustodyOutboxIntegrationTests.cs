@@ -1061,6 +1061,98 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task CustodyFailureUpdatesStageTimeOnlyWhenItMovesToNotReady(bool poison, bool startsInReview)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var accepted = await AcceptDirectSourceAsync(services);
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var earlier = FixedUtcNow.AddDays(-1);
+        await using (var db = await contextFactory.CreateDbContextAsync())
+        {
+            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == accepted.CaseId);
+            workflow.State = startsInReview ? "Review" : "NotReady";
+            workflow.StateEnteredAtUtc = earlier;
+            var work = await db.ExternalWorkItems.SingleAsync(item => item.Id == accepted.CustodyWorkId);
+            work.State = "processing";
+            work.LeaseToken = "fixture-lease";
+            work.LeaseExpiresAtUtc = FixedUtcNow.AddDays(1);
+            await db.SaveChangesAsync();
+        }
+        var failureAt = FixedUtcNow.AddMinutes(1);
+        var store = services.GetRequiredService<IExternalWorkStore>();
+        if (poison)
+        {
+            await store.MarkPoisonedAsync(accepted.CustodyWorkId, failureAt, CancellationToken.None);
+        }
+        else
+        {
+            await store.FailProcessingAsync(accepted.CustodyWorkId, "fixture-lease", failureAt,
+                "fixture-failure", "Storage failed", CancellationToken.None);
+        }
+        await using var check = await contextFactory.CreateDbContextAsync();
+        var result = await check.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == accepted.CaseId);
+        Assert.Equal("NotReady", result.State);
+        Assert.Equal(startsInReview ? failureAt : earlier, result.StateEnteredAtUtc);
+    }
+
+    [Fact]
+    public async Task ConfirmedCustodyDatesTheMoveFromNotReadyToReview()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var accepted = await AcceptDirectSourceAsync(services);
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await contextFactory.CreateDbContextAsync())
+        {
+            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == accepted.CaseId);
+            workflow.State = "NotReady";
+            workflow.StateEnteredAtUtc = FixedUtcNow.AddDays(-1);
+            var caseEntity = await db.Cases.SingleAsync(item => item.Id == accepted.CaseId);
+            caseEntity.InstructionComplete = true;
+            caseEntity.ImagesComplete = true;
+            var oldFields = await db.CaseDataFields.Where(item => item.WorkId == accepted.CaseId
+                && item.ValueKind == CaseDataCodes.Confirmed
+                && (item.FieldName == CaseDataFieldNames.VehicleRegistration
+                    || item.FieldName == CaseDataFieldNames.VehicleMileage)).ToListAsync();
+            db.CaseDataFields.RemoveRange(oldFields);
+            await db.SaveChangesAsync();
+            db.CaseDataFields.AddRange(
+                new CaseDataFieldEntity
+                {
+                    WorkId = accepted.CaseId, FieldName = CaseDataFieldNames.VehicleRegistration,
+                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Text, Value = "AB12CDE",
+                    SourceKind = CaseDataCodes.StaffCorrection, SourceIdentity = "registration-fixture",
+                    SourceLabel = "Staff", PolicyKey = "staff-correction", PolicyVersion = 1,
+                    ConfirmedByActor = "staff", ConfirmedAtUtc = FixedUtcNow
+                },
+                new CaseDataFieldEntity
+                {
+                    WorkId = accepted.CaseId, FieldName = CaseDataFieldNames.VehicleMileage,
+                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = "42000",
+                    SourceKind = CaseDataCodes.StaffCorrection, SourceIdentity = "mileage-fixture",
+                    SourceLabel = "Staff", PolicyKey = "staff-correction", PolicyVersion = 1,
+                    ConfirmedByActor = "staff", ConfirmedAtUtc = FixedUtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
+        await using var check = await contextFactory.CreateDbContextAsync();
+        var result = await check.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == accepted.CaseId);
+        var confirmation = await check.CaseHistory.AsNoTracking().SingleAsync(item =>
+            item.CaseId == accepted.CaseId && item.EventType == "custody_confirmed");
+        Assert.Equal("Review", result.State);
+        Assert.Equal(confirmation.OccurredAtUtc, result.StateEnteredAtUtc);
+    }
+
+    [Theory]
     [InlineData(IntakeOcrState.Pending, IntakeOcrState.Failed, "failed", null)]
     [InlineData(IntakeOcrState.Processing, IntakeOcrState.Unknown, "failed", "provider-operation")]
     [InlineData(IntakeOcrState.Unknown, IntakeOcrState.Unknown, "failed", null)]

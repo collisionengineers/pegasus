@@ -307,7 +307,10 @@ public sealed class IndexModel(
         string? ChipTone = null,
         string? Notice = null,
         string? NoticeTone = null,
-        bool IsUrgent = false);
+        bool IsUrgent = false,
+        CaseLifecycleState? CaseState = null,
+        DateTimeOffset? CaseCreatedAtUtc = null,
+        DateTimeOffset? CaseStateEnteredAtUtc = null);
 
     public IReadOnlyList<QueueRow> Rows { get; private set; } = [];
 
@@ -594,9 +597,13 @@ public sealed class IndexModel(
             var updates = await _caseQueryStore.GetLastStaffUpdatesAsync(ids, cancellationToken);
             Rows = Rows.Select(row =>
             {
-                var cell = updates.TryGetValue(row.Id, out var update)
-                    ? new Cell(CaseWorkspaceLabels.Notes.EntryWords(update.EventType, update.Reason) ?? string.Empty,
-                        CellKind.LastUpdate, Detail: OperatorLabels.OfficeTime(update.OccurredAtUtc))
+                updates.TryGetValue(row.Id, out var update);
+                var lastUpdate = CaseLastUpdateLabels.Select(
+                    row.CaseState, row.CaseCreatedAtUtc, row.CaseStateEnteredAtUtc, update);
+                var cell = lastUpdate is { } value
+                    ? new Cell(value.Text, CellKind.LastUpdate,
+                        Note: OperatorLabels.OfficeTime(value.AtUtc),
+                        Detail: CaseLastUpdateLabels.Date(value.AtUtc, _timeProvider.GetUtcNow()))
                     : Cell.Empty;
                 return row with { Cells = [.. row.Cells.Take(6), cell, .. row.Cells.Skip(6)] };
             }).ToArray();
@@ -1151,7 +1158,10 @@ public sealed class IndexModel(
             [],
             Chip: chip,
             ChipTone: null,
-            IsUrgent: item.IsUrgent);
+            IsUrgent: item.IsUrgent,
+            CaseState: item.State,
+            CaseCreatedAtUtc: item.CreatedAtUtc,
+            CaseStateEnteredAtUtc: item.StateEnteredAtUtc);
     }
 
     private Cell NotReadyCell(CaseSearchItem item)

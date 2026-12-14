@@ -160,8 +160,11 @@ public sealed class EfCreateAuditStore(
         primary.ReportSentEvidenceId = workflow.ReportSentEvidenceId;
         workflow.ReportApprovalId = null;
         workflow.ReportSentEvidenceId = null;
-        workflow.State = nameof(CaseLifecycleState.ReportPreparation);
-        workflow.StateEnteredAtUtc = now;
+        if (workflow.State != nameof(CaseLifecycleState.ReportPreparation))
+        {
+            workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+            workflow.StateEnteredAtUtc = now;
+        }
         workflow.ClosureOutcome = null;
         CaseChaseState.Stop(workflow);
         caseEntity.AuditReference = auditReference;

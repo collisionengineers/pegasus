@@ -239,8 +239,10 @@ else
                                             break;
                                         case IndexModel.CellKind.LastUpdate:
                                             <td class="cases-update">
-                                                <span class="cases-update-text" title="@cell.Text">@cell.Text</span>
-                                                <span class="cases-update-time">@cell.Detail</span>
+                                                <span class="cases-update-content" title="@cell.Note">
+                                                    <span class="cases-update-text">@cell.Text</span>
+                                                    <span class="cases-update-time">@cell.Detail</span>
+                                                </span>
                                             </td>
                                             break;
                                         case IndexModel.CellKind.Quiet:

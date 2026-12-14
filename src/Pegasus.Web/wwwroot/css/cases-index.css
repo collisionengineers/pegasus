@@ -60,7 +60,7 @@
 .cases-table col.c-tri { width: 24%; }
 .cases-table col.c-open { width: 48px; }
 
-/* Case queues include the last staff action; other queues keep their widths. */
+/* Case queues include Last Update; other queues keep their widths. */
 /* The reference keeps the room its longest forms need at 1440px (an Audit
    reference with the temporary -p suffix); it never wraps, so a narrower
    column lets it run under the registration. */
@@ -70,14 +70,22 @@
 .cases-queue--cases col.c-prin { width: 9%; }
 .cases-queue--cases col.c-date { width: 10%; }
 .cases-queue--cases col.c-update { width: 19%; }
-.cases-queue--cases[data-cases-queue="not_ready"] col.c-last,
-.cases-queue--cases[data-cases-queue="query"] col.c-last,
-.cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 15%; }
+/* Per-tab widths are measured at 1440px against the longest approved line for each tab. */
+.cases-queue--cases[data-cases-queue="not_ready"] col.c-update { width: 21%; }
+.cases-queue--cases[data-cases-queue="not_ready"] col.c-last { width: 13%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-update { width: 23%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-last { width: 12%; }
+.cases-queue--cases[data-cases-queue="query"] col.c-cl { width: 10%; }
+.cases-queue--cases[data-cases-queue="with_engineer"] col.c-update { width: 25%; }
 .cases-queue--cases[data-cases-queue="with_engineer"] col.c-last { width: 10%; }
-.cases-queue--cases[data-cases-queue="with_engineer"] col.c-update,
-.cases-queue--cases[data-cases-queue="review"] col.c-update { width: 24%; }
-.cases-update-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cases-update-time { display: block; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.cases-queue--cases[data-cases-queue="with_engineer"] col.c-cl { width: 10%; }
+.cases-queue--cases[data-cases-queue="review"] col.c-update { width: 29%; }
+.cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 16%; }
+.cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 15%; }
+.cases-update-content { display: flex; min-width: 0; align-items: baseline; }
+.cases-update-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cases-update-time { flex: none; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.cases-update-time::before { content: " · "; white-space: pre; }
 
 
 /* The open row's facts stand beneath it, as the Work Centre ledger's do. */
