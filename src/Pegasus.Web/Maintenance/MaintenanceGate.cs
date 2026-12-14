@@ -112,11 +112,23 @@ internal static class MaintenanceGate
         !string.IsNullOrEmpty(candidate)
         && candidate[0] == '/'
         && (candidate.Length == 1 || (candidate[1] != '/' && candidate[1] != '\\'))
+        && !candidate.Contains('#', StringComparison.Ordinal)
         && !candidate.Contains('\r', StringComparison.Ordinal)
         && !candidate.Contains('\n', StringComparison.Ordinal);
 
-    internal static string SanitizeLocalReturnUrl(string? candidate) =>
-        IsSafeLocalReturnUrl(candidate) ? candidate! : "/";
+    internal static string SanitizeLocalReturnUrl(string? candidate)
+    {
+        if (string.IsNullOrEmpty(candidate))
+        {
+            return "/";
+        }
+
+        // Strip any #fragment so a client-side location.replace() is always a
+        // full cross-document GET navigation, never a same-document fragment scroll.
+        var hashIndex = candidate.IndexOf('#', StringComparison.Ordinal);
+        var withoutFragment = hashIndex >= 0 ? candidate[..hashIndex] : candidate;
+        return IsSafeLocalReturnUrl(withoutFragment) ? withoutFragment : "/";
+    }
 
     internal static string BuildSafeGetReturnUrl(HttpRequest request)
     {

@@ -4305,20 +4305,24 @@ window.pegasusPreferences = (function () {
         }
     }
     function safeReturnUrl(raw) {
-        if (typeof raw !== 'string' || raw.length === 0 || raw.charAt(0) !== '/') { return '/'; }
+        if (typeof raw !== 'string') { return '/'; }
+        // Strip any #fragment: per the HTML spec, location.replace() to the same
+        // URL with a non-null fragment (even '#' or the identical '#hash') is a
+        // same-document fragment navigation and never reloads the page.
+        var hashIndex = raw.indexOf('#');
+        if (hashIndex >= 0) { raw = raw.slice(0, hashIndex); }
+        if (raw.length === 0 || raw.charAt(0) !== '/') { return '/'; }
         if (raw.length > 1 && (raw.charAt(1) === '/' || raw.charAt(1) === '\\')) { return '/'; }
         if (/[\r\n]/.test(raw)) { return '/'; }
         return raw;
     }
     function returnToPage() {
-        stopped = true;
-        window.clearTimeout(timer);
-        window.clearInterval(interval);
         // Navigate via GET (never location.reload()) so a page originally
-        // redrawn from a POST never prompts to resubmit its form. Accept only
-        // a same-origin path (a single '/' followed by a non-slash, non-backslash
-        // character, or '/'), keeping the page's own #hash on a GET return.
-        var raw = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search + window.location.hash);
+        // redrawn from a POST never prompts to resubmit its form. Use path +
+        // search only (never a #fragment) so location.replace() is always a
+        // full cross-document navigation, and keep the poll interval alive
+        // until the page unloads so a blocked navigation retries on the next 204.
+        var raw = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search);
         var target = safeReturnUrl(raw);
         window.location.replace(target);
     }

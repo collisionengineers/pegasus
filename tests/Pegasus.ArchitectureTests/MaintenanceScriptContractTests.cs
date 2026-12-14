@@ -64,9 +64,12 @@ public sealed class MaintenanceScriptContractTests
         var returnEnd = site.IndexOf("function enterMaintenance()", returnStart, StringComparison.Ordinal);
         Assert.True(safeReturnStart >= 0 && returnStart > safeReturnStart && returnEnd > returnStart, "site.js lacks safeReturnUrl() / returnToPage().");
         var returnBody = site[safeReturnStart..returnEnd];
+        Assert.Contains("raw.indexOf('#')", returnBody, StringComparison.Ordinal);
         Assert.Contains("raw.charAt(0) !== '/'", returnBody, StringComparison.Ordinal);
         Assert.Contains("raw.charAt(1) === '/' || raw.charAt(1) === '\\\\'", returnBody, StringComparison.Ordinal);
-        Assert.Contains("window.location.hash", returnBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("window.location.hash", returnBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("stopped = true", returnBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("clearInterval(interval)", returnBody, StringComparison.Ordinal);
         Assert.Contains("window.location.replace(target);", returnBody, StringComparison.Ordinal);
         Assert.DoesNotContain("window.location.reload()", returnBody, StringComparison.Ordinal);
 

@@ -433,7 +433,10 @@ public sealed class ShutdownStatusWebTests
         Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("javascript:alert(1)"));
         Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/1\r\nLocation: https://evil.example"));
         Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/"));
-        Assert.Equal("/Cases/123?tab=files#valuation", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/123?tab=files#valuation"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/#top"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("#only"));
+        Assert.Equal("/Cases/123?tab=files", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/123?tab=files#valuation"));
+        Assert.Equal("/Cases/123?tab=files", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/123?tab=files"));
 
         var craftedPath = new DefaultHttpContext();
         craftedPath.Request.Scheme = "https";
