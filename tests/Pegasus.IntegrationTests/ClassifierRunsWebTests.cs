@@ -68,13 +68,17 @@ public sealed partial class ClassifierRunsWebTests
         }));
         using var client = IntakeWebDriver.CreateClient(factory);
         factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
-        var page = await GetHtmlAsync(client, Page);
+        var page = await GetHtmlAsync(client, Page + "?From=2031-05-03&To=2031-05-06");
         Assert.Contains(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
+        Assert.Contains("From=2031-05-03", page, StringComparison.Ordinal);
+        Assert.Contains("To=2031-05-06", page, StringComparison.Ordinal);
         var token = await GetAntiforgeryTokenAsync(client);
-        using var response = await client.PostAsync(Page + "?handler=StartSweep&Acted=acted&Sort=oldest", new FormUrlEncodedContent(
+        using var response = await client.PostAsync(Page + "?handler=StartSweep&From=2031-05-03&To=2031-05-06&Acted=acted&Sort=oldest", new FormUrlEncodedContent(
             [new("__RequestVerificationToken", token)]));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var location = response.Headers.Location!.ToString();
+        Assert.Contains("From=2031-05-03", location, StringComparison.Ordinal);
+        Assert.Contains("To=2031-05-06", location, StringComparison.Ordinal);
         Assert.Contains("Acted=acted", location, StringComparison.Ordinal);
         Assert.Contains("Sort=oldest", location, StringComparison.Ordinal);
         var html = await GetHtmlAsync(client, location);
@@ -95,6 +99,25 @@ public sealed partial class ClassifierRunsWebTests
         factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
         var page = await GetHtmlAsync(client, Page);
         Assert.DoesNotContain(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PostingWithoutAConfiguredStarterReportsFailure()
+    {
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IClassifierSweepStarter>();
+            services.AddSingleton<IClassifierSweepStarter>(new FakeSweepStarter(ClassifierSweepStartResult.Failed) { IsConfigured = false });
+        }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", token)]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var html = await GetHtmlAsync(client, response.Headers.Location!.ToString());
+        Assert.Contains(OperatorLabels.ClassifierRuns.SweepFailed, html, StringComparison.Ordinal);
     }
 
     [Fact]

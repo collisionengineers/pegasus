@@ -433,7 +433,7 @@ labels in the code, which are the mail classifier's for a WhatsApp run too.
 
 - Administrators can request a whole mail classifier sweep on production;
   the hosted test instance has no manual start control because its classifier
-  runs locally without a listener.
+  runs locally without reading the request container.
 - Production shows its own runs. The hosted test instance shows its own
   and, where given the read, production's (read when the page opens, never
   kept), each marked Live or Test, with an Environment filter. Without the

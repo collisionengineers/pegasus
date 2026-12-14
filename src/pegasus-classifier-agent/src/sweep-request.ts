@@ -3,9 +3,17 @@ import type { Logger } from "./tools.js";
 
 export type MarkerRead = { kind: "present"; etag: string } | { kind: "absent" } | { kind: "unavailable" };
 
-/** Quarter-hour cadence is UTC, as the original Functions cron was. */
-export function shouldSweep(now: Date, intervalMinutes: number, marker: MarkerRead): boolean {
-  return now.getUTCMinutes() % intervalMinutes === 0 || marker.kind === "present";
+/** Use the nearest minute when the timer does not supply a reliable occurrence. */
+export function roundedMinute(now: Date): Date {
+  return new Date(Math.round(now.getTime() / 60_000) * 60_000);
+}
+
+export function sweepReasons(occurrence: Date, isPastDue: boolean, intervalMinutes: number, marker: MarkerRead): string[] {
+  const reasons: string[] = [];
+  if (occurrence.getUTCMinutes() % intervalMinutes === 0) reasons.push("scheduled");
+  if (isPastDue) reasons.push("past due");
+  if (marker.kind === "present") reasons.push("requested");
+  return reasons;
 }
 
 export interface SweepMarker {
@@ -13,12 +21,13 @@ export interface SweepMarker {
   remove(etag: string): Promise<void>;
 }
 
-export async function handleTick(now: Date, interval: number, marker: SweepMarker, sweep: () => Promise<void>, log: Logger): Promise<void> {
+export async function handleTick(occurrence: Date, isPastDue: boolean, interval: number, marker: SweepMarker, sweep: () => Promise<void>, log: Logger, report: Logger): Promise<void> {
   let observed: MarkerRead;
   try { observed = await marker.read(); }
   catch (error) { log("classifier request read failed", { error: String(error) }); observed = { kind: "unavailable" }; }
-  const scheduled = shouldSweep(now, interval, { kind: "absent" });
-  if (!shouldSweep(now, interval, observed)) return;
+  const scheduled = sweepReasons(occurrence, isPastDue, interval, { kind: "absent" }).length > 0;
+  const reasons = sweepReasons(occurrence, isPastDue, interval, observed);
+  if (reasons.length === 0) return;
   if (observed.kind === "present") {
     try { await marker.remove(observed.etag); }
     catch (error) {
@@ -26,19 +35,27 @@ export async function handleTick(now: Date, interval: number, marker: SweepMarke
       if (!scheduled) return;
     }
   }
+  report("classifier sweep starting", { reasons });
   await sweep();
 }
 
+const credential = new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID });
+
 export class BlobSweepMarker implements SweepMarker {
-  private readonly credential = new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID });
   private readonly url: string;
-  constructor(account: string) { this.url = `https://${account}.blob.core.windows.net/classifier-requests/sweep-requested`; }
+  constructor(account: string,
+    private readonly token: (signal: AbortSignal) => Promise<string> = async signal =>
+      (await credential.getToken("https://storage.azure.com/.default", { abortSignal: signal })).token,
+    private readonly send: typeof fetch = fetch) {
+    this.url = account ? `https://${account}.blob.core.windows.net/classifier-requests/sweep-requested` : "";
+  }
 
   private async request(method: "HEAD" | "DELETE", etag?: string): Promise<Response> {
+    if (!this.url) throw new Error("CLASSIFIER_STORAGE_ACCOUNT missing");
     const signal = AbortSignal.timeout(5_000);
-    const token = await this.credential.getToken("https://storage.azure.com/.default", { abortSignal: signal });
-    return await fetch(this.url, { method, signal, headers: {
-      authorization: `Bearer ${token.token}`, "x-ms-version": "2023-11-03", "x-ms-date": new Date().toUTCString(),
+    const token = await this.token(signal);
+    return await this.send(this.url, { method, signal, headers: {
+      authorization: `Bearer ${token}`, "x-ms-version": "2023-11-03", "x-ms-date": new Date().toUTCString(),
       ...(etag ? { "if-match": etag } : {}),
     } });
   }

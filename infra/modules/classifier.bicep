@@ -181,6 +181,8 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'PEGASUS_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'ANTHROPIC_API_KEY', value: '@Microsoft.KeyVault(SecretUri=${anthropicApiKeySecretUri})' }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
+        { name: 'CLASSIFIER_CRON', value: '0 */15 * * * *' }
+        { name: 'CLASSIFIER_TICK_CRON', value: '0 * * * * *' }
         { name: 'CLASSIFIER_SWEEP_INTERVAL_MINUTES', value: '15' }
         { name: 'CLASSIFIER_DRY_RUN', value: classifierDryRun }
       ]
@@ -190,6 +192,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
     classifierStorageBlobOwner
     classifierStorageTableContributor
     classifierTelemetryPublisher
+    classifierRequestsContainer
     reviewedTable
     runsTable
   ]

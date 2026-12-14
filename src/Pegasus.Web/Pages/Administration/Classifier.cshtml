@@ -1,6 +1,7 @@
 @page
 @model Pegasus.Web.Pages.Administration.ClassifierModel
 @using Pegasus.Core.Operations
+@using System.Globalization
 @{
     ViewData["Title"] = OperatorLabels.Admin.Classifier;
     ViewData["Eyebrow"] = OperatorLabels.Nav.Administration;
@@ -27,7 +28,7 @@
         }
         @if (Model.CanStartSweep)
         {
-            <form method="post" asp-page-handler="StartSweep" asp-route-From="@Model.From" asp-route-To="@Model.To" asp-route-Outcome="@Model.Outcome" asp-route-Acted="@Model.Acted" asp-route-Environment="@Model.Environment" asp-route-Sort="@Model.Sort" asp-route-pageNumber="@Model.CurrentPage"><button class="btn" type="submit" data-busy-label="@OperatorLabels.Busy.Starting">@OperatorLabels.ClassifierRuns.StartSweep</button></form>
+            <form method="post" asp-page-handler="StartSweep" asp-route-From="@(Model.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" asp-route-To="@(Model.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))" asp-route-Outcome="@Model.Outcome" asp-route-Acted="@Model.Acted" asp-route-Environment="@Model.Environment" asp-route-Sort="@Model.Sort" asp-route-pageNumber="@Model.CurrentPage"><button class="btn" type="submit" data-busy-label="@OperatorLabels.Busy.Starting">@OperatorLabels.ClassifierRuns.StartSweep</button></form>
         }
         @if (Model.DetailMessage is { } detailMessage)
         {

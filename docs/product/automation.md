@@ -901,10 +901,12 @@ categories are [mailbox](mailbox.md)'s. Source:
   Administration › Mail classifier in production. A request is consumed
   before the sweep starts, so a request while one is running queues one
   further sweep; another request is refused while that request is pending.
-  If request storage is unavailable, scheduled sweeps still run. A tick
-  without a request or scheduled sweep makes one storage read and no Pegasus
-  call. The test instance's local timer has no listener for requests, so its
-  page has no start control. The first press is in the production release
+  If request storage is unavailable, scheduled sweeps still run. A lost
+  delete response or an unavailable Pegasus can consume a request without a
+  completed sweep; the next scheduled sweep still runs. A tick
+  without a request or scheduled sweep reads the marker and makes no Pegasus
+  call; the Functions host also persists timer status. The test instance's
+  local timer does not read request markers, so its page has no start control. The first press is in the production release
   smoke. Activation and dry run are deployment parameters;
   activation is off unless approved. Production runs in write mode; dry run
   records what it would do and writes nothing.
@@ -1061,6 +1063,10 @@ e-mail unchanged it is set aside until it changes. A sweep cut short by a
 cap writes nothing for e-mails it did not reach. A completed sweep that
 decided nothing ends `failed: no verdicts`. A write whose answer was lost
 is settled by reading the e-mail again.
+
+Manual sweeps also count toward the four runs that flag hidden candidates and
+the three failed attempts that set a message aside, so either threshold may
+be reached sooner than under the scheduled cadence alone.
 
 **Run record.** Each sweep Pegasus answers is recorded through
 `pegasus_classifier_run_record`: opened with its settings, closed with how
