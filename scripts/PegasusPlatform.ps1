@@ -430,6 +430,43 @@ function Get-PegasusWebAppSettings {
     return Get-PegasusSiteAppSettings -TemplateText $TemplateText -ResourceName 'webApp'
 }
 
+function Get-PegasusWhatsAppReaderDefinitions {
+    <#
+        .SYNOPSIS
+        Parses PEGASUS_WHATSAPP_READERS into validated reader ids, App Service
+        setting names and Key Vault secret names (underscores mapped to hyphens).
+    #>
+    param([AllowEmptyString()][string] $RawValue)
+    if ([string]::IsNullOrWhiteSpace($RawValue)) {
+        return @()
+    }
+    $seenIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $seenSecrets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $results = [System.Collections.Generic.List[object]]::new()
+    foreach ($part in $RawValue.Split(',')) {
+        $id = $part.Trim()
+        if ([string]::IsNullOrEmpty($id)) {
+            throw "PEGASUS_WHATSAPP_READERS contains an empty reader id entry ('$RawValue')."
+        }
+        if ($id -cnotmatch '^[a-z0-9][a-z0-9_]{0,31}$' -or $id.Contains('__') -or $id.EndsWith('_')) {
+            throw "Invalid WhatsApp reader id '$id' in PEGASUS_WHATSAPP_READERS. Use 1 to 32 lowercase ASCII letters, digits or single internal underscores, starting and ending with a letter or digit."
+        }
+        if (-not $seenIds.Add($id)) {
+            throw "Duplicate WhatsApp reader id '$id' in PEGASUS_WHATSAPP_READERS."
+        }
+        $secretName = 'whatsapp-reader-' + $id.Replace('_', '-') + '-token'
+        if (-not $seenSecrets.Add($secretName)) {
+            throw "WhatsApp reader id '$id' collides with another reader on Key Vault secret name '$secretName'."
+        }
+        $results.Add([pscustomobject]@{
+            ReaderId = $id
+            SettingName = "WhatsApp__Readers__${id}__Token"
+            SecretName = $secretName
+        })
+    }
+    return $results.ToArray()
+}
+
 function Get-PegasusSecretNameFromUri {
     <#
         .SYNOPSIS
@@ -480,7 +517,7 @@ function Get-PegasusTemplateSecretReferences {
         if ($null -ne $parametersDoc -and $null -ne $parametersDoc.PSObject.Properties['parameters']) {
             foreach ($prop in $parametersDoc.parameters.PSObject.Properties) {
                 if ($null -ne $prop.Value -and $null -ne $prop.Value.PSObject.Properties['value'] -and
-                    ([string]$prop.Value.value) -match '^\$\{([A-Za-z0-9_]+)\}$') {
+                    ([string]$prop.Value.value) -match '^\$\{([A-Za-z0-9_]+)(?:=[^}]*)?\}$') {
                     $mainParamToEnvVar[$prop.Name] = $Matches[1]
                 }
             }
@@ -539,6 +576,27 @@ function Get-PegasusTemplateSecretReferences {
         }
         for ($index = 0; $index -lt $uris.Count; $index++) {
             & $addResolved "$namePrefix$index" $moduleParam $uris[$index]
+        }
+    }
+
+    if ($resourceText -cmatch '\bwhatsAppReaderEnvironment\b' -and
+        $ModuleTemplateText -cmatch "var\s+rawWhatsAppReaderIds\s*=\s*split\(trim\(([A-Za-z_][A-Za-z0-9_]*)\),\s*','\)") {
+        $moduleParam = $Matches[1]
+        $mainParam = if ($moduleParamToMainParam.ContainsKey($moduleParam)) { $moduleParamToMainParam[$moduleParam] } else { $moduleParam }
+        $envVar = if ($mainParamToEnvVar.ContainsKey($mainParam)) { $mainParamToEnvVar[$mainParam] } else { '' }
+        $rawReaders = if ($envVar -and $AzdValues.ContainsKey($envVar)) { [string]$AzdValues[$envVar] } else { '' }
+        $vaultName = if ($AzdValues.ContainsKey('AZURE_KEY_VAULT_NAME') -and -not [string]::IsNullOrWhiteSpace([string]$AzdValues['AZURE_KEY_VAULT_NAME'])) {
+            [string]$AzdValues['AZURE_KEY_VAULT_NAME']
+        }
+        else { 'pegasusprodkv252ow37g' }
+        foreach ($reader in @(Get-PegasusWhatsAppReaderDefinitions -RawValue $rawReaders)) {
+            $references.Add([pscustomobject]@{
+                SettingName = $reader.SettingName
+                EnvVar = $envVar
+                VaultName = $vaultName
+                SecretName = $reader.SecretName
+                SecretUri = "https://$vaultName.vault.azure.net/secrets/$($reader.SecretName)"
+            })
         }
     }
 

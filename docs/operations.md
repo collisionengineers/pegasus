@@ -193,5 +193,5 @@ checks actually performed.
 | --- | --- |
 | [#2668](https://github.com/collisionengineers/pegasus/issues/2668) | Every check owed after a release or a merge, one row each, ticked when made |
 | [#2669](https://github.com/collisionengineers/pegasus/issues/2669) | Every open question for the operator, one row each |
-| [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
+| [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | Production WhatsApp reader tasks added beside the test ones (test instance keeps both readers), when the operator says |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |
