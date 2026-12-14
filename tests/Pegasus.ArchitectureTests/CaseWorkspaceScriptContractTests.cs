@@ -12,6 +12,20 @@ namespace Pegasus.ArchitectureTests;
 public sealed class CaseWorkspaceScriptContractTests
 {
     [Fact]
+    public void SaveAcknowledgementHoldsTheQueueUntilItsReceiptAndPageAreRead()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("if (submitting || pendingSave) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("receiptUrl.searchParams.set('handler', 'SaveReceipt');", script, StringComparison.Ordinal);
+        Assert.Contains("answer.operationKey !== pending.command.operationKey || !Number.isInteger(answer.version)", script, StringComparison.Ordinal);
+        Assert.Contains("markSent(pending.command.sent);", script, StringComparison.Ordinal);
+        Assert.Contains("if (pending.preparation) { address.searchParams.set('section', 'files'); }", script, StringComparison.Ordinal);
+        Assert.Contains("pending.ack.recovered && pending.estimate", script, StringComparison.Ordinal);
+        Assert.Contains("pending.ack.estimateLineIdentities", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ARetainedSectionsFormsAdvanceEitherNameOfTheCaseVersion()
     {
         var script = File.ReadAllText(Path.Combine(

@@ -859,10 +859,18 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         var other = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         Assert.Null(await probe.ExecuteAsync(caseId, key, other, CancellationToken.None));
         Assert.Null(await probe.ExecuteAsync(Guid.NewGuid(), key, other, CancellationToken.None));
+        var owner = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        Assert.Null(await probe.ExecuteAsync(Guid.NewGuid(), key, owner, CancellationToken.None));
+        using var noAntiforgery = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["operationKey"] = key }));
+        Assert.Equal(HttpStatusCode.BadRequest, noAntiforgery.StatusCode);
         using var missing = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
             Form(AntiforgeryValue(editing), [("operationKey", "not-a-save")]));
         using var unknown = JsonDocument.Parse(await missing.Content.ReadAsStringAsync());
         Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("version").ValueKind);
+        reads.Fault = null;
+        var caughtUp = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.NotEqual(InputValue(editing, "editLeaseToken"), InputValue(caughtUp, "editLeaseToken"));
         Assert.Equal(start + 1, await CaseVersionAsync(factory, caseId));
     }
 

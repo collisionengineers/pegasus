@@ -230,6 +230,11 @@ report's own, a Held Case included; otherwise the first that applies:
   save's own version on every form, so the next save reconciles what system
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
+- A landed save is acknowledged separately from its page redraw. When its
+  answer is lost, the page checks the save's operation key before another
+  write. It catches up before sending queued edits. If an estimate save's
+  answer is lost and its later line edits cannot be mapped to the saved
+  lines, those edits stay on the page unsent and the queue stops.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,

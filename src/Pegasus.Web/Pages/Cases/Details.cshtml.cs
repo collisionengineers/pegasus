@@ -1994,7 +1994,9 @@ public sealed partial class DetailsModel(
             {
                 editor = "case-edit-form", operationKey, expectedVersion,
                 version = heldEditorCommitVersion, leaseToken = savedLease?.Token,
-                nextOperationKey = NewOperationKey(), editing = savedLease is not null
+                nextOperationKey = NewOperationKey(), editing = savedLease is not null,
+                estimateLineIdentities = savedEstimateLineIdentities,
+                writtenEstimateId = savedEstimateId, bankError, bankStatus
             });
         }
 
@@ -2010,6 +2012,10 @@ public sealed partial class DetailsModel(
         if (!TryGetActor(out var actor)) return Forbid();
         if (id == Guid.Empty || string.IsNullOrWhiteSpace(operationKey)) return BadRequest();
         var version = await findSave.ExecuteAsync(id, operationKey, actor, cancellationToken);
+        // The save's Set-Cookie may have been lost with its answer. Discard
+        // the spent browser token; the ordinary page read resumes only the
+        // same actor's current lease, or leaves the Case in read mode.
+        if (version is not null) ClearLeaseState();
         return new JsonResult(new { operationKey, version });
     }
 
