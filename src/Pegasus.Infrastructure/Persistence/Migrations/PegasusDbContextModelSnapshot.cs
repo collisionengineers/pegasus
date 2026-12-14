@@ -1846,13 +1846,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Cases", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] IN (N'inspection', N'inspection_and_audit') AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
+                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
 
                             t.HasCheckConstraint("CK_Cases_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
                             t.HasCheckConstraint("CK_Cases_InitialState", "([Type] = N'triage' AND [InitialState] IS NULL) OR ([Type] <> N'triage' AND [InitialState] IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
+
+                            t.HasCheckConstraint("CK_Cases_Type", "[Type] IN (N'inspection', N'audit', N'triage')");
 
                             t.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
                         });
@@ -5154,7 +5156,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("IntakeReceiptId", "AttemptNumber")
                         .IsUnique();
 
-                    b.ToTable("IntakeAllocationAttempts", (string)null);
+                    b.ToTable("IntakeAllocationAttempts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_IntakeAllocationAttempts_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+                        });
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", b =>
@@ -5462,7 +5467,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("IntakeReceiptId");
 
-                    b.ToTable("IntakeMailClassificationDecisions", (string)null);
+                    b.ToTable("IntakeMailClassificationDecisions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_IntakeMailClassificationDecisions_CaseType", "[CaseType] IS NULL OR [CaseType] IN (N'inspection', N'audit')");
+                        });
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeMailClassificationHistoryEntity", b =>
