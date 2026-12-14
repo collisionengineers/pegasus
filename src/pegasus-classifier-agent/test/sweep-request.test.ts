@@ -39,8 +39,8 @@ describe("classifier tick", () => {
     assert.deepEqual(reasons("12:06:00", noon, undefined, present), ["requested"]);
     assert.deepEqual(reasons("12:15:00", noon, undefined, present), ["scheduled", "requested"]);
     const future = new Date("2099-01-01T00:00:00Z").getTime();
-    assert.deepEqual(reasons("12:15:00", future, quarter), ["scheduled"]);
-    assert.deepEqual(reasons("12:15:00", quarter, future), ["scheduled"]);
+    assert.deepEqual(reasons("12:15:00", future, quarter), []);
+    assert.deepEqual(reasons("12:15:00", quarter, future), []);
   });
 
   it("writes the due slot and deletes the request before sweeping and logs both reasons", async () => {
@@ -99,7 +99,7 @@ describe("classifier tick", () => {
   it("logs and overwrites a future recorded slot, then does not repeat", async () => {
     const marker = new Marker(); marker.recorded = new Date("2099-01-01T00:00:00Z").getTime();
     const future = marker.recorded;
-    const memory: SweepMemory = { lastScheduledSlot: slot("12:15:00") };
+    const memory: SweepMemory = { lastScheduledSlot: slot("12:00:00") };
     const errors: unknown[] = [];
     let runs = 0;
     const log = (message: string, properties?: Record<string, unknown>) => { errors.push({ message, properties }); };
@@ -108,10 +108,27 @@ describe("classifier tick", () => {
     assert.equal(runs, 1);
     assert.equal(marker.recorded, slot("12:15:00"));
     assert.equal(memory.lastScheduledSlot, slot("12:15:00"));
-    assert.deepEqual([...errors], [{ message: "classifier scheduled slot is in the future", properties: { recorded: future, inMemory: slot("12:15:00") } }]);
+    assert.deepEqual([...errors], [{ message: "classifier scheduled slot is in the future", properties: { recorded: future, inMemory: slot("12:00:00") } }]);
     await handleTick(now("12:16:00"), 15, marker, memory, run, log, quiet);
     assert.equal(runs, 1);
     assert.equal(errors.length, 1);
+  });
+
+  it("keeps a valid in-memory slot when a future record cannot be overwritten", async () => {
+    const marker = new Marker();
+    marker.recorded = new Date("2099-01-01T00:00:00Z").getTime();
+    marker.failWrite = true;
+    const memory: SweepMemory = { lastScheduledSlot: undefined };
+    let runs = 0;
+    const run = async () => { runs++; };
+    await handleTick(now("12:15:00"), 15, marker, memory, run, quiet, quiet);
+    await handleTick(now("12:16:00"), 15, marker, memory, run, quiet, quiet);
+    await handleTick(now("12:17:00"), 15, marker, memory, run, quiet, quiet);
+    assert.equal(runs, 1);
+    assert.equal(memory.lastScheduledSlot, slot("12:15:00"));
+    await handleTick(now("12:30:00"), 15, marker, memory, run, quiet, quiet);
+    assert.equal(runs, 2);
+    assert.equal(memory.lastScheduledSlot, slot("12:30:00"));
   });
 
   it("rejects a future in-memory slot during a storage outage, then does not repeat", async () => {

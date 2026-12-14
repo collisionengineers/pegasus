@@ -12,9 +12,9 @@ function currentSlot(now: Date, intervalMinutes: number): number {
 export function sweepDecision(now: Date, intervalMinutes: number, recorded: number | undefined,
   inMemory: number | undefined, marker: MarkerRead): { slot: number; scheduled: boolean; reasons: string[] } {
   const slot = currentSlot(now, intervalMinutes);
-  const hasFuture = (recorded !== undefined && recorded > slot) || (inMemory !== undefined && inMemory > slot);
-  const last = Math.max(recorded ?? Number.NEGATIVE_INFINITY, inMemory ?? Number.NEGATIVE_INFINITY);
-  const scheduled = hasFuture || last < slot;
+  const validRecorded = recorded !== undefined && recorded <= slot ? recorded : Number.NEGATIVE_INFINITY;
+  const validMemory = inMemory !== undefined && inMemory <= slot ? inMemory : Number.NEGATIVE_INFINITY;
+  const scheduled = Math.max(validRecorded, validMemory) < slot;
   const reasons: string[] = [];
   if (scheduled) reasons.push("scheduled");
   if (marker.kind === "present") reasons.push("requested");
@@ -43,8 +43,8 @@ export async function handleTick(now: Date, interval: number, marker: SweepMarke
   if ((recorded !== undefined && recorded > slot)
       || (memory.lastScheduledSlot !== undefined && memory.lastScheduledSlot > slot)) {
     log("classifier scheduled slot is in the future", { recorded, inMemory: memory.lastScheduledSlot });
-    recorded = undefined;
-    memory.lastScheduledSlot = undefined;
+    if (recorded !== undefined && recorded > slot) recorded = undefined;
+    if (memory.lastScheduledSlot !== undefined && memory.lastScheduledSlot > slot) memory.lastScheduledSlot = undefined;
   }
   if (recorded !== undefined && recorded > (memory.lastScheduledSlot ?? Number.NEGATIVE_INFINITY)) {
     memory.lastScheduledSlot = recorded;
