@@ -448,8 +448,8 @@ function Get-PegasusWhatsAppReaderDefinitions {
         if ([string]::IsNullOrEmpty($id)) {
             throw "PEGASUS_WHATSAPP_READERS contains an empty reader id entry ('$RawValue')."
         }
-        if ($id -cnotmatch '^[a-z0-9][a-z0-9_-]{0,31}$' -or $id.Contains('__') -or $id.EndsWith('_')) {
-            throw "Invalid WhatsApp reader id '$id' in PEGASUS_WHATSAPP_READERS. Use 1 to 32 lowercase ASCII letters, digits, hyphens or single internal underscores, starting with a letter or digit and not ending with '_'."
+        if ($id -cnotmatch '^[a-z0-9][a-z0-9_]{0,31}$' -or $id.Contains('__') -or $id.EndsWith('_')) {
+            throw "Invalid WhatsApp reader id '$id' in PEGASUS_WHATSAPP_READERS. Use 1 to 32 lowercase ASCII letters, digits or single internal underscores, starting and ending with a letter or digit."
         }
         if (-not $seenIds.Add($id)) {
             throw "Duplicate WhatsApp reader id '$id' in PEGASUS_WHATSAPP_READERS."

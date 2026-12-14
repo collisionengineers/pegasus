@@ -111,13 +111,14 @@ trailing underscore.
 
 In production, `infra/main.bicep` accepts two optional `azd` deployment inputs
 that default to empty ([deployment inputs](../runbook.md#release-deployment-inputs)):
-`PEGASUS_WHATSAPP_READERS` (comma-separated reader ids) projects each `<id>` to
+`PEGASUS_WHATSAPP_READERS` (comma-separated reader ids using lowercase ASCII
+letters, digits and single internal underscores) projects each `<id>` to
 `WhatsApp__Readers__<id>__Token` on the Web App as a Key Vault reference to
 `whatsapp-reader-<id-with-hyphens>-token` (mapping `_` to `-` for Key Vault's
 character rules), and `PEGASUS_WHATSAPP_OWN_NUMBERS` projects to
-`WhatsApp__OwnNumbers` on both Web and Worker. Leaving
-`PEGASUS_WHATSAPP_READERS` empty renders no reader settings on Web and keeps
-WhatsApp off.
+`WhatsApp__OwnNumbers` on both Web and Worker. Leaving either input empty omits
+its setting on both Web and Worker, and leaving `PEGASUS_WHATSAPP_READERS`
+empty keeps WhatsApp off.
 
 How long messages not linked to a Case are kept is a workflow setting an
 Administrator changes on Administration › Configuration, not a deployment

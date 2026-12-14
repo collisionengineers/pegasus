@@ -87,7 +87,7 @@ if ($whatsAppRefs.Count -ne 2 -or
     $whatsAppRefs[1].SecretName -cne 'whatsapp-reader-ce-lisa-oct2025-token') {
     throw 'PEGASUS_WHATSAPP_READERS must map each reader id to its hyphenated Key Vault secret name.'
 }
-foreach ($badReaders in @('cealex_may25,,ce_lisa_oct2025', 'BadUpper', 'double__under', 'trailing_', 'dup_one,dup_one', 'ce_alex,ce-alex')) {
+foreach ($badReaders in @('cealex_may25,,ce_lisa_oct2025', 'BadUpper', 'double__under', 'trailing_', 'dup_one,dup_one', 'ce-alex')) {
     $threw = $false
     try { [void](Get-PegasusWhatsAppReaderDefinitions -RawValue $badReaders) }
     catch { $threw = $true }

@@ -75,13 +75,20 @@ function New-ExactSettings {
 }
 
 function New-CompiledWorkerTemplate {
-    $resources = @($expectedSettingNames | ForEach-Object {
-        [ordered]@{ name = $_; value = "[if(variables('workerActivationApproved'), 'false', 'true')]" }
-    })
-    $resources += [ordered]@{
-        name = 'webApp'
-        appSettings = "[concat(createArray(), if(empty(trim(parameters('whatsAppReaders'))), createArray(), variables('whatsAppReaderEnvironment')))]"
-    }
+    $workerDisabled = @($expectedSettingNames | ForEach-Object {
+        "createObject('name', '$_', 'value', if(variables('workerActivationApproved'), 'false', 'true'))"
+    }) -join ', '
+    $ownNumbersGate = "if(empty(trim(parameters('whatsAppOwnNumbers'))), createArray(), createArray(createObject('name', 'WhatsApp__OwnNumbers', 'value', trim(parameters('whatsAppOwnNumbers')))))"
+    $resources = @(
+        [ordered]@{
+            name = 'webApp'
+            appSettings = "[concat(createArray(), if(empty(trim(parameters('whatsAppReaders'))), createArray(), variables('whatsAppReaderEnvironment')), $ownNumbersGate)]"
+        },
+        [ordered]@{
+            name = 'workerApp'
+            appSettings = "[concat(createArray($workerDisabled), $ownNumbersGate)]"
+        }
+    )
     # Ordered: the validator's regexes read name before value and type before
     # defaultValue, and a plain hashtable serialises in hash order.
     return [ordered]@{
@@ -1743,6 +1750,22 @@ try {
     $case = 'Preflight with PEGASUS_WHATSAPP_READERS set refuses a missing reader secret grant'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail when a reader secret grant is missing.' $result.Diagnostic
     Assert-True ($result.Output.Contains('WhatsApp__Readers__ce_lisa_oct2025__Token') -and $result.Output.Contains('whatsapp-reader-ce-lisa-oct2025-token') -and $result.Output.Contains('Key Vault Secrets User')) $case 'did not name the missing WhatsApp reader secret grant.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
+        -Estate (New-Estate -NewSha $proposalSha -MissingSecrets @('whatsapp-reader-cealex-may25-token')) `
+        -MigrationHead $identity -WhatsAppReaders 'cealex_may25,ce_lisa_oct2025'
+    $case = 'Preflight with PEGASUS_WHATSAPP_READERS set refuses a missing reader secret'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail when a reader secret is missing.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('WhatsApp__Readers__cealex_may25__Token') -and $result.Output.Contains('whatsapp-reader-cealex-may25-token')) $case 'did not name the missing WhatsApp reader secret.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
+        -Estate (New-Estate -NewSha $proposalSha -DisabledSecrets @('whatsapp-reader-cealex-may25-token')) `
+        -MigrationHead $identity -WhatsAppReaders 'cealex_may25,ce_lisa_oct2025'
+    $case = 'Preflight with PEGASUS_WHATSAPP_READERS set refuses a disabled reader secret'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail when a reader secret is disabled.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('WhatsApp__Readers__cealex_may25__Token') -and $result.Output.Contains("secret 'whatsapp-reader-cealex-may25-token'") -and $result.Output.Contains('disabled')) $case 'did not name the disabled WhatsApp reader secret.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     # --- A template that drops a setting the live package requires (#2165) ---

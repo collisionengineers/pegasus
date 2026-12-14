@@ -137,7 +137,7 @@ Assert-Text $parameters '"whatsAppOwnNumbers"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGA
 Assert-Text $platformBicep "WhatsApp__Readers__\$\{trim\(id\)\}__Token'[\s\S]*?@Microsoft\.KeyVault\(SecretUri=https://\$\{keyVaultName\}\.vault\.azure\.net/secrets/whatsapp-reader-\$\{replace\(trim\(id\), '_', '-'\)\}-token\)" 'WhatsApp reader tokens must come only from Key Vault references named for each reader id.'
 Assert-Text $webAppResource "empty\(trim\(whatsAppReaders\)\)\s*\?\s*\[\]\s*:\s*whatsAppReaderEnvironment" 'Web must render no WhatsApp reader settings when whatsAppReaders is empty.'
 Assert-Text $webAppResource "empty\(trim\(whatsAppOwnNumbers\)\)\s*\?\s*\[\]\s*:\s*\[\s*\{\s*name:\s*'WhatsApp__OwnNumbers'" 'Web must render WhatsApp__OwnNumbers only when non-empty.'
-Assert-Text $platformBicep "resource\s+workerApp[\s\S]*?name:\s*'WhatsApp__OwnNumbers',\s*value:\s*trim\(whatsAppOwnNumbers\)" 'Worker must receive WhatsApp__OwnNumbers from whatsAppOwnNumbers.'
+Assert-Text $platformBicep "resource\s+workerApp[\s\S]*?empty\(trim\(whatsAppOwnNumbers\)\)\s*\?\s*\[\]\s*:\s*\[\s*\{\s*name:\s*'WhatsApp__OwnNumbers'" 'Worker must render WhatsApp__OwnNumbers only when non-empty.'
 
 # Transport and credential security.
 Assert-Text $webAppResource "httpsOnly:\s*true" 'The Web App must be HTTPS only.'
@@ -269,7 +269,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $compiledWorkerNameMatches = [regex]::Matches(
     $compiledTemplateJson,
-    '"name"\s*:\s*"(AzureWebJobs\.[^"]+\.Disabled)"'
+    "createObject\('name',\s*'(AzureWebJobs\.[^']+\.Disabled)'"
 )
 $compiledWorkerNames = @($compiledWorkerNameMatches | ForEach-Object { $_.Groups[1].Value })
 Assert-ExactOrdinalCensus `
@@ -278,7 +278,7 @@ Assert-ExactOrdinalCensus `
     -Failure 'The compiled template must contain the exact five-function disabled-setting name census.'
 $compiledWorkerConditionalMatches = [regex]::Matches(
     $compiledTemplateJson,
-    '"name"\s*:\s*"(AzureWebJobs\.[^"]+\.Disabled)"\s*,\s*"value"\s*:\s*"\[if\(variables\(''workerActivationApproved''\), ''false'', ''true''\)\]"'
+    "createObject\('name',\s*'(AzureWebJobs\.[^']+\.Disabled)',\s*'value',\s*if\(variables\('workerActivationApproved'\),\s*'false',\s*'true'\)\)"
 )
 $compiledConditionalWorkerNames = @(
     $compiledWorkerConditionalMatches | ForEach-Object { $_.Groups[1].Value }
@@ -292,6 +292,16 @@ Assert-Text $compiledTemplateJson '"workerActivation"\s*:\s*\{\s*"type"\s*:\s*"s
 Assert-Text $compiledTemplateJson '"whatsAppReaders"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppReaders.'
 Assert-Text $compiledTemplateJson '"whatsAppOwnNumbers"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppOwnNumbers.'
 Assert-Text $compiledTemplateJson "if\(empty\(trim\(parameters\('whatsAppReaders'\)\)\), createArray\(\), variables\('whatsAppReaderEnvironment'\)\)" 'The compiled template must emit no WhatsApp reader settings when whatsAppReaders is empty.'
+$compiledOwnNumbersGatePattern = "if\(empty\(trim\(parameters\('whatsAppOwnNumbers'\)\)\), createArray\(\), createArray\(createObject\('name', 'WhatsApp__OwnNumbers', 'value', trim\(parameters\('whatsAppOwnNumbers'\)\)\)\)\)"
+if ([regex]::Matches($compiledTemplateJson, $compiledOwnNumbersGatePattern).Count -ne 2) {
+    throw 'The compiled template must gate WhatsApp__OwnNumbers on empty(trim(...)) on both Web and Worker.'
+}
+# With both inputs unset, neither Web nor Worker may emit any unconditional WhatsApp__ setting:
+# after removing the two gated own-number expressions and the unused whatsAppReaderEnvironment copy input,
+# no WhatsApp__ setting name may remain anywhere in the compiled template.
+$compiledWithoutGatedWhatsApp = [regex]::Replace($compiledTemplateJson, $compiledOwnNumbersGatePattern, '')
+$compiledWithoutGatedWhatsApp = [regex]::Replace($compiledWithoutGatedWhatsApp, '"name"\s*:\s*"\[format\(''WhatsApp__Readers__\{0\}__Token'',[^"]+\)\]"', '')
+Assert-TextAbsent $compiledWithoutGatedWhatsApp 'WhatsApp__' 'When whatsAppReaders and whatsAppOwnNumbers are unset, neither Web nor Worker may emit any WhatsApp__ setting.'
 
 $expectedRenderedValue = if ($WorkerActivation -eq 'approved-live-worker') {
     'false'

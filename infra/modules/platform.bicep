@@ -629,7 +629,7 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
     siteConfig: {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
-      appSettings: [
+      appSettings: concat([
         { name: 'Runtime__Profile', value: 'Production' }
         { name: 'AzureWebJobsStorage__accountName', value: transportStorage.name }
         { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
@@ -674,8 +674,9 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'Dvsa__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${dvsaClientSecretSecretUri})' }
         { name: 'Dvsa__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvsaApiKeySecretUri})' }
         { name: 'Dvsa__Scope', value: dvsaScope }
+      ], empty(trim(whatsAppOwnNumbers)) ? [] : [
         { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }
-      ]
+      ])
     }
   }
   dependsOn: [

@@ -107,7 +107,7 @@ param dvsaScope string
 param anthropicApiKeySecretUri string
 @description('Comma-separated WhatsApp reader ids to enable on Web (for example cealex_may25,ce_lisa_oct2025). Empty leaves WhatsApp off with no settings rendered and no Key Vault secrets required.')
 param whatsAppReaders string = ''
-@description('Optional comma- or semicolon-separated list of Collision Engineers own phone numbers for WhatsApp (read by both Web and Worker). Empty omits the setting on Web and leaves it empty on Worker.')
+@description('Optional comma- or semicolon-separated list of Collision Engineers own phone numbers for WhatsApp (read by both Web and Worker). Empty omits the setting on both Web and Worker.')
 param whatsAppOwnNumbers string = ''
 
 var activationAllowed = environmentName == 'prod' && deploymentMode == 'approved-live-deployment'

@@ -942,18 +942,26 @@ linked to a Case, until the box is ticked
 
 Production declares WhatsApp through two optional `azd` inputs in
 `pegasus-prod` (`PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS`,
-both empty by default). When `PEGASUS_WHATSAPP_READERS` is empty, Bicep renders
-no `WhatsApp__Readers__*` settings on Web, release preflight requires no
-WhatsApp Key Vault secrets, and `/api/whatsapp` answers 404.
+both empty by default). When both are empty, Bicep renders zero `WhatsApp__*`
+settings on Web and Worker, release preflight requires no WhatsApp Key Vault
+secrets, and `/api/whatsapp` answers 404.
 
 Because Azure Key Vault secret names allow only `[0-9a-zA-Z-]` (no
-underscores), each reader id `<id>` maps to the Key Vault secret name
+underscores) while App Service setting names disallow hyphens, each reader id
+`<id>` uses lowercase ASCII letters, digits and single internal underscores
+(starting and ending with a letter or digit) and maps to Key Vault secret
 `whatsapp-reader-<id-with-hyphens>-token` in `pegasusprodkv252ow37g` (for
 example `cealex_may25` → `whatsapp-reader-cealex-may25-token` and
 `ce_lisa_oct2025` → `whatsapp-reader-ce-lisa-oct2025-token`). Bicep projects
 each id to `WhatsApp__Readers__<id>__Token` as a Key Vault reference; exact-scope
 `Key Vault Secrets User` grants stay out of Bicep and are assigned per secret to
 `pegasus-prod-web-id-252ow37gij`.
+
+**Which release route carries the inputs.** `Invoke-Release.ps1` provisions
+only as part of a deployable release (it refuses when `main` equals `dev` or
+when the range is promotion-only; there is no stand-alone provision-only route
+today, and `azd provision` is never run by hand). Set the `azd` inputs before
+the next deployable release so its `-Provision` step applies them.
 
 Ordered switch-over steps (on operator approval):
 
@@ -965,15 +973,15 @@ Ordered switch-over steps (on operator approval):
    `pegasus-prod-web-id-252ow37gij` at each secret's exact scope
    (`<vaultId>/secrets/whatsapp-reader-<id-with-hyphens>-token`).
 3. **[Local azd config]** In the primary checkout, set the reader list (and own
-   numbers if configured):
+   numbers if configured) before the deployable release:
    `azd env set PEGASUS_WHATSAPP_READERS "cealex_may25,ce_lisa_oct2025" -e pegasus-prod`
    (and optionally `azd env set PEGASUS_WHATSAPP_OWN_NUMBERS "<numbers>" -e pegasus-prod`).
-4. **[Read-only]** Run `pwsh ./scripts/Invoke-Release.ps1`. Confirm preflight
-   plans `-Provision`, validates each derived secret enabled with its
-   exact-scope grant on `pegasus-prod-web-id-252ow37gij`, and prints the
-   approval request.
-5. **[Azure write]** After operator approval, execute the release with
-   `-Provision`. Confirm `Invoke-ProductionSmoke.ps1` reads every
+4. **[Read-only]** Run `pwsh ./scripts/Invoke-Release.ps1` against a deployable
+   candidate on `dev`. Confirm preflight plans `-Provision`, validates each
+   derived secret enabled with its exact-scope grant on
+   `pegasus-prod-web-id-252ow37gij`, and prints the approval request.
+5. **[Azure write]** After operator approval, execute that deployable release
+   with `-Provision`. Confirm `Invoke-ProductionSmoke.ps1` reads every
    `WhatsApp__Readers__<id>__Token` reference back as `Resolved`.
 6. **[Production check]** Before touching any office PC:
    - Open production **Administration › Configuration → WhatsApp** and confirm
@@ -981,11 +989,12 @@ Ordered switch-over steps (on operator approval):
    - Open **Administration › Health** and confirm each configured reader row
      appears (*No recorded activity*).
    - Call `GET https://pegasus-prod-web-252ow37gij.azurewebsites.net/api/whatsapp/state`
-     with each reader's bearer token and confirm `200` with an empty
-     `wantedChatIds` list.
+     with each reader's bearer token and confirm HTTP `200` with both
+     `mediaEligibleChatJids` and `requestedMedia` empty (`[]`).
 7. **[PC write]** Switch one office PC at a time (`CEALEX-MAY25`, then
    `CE-LISA-OCT2025`) with the commands below. After each PC, read back
-   `sync.log`, production **Administration › Health** (row healthy, zero
+   `sync.log` (`took in and protected: token`, `sent N parts, M messages`, no
+   `failed:` lines), production **Administration › Health** (row healthy, zero
    decrypt failures), `/WhatsApp` chats populated, and **Image Intake** showing
    no unwanted bursts.
 8. **[Docs]** Update [operations](operations.md) with the active production and
@@ -1006,11 +1015,18 @@ two readers doubles memory use to roughly 600 MiB.)
 Switch one PC to production (run as its signed-in Windows account; replace
 `<READER_TOKEN>` with that PC's production token, and omit the `Remove-Item`
 line only if starting from now without replaying the directory and last 14
-days):
+days). The script refuses to run if `backup-test` already holds a backed-up
+token, stops on the first error, and enables the task only after verifying the
+registered arguments point at production:
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
 $bak = Join-Path $dir 'backup-test'
+$prodServer = 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/'
+if (Test-Path (Join-Path $bak 'bridge-token.dpapi')) {
+    throw "Refusing to overwrite existing test backup at '$bak'."
+}
 Disable-ScheduledTask -TaskName PegasusWhatsAppSync
 Stop-ScheduledTask -TaskName PegasusWhatsAppSync
 Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
@@ -1020,37 +1036,58 @@ foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
 }
 Remove-Item (Join-Path $dir 'cursor.json.gz'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
 Set-Content -LiteralPath (Join-Path $dir 'bridge-token.txt') -Value '<READER_TOKEN>' -NoNewline -Encoding ascii
-& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/' -Start
+try {
+    & (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $prodServer -Start
+    $task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
+    $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
+    if ($argsText -notlike "*--server $prodServer*") {
+        throw "Task arguments do not point at production: $argsText"
+    }
+}
+catch {
+    Remove-Item (Join-Path $dir 'bridge-token.txt') -Force -ErrorAction SilentlyContinue
+    throw
+}
 Enable-ScheduledTask -TaskName PegasusWhatsAppSync
 Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
-Test-Path (Join-Path $dir 'bridge-token.txt')
 Get-Content (Join-Path $dir 'sync.log') -Tail 25
 ```
 
-Expect `bridge-token.txt` to read `False` within 60 seconds, the task `Running`,
-and `sync.log` reporting `200` against production.
+Wait 60 seconds and check `Test-Path (Join-Path $dir 'bridge-token.txt')`
+(expect `False` once the reader's 60-second import tick takes it in). In
+`sync.log`, expect `took in and protected: token`, `sent N parts, M messages`,
+and no `failed:` lines.
 
 Roll one PC back to the test instance (`https://cemattypc-1.tail432b53.ts.net/`):
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
 $bak = Join-Path $dir 'backup-test'
+$testServer = 'https://cemattypc-1.tail432b53.ts.net/'
 Disable-ScheduledTask -TaskName PegasusWhatsAppSync
 Stop-ScheduledTask -TaskName PegasusWhatsAppSync
 Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $dir 'bridge-token.txt'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
 foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
     if (Test-Path (Join-Path $bak $f)) { Copy-Item (Join-Path $bak $f) (Join-Path $dir $f) -Force }
 }
-& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server 'https://cemattypc-1.tail432b53.ts.net/' -Start
+& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server $testServer -Start
+$task = Get-ScheduledTask -TaskName PegasusWhatsAppSync
+$argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
+if ($argsText -notlike "*--server $testServer*") {
+    throw "Task arguments do not point at the test instance: $argsText"
+}
 Enable-ScheduledTask -TaskName PegasusWhatsAppSync
 Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
 Get-Content (Join-Path $dir 'sync.log') -Tail 15
 ```
 
-To switch production off again after rolling back the PCs, clear the input
-(`azd env set PEGASUS_WHATSAPP_READERS "" -e pegasus-prod`) and release with
-`-Provision`. The Web App drops `WhatsApp__Readers__*`, `/api/whatsapp` answers
-404 again, and rows already ingested remain stored.
+Rolling back the PCs stops ingestion into production immediately. To switch
+production's `/api/whatsapp` endpoints off again as well, clear the input
+(`azd env set PEGASUS_WHATSAPP_READERS "" -e pegasus-prod`) so the next
+deployable release with `-Provision` drops `WhatsApp__Readers__*` (there is no
+stand-alone provision-only command today; already-ingested rows remain stored).
 
 ### The reader on an office PC
 
