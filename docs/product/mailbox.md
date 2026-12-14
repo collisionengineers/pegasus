@@ -258,6 +258,9 @@ category. Unidentified is not a category, and a query is not one either.
 - One classification policy per Principal route decides mail from every
   approved mailbox ([principals](principals.md) owns the route predicates).
   A deterministic decision names its policy, version and predicates.
+  PCH instructions and both QDOS engineer letter formats start with
+  Inspection. A message with both QDOS formats is one instruction. An
+  Audit notification alongside them is a competing request.
 - `In-Reply-To` and `References` establish reply context; a `RE:` subject is
   only a fallback. A `RE:` subject on a message with neither header does not
   stop a selected instruction that proves its work; with either header, or

@@ -734,8 +734,8 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.match(SystemPrompt, /Asking for it at a desk or from images does not make it an Audit/);
     assert.match(SystemPrompt, /audit or review another engineering firm's original report, attached or not/);
     assert.match(SystemPrompt, /ULA letter is an Audit of a garage's repair/);
-    assert.match(SystemPrompt, /Every inspection request from PCH \(Performance Car Hire, pch-ltd\.com\) is InspectionAndAudit/);
-    assert.match(SystemPrompt, /PCH's "Connexus Audit Report" request is Audit, with the original report attached or not/);
+    assert.match(SystemPrompt, /every instruction from PCH \(Performance Car Hire, pch-ltd\.com\) starts with Inspection/);
+    assert.match(SystemPrompt, /includes "NEW INSTRUCTION \(Connexus Audit Report\)" with or without an original report/);
     assert.doesNotMatch(SystemPrompt, /never .* as Audit/i);
 
     const tools = createClassifierTools({
@@ -749,7 +749,7 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.ok(classify?.description);
     assert.match(classify.description, /desktop or from images does not make it an Audit/);
     assert.match(classify.description, /audit or review another firm's original report, attached or not/);
-    assert.match(classify.description, /for every PCH inspection request and every QDOS ENGINEER NOTIFICATION/);
+    assert.match(classify.description, /Use Inspection for every PCH instruction including Connexus Audit Report and every QDOS ENGINEER NOTIFICATION/);
     assert.doesNotMatch(classify.description, /never .* as Audit/i);
   });
 
@@ -1078,7 +1078,8 @@ describe("the prompt's work tells and existing-job check (#2474)", () => {
     }
     assert.match(block, /^- QDOS: /m);
     assert.match(block, /"AUDIT REPORT NOTIFICATION" is Audit/);
-    assert.match(block, /"ENGINEER NOTIFICATION" is InspectionAndAudit, with or without "REPORT \+ AUDIT REPORT"/);
+    assert.match(block, /"ENGINEER NOTIFICATION" is Inspection, with or without "REPORT \+ AUDIT REPORT"/);
+    assert.match(block, /One of each engineer letter is one instruction/);
   });
 
   it("pins the challenge to the firm's own report and step 4's refusal sentence", () => {

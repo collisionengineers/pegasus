@@ -10,7 +10,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     public void PolicyKeyAndVersionAreStable()
     {
         Assert.Equal("principal_mail_classification", PrincipalMailClassificationPolicy.Key);
-        Assert.Equal(13, PrincipalMailClassificationPolicy.Version);
+        Assert.Equal(14, PrincipalMailClassificationPolicy.Version);
     }
 
     /// <summary>
@@ -243,7 +243,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     }
 
     [Fact]
-    public void PlainAndCombinedEngineerLettersRemainUnclassified()
+    public void PlainAndCombinedEngineerLettersAreOneInspection()
     {
         var result = new PrincipalMailClassificationPolicy("QDOS").Classify(new(
             IntakeSourceReadStatus.Readable,
@@ -255,10 +255,10 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
 
-        Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
-        Assert.Null(result.CaseType);
-        Assert.Contains("new-instruction/InspectionAndAudit (ENGINEER NOTIFICATION),", result.Reason, StringComparison.Ordinal);
-        Assert.Contains("new-instruction/InspectionAndAudit (ENGINEER NOTIFICATION (REPORT + AUDIT REPORT))", result.Reason, StringComparison.Ordinal);
+        Assert.Equal(MailClassificationOutcome.Classified, result.Outcome);
+        Assert.Equal(MailCategory.NewInstruction, result.Category);
+        Assert.Equal(CaseType.Inspection, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
     }
 
     /// <summary>
@@ -517,13 +517,13 @@ public sealed class PrincipalMailClassificationPolicyTests
     [Theory]
     [InlineData("ENGINEER NOTIFICATION (REPORT + AUDIT REPORT)\nOur Ref: 23456/1")]
     [InlineData("ENGINEER NOTIFICATION\nOur Ref: 23456/1")]
-    public void EngineerNotificationTitleClassifiesNewInstructionInspectionAndAudit(string document)
+    public void EngineerNotificationTitleClassifiesNewInstructionInspection(string document)
     {
         var result = Classify(document: document);
 
         Assert.Equal(MailClassificationOutcome.Classified, result.Outcome);
         Assert.Equal(MailCategory.NewInstruction, result.Category);
-        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
+        Assert.Equal(CaseType.Inspection, result.CaseType);
     }
 
     [Fact]
@@ -677,7 +677,7 @@ public sealed class PrincipalMailClassificationPolicyTests
     }
 
     [Theory]
-    [InlineData(true, "ENGINEER NOTIFICATION", CaseType.InspectionAndAudit)]
+    [InlineData(true, "ENGINEER NOTIFICATION", CaseType.Inspection)]
     [InlineData(true, "AUDIT REPORT NOTIFICATION", CaseType.Audit)]
     [InlineData(false, "ENGINEER NOTIFICATION", null)]
     public void QdosClassificationUsesOnlyTheProvedAttachedOriginal(
@@ -728,7 +728,7 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
 
-        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
+        Assert.Equal(CaseType.Inspection, result.CaseType);
     }
 
     [Fact]
@@ -744,7 +744,7 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
 
-        Assert.Equal(CaseType.InspectionAndAudit, result.CaseType);
+        Assert.Equal(CaseType.Inspection, result.CaseType);
     }
 
     [Fact]
@@ -772,7 +772,7 @@ public sealed class PrincipalMailClassificationPolicyTests
         Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
         Assert.Null(result.CaseType);
         Assert.Contains("new-instruction/Audit", result.Reason, StringComparison.Ordinal);
-        Assert.Contains("new-instruction/InspectionAndAudit", result.Reason, StringComparison.Ordinal);
+        Assert.Contains("new-instruction/Inspection", result.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -811,6 +811,129 @@ public sealed class PrincipalMailClassificationPolicyTests
             [],
             false));
     }
+
+    private const string MontgomeryReport =
+        "Montgomery Assessors\nConsulting Motor Engineers\nDate of Inspection: 01/12/2026";
+
+    private const string SprintReport =
+        "sprintassessors@btinternet.com\nAutomotive Claims Assessors\nDate of Inspection: 02/12/2026";
+
+    /// <summary>
+    /// Two reports the catalogue recognises beside the Audit request are
+    /// staff's to choose between, each stating its outcome
+    /// (operator, 11 December 2026).
+    /// </summary>
+    [Fact]
+    public void TwoRecognisedReportsAreStaffsToChooseBetween()
+    {
+        var result = ClassifyAuditWithAttachments(
+            ("Montgomery.pdf", MontgomeryReport + "\nTotal Loss"),
+            ("Sprint.pdf", SprintReport + "\nRepairable"));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>
+    /// The catalogue decides which attachment is the report, as the original
+    /// report's recognition does after filing: beside a recognised report, an
+    /// attachment that only prints an outcome is not named, and the recognised
+    /// report, stating none, is left for recognition to record.
+    /// </summary>
+    [Fact]
+    public void AnOutcomeOnlyAttachmentBesideARecognisedReportIsNotTheOriginal()
+    {
+        var result = ClassifyAuditWithAttachments(
+            ("Report.pdf", "Total Loss Report"),
+            ("Montgomery.pdf", MontgomeryReport));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>The one recognised report that states its outcome is the original.</summary>
+    [Fact]
+    public void ARecognisedReportStatingItsOutcomeIsTheOriginalBesideAnOutcomeOnlyAttachment()
+    {
+        var result = ClassifyAuditWithAttachments(
+            ("Report.pdf", "Total Loss Report"),
+            ("Montgomery.pdf", MontgomeryReport + "\nRepairable"));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Equal(
+            new StandaloneAuditReportEvaluation("qdos.eml, attachment Montgomery.pdf", AuditAssessment.Repairable),
+            result.StandaloneAuditReport);
+    }
+
+    /// <summary>
+    /// An attachment whose scanned pages wait for OCR may be a second report,
+    /// so no report is named until it is read with the rest.
+    /// </summary>
+    [Fact]
+    public void AnAttachmentAwaitingOcrLeavesTheReportUnnamedUntilItIsRead()
+    {
+        var waiting = AuditWithAttachments(("Report.pdf", "Total Loss Report")) with
+        {
+            RequiresOcr = true,
+            OcrCandidates = [new("qdos.eml, attachment Scan.pdf", 1)]
+        };
+
+        var result = new PrincipalMailClassificationPolicy("QDOS").Classify(waiting);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>
+    /// A recognised report with scanned pages still waiting for OCR is not
+    /// named from its readable pages alone: the scanned pages may show a
+    /// second report signature in the same file.
+    /// </summary>
+    [Fact]
+    public void ARecognisedReportWithScannedPagesWaitingForOcrIsNotNamedYet()
+    {
+        var waiting = AuditWithAttachments(
+                ("Montgomery.pdf", MontgomeryReport + "\nRepairable"),
+                ("Report.pdf", "Total Loss Report")) with
+        {
+            RequiresOcr = true,
+            OcrCandidates = [new("qdos.eml, attachment Montgomery.pdf", 2)]
+        };
+
+        var result = new PrincipalMailClassificationPolicy("QDOS").Classify(waiting);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Null(result.StandaloneAuditReport);
+    }
+
+    /// <summary>A companion that is not a report does not compete with the one report.</summary>
+    [Fact]
+    public void ACompanionThatIsNotAReportLeavesTheOneReportIdentified()
+    {
+        var result = ClassifyAuditWithAttachments(
+            ("Report.pdf", "Total Loss Report"),
+            ("Photos.pdf", "IMG_0001.jpg\nIMG_0002.jpg"));
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+        Assert.Equal(
+            new StandaloneAuditReportEvaluation("qdos.eml, attachment Report.pdf", AuditAssessment.TotalLoss),
+            result.StandaloneAuditReport);
+    }
+
+    private static MailClassificationResult ClassifyAuditWithAttachments(params (string FileName, string Text)[] attachments) =>
+        new PrincipalMailClassificationPolicy("QDOS").Classify(AuditWithAttachments(attachments));
+
+    private static IntakeSourceReadResult AuditWithAttachments(params (string FileName, string Text)[] attachments) =>
+        new(
+            IntakeSourceReadStatus.Readable,
+            [
+                new(IntakeEvidenceSource.DocumentContent, "qdos.eml, attachment Request.doc", "AUDIT REPORT NOTIFICATION"),
+                .. attachments.Select(attachment => new IntakeContentFragment(
+                    IntakeEvidenceSource.PdfContent, "qdos.eml, attachment " + attachment.FileName, attachment.Text))
+            ],
+            [],
+            [],
+            RequiresOcr: false);
 
     private static string TriageLetter() =>
         "Triage Only Request\nOur Ref: 47939/1\nOur Client: Mrs Example\n"
