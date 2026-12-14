@@ -1192,47 +1192,49 @@ internal sealed partial class GlassMvaClient(
     }
 
     /// <summary>
-    /// The portal numbers its rendered entries. Only the number after N/C
-    /// identifies a candidate. A sole different number can lead to a staff
-    /// pick, but never supplies the ordinal for a valuation.
+    /// Match the lookup's type number as before. Only after no match, a sole
+    /// readable, different N/C can be offered for a staff pick.
     /// </summary>
     private static int CandidateOrdinal(JsonElement candidates, string natCode)
     {
-        var html = Matched(() => InertHtml().Replace(Text(candidates, "html") ?? string.Empty, string.Empty),
-            GlassFailure.CandidatesRequest);
+        var html = Text(candidates, "html") ?? string.Empty;
         var blocks = Matched(() => CandidateBlock().Matches(html).ToArray(), GlassFailure.CandidatesRequest);
         var matched = 0;
         var ordinal = 0;
-        var singleMismatch = false;
         for (var index = 0; index < blocks.Length; index++)
         {
             var candidate = blocks[index];
+            var position = int.Parse(candidate.Groups[1].Value, CultureInfo.InvariantCulture);
             var end = index + 1 < blocks.Length ? blocks[index + 1].Index : html.Length;
-            var number = Matched(() => CandidateNumber().Match(html, candidate.Index, end - candidate.Index),
-                GlassFailure.CandidatesRequest);
-            if (!number.Success || Matched(() => number.NextMatch().Success, GlassFailure.CandidatesRequest)
-                || !int.TryParse(candidate.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var position)
-                || position <= 0)
-            {
-                continue;
-            }
-            if (number.Groups[1].Value == natCode)
+            if (html.AsSpan(candidate.Index, end - candidate.Index).Contains(natCode, StringComparison.Ordinal))
             {
                 matched++;
                 ordinal = position;
             }
-            else if (blocks.Length == 1 && natCode.All(char.IsAsciiDigit))
+        }
+        if (matched == 1) return ordinal;
+        if (matched > 1) throw new GlassMvaStageException(GlassFailure.CandidatesAmbiguous);
+
+        // The strict N/C read is evidence for the mismatch route only; it
+        // never changes the match that cars, vans and valuation already use.
+        if (blocks.Length == 1 && natCode.Length > 0 && natCode.All(char.IsAsciiDigit))
+        {
+            var visible = Matched(() => InertHtml().Replace(html, string.Empty), GlassFailure.CandidatesRequest);
+            var visibleBlocks = Matched(() => CandidateBlock().Matches(visible).ToArray(), GlassFailure.CandidatesRequest);
+            if (visibleBlocks.Length == 1)
             {
-                singleMismatch = true;
+                var block = visibleBlocks[0];
+                var number = Matched(() => CandidateNumber().Match(visible, block.Index, visible.Length - block.Index), GlassFailure.CandidatesRequest);
+                if (number.Success && !Matched(() => number.NextMatch().Success, GlassFailure.CandidatesRequest)
+                    && number.Groups[1].Value != natCode)
+                {
+                    throw new GlassMvaStageException(GlassFailure.CandidatesNone,
+                        detail: $"lookup-type={natCode} candidate-type={number.Groups[1].Value}")
+                    { SingleCandidateMismatch = true };
+                }
             }
         }
-
-        return matched switch
-        {
-            1 => ordinal,
-            0 => throw new GlassMvaStageException(GlassFailure.CandidatesNone) { SingleCandidateMismatch = singleMismatch },
-            _ => throw new GlassMvaStageException(GlassFailure.CandidatesAmbiguous),
-        };
+        throw new GlassMvaStageException(GlassFailure.CandidatesNone);
     }
 
     /// <summary>

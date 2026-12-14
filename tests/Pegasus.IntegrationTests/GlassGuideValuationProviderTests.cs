@@ -53,6 +53,22 @@ public sealed class GlassGuideValuationProviderTests
     /// Glass's looks the VIN up from the plate when the vehicle is stocked;
     /// the stocked vehicle's details page names it (operator, 7 October 2026).
     /// </summary>
+    [Theory]
+    [InlineData("N/C: {code}<br>N/C: {code}")]
+    [InlineData("N/C: &nbsp;{code}")]
+    [InlineData("N/C: {code} additional text")]
+    public async Task ExistingCandidateMatchesStillValueWhenTheStrictMismatchReadWouldNot(string content)
+    {
+        var harness = Harness.Create();
+        var html = "<div class=\"three_phase_car_info car1\">"
+            + content.Replace("{code}", NatCode, StringComparison.Ordinal) + "</div>";
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK,
+            System.Text.Json.JsonSerializer.Serialize(new { success = true, html })));
+        var quote = await harness.Provider.GetAsync(Request(), default);
+        Assert.Equal(17717m, quote.RetailValue);
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/1/source/vrm/"));
+    }
+
     [Fact]
     public async Task TheQuoteCarriesTheVinTheStockedVehicleNames()
     {

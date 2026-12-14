@@ -800,7 +800,10 @@ public sealed partial class GlassRepairEstimateGateway(
                         await StageAsync(session, "Tree", () => PickerAsync(
                             client, session, provider, facts, vehicleType, null, cancellationToken));
                         provider.AwaitingPick = true;
-                        LogVehiclePickAwaited(logger, session.Id, session.CaseId, lookup.Detail ?? lookup.FailureCode);
+                        LogVehiclePickAwaited(logger, session.Id, session.CaseId,
+                            lookup.SingleCandidateMismatch && lookup.Detail is { } detail
+                                ? $"{lookup.FailureCode} {detail}"
+                                : lookup.Detail ?? lookup.FailureCode);
                         return await WriteAsync(session, GlassRepairEstimateSessionState.Active,
                             null, provider, digest, null, CancellationToken.None);
                     }

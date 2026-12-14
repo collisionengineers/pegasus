@@ -140,6 +140,38 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
     }
 
+    [Theory]
+    [InlineData("N/C: {code}<br>N/C: {code}")]
+    [InlineData("N/C: &nbsp;{code}")]
+    [InlineData("N/C: {code} additional text")]
+    public async Task AnExistingCandidateMatchStillLaunchesWhenTheStrictMismatchReadWouldNot(string content)
+    {
+        var harness = Harness.Create();
+        var html = "<div class=\"three_phase_car_info car1\">"
+            + content.Replace("{code}", NatCode, StringComparison.Ordinal) + "</div>";
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK,
+            System.Text.Json.JsonSerializer.Serialize(new { success = true, html })));
+        var launched = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.Equal(VehicleId, launched.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/1/source/vrm/"));
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
+    }
+
+    [Fact]
+    public async Task MismatchLogNamesOnlyTheTwoTypeNumbers()
+    {
+        var logger = new CapturingLogger();
+        var harness = Harness.Create(logger: logger);
+        ScriptCandidateMismatch(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Contains(logger.Messages, message => message.Contains(GlassFailure.CandidatesNone, StringComparison.Ordinal)
+            && message.Contains("lookup-type=" + NatCode, StringComparison.Ordinal)
+            && message.Contains("candidate-type=" + MotorcycleNatCode, StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Messages, message => message.Contains(Registration, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task OneMatchingTypeNumberAmongSeveralStillUsesItsOrdinal()
     {
@@ -345,6 +377,32 @@ public sealed partial class GlassRepairEstimateGatewayTests
                     Assert.Equal("2.0", QueryText(request.Query, "engine_size"));
                 }
             });
+    }
+
+    [Fact]
+    public async Task MismatchPickerRereadsTheCaseTypeAndRefusesAnOldScooterRow()
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptMotorcycleTree(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = "scooter" };
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Equal("30", QueryText(Assert.Single(harness.Mva.Requests,
+            request => request.Path == "/etg/search-tree").Query, "vehicle_type_id"));
+
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        ScriptTree(harness.Mva);
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, Listed, CancellationToken.None);
+        Assert.NotNull(picker);
+        Assert.Equal("10", picker.Query.VehicleType);
+        Assert.DoesNotContain(picker.Rows, row => row.NatCode == MotorcycleNatCode);
+        var step = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version,
+                Listed with { VehicleType = "30" }, MotorcycleNatCode), CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Empty(harness.Store.Choices);
     }
 
     [Fact]

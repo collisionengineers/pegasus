@@ -628,7 +628,7 @@ type decides which search tree is available on each route.
 The picker shows only the Case's type, or Car when unrecorded. To change
 trees, correct Vehicle type on the Case and start the estimate again.
 A connector gets a placeholder for an unknown plate and a refusal for the
-mismatch. Reopens and continued sessions do not search the plate.
+mismatch. A reopen, and a session whose vehicle is already known, do not search the plate. A launch continued before its plate search finished does search.
 
 - The launch searches the plate once. One matching candidate, even among
   several, starts the estimate as usual. An empty or unreadable list,
