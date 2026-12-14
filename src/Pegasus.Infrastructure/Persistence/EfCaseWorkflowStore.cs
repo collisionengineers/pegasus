@@ -3094,11 +3094,11 @@ public sealed partial class EfCaseWorkflowStore(
             && (!hasAuditWork
                 || (!string.IsNullOrWhiteSpace(caseEntity.AuditCustodyRemoteId)
                     && caseEntity.AuditCustodyConfirmedAtUtc is not null));
+        var holdKey = EfCaseFolderHold.OperationKey(caseEntity.Id);
         var hasBlockingExternalWork = await context.ExternalWorkItems
             .AsNoTracking()
             .AnyAsync(
-                item => (item.Kind == ExternalWorkKinds.CaseFolderHold
-                        && item.WorkId == caseEntity.Id && item.State != "completed")
+                item => (item.OperationKey == holdKey && item.State != "completed")
                     || (item.CaseId == caseEntity.Id
                     && ((item.Kind == ExternalWorkKinds.CreateCaseCustody
                             && item.State != "completed")

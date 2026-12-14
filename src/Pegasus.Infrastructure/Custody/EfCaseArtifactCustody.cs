@@ -858,13 +858,13 @@ internal sealed partial class EfCaseArtifactCustody(
         var caseAtRoot = db.Cases
             .Where(caseValue => caseValue.Id == caseId)
             .Where(CaseCustodyFolders.RootIs(document, capturedRoot));
+        var holdKey = EfCaseFolderHold.OperationKey(caseId);
         var changed = await db.Set<DocumentVersionEntity>()
             .Where(value => value.Id == version.Id
                 && value.CustodyStatus == DocumentCustodyStatus.Pending
                 && value.PendingContentStorageKey == pendingContentStorageKey
                 && caseAtRoot.Any()
-                && !db.ExternalWorkItems.Any(hold => hold.WorkId == caseId
-                    && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed")
+                && !db.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed")
                 && promotionTargetCurrent)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(value => value.BoxFileId, write.RemoteId)
@@ -1870,6 +1870,8 @@ public sealed partial class ReconcilePendingArtifactCustody
         // mail's target is neither tried nor counted, and never stands
         // between the batch limit and a file that can be filed.
         var leftAlone = await LeftAloneVersionIdsAsync(db, cancellationToken);
+        var heldCases = await EfCaseFolderHold.Active(db).AsNoTracking().Where(item => item.WorkId != null)
+            .Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
         // A version recorded moments ago is still being filed by the request
         // that recorded it; filing it here too races that upload in Box.
         var recordedBefore = timeProvider.GetUtcNow() - PendingCustodyRetryPolicy.InlineFilingGrace;
@@ -1886,8 +1888,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                 && version.CreatedAtUtc <= recordedBefore
                 && !waiting.Contains(version.Id)
                 && !leftAlone.Contains(version.Id)
-                && !db.ExternalWorkItems.Any(item => item.WorkId == caseEntity.Id
-                    && item.Kind == ExternalWorkKinds.CaseFolderHold && item.State != "completed")
+                && !heldCases.Contains(caseEntity.Id)
             let lastAttempt = db.Set<ActionHistoryEntity>()
                 .Where(history => history.AggregateType == nameof(DocumentVersionEntity)
                     && history.AggregateId == version.Id.ToString()
@@ -2021,13 +2022,13 @@ public sealed partial class ReconcilePendingArtifactCustody
                 var caseAtRoot = update.Cases
                     .Where(caseValue => caseValue.Id == candidate.Case.Id)
                     .Where(CaseCustodyFolders.RootIs(candidate.Document, folderRoot));
+                var holdKey = EfCaseFolderHold.OperationKey(candidate.Case.Id);
                 var changed = await update.Set<DocumentVersionEntity>()
                     .Where(value => value.Id == candidate.Version.Id
                         && value.CustodyStatus == DocumentCustodyStatus.Pending
                         && value.PendingContentStorageKey == candidate.Version.PendingContentStorageKey
                         && caseAtRoot.Any()
-                        && !update.ExternalWorkItems.Any(hold => hold.WorkId == candidate.Case.Id
-                            && hold.Kind == ExternalWorkKinds.CaseFolderHold && hold.State != "completed"))
+                        && !update.ExternalWorkItems.Any(hold => hold.OperationKey == holdKey && hold.State != "completed"))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(value => value.BoxFileId, write.RemoteId)
                         .SetProperty(value => value.BoxVersionId, write.BoxVersionId)

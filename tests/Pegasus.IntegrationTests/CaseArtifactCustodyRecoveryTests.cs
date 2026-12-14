@@ -3536,6 +3536,94 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Theory]
+    [InlineData("forbidden", "custody_scope_denied")]
+    [InlineData("unavailable", "custody_dependency_failure")]
+    [InlineData("missing", null)]
+    public async Task AuditCustodyClaimsBeforeTheBoxProofAndParksOnlyConfirmedMissing(string failure, string? code)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var workId = Guid.NewGuid();
+        await using (var db = await database.CreateContextAsync())
+        {
+            var owner = await db.Cases.SingleAsync(item => item.Id == caseId);
+            owner.OriginIntakeReceiptId = null;
+            owner.AuditReference = "A.QDOS001";
+            db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                OperationKey = $"audit-test:{workId:N}", State = "queued", DueAtUtc = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var custody = new FolderHoldCustody
+        {
+            Missing = failure == "missing",
+            Failure = failure == "forbidden" ? new UnauthorizedAccessException("denied")
+                : failure == "unavailable" ? new HttpRequestException("unavailable", null, HttpStatusCode.ServiceUnavailable) : null
+        };
+        var hold = new EfCaseFolderHold(factory, () => custody, TimeProvider.System, NullLogger<EfCaseFolderHold>.Instance);
+        var work = new EfExternalWorkStore(factory, TimeProvider.System);
+        var processor = new EfQueuedCustodyProcessor(factory, work, custody, TimeProvider.System, caseFolderHold: hold);
+        if (code is null) await processor.ExecuteAsync(workId, default);
+        else await Assert.ThrowsAnyAsync<Exception>(() => processor.ExecuteAsync(workId, default));
+        await using var verify = await database.CreateContextAsync();
+        var row = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal(code is null ? "pending" : "failed", row.State);
+        Assert.Equal(code is null ? 0 : 1, row.AttemptCount);
+        Assert.Equal(code, row.FailureCode);
+        Assert.Equal(code is null, await hold.IsHeldAsync(caseId, default));
+        Assert.Equal(1, custody.Proofs);
+    }
+
+    [Fact]
+    public async Task APreclaimHoldCheckDoesNotContactBox()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var custody = new FolderHoldCustody { Missing = true };
+        var hold = new EfCaseFolderHold(factory, () => custody, TimeProvider.System, NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.MayFileAsync(caseId, default));
+        Assert.Equal(0, custody.Proofs);
+    }
+
+    [Fact]
+    public async Task ASerializableHoldLookupDoesNotLockAnUnrelatedWorkInsert()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, sequence: 1);
+        var otherId = await SeedCaseAsync(database, sequence: 2);
+        // Bound the absent hold key's index gap; the unrelated insertion is outside it.
+        await using (var setup = await database.CreateContextAsync())
+        {
+            foreach (var boundary in new[] { "case-folder-hold:", "case-folder-hold;" })
+                setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = otherId, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+                    OperationKey = boundary, State = "completed", DueAtUtc = DateTimeOffset.UtcNow
+                });
+            await setup.SaveChangesAsync();
+        }
+        await using var reader = await database.CreateContextAsync();
+        await using var transaction = await reader.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var key = EfCaseFolderHold.OperationKey(caseId);
+        Assert.False(await reader.ExternalWorkItems.AnyAsync(item => item.OperationKey == key && item.State != "completed"));
+        await using var writer = await database.CreateContextAsync();
+        writer.ExternalWorkItems.Add(new ExternalWorkItemEntity
+        {
+            Id = Guid.NewGuid(), CaseId = otherId, Kind = ExternalWorkKinds.CreateAuditReferenceCustody,
+            OperationKey = $"other-work:{Guid.NewGuid():N}", State = "pending", DueAtUtc = DateTimeOffset.UtcNow
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await writer.SaveChangesAsync(deadline.Token);
+        await transaction.RollbackAsync();
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AFolderHoldDoesNotWaitForAnOpenCaseRowWrite(bool triage)
@@ -3681,12 +3769,14 @@ public sealed class CaseArtifactCustodyRecoveryTests
     private sealed class FolderHoldCustody : ICaseCustody
     {
         public bool Missing { get; set; }
+        public Exception? Failure { get; set; }
         public int Proofs { get; private set; }
         public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid id, string reference, CancellationToken token) =>
             GetExistingCaseRootAsync(id, reference, "case-root", token);
         public Task<CaseCustodyRoot> GetExistingCaseRootAsync(Guid id, string reference, string remoteId, CancellationToken token)
         {
             Proofs++;
+            if (Failure is not null) throw Failure;
             if (Missing) throw new CaseFolderMissingException(remoteId);
             return Task.FromResult(new CaseCustodyRoot(id, remoteId, reference));
         }
@@ -3706,7 +3796,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// A Case with its origin receipt: a workflow Case in Not ready, or a
     /// Triage Case, which has a Triage row and no workflow.
     /// </summary>
-    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool triage = false, int sequence = 1)
+    internal static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool triage = false, int sequence = 1)
     {
         await using var db = await database.CreateContextAsync();
         var seeded = await SeededPrincipals.QdosAsync(db);

@@ -105,15 +105,16 @@ internal sealed class EfTriageCaseFilesCopy(
             return null;
         }
 
+        var targetHoldKey = work.CaseId is { } targetId ? EfCaseFolderHold.OperationKey(targetId) : null;
+        var sourceHoldKey = work.SourceCaseId is { } sourceId ? EfCaseFolderHold.OperationKey(sourceId) : null;
         var leaseToken = Guid.NewGuid().ToString("N");
         var claimed = await context.ExternalWorkItems
             .Where(value => value.Id == work.Id
                 && value.State == work.State
                 && value.LeaseToken == work.LeaseToken
                 && value.LeaseExpiresAtUtc == work.LeaseExpiresAtUtc
-                && !context.ExternalWorkItems.Any(hold => hold.Kind == ExternalWorkKinds.CaseFolderHold
-                    && hold.State != ExternalWorkStatePersistence.Completed
-                    && (hold.WorkId == value.CaseId || hold.WorkId == value.SourceCaseId)))
+                && !context.ExternalWorkItems.Any(hold => (hold.OperationKey == targetHoldKey || hold.OperationKey == sourceHoldKey)
+                    && hold.State != ExternalWorkStatePersistence.Completed))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(value => value.State, ExternalWorkStatePersistence.Processing)
                 .SetProperty(value => value.AttemptCount, value => value.AttemptCount + 1)
@@ -335,8 +336,11 @@ internal sealed class EfTriageCaseFilesCopy(
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        if (await EfCaseFolderHold.Active(context).AnyAsync(item => item.WorkId == claim.CaseId
-                || item.WorkId == claim.TriageCaseId, cancellationToken))
+        var targetHoldKey = EfCaseFolderHold.OperationKey(claim.CaseId);
+        var sourceHoldKey = EfCaseFolderHold.OperationKey(claim.TriageCaseId);
+        if (await context.ExternalWorkItems.AnyAsync(item =>
+                (item.OperationKey == targetHoldKey || item.OperationKey == sourceHoldKey)
+                && item.State != ExternalWorkStatePersistence.Completed, cancellationToken))
         {
             await transaction.RollbackAsync(cancellationToken);
             await workStore.DeferProcessingAsync(claim.Id, claim.LeaseToken, EfCaseFolderHold.ParkedUntil, cancellationToken);

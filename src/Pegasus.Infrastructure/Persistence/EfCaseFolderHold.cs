@@ -11,7 +11,8 @@ public sealed partial class EfCaseFolderHold(
     Func<ICaseCustody> custodyFactory,
     TimeProvider timeProvider,
     ILogger<EfCaseFolderHold> logger,
-    ICaseFolderHoldSignal? signal = null) : IProcessCaseFolderHold
+    ICaseFolderHoldSignal? signal = null,
+    Func<string, CancellationToken, Task>? proveFolder = null) : IProcessCaseFolderHold
 {
     internal static readonly TimeSpan RecheckInterval = TimeSpan.FromMinutes(10);
     internal static readonly DateTimeOffset ParkedUntil = DateTimeOffset.MaxValue;
@@ -24,7 +25,8 @@ public sealed partial class EfCaseFolderHold(
     internal async Task<bool> IsHeldAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        return await Active(db).AnyAsync(item => item.WorkId == caseId, cancellationToken);
+        var key = OperationKey(caseId);
+        return await db.ExternalWorkItems.AnyAsync(item => item.OperationKey == key && item.State != "completed", cancellationToken);
     }
 
     /// <summary>Re-emits active durable holds independently of the Box recheck.</summary>
@@ -36,25 +38,17 @@ public sealed partial class EfCaseFolderHold(
         foreach (var caseId in caseIds) PublishActive(caseId);
     }
 
-    /// <summary>Checks a hold and proves the recorded root before a filing effect.</summary>
-    internal async Task<bool> MayFileAsync(Guid caseId, CancellationToken cancellationToken)
+    internal static string OperationKey(Guid caseId) => $"case-folder-hold:{caseId:N}";
+
+    /// <summary>Checks only the durable hold; the existing Box write supplies its own proof.</summary>
+    internal async Task<bool> MayFileAsync(Guid caseId, CancellationToken cancellationToken) =>
+        !await IsHeldAsync(caseId, cancellationToken);
+
+    internal async Task<string?> RecordedRootAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        if (await Active(db).AnyAsync(item => item.WorkId == caseId, cancellationToken)) return false;
-        var owner = await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
-            .Select(item => new { item.Id, item.Reference, item.CustodyRootRemoteId })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (owner is null || string.IsNullOrWhiteSpace(owner.CustodyRootRemoteId)) return true;
-        try
-        {
-            await custodyFactory().GetExistingCaseRootAsync(owner.Id, owner.Reference, owner.CustodyRootRemoteId, cancellationToken);
-        }
-        catch (CaseFolderMissingException exception) when (
-            string.Equals(exception.FolderId, owner.CustodyRootRemoteId, StringComparison.Ordinal))
-        {
-            return !await HoldAsync(owner.Id, exception.FolderId, cancellationToken);
-        }
-        return !await IsHeldAsync(caseId, cancellationToken);
+        return await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
+            .Select(item => item.CustodyRootRemoteId).SingleOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>Creates or rearms one row only if the failed proof names the recorded Case root.</summary>
@@ -73,7 +67,7 @@ public sealed partial class EfCaseFolderHold(
             await transaction.CommitAsync(cancellationToken);
             return false;
         }
-        var key = $"case-folder-hold:{caseId:N}";
+        var key = OperationKey(caseId);
         var work = await db.ExternalWorkItems.SingleOrDefaultAsync(item => item.OperationKey == key, cancellationToken);
         if (work is null)
         {
@@ -128,7 +122,8 @@ public sealed partial class EfCaseFolderHold(
             timeout.CancelAfter(ProofTimeout);
             try
             {
-                await custodyFactory().GetExistingCaseRootAsync(owner.Id, owner.Reference, work.ExternalReceipt, timeout.Token);
+                if (proveFolder is not null) await proveFolder(work.ExternalReceipt, timeout.Token);
+                else await custodyFactory().GetExistingCaseRootAsync(owner.Id, owner.Reference, work.ExternalReceipt, timeout.Token);
                 restored = true;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -160,11 +155,13 @@ public sealed partial class EfCaseFolderHold(
                 .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
         if (changed != 0 && restored && owner is not null)
         {
+            var heldCases = await Active(db).AsNoTracking().Where(item => item.WorkId != null)
+                .Select(item => item.WorkId!.Value).ToArrayAsync(cancellationToken);
             await db.ExternalWorkItems.Where(item => (item.CaseId == owner.Id || item.SourceCaseId == owner.Id)
                     && item.DueAtUtc == ParkedUntil && item.State == "pending"
                     && item.Kind != ExternalWorkKinds.CaseFolderHold
-                    && !db.ExternalWorkItems.Any(hold => hold.Kind == ExternalWorkKinds.CaseFolderHold
-                        && hold.State != "completed" && (hold.WorkId == item.CaseId || hold.WorkId == item.SourceCaseId)))
+                    && (!item.CaseId.HasValue || !heldCases.Contains(item.CaseId.Value))
+                    && (!item.SourceCaseId.HasValue || !heldCases.Contains(item.SourceCaseId.Value)))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DueAtUtc, timeProvider.GetUtcNow()), cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);

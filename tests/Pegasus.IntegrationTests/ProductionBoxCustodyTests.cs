@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -13,6 +14,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
+using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
 
@@ -280,18 +282,110 @@ public sealed class ProductionBoxCustodyTests
         });
         var custody = Create(handler);
 
-        await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             custody.GetExistingCaseRootAsync(caseId, "QDOS31001", CancellationToken.None));
     }
 
     [Fact]
     public async Task RecordedCaseRootNotFoundIsTypedAsMissing()
     {
-        var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+            ? Json("""{"id":"405543781910","type":"folder","trashed_at":null}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
         var custody = Create(handler);
         var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
             custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
         Assert.Equal("case-folder", missing.FolderId);
+    }
+
+    [Fact]
+    public async Task DocumentStillFilesWhenTheCaseFolderWasRenamed()
+    {
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/2.0/folders/case-folder" => CaseFolder("QDOS31001 SETTLED", "405543781910"),
+            "/api/2.0/files/content" => Json("""{"entries":[{"id":"file-1","name":"002 evidence.pdf","type":"file","etag":"1","file_version":{"id":"v1"},"parent":{"id":"case-folder"}}]}"""),
+            _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
+        });
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await CaseArtifactCustodyRecoveryTests.SeedCaseAsync(database);
+        await using (var setup = await database.CreateContextAsync())
+        {
+            var owner = await setup.Cases.SingleAsync(item => item.Id == caseId);
+            owner.CustodyRootRemoteId = "case-folder";
+            await setup.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(factory, () => Create(handler), TimeProvider.System, NullLogger<EfCaseFolderHold>.Instance);
+        var documents = new BoxDocumentContentStore(CreateClient(handler), hold);
+        var bytes = Encoding.UTF8.GetBytes("evidence");
+        var result = await documents.StoreVersionAsync(Address(caseId, "case-folder", 2, 1, "evidence.pdf"), bytes, Sha256(bytes), default);
+        Assert.Equal(DocumentContentWriteDisposition.Created, result.Disposition);
+        Assert.DoesNotContain(handler.Uris, uri => uri.AbsolutePath == "/2.0/folders/405543781910");
+    }
+
+    [Fact]
+    public async Task FolderWalkUsesTheExistingCaseReadAndOneRootReadForMissingProof()
+    {
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+            ? Json("""{"id":"405543781910","type":"folder","trashed_at":null}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        var client = CreateClient(handler);
+        var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
+            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+        Assert.Equal("case-folder", missing.FolderId);
+        Assert.Equal(2, handler.Uris.Count);
+    }
+
+    [Fact]
+    public async Task AChildFolder404DoesNotProveTheCaseFolderMissing()
+    {
+        var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var client = CreateClient(handler);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.ProveFolderAsync("child-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+        Assert.Single(handler.Uris);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task AnUnreadableApprovedRootNeverTurnsCase404IntoAProof(HttpStatusCode rootStatus)
+    {
+        var handler = new DelegateHandler(request => new HttpResponseMessage(
+            request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+                ? rootStatus : HttpStatusCode.NotFound));
+        var client = CreateClient(handler);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+    }
+
+    [Fact]
+    public async Task ApprovedRootTimeoutLeavesTheOriginalCase404Unchanged()
+    {
+        var handler = new DelegateHandler(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+                ? throw new TaskCanceledException("root timeout") : new HttpResponseMessage(HttpStatusCode.NotFound));
+        var client = CreateClient(handler);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+    }
+
+    [Fact]
+    public async Task CaseFolder404WithUnreadableApprovedRootIsNotMissingProof()
+    {
+        var handler = new DelegateHandler(request => new HttpResponseMessage(
+            request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+                ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound));
+        var custody = Create(handler);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
     }
 
     [Theory]
@@ -311,9 +405,9 @@ public sealed class ProductionBoxCustodyTests
     [Fact]
     public async Task RecordedTrashedCaseRootIsTypedAsMissing()
     {
-        var handler = new DelegateHandler(_ => Json("""
-            {"id":"case-folder","name":"QDOS31001","type":"folder","parent":{"id":"405543781910"},"trashed_at":"2031-01-01T00:00:00Z"}
-            """));
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+            ? Json("""{"id":"405543781910","type":"folder","trashed_at":null}""")
+            : Json("""{"id":"case-folder","name":"QDOS31001","type":"folder","parent":{"id":"405543781910"},"trashed_at":"2031-01-01T00:00:00Z"}"""));
         var custody = Create(handler);
         var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
             custody.GetExistingCaseRootAsync(Guid.NewGuid(), "QDOS31001", "case-folder", CancellationToken.None));
@@ -464,6 +558,7 @@ public sealed class ProductionBoxCustodyTests
         var current = "trashed";
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
         {
+            "/2.0/folders/405543781910" => Json("""{"id":"405543781910","type":"folder","trashed_at":null}"""),
             "/2.0/folders/case-folder" => current == "trashed"
                 ? CaseFolder("QDOS31001", "405543781910", trashedAt: "2031-01-01T00:00:00Z")
                 : CaseFolder("QDOS31001", "405543781910"),
@@ -715,7 +810,7 @@ public sealed class ProductionBoxCustodyTests
     [Theory]
     [InlineData("trashed", typeof(CaseFolderMissingException))]
     [InlineData("renamed", typeof(UnauthorizedAccessException))]
-    [InlineData("moved", typeof(CaseFolderMissingException))]
+    [InlineData("moved", typeof(UnauthorizedAccessException))]
     [InlineData("missing", typeof(CaseFolderMissingException))]
     public async Task ARecordedFolderThatIsNotTheCasesOwnIsRefusedAndForgotten(string state, Type refusal)
     {
@@ -724,7 +819,9 @@ public sealed class ProductionBoxCustodyTests
         var handler = new DelegateHandler(request =>
         {
             requests++;
-            Assert.Equal("/2.0/folders/case-folder", request.RequestUri!.AbsolutePath);
+            if (request.RequestUri!.AbsolutePath == "/2.0/folders/405543781910")
+                return Json("""{"id":"405543781910","type":"folder","trashed_at":null}""");
+            Assert.Equal("/2.0/folders/case-folder", request.RequestUri.AbsolutePath);
             return current switch
             {
                 "trashed" => CaseFolder("QDOS31001", "405543781910", trashedAt: "2031-01-01T00:00:00Z"),
@@ -1575,7 +1672,7 @@ public sealed class ProductionBoxCustodyTests
         var wrongAncestry = new StatefulBox();
         wrongAncestry.SeedEmptyCase("QDOS31001");
         wrongAncestry.MakeCaseMetadataOutside("QDOS31001");
-        await Assert.ThrowsAsync<CaseFolderMissingException>(() => new BoxCaseCustody(
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new BoxCaseCustody(
             new EmptyArtifactStore(), CreateClient(wrongAncestry)).GetExistingCaseRootAsync(
                 caseId, "QDOS31001", default));
 

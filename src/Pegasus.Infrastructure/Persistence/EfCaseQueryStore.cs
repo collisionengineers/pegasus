@@ -994,6 +994,7 @@ public sealed class EfCaseQueryStore(
         var correspondenceEmails = await ReadCorrespondenceEmailsAsync(context, caseId, cancellationToken);
         // The Audit facts the Files section needs are not on the section
         // frame a caller may hand in, so read them in one narrow projection.
+        var holdKey = EfCaseFolderHold.OperationKey(caseId);
         var auditFacts = await context.Cases
             .AsNoTracking()
             .Where(item => item.Id == caseId)
@@ -1002,8 +1003,8 @@ public sealed class EfCaseQueryStore(
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
                 HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
-                CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.WorkId == item.Id
-                    && work.Kind == ExternalWorkKinds.CaseFolderHold && work.State != ExternalWorkStatePersistence.Completed),
+                CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.OperationKey == holdKey
+                    && work.State != ExternalWorkStatePersistence.Completed),
                 AuditFolderFailed = item.ExternalWork.Any(work =>
                     work.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
                     && work.State == ExternalWorkStatePersistence.Failed)

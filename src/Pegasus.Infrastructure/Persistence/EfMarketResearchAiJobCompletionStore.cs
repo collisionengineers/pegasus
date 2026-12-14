@@ -88,7 +88,8 @@ internal sealed class EfMarketResearchAiJobCompletionStore(
             contentHash,
             now,
             cancellationToken,
-            quarantineArtifactStore);
+            quarantineArtifactStore,
+            contextFactory);
         MarketResearchAiJobCompletion completed;
         try
         {

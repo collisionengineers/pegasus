@@ -557,7 +557,8 @@ internal sealed partial class BoxContentClient(
                     $"folders/{Uri.EscapeDataString(folderId)}?fields=id,name,type,parent,trashed_at"),
                 null,
                 cancellationToken);
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            if (response.StatusCode == HttpStatusCode.NotFound
+                && await ApprovedRootReadableAsync(cancellationToken))
             {
                 throw new CaseFolderMissingException(folderId);
             }
@@ -568,17 +569,18 @@ internal sealed partial class BoxContentClient(
             {
                 throw new InvalidDataException("Box returned the wrong object for a custody folder.");
             }
+            if (IsTrashed(document.RootElement))
+            {
+                if (await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(folderId);
+                throw new UnauthorizedAccessException("A Box custody object is in trash.");
+            }
             if (!string.Equals(folder.Name, caseFolderName, StringComparison.Ordinal))
             {
                 throw new UnauthorizedAccessException("The Box custody folder is not the Case's own folder.");
             }
-            if (IsTrashed(document.RootElement))
-            {
-                throw new CaseFolderMissingException(folderId);
-            }
             if (!string.Equals(folder.ParentId, options.RootFolderId, StringComparison.Ordinal))
             {
-                throw new CaseFolderMissingException(folderId);
+                throw new UnauthorizedAccessException("The Box custody folder parent is inconsistent.");
             }
             return new ProvedFolder(folder.Id);
         }
@@ -586,6 +588,29 @@ internal sealed partial class BoxContentClient(
         {
             Forget(folderId);
             throw;
+        }
+    }
+
+    // A 404 can also mean lost access. Only an independently readable
+    // approved root makes an exact-folder 404 or trash a missing proof.
+    private async Task<bool> ApprovedRootReadableAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await SendAsync(HttpMethod.Get,
+                new Uri(options.BaseUri, $"folders/{Uri.EscapeDataString(options.RootFolderId)}?fields=id,type,trashed_at"), null, timeout.Token);
+            if (!response.IsSuccessStatusCode) return false;
+            using var document = await ReadSuccessJsonAsync(response, timeout.Token);
+            var root = ParseItem(document.RootElement);
+            return string.Equals(root.Id, options.RootFolderId, StringComparison.Ordinal)
+                && string.Equals(root.Type, "folder", StringComparison.Ordinal) && !IsTrashed(document.RootElement);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
         }
     }
 
@@ -600,7 +625,8 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveFolderAsync(
         string folderId,
         bool classifyConfiguredHoldingFolderNotFound = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? recordedCaseFolderId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
         await WalkToRootAsync(
@@ -609,7 +635,8 @@ internal sealed partial class BoxContentClient(
             captureItem: false,
             provedAncestor: null,
             classifyInitialFolderIdentity404: classifyConfiguredHoldingFolderNotFound,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken,
+            recordedCaseFolderId: recordedCaseFolderId);
         return new ProvedFolder(folderId);
     }
 
@@ -2075,7 +2102,8 @@ internal sealed partial class BoxContentClient(
         bool captureItem,
         ProvedFolder? provedAncestor,
         bool classifyInitialFolderIdentity404 = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? recordedCaseFolderId = null)
     {
         if (itemId.Equals(options.RootFolderId, StringComparison.Ordinal))
         {
@@ -2108,11 +2136,20 @@ internal sealed partial class BoxContentClient(
                     RecordBoxRequestId(failure, response);
                     throw new BoxFolderIdentityNotFoundException(itemId, failure);
                 }
+                if (!isFile && string.Equals(current, recordedCaseFolderId, StringComparison.Ordinal)
+                    && response.StatusCode == HttpStatusCode.NotFound && await ApprovedRootReadableAsync(cancellationToken))
+                {
+                    throw new CaseFolderMissingException(current);
+                }
                 var document = await ReadSuccessJsonAsync(response, cancellationToken);
                 using (document)
                 {
                     if (IsTrashed(document.RootElement))
                     {
+                        if (!isFile && string.Equals(current, recordedCaseFolderId, StringComparison.Ordinal)
+                            && string.Equals(ReadString(document.RootElement, "id"), current, StringComparison.Ordinal)
+                            && string.Equals(ReadString(document.RootElement, "type"), "folder", StringComparison.Ordinal)
+                            && await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(current);
                         throw new UnauthorizedAccessException("A Box custody object is in trash.");
                     }
                     if (depth == 0 && captureItem)

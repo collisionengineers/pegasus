@@ -88,19 +88,20 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
     internal async Task<BoxContentClient.ProvedFolder> ProveFolderAsync(
         string folderId,
         bool configuredHoldingFolder = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? recordedCaseFolderId = null)
     {
         var proofs = batchProofs.Value;
         if (proofs is null)
         {
             return await client.ProveFolderAsync(
-                folderId, configuredHoldingFolder, cancellationToken);
+                folderId, configuredHoldingFolder, cancellationToken, recordedCaseFolderId);
         }
         var key = new FolderProofKey(folderId, configuredHoldingFolder);
         var proof = proofs.GetOrAdd(
             key,
             id => new Lazy<Task<BoxContentClient.ProvedFolder>>(
-                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, cancellationToken)));
+                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, cancellationToken, recordedCaseFolderId)));
         try
         {
             return await proof.Value;
@@ -221,7 +222,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
             normalizedHash,
             cancellationToken);
         return await StoreVerifiedStreamAsync(
-            address, staged, contentLength, normalizedHash, cancellationToken);
+            address, staged, contentLength, normalizedHash, cancellationToken, holdChecked: true);
     }
 
     /// <summary>
@@ -235,10 +236,11 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
         Stream verified,
         long contentLength,
         string normalizedSha256,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool holdChecked = false)
     {
         Validate(address);
-        if (caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
+        if (!holdChecked && caseFolderHold is not null && !await caseFolderHold.MayFileAsync(address.CaseId, cancellationToken))
             return new(DocumentContentWriteDisposition.Deferred, null);
         return await StoreVerifiedVersionAsync(
             address,
@@ -312,7 +314,18 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
         // document pending with nothing filed. A new version is never
         // rolled back: removing it would need Box to drop the file's current
         // version, so it is not remembered as a created file.
-        var folder = await ProveFolderAsync(caseFolder, cancellationToken: cancellationToken);
+        var recordedRoot = caseFolderHold is null ? null : await caseFolderHold.RecordedRootAsync(address.CaseId, cancellationToken);
+        BoxContentClient.ProvedFolder folder;
+        try
+        {
+            folder = await ProveFolderAsync(caseFolder, cancellationToken: cancellationToken, recordedCaseFolderId: recordedRoot);
+        }
+        catch (CaseFolderMissingException exception) when (caseFolderHold is not null)
+        {
+            if (await caseFolderHold.HoldAsync(address.CaseId, exception.FolderId, cancellationToken))
+                return new(DocumentContentWriteDisposition.Deferred, null);
+            throw;
+        }
         BoxContentClient.BoxUpload upload;
         try
         {

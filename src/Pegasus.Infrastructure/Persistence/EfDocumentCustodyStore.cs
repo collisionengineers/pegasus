@@ -111,7 +111,7 @@ internal sealed class EfDocumentCustodyStore(
         var now = timeProvider.GetUtcNow();
         var pending = await PrepareAddAsync(
             context, contentStore, workflow, command, ComputeSha256(command.Content.Span), now,
-            cancellationToken, quarantineArtifactStore);
+            cancellationToken, quarantineArtifactStore, dbContextFactory);
         var confirmed = pending.Version.CustodyStatus == DocumentCustodyStatus.Confirmed;
         try
         {
@@ -244,7 +244,7 @@ internal sealed class EfDocumentCustodyStore(
             workflow.Version,
             string.Empty);
         var pending = await PrepareAddAsync(
-            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore);
+            context, contentStore, workflow, addCommand, contentHash, now, cancellationToken, quarantineArtifactStore, dbContextFactory);
         try
         {
             var beforeVersion = workflow.Version;
@@ -2424,7 +2424,8 @@ internal sealed class EfDocumentCustodyStore(
         string contentHash,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null)
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null,
+        IDbContextFactory<PegasusDbContext>? dbContextFactory = null)
     {
         var staged = await StageAddAsync(
             context,
@@ -2452,8 +2453,21 @@ internal sealed class EfDocumentCustodyStore(
                 quarantineArtifactStore, command.Content, contentHash, cancellationToken);
             return staged.Deferred(pendingStorageKey);
         }
-        await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
-            context, command.CaseId, command.OperationKey, now, cancellationToken);
+        try
+        {
+            await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
+                context, command.CaseId, command.OperationKey, now, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            if (write.Disposition == DocumentContentWriteDisposition.Created && dbContextFactory is not null)
+            {
+                if (context.Database.CurrentTransaction is { } transaction) await transaction.RollbackAsync(CancellationToken.None);
+                await DocumentContentRollback.RemoveOrphanAsync(dbContextFactory, contentStore,
+                    command.CaseId, workflow.Case.Reference, staged.Version.Id, exception);
+            }
+            throw;
+        }
         return staged.Written(write);
     }
 

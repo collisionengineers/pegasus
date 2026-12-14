@@ -983,8 +983,8 @@ resource staleInboxAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
   }
 }
 
-// One unsampled observation per active Case hold, repeated on its ten-minute
-// recheck. The dimension makes Azure open and resolve an alert per Case.
+// One unsampled observation per active Case hold, repeated every minute
+// by the Worker. The dimension makes Azure open and resolve an alert per Case.
 resource caseFolderHoldAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
   name: '${prefix}-case-folder-hold'
   location: location

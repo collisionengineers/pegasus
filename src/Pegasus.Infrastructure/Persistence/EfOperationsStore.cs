@@ -97,7 +97,9 @@ internal sealed class EfOperationsStore(
             item.CaseId,
             item.CaseReference,
             item.PrincipalCode,
-            LatestActivity(item.DueAtUtc, item.LeaseExpiresAtUtc, item.CompletedAtUtc),
+            item.Kind == ExternalWorkKinds.CaseFolderHold
+                ? item.State == "pending" ? item.DueAtUtc - EfCaseFolderHold.RecheckInterval : item.DueAtUtc
+                : LatestActivity(item.DueAtUtc, item.LeaseExpiresAtUtc, item.CompletedAtUtc),
             item.Kind,
             item.AttemptCount,
             item.FailureCode,

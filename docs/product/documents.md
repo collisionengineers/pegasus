@@ -21,14 +21,17 @@ the Automation Actor all file and read documents through the same rules.
 
 ## Missing Case folder
 
-When Box confirms that the Case's recorded folder is absent, in the trash or
-outside its approved parent, filing for that Case waits and Files and Health
-show the hold. Pending material remains kept; Pegasus does not make a new Case
-folder. An operations alert e-mail asks for the original folder to be restored.
+When Box confirms that the Case's recorded folder is absent or in the trash,
+and the approved root can still be read, filing for that Case waits and Files
+and Health show the hold. Pending material remains kept; Pegasus does not make
+a new Case folder. An operations alert e-mail asks for the original folder to be restored.
 Pegasus rechecks the same folder at most every ten minutes and filing resumes
 automatically once Box proves it is back. A permission refusal, timeout,
 throttling, service failure, absent recorded folder ID or missing child folder
-is not proof that the Case folder is missing and keeps its existing path.
+is not proof that the Case folder is missing and keeps its existing path. A
+renamed folder or one moved within the approved root continues to accept
+ordinary document filing; a folder outside the approved root is refused as
+before.
 
 ## Readable files and extraction
 

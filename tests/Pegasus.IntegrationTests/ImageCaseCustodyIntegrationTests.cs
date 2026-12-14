@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -376,6 +377,51 @@ public sealed class ImageCaseCustodyIntegrationTests
         var (caseId, caseRootRemoteId) = await SeedCaseWithFolderAsync(
             services, memberReceiptIds[0], "a.IMG26001", "audit");
         var mergeWorkId = await LinkAndMergeAsync(services, record, memberReceiptIds, caseId);
+
+        // Box refusals reach the claimed fold's normal retry path, without a hold.
+        foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.ServiceUnavailable })
+        {
+            var refusedCustody = new FailingCustody(() => new HttpRequestException("Box refused", null, status));
+            var refusedHold = new EfCaseFolderHold(contextFactory, () => refusedCustody,
+                services.GetRequiredService<TimeProvider>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<EfCaseFolderHold>.Instance);
+            var refusedProcessor = new EfQueuedCustodyProcessor(contextFactory,
+                services.GetRequiredService<IExternalWorkStore>(), refusedCustody,
+                services.GetRequiredService<TimeProvider>(), caseFolderHold: refusedHold);
+            await Assert.ThrowsAnyAsync<Exception>(() => refusedProcessor.ExecuteAsync(mergeWorkId, CancellationToken.None));
+            await using var refusedDb = await contextFactory.CreateDbContextAsync();
+            var refused = await refusedDb.ExternalWorkItems.SingleAsync(item => item.Id == mergeWorkId);
+            Assert.Equal("pending", refused.State);
+            Assert.Equal(1, refused.AttemptCount);
+            Assert.Equal("custody_dependency_failure", refused.FailureCode);
+            Assert.False(await refusedHold.IsHeldAsync(caseId, CancellationToken.None));
+            refused.AttemptCount = 0;
+            refused.FailureCode = null;
+            refused.DueAtUtc = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            await refusedDb.SaveChangesAsync();
+        }
+
+        // A confirmed missing target found during the fold parks the work,
+        // returns its attempt and leaves the source images intact.
+        var missingCustody = new FailingCustody(() => new CaseFolderMissingException(caseRootRemoteId));
+        var folderHold = new EfCaseFolderHold(contextFactory, () => missingCustody,
+            services.GetRequiredService<TimeProvider>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<EfCaseFolderHold>.Instance);
+        var heldProcessor = new EfQueuedCustodyProcessor(contextFactory,
+            services.GetRequiredService<IExternalWorkStore>(), missingCustody,
+            services.GetRequiredService<TimeProvider>(), caseFolderHold: folderHold);
+        await heldProcessor.ExecuteAsync(mergeWorkId, CancellationToken.None);
+        await using (var heldDb = await contextFactory.CreateDbContextAsync())
+        {
+            var parked = await heldDb.ExternalWorkItems.SingleAsync(item => item.Id == mergeWorkId);
+            Assert.Equal("pending", parked.State);
+            Assert.Equal(0, parked.AttemptCount);
+            Assert.True(await folderHold.IsHeldAsync(caseId, CancellationToken.None));
+            await heldDb.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CaseFolderHold && item.WorkId == caseId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, "completed"));
+            parked.DueAtUtc = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            await heldDb.SaveChangesAsync();
+        }
 
         // The fold uploads nothing, so nobody holds the bytes: once it commits,
         // each photograph it recorded is published to the read cache from the

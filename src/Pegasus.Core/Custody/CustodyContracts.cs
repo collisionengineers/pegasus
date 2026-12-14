@@ -480,6 +480,8 @@ public sealed record ExternalWorkDispatchClaim(
 /// </summary>
 public interface IExternalWorkStore
 {
+    Task PrepareDispatchAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<ExternalWorkDispatchClaim?> ClaimDispatchAsync(
         DateTimeOffset nowUtc,
         TimeSpan leaseDuration,
@@ -629,6 +631,7 @@ public sealed class DispatchPendingExternalWork(
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
+        await workStore.PrepareDispatchAsync(timeProvider.GetUtcNow(), cancellationToken);
         var dispatched = 0;
         while (dispatched < maximumItems)
         {

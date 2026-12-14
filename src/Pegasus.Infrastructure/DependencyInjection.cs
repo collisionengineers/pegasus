@@ -1183,7 +1183,8 @@ public static class DependencyInjection
             () => provider.GetRequiredService<ICaseCustody>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<ILogger<EfCaseFolderHold>>() ?? NullLogger<EfCaseFolderHold>.Instance,
-            provider.GetService<ICaseFolderHoldSignal>()));
+            provider.GetService<ICaseFolderHoldSignal>(),
+            async (folderId, token) => { await provider.GetRequiredService<BoxContentClient>().ProveFolderAsync(folderId, cancellationToken: token); }));
         services.AddSingleton<IProcessCaseFolderHold>(provider => provider.GetRequiredService<EfCaseFolderHold>());
         services.AddSingleton<IDocumentContentStore>(provider => new BoxDocumentContentStore(
             provider.GetRequiredService<BoxContentClient>(), provider.GetRequiredService<EfCaseFolderHold>()));
