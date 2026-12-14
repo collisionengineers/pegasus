@@ -448,7 +448,8 @@ the open row.
   reopened to Not ready.
 - **Unassigned Images** has three toggle buttons. **Identified** (the default)
   lists the vehicle-images records still awaiting an instruction;
-  **Unidentified** (`&show=unidentified`) the open Unidentified items;
+  **Unidentified** (`&show=unidentified`) the open Unidentified items; its
+  button shows their count, including zero;
   **Closed items** (`&show=closed`) the closed ones, each reading "Closed ·
   reason". Its count is the identified records plus the open Unidentified
   items. Identified and Unidentified list newest first, and a link to an

@@ -416,6 +416,11 @@ public sealed partial class DownloadModel(
             SetInlineDisposition(Path.ChangeExtension(fileName, ".pdf"));
             return File(rendering, CaseDocumentPreviews.RenditionMediaType);
         }
+        catch (PdfRenderingPendingException)
+        {
+            LogPdfRenderingPending(logger, preview.CaseId, preview.OccurrenceId, preview.VersionId);
+            return TransientlyUnavailable();
+        }
         catch (Exception exception) when (IsMissing(exception))
         {
             LogDocumentDownloadDenied(
@@ -628,6 +633,11 @@ public sealed partial class DownloadModel(
         Guid occurrenceId,
         Guid versionId,
         Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "PDF rendering is pending for case {CaseId}, occurrence {OccurrenceId}, version {VersionId}.")]
+    private static partial void LogPdfRenderingPending(ILogger logger, Guid caseId, Guid occurrenceId, Guid versionId);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
