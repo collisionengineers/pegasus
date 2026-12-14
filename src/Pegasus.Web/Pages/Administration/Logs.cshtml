@@ -144,6 +144,13 @@
                     <div class="field"><label for="operation">Action</label><input id="operation" asp-for="Operation" /></div>
                     <div class="field">
                         <label for="actor">Person</label>
+                        @if (Model.PeopleUnavailable)
+                        {
+                            <input id="actor" type="hidden" asp-for="Actor" />
+                            <span>@OperatorLabels.WorkCentre.ActivityUnavailable</span>
+                        }
+                        else
+                        {
                         <select id="actor" asp-for="Actor">
                             <option value="">All people</option>
                             @foreach (var person in Model.People)
@@ -155,6 +162,7 @@
                                 <option value="@automationActor">@Model.AutomationActorLabel</option>
                             }
                         </select>
+                        }
                     </div>
                     <div class="field">
                         <label for="actor-type">Actor type</label>

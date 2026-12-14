@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Operations;
@@ -23,8 +24,8 @@ public sealed class ActionLogPagingPersistenceTests
         {
             for (var index = 0; index < 6; index++)
             {
-                var id = Guid.NewGuid();
-                var at = start.AddMinutes(index * 2);
+                var id = Guid.Parse($"00000000-0000-0000-0000-{index + 1:000000000000}");
+                var at = start;
                 expected.Add((id, at));
                 db.ActionHistory.Add(new ActionHistoryEntity
                 {
@@ -35,8 +36,8 @@ public sealed class ActionLogPagingPersistenceTests
             }
             for (var index = 0; index < 5; index++)
             {
-                var id = Guid.NewGuid();
-                var at = start.AddMinutes(index * 2 + 1);
+                var id = Guid.Parse($"00000000-0000-0000-0000-{index + 7:000000000000}");
+                var at = start;
                 expected.Add((id, at));
                 db.SecurityEvents.Add(new SecurityEventEntity
                 {
@@ -51,6 +52,11 @@ public sealed class ActionLogPagingPersistenceTests
                 Id = Guid.NewGuid(), AggregateType = "Case", AggregateId = "unrelated", EventKind = "case_saved",
                 ActorKind = "Staff", ActorSubjectId = "another-person", ActorRolesJson = "[]", OccurredAtUtc = start,
                 Outcome = "Succeeded", CorrelationId = "unrelated"
+            });
+            db.SecurityEvents.Add(new SecurityEventEntity
+            {
+                Id = Guid.NewGuid(), Type = "SignInFailed", Outcome = "Denied", OccurredAtUtc = start,
+                SubjectId = "other-target", ActorSubjectId = "other-actor", ActorKind = "Staff", CorrelationId = "unrelated-security"
             });
             await db.SaveChangesAsync();
         }
@@ -73,7 +79,9 @@ public sealed class ActionLogPagingPersistenceTests
             Assert.Contains("TOP(", sql[..union], StringComparison.OrdinalIgnoreCase);
             Assert.Contains("TOP(", sql[union..], StringComparison.OrdinalIgnoreCase);
         }
-        var ordered = oldestFirst ? expected.OrderBy(item => item.At) : expected.OrderByDescending(item => item.At);
+        var ordered = oldestFirst
+            ? expected.OrderBy(item => item.At).ThenBy(item => new SqlGuid(item.Id))
+            : expected.OrderByDescending(item => item.At).ThenByDescending(item => new SqlGuid(item.Id));
         Assert.Equal(ordered.Select(item => item.Id), actual);
     }
 }

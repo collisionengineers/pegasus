@@ -12,7 +12,7 @@ using Pegasus.Infrastructure.Persistence;
 namespace Pegasus.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PegasusDbContext))]
-    [Migration("20261214160149_AddActionHistoryActorIndex")]
+    [Migration("20261214162713_AddActionHistoryActorIndex")]
     partial class AddActionHistoryActorIndex
     {
         /// <inheritdoc />
@@ -439,8 +439,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("AggregateType", "CorrelationId");
 
                     b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id")
-                        .IsDescending(false, true, true)
-                        .HasAnnotation("SqlServer:Online", true);
+                        .IsDescending(false, true, true);
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id"), new[] { "AggregateType", "AggregateId", "EventKind", "ActorKind", "Outcome", "CorrelationId" });
 

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -42,11 +43,13 @@ public sealed class LogsWebTests
     [Fact]
     public async Task ATimeoutShowsTheExistingUnavailableNoticeAndKeepsTheFilters()
     {
+        var logs = new ActionLogTestLogger();
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IActionLogQueries>();
             services.AddSingleton<IActionLogQueries, TimedOutActionLogQueries>();
+            services.AddSingleton<ILogger<Pegasus.Web.Pages.Administration.LogsModel>>(logs);
         }));
         using var client = CreateClient(factory);
         var actor = DevelopmentOfflineIdentity.AdministratorId.ToString("D");
@@ -58,12 +61,71 @@ public sealed class LogsWebTests
         Assert.Matches($"<option value=\"{actor}\" selected=\"selected\">", html);
         Assert.DoesNotContain("No actions match these filters.", html, StringComparison.Ordinal);
         Assert.DoesNotContain("aria-label=\"Action log pages\"", html, StringComparison.Ordinal);
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.Contains("action log", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("TimeoutException", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("fixture timeout", entry.Message, StringComparison.Ordinal);
     }
 
     private sealed class TimedOutActionLogQueries : IActionLogQueries
     {
         public Task<ActionLogPage> ListAsync(ActionLogFilter filter, CancellationToken cancellationToken) =>
             Task.FromException<ActionLogPage>(new TimeoutException("fixture timeout"));
+    }
+
+    private sealed class ActionLogTestLogger : ILogger<Pegasus.Web.Pages.Administration.LogsModel>
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    [Fact]
+    public async Task ADirectoryTimeoutKeepsTheSelectedPersonForTheNextSubmission()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IStaffAccountQueries>();
+            services.AddSingleton<IStaffAccountQueries, TimedOutDirectory>();
+        }));
+        using var client = CreateClient(factory);
+        var actor = DevelopmentOfflineIdentity.AdministratorId.ToString("D");
+        using var response = await client.GetAsync($"/Administration/Logs?Actor={actor}&Search=fixture-query");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains(OperatorLabels.WorkCentre.ActivityUnavailable, html, StringComparison.Ordinal);
+        Assert.Matches($"<input[^>]*type=\"hidden\"[^>]*name=\"Actor\"[^>]*value=\"{actor}\"", html);
+        Assert.DoesNotContain("<select id=\"actor\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("No actions match these filters.", html, StringComparison.Ordinal);
+    }
+
+    private sealed class TimedOutDirectory : IStaffAccountQueries
+    {
+        private readonly StubStaffAccounts inner = new(DevelopmentOfflineIdentity.AdministratorId,
+            DevelopmentOfflineIdentity.UserName, StaffRole.Administrator);
+
+        public Task<IReadOnlyDictionary<Guid, string>> ListNamesAsync(CancellationToken cancellationToken) =>
+            Task.FromException<IReadOnlyDictionary<Guid, string>>(new TimeoutException("directory timeout"));
+
+        public Task<StaffAccountQuerySlice> ListAsync(int offset, int limit, CancellationToken cancellationToken) =>
+            inner.ListAsync(offset, limit, cancellationToken);
+
+        public Task<StaffAccountSummary?> GetAsync(Guid staffId, CancellationToken cancellationToken) =>
+            inner.GetAsync(staffId, cancellationToken);
+
+        public Task<IReadOnlyList<StaffAccountSummary>> GetManyAsync(IReadOnlyCollection<Guid> staffIds, CancellationToken cancellationToken) =>
+            inner.GetManyAsync(staffIds, cancellationToken);
+
+        public Task<IReadOnlyList<SignOffEngineerProfile>> ListSignOffEngineersAsync(CancellationToken cancellationToken) =>
+            inner.ListSignOffEngineersAsync(cancellationToken);
+
+        public Task<SignOffSignature?> GetSignOffSignatureAsync(Guid staffId, CancellationToken cancellationToken) =>
+            inner.GetSignOffSignatureAsync(staffId, cancellationToken);
     }
 
     [Theory]

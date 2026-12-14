@@ -70,6 +70,7 @@ public sealed partial class LogsModel(
     public bool OldestFirst { get; private set; }
     public ActionLogPage Result { get; private set; } = new([], false);
     public bool ActionLogUnavailable { get; private set; }
+    public bool PeopleUnavailable { get; private set; }
     public int CurrentPage { get; private set; } = 1;
     public IReadOnlyList<(Guid Id, string UserName)> People { get; private set; } = [];
     public string? AutomationActorSubjectId { get; private set; }
@@ -115,7 +116,8 @@ public sealed partial class LogsModel(
             && IntakeExceptionPolicy.IsTransientFailure(exception))
         {
             ActionLogUnavailable = true;
-            LogActionLogUnavailable(logger, exception.GetType().Name);
+            PeopleUnavailable = true;
+            LogActionLogUnavailable(logger, "people", exception.GetType().Name, exception.Message);
             return Page();
         }
         var to = To is { } localTo ? Pegasus.Core.LondonCalendar.ToUtc(localTo) : timeProvider.GetUtcNow();
@@ -134,15 +136,20 @@ public sealed partial class LogsModel(
             ModelState.AddModelError(string.Empty, OperatorLabels.IntakeLog.PeriodInvalid);
             return Page();
         }
+        var read = "record filter";
         try
         {
             var record = await ResolveRecordFilterAsync(actor, cancellationToken);
+            read = "action log";
             Result = await listActionLogs.ExecuteAsync(actor,
                 new(from, to, Trim(Search), Trim(Area), Trim(Actor), Trim(ResultFilter),
                     Trim(Operation), record, Trim(CorrelationId), OldestFirst,
                     CurrentPage, ActorType: SelectedActorKind()?.ToString()), cancellationToken);
+            read = "staff names";
             await ResolveStaffNamesAsync(cancellationToken);
+            read = "case references";
             await ResolveCaseReferencesAsync(actor, cancellationToken);
+            read = "AI job references";
             await ResolveAiJobReferencesAsync(cancellationToken);
         }
         catch (ArgumentOutOfRangeException)
@@ -154,13 +161,13 @@ public sealed partial class LogsModel(
         {
             ActionLogUnavailable = true;
             Result = new([], false);
-            LogActionLogUnavailable(logger, exception.GetType().Name);
+            LogActionLogUnavailable(logger, read, exception.GetType().Name, exception.Message);
         }
         return Page();
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Action log read is unavailable ({FailureType}).")]
-    private static partial void LogActionLogUnavailable(ILogger logger, string failureType);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Action log read {Read} is unavailable: {FailureType}: {FailureMessage}")]
+    private static partial void LogActionLogUnavailable(ILogger logger, string read, string failureType, string failureMessage);
 
     private static string? Trim(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
