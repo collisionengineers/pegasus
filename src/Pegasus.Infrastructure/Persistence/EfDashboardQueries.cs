@@ -294,7 +294,8 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 task.Description,
                 task.AssigneeId,
                 task.CreatedAtUtc,
-                task.CreatedByStaffId
+                task.CreatedByStaffId,
+                task.TakesOverNextAction
             }).ToArrayAsync(cancellationToken);
         return rows
             .Select(row => new OpenCaseTask(
@@ -309,7 +310,8 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 row.Description,
                 row.AssigneeId,
                 row.CreatedAtUtc,
-                row.CreatedByStaffId))
+                row.CreatedByStaffId,
+                row.TakesOverNextAction))
             .ToArray();
     }
 

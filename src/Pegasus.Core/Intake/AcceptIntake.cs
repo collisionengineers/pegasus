@@ -77,13 +77,6 @@ public sealed class AcceptIntake(
         }
 
         var workflowConfiguration = await configuration.GetCurrentAsync(cancellationToken);
-        // The command states the instruction and image facts only; the
-        // vehicle gate is the accepted data's, which the acceptance store
-        // reads inside its own transaction.
-        var completenessEvaluation = CaseCompletenessPolicy.EvaluateAcceptanceCommand(
-            request.Completeness,
-            workflowConfiguration,
-            CaseVehicleGate.Open);
         var principalInspectionMode = await inspectionModeStore.GetForPrincipalAsync(
                 principalCode,
                 cancellationToken)
@@ -97,7 +90,6 @@ public sealed class AcceptIntake(
             request.CaseType,
             principalCode,
             request.Completeness,
-            completenessEvaluation,
             workflowConfiguration,
             principalInspectionMode,
             request.StandaloneAuditEvidenceId,

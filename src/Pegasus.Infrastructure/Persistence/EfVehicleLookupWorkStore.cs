@@ -226,15 +226,13 @@ internal sealed class EfVehicleLookupWorkStore(
         // Looked-up values fill the current work's empty fields when the answer
         // is for the registration that work now names.
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
-        // A looked-up value can answer the last required instruction item, so
-        // a Case whose instruction is still incomplete is re-checked once the
-        // fields are filled, and so can the mileage a Not ready Case
-        // waits for. Readiness belongs to the Case's own work
+        // A looked-up value can be the last item a Not ready Case waits for, or
+        // the last its instruction lacks in any state, so both are re-checked
+        // once the fields are filled. Readiness belongs to the Case's own work
         // and moves only while it has no Audit (decision M). The snapshot is
         // tracked before the fill, so the fields the fill adds join it.
-        var awaitsMileage = workflow.State == nameof(CaseLifecycleState.NotReady);
         var readinessSnapshot = workId == workflow.CaseId
-            && (awaitsMileage
+            && (workflow.State == nameof(CaseLifecycleState.NotReady)
                 || !await context.Cases
                     .Where(item => item.Id == workflow.CaseId)
                     .Select(item => item.InstructionComplete)
@@ -242,7 +240,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 ? await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                     .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
                 : null;
-        var mileageBefore = readinessSnapshot is null ? null : CaseInstructionCompleteness.Mileage(readinessSnapshot);
+        IReadOnlyList<string> blankBefore =
+            readinessSnapshot is null ? [] : CaseInstructionCompleteness.Missing(readinessSnapshot);
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
@@ -283,11 +282,11 @@ internal sealed class EfVehicleLookupWorkStore(
         }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
+        // Which items were blank, not how many: an answer can fill one and
+        // clear the mileage its history refutes.
         if (readinessSnapshot is not null
             && (CaseInstructionCompleteness.CompleteIfPresent(readinessSnapshot)
-                || (awaitsMileage
-                    && mileageBefore is null
-                    && CaseInstructionCompleteness.Mileage(readinessSnapshot) is not null)))
+                || blankBefore.Except(CaseInstructionCompleteness.Missing(readinessSnapshot)).Any()))
         {
             await CaseInstructionCompleteness.ApplyReadinessAsync(
                 context, workflow, readinessSnapshot, recordedAtUtc, cancellationToken);

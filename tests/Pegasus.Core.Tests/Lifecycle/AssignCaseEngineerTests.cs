@@ -117,7 +117,6 @@ public sealed class AssignCaseEngineerTests
         var notifier = new RecordingNotifier();
         var sut = new AssignCaseEngineer(
             store,
-            new FixedWorkflowConfiguration(),
             new StubStaffAccounts([]),
             notifier);
         var request = CreateAssignmentRequest();
@@ -261,7 +260,6 @@ public sealed class AssignCaseEngineerTests
     private static AssignCaseEngineer Assign(RecordingWorkflowStore store) =>
         new(
             store,
-            new FixedWorkflowConfiguration(),
             new StubStaffAccounts([Profile(EngineerId, isDefault: false)]));
 
     private sealed class RecordingNotifier : Pegasus.Core.Notifications.ICaseStaffNotifier
@@ -470,13 +468,6 @@ public sealed class AssignCaseEngineerTests
 
         public Task<CaseWorkflowRecord> AssignQueryAsync(AssignCaseQueryRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class FixedWorkflowConfiguration : ICaseWorkflowConfiguration
-    {
-        public Task<CaseWorkflowConfiguration> GetCurrentAsync(
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new CaseWorkflowConfiguration(PolicyKey: "case-workflow", PolicyVersion: 1));
     }
 
     private sealed class StubStaffAccounts(IReadOnlyList<SignOffEngineerProfile> profiles)

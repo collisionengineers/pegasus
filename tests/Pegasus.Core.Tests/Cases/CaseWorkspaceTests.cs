@@ -14,25 +14,20 @@ public sealed class CaseWorkspaceTests
     [Fact]
     public void PostedReadinessIsNotPartOfTheWorkspacePayload()
     {
-        // The Case save carries the two factual controls and nothing
-        // that claims what they mean. There is no member on the request, on the
-        // completeness section, or anywhere it composes, that a client could
-        // use to assert the case is ready for Review.
+        // Readiness is decided from what the Case stores: the save has no
+        // member a client could use to state that the instruction or the
+        // images are complete, or that the Case is ready for Review.
         var members = typeof(SaveCaseWorkspaceRequest).GetProperties()
             .Select(property => property.Name)
-            .Concat(typeof(CaseWorkspaceCompleteness).GetProperties().Select(property => property.Name))
             .ToArray();
 
         Assert.DoesNotContain("Readiness", members);
         Assert.DoesNotContain("EvidenceReference", members);
-        Assert.DoesNotContain("InstructionsComplete", members);
+        Assert.DoesNotContain("Completeness", members);
+        Assert.DoesNotContain("InstructionComplete", members);
+        Assert.DoesNotContain("ImagesComplete", members);
         Assert.DoesNotContain("InstructionConfirmedByStaff", members);
         Assert.DoesNotContain("ImagesConfirmedByStaff", members);
-        Assert.Equal(
-            ["ImagesComplete", "InstructionComplete"],
-            typeof(CaseWorkspaceCompleteness).GetProperties()
-                .Select(property => property.Name)
-                .OrderBy(name => name, StringComparer.Ordinal));
     }
 
     [Fact]
@@ -483,7 +478,7 @@ public sealed class CaseWorkspaceTests
             persisted,
             Request(request => request with
             {
-                Completeness = new(true, null)
+                Damage = new([], null)
             }));
         Assert.Equal(persisted, untouched);
 

@@ -8,8 +8,6 @@ public sealed record UpdateWorkflowConfigurationRequest(
     ActionActor Actor,
     string OperationKey)
 {
-    public bool RequireInstructions { get; init; } = true;
-    public bool RequireImages { get; init; } = true;
     public int ChaseIntervalDays { get; init; } = 7;
     public int UnidentifiedTargetDays { get; init; }
     public int TriageTargetDays { get; init; } = 1;

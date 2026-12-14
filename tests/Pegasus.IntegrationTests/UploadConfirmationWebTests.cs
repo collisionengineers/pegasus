@@ -228,6 +228,9 @@ public sealed class UploadConfirmationWebTests
             workflow.Case.ImagesComplete = true;
             workflow.State = nameof(CaseLifecycleState.NotReady);
             workflow.AssignedEngineerId = null;
+            // It has never been past Not ready.
+            (await context.CaseDataSnapshots.SingleAsync(item => item.WorkId == caseId))
+                .CompletenessPolicySatisfied = false;
             // The Case folder exists, so the upload is filed, not left pending.
             workflow.Case.CustodyState = "confirmed";
             workflow.Case.CustodyRootRemoteId = "case-root";

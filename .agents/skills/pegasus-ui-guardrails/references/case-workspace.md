@@ -411,9 +411,9 @@ the state's step, else the report's first blocker, drawn in full with one full-w
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
 tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
-until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every
-report blocker under its section's name, the requirement as its link to the section that owns the
-fact rather than repeating it. A stale generation's warning notice sits at the top of Next action;
+until opened and remembered per browser (`data-collapse-folded`): everything the Case is missing (in any state), each
+a link to the field or tab that clears it with its section's name under it, then every
+report blocker under its section's name. A stale generation's warning notice sits at the top of Next action;
 there is no page-wide stale bar and no second stale notice in Report.
 Beside the sections the sticky aside is capped at the viewport and scrolls on its own; folded above
 them, the card's list scrolls inside it. Do not let a long list push the sections down or hide below

@@ -155,6 +155,16 @@ public sealed class EfLinkedCaseReplacementStore(
         await WorkMileageWriter.ReconsiderAsync(context, replacementCaseId, replacementCaseId, replacementCaseData.Fields,
             reconsiderMileage, now, cancellationToken);
         ConfirmReplacementPrincipal(replacementCaseData, request, now);
+        // A reading held back while the original's report was sent can be the last answer.
+        CaseInstructionCompleteness.CompleteIfPresent(replacementCaseData, replacementCase, replacementPrincipal);
+        // It starts in the stage the original was created in, whatever the
+        // corrected Principal's workflow profile asks for; only one that starts
+        // past Not ready is recorded as having been there.
+        CaseInstructionCompleteness.Record(
+            replacementCaseData,
+            CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
+                context, replacementCase, replacementCaseData, state: null, cancellationToken)),
+            pastNotReady: initialState == CaseInitialState.Review);
         // The replacement case must be matchable in its own right: the Created in error
         // original's index row stays (redirects resolve through it), and the replacement
         // gets its own row in this same transaction.
@@ -186,7 +196,7 @@ public sealed class EfLinkedCaseReplacementStore(
                 CaseId = replacementCaseId,
                 Workflow = replacementWorkflow,
                 MissingMaterialReason = original.DueWork?.MissingMaterialReason
-                    ?? "Corrected replacement awaits required material",
+                    ?? CaseChaseReasons.ReplacementAwaitsMaterial,
                 DueBy = original.DueWork?.DueBy ?? original.Case.AcceptedInspectionDeadline,
                 DueBySetByStaff = original.DueWork?.DueBySetByStaff ?? false,
                 State = nameof(CaseDueWorkState.Scheduled),
@@ -285,7 +295,6 @@ public sealed class EfLinkedCaseReplacementStore(
             ExtractionPolicyVersion = original.ExtractionPolicyVersion,
             CompletenessPolicyKey = original.CompletenessPolicyKey,
             CompletenessPolicyVersion = original.CompletenessPolicyVersion,
-            CompletenessPolicySatisfied = original.CompletenessPolicySatisfied,
             AcceptedAtUtc = original.AcceptedAtUtc,
             ClaimSourceOverrideContactName = original.ClaimSourceOverrideContactName,
             ClaimSourceOverrideContactTelephone = original.ClaimSourceOverrideContactTelephone,

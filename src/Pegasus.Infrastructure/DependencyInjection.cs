@@ -506,6 +506,10 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfWorkflowConfigurationStore>());
         services.AddScoped<GetWorkflowConfiguration>();
         services.AddScoped<UpdateWorkflowConfiguration>();
+        services.AddScoped<IWorkflowProfileStore, EfWorkflowProfileStore>();
+        services.AddScoped<ListWorkflowProfiles>();
+        services.AddScoped<SaveWorkflowProfile>();
+        services.AddScoped<RemoveWorkflowProfile>();
         services.AddScoped<ILabourRateCardStore, EfLabourRateCardStore>();
         services.AddScoped<LabourRateCardAdministration>();
         services.AddScoped<EfEditScopeStore>();
@@ -599,7 +603,7 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfCaseQueryStore>());
         services.AddScoped<ICaseDocumentQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());
-        services.AddScoped<INotReadyCaseQueries>(
+        services.AddScoped<ICaseReadinessQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());
         services.AddScoped<IAvailableReportSentEvidenceQueries>(
             provider => provider.GetRequiredService<EfCaseQueryStore>());

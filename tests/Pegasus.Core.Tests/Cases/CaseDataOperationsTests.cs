@@ -53,19 +53,6 @@ public sealed class CaseDataOperationsTests
     }
 
     [Fact]
-    public void CompletenessPolicyDependsOnlyOnCompleteInstructionsAndImages()
-    {
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            new(true, true),
-            Configuration,
-            CaseVehicleGate.Open);
-
-        Assert.True(evaluation.SatisfiesPolicy);
-        Assert.Equal("test-case-workflow", evaluation.PolicyKey);
-        Assert.Equal(7, evaluation.PolicyVersion);
-    }
-
-    [Fact]
     public void NormalizeRequiresInspectionAddressAndModeTogether()
     {
         Assert.Throws<InvalidOperationException>(() => CaseDataPolicy.Normalize(

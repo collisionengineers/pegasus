@@ -1297,7 +1297,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(
             nameof(AuditWorkflowKind.GarageAuthorisationAndInvoice),
             created.GetProperty("auditWorkflow").GetString());
-        Assert.Equal([CaseWorkflowConfiguration.ExternalEstimateRequirement], MissingRequirements(created));
+        Assert.Equal(["External estimate"], MissingRequirements(created));
         Assert.False(created.GetProperty("holds").GetProperty("originalReportMissing").GetBoolean());
 
         // Authorise garage is the Engineer's act once the Case is With Engineer.
@@ -2023,10 +2023,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             await using var db = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
             (await db.Cases.SingleAsync(row => row.Id == caseId)).ImagesComplete = false;
-            var configuration = await db.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await db.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(db, profile => profile.RequireImages = false);
         }
 
         // Nothing moves before the garage's estimate is filed. It is filed

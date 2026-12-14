@@ -111,25 +111,10 @@ public sealed class EfManualCaseCreationStore(
         // Principal setting, as an accepted intake does, so its
         // address counts toward the instruction like the autofilled value.
         var imageBased = principal.InspectionMode == PrincipalInspectionModePolicy.ImageBasedAssessmentCode;
-        var completeness = new CaseCompleteness(
-            InstructionComplete: IsInstructionComplete(imageBased
-                ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
-                : request.Data, request.IsPrivateCustomer),
-            ImagesComplete: false);
+        var instructionComplete = IsInstructionComplete(imageBased
+            ? request.Data with { InspectionAddress = Ext18InspectionAddressPolicy.ImageBasedAssessment }
+            : request.Data, request.IsPrivateCustomer);
         var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        // A new Case with no registration or no mileage is created Not ready.
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            completeness,
-            configuration,
-            CaseCompletenessPolicy.VehicleGate(
-                null,
-                request.Data.VehicleRegistration,
-                request.Data.VehicleMileage,
-                // A new Garage authorisation and invoice Audit has no External estimate yet.
-                CaseGarage.ForNewCase(request.CaseType, principal.AuditWorkflow)));
-        var initialState = evaluation.SatisfiesPolicy
-            ? CaseInitialState.Review
-            : CaseInitialState.NotReady;
         var caseId = Guid.NewGuid();
         var caseEntity = new CaseEntity
         {
@@ -144,10 +129,9 @@ public sealed class EfManualCaseCreationStore(
             // A standalone Audit takes its Principal's Audit workflow now and keeps it.
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(PrincipalAuditWorkflowPolicy.ForNewCase(
                 request.CaseType, PrincipalAuditWorkflowPolicy.Parse(principal.AuditWorkflow))),
-            InitialState = ToCode(initialState),
             CustodyState = ToCode(CaseCustodyState.Pending),
-            InstructionComplete = completeness.InstructionComplete,
-            ImagesComplete = completeness.ImagesComplete,
+            InstructionComplete = instructionComplete,
+            ImagesComplete = false,
             CreatedAtUtc = now,
             Version = 0
         };
@@ -155,7 +139,7 @@ public sealed class EfManualCaseCreationStore(
         NewCaseAssessmentDefaults.Apply(context, caseId, principal, now);
 
         var snapshot = CaseDataSnapshotFactory.CreateManual(
-            caseEntity, evaluation, now);
+            caseEntity, configuration, now);
         CaseDataFieldWriter.ApplyEditableData(context, snapshot, request.Data, request.Actor, now);
         WorkMileageLedger.RecordAtCreation(context, snapshot, now);
         // A Case entered by hand is received when it is created; a date the
@@ -174,8 +158,8 @@ public sealed class EfManualCaseCreationStore(
             snapshot,
             request.Actor,
             principal.Code,
-            evaluation.PolicyKey,
-            evaluation.PolicyVersion,
+            configuration.PolicyKey,
+            configuration.PolicyVersion,
             now);
         if (imageBased)
         {
@@ -200,6 +184,14 @@ public sealed class EfManualCaseCreationStore(
             });
         }
         context.CaseDataSnapshots.Add(snapshot);
+        // The recorded data decides where the Case starts, by its Principal's
+        // workflow profile.
+        var readiness = CaseReadiness.Evaluate(await CaseReadinessReads.FactsAsync(
+            context, caseEntity, snapshot, state: null, cancellationToken));
+        var initialState = readiness.NothingHolds ? CaseInitialState.Review : CaseInitialState.NotReady;
+        caseEntity.InitialState = ToCode(initialState);
+        CaseInstructionCompleteness.Record(
+            snapshot, readiness, pastNotReady: initialState == CaseInitialState.Review);
         CaseMatchIndexProjector.Apply(
             context,
             existing: null,
@@ -221,7 +213,7 @@ public sealed class EfManualCaseCreationStore(
             {
                 CaseId = caseId,
                 Workflow = workflow,
-                MissingMaterialReason = "Details are incomplete",
+                MissingMaterialReason = CaseChaseReasons.DetailsIncomplete,
                 DueBy = request.Data.InspectionDeadline,
                 State = CaseDueWorkState.Scheduled.ToString(),
                 NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, configuration.ChaseIntervalDays),
@@ -290,7 +282,7 @@ public sealed class EfManualCaseCreationStore(
             {
                 CommandFingerprint = fingerprint,
                 Identity = Identity(caseEntity),
-                Completeness = completeness
+                Completeness = new CaseCompleteness(caseEntity.InstructionComplete, caseEntity.ImagesComplete)
             }),
             $"{CaseDataPolicy.EditPolicyKey}/v{CaseDataPolicy.EditPolicyVersion}",
             now);

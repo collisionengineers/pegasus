@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
@@ -49,16 +50,21 @@ public sealed class CaseDataCompletenessPersistenceTests
     }
 
     [Fact]
-    public async Task TheWorkspaceSaveEvaluatesCompletenessAgainstThePersistedConfiguration()
+    public async Task ASaveIsDecidedByTheProfileThePrincipalUsesNow()
     {
-        await using var harness = await CaseDataHarness.CreateAsync();
+        // Created Not ready for its mileage, under the Default's first version.
+        await using var harness = await CaseDataHarness.CreateAsync(mileage: null);
         var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal((1, false), await DecidedByAsync());
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            var configuration = await context.Set<WorkflowConfigurationEntity>().SingleAsync();
-            configuration.RequireImages = false;
-            configuration.Version++;
-            await context.SaveChangesAsync();
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            {
+                profile.RequireImages = false;
+                profile.RequireVehicleMileage = false;
+            });
+            await context.Cases.Where(item => item.Id == harness.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.ImagesComplete, false));
         }
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-configured-readiness");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -70,16 +76,63 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, false)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
-        Assert.True(saved.Completeness.Evaluation.SatisfiesPolicy);
         Assert.False(saved.Completeness.Values.ImagesComplete);
-        var reloaded = await harness.GetRequiredDataAsync();
-        Assert.Empty(reloaded.Completeness.Evaluation.MissingRequirements);
-        Assert.True(reloaded.Completeness.Evaluation.PolicyVersion > 1);
+        Assert.Equal((2, true), await DecidedByAsync());
+
+        async Task<(int Version, bool PastNotReady)> DecidedByAsync()
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var snapshot = await context.CaseDataSnapshots.AsNoTracking()
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            Assert.Equal(WorkflowProfile.PolicyKeyOf(WorkflowProfile.DefaultId), snapshot.CompletenessPolicyKey);
+            return (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied);
+        }
     }
+
+    /// <summary>
+    /// A profile that asks for more never sends back a Case that is past Not
+    /// ready: neither the change nor a later save moves it.
+    /// </summary>
+    [Fact]
+    public async Task ATighterProfileNeverSendsACaseBack()
+    {
+        await using var harness = await CaseDataHarness.CreateAsync(
+            mileage: null,
+            beforeAcceptance: (context, _) => WorkflowProfileTestData.ChangeDefaultAsync(
+                context, profile => profile.RequireVehicleMileage = false));
+        var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal(CaseLifecycleState.Review, initial.State);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireVehicleMileage = true);
+        }
+
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-tighter-profile");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            new SaveCaseWorkspaceRequest(
+                harness.CaseId, initial.Version, harness.StaffActor, "save-tighter-profile", null, lease.Token)
+            {
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
+            },
+            default);
+
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var due = await after.CaseDueWork.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Equal(nameof(CaseDueWorkState.Stopped), due.State);
+        Assert.Null(due.NextChaseAtUtc);
+        var snapshot = await after.CaseDataSnapshots.AsNoTracking()
+            .SingleAsync(item => item.WorkId == harness.CaseId);
+        // Still what it was when the Case was created past Not ready.
+        Assert.Equal((2, true), (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied));
+    }
+
+    private static IEnumerable<string> MissingNames(CaseDataProjection data) =>
+        data.Completeness.RequiredEvaluation.Missing.Select(item => item.Name);
 
     [Fact]
     public async Task AnAcceptedCaseWithNoMileageIsNotReadyUntilItsMileageIsRecorded()
@@ -90,10 +143,10 @@ public sealed class CaseDataCompletenessPersistenceTests
         await using var harness = await CaseDataHarness.CreateAsync(mileage: null);
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.NotReady, initial.State);
-        Assert.False(initial.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.False(initial.Completeness.RequiredEvaluation.NothingHolds);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleMileageRequirement],
-            initial.Completeness.Evaluation.MissingRequirements);
+            ["Vehicle mileage"],
+            MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-mileage-gate");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -117,7 +170,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             default);
 
         Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
-        Assert.Empty((await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+        Assert.Empty(MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -133,8 +186,8 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Null(initial.Vehicle.Registration.Current);
         Assert.NotNull(initial.Vehicle.Mileage.Current);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleRegistrationRequirement],
-            initial.Completeness.Evaluation.MissingRequirements);
+            ["Vehicle registration"],
+            MissingNames(initial));
 
         var mileageLease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-registration-gate-mileage");
         var mileageSaved = await harness.WorkspaceStore.SaveAsync(
@@ -158,8 +211,8 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.Equal(CaseLifecycleState.NotReady, mileageSaved.Data.State);
         Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleRegistrationRequirement],
-            (await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+            ["Vehicle registration"],
+            MissingNames(await harness.GetRequiredDataAsync()));
 
         var registrationLease = await harness.AcquireLeaseAsync(
             mileageSaved.Version, harness.StaffActor, "edit-registration-gate-registration");
@@ -183,7 +236,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             default);
 
         Assert.Equal(CaseLifecycleState.Review, registrationSaved.Data.State);
-        Assert.Empty((await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements);
+        Assert.Empty(MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -219,9 +272,9 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.Equal(CaseLifecycleState.NotReady, saved.Data.State);
         Assert.True(saved.Data.Vehicle.Mileage.Cleared);
-        var missing = (await harness.GetRequiredDataAsync()).Completeness.Evaluation.MissingRequirements;
-        Assert.Contains(CaseWorkflowConfiguration.VehicleRegistrationRequirement, missing);
-        Assert.Contains(CaseWorkflowConfiguration.VehicleMileageRequirement, missing);
+        Assert.Equal(
+            ["Vehicle registration", "Vehicle mileage"],
+            MissingNames(await harness.GetRequiredDataAsync()));
     }
 
     [Fact]
@@ -240,7 +293,8 @@ public sealed class CaseDataCompletenessPersistenceTests
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
         Assert.Null(initial.Vehicle.Registration.Current);
-        Assert.Empty(initial.Completeness.Evaluation.MissingRequirements);
+        // Named all the same: the Case stays where it is and says what it lacks.
+        Assert.Equal(["Vehicle registration"], MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-review-no-registration");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -252,7 +306,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, true)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
 
@@ -276,7 +330,7 @@ public sealed class CaseDataCompletenessPersistenceTests
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
         Assert.Null(initial.Vehicle.Mileage.Current);
-        Assert.Empty(initial.Completeness.Evaluation.MissingRequirements);
+        Assert.Equal(["Vehicle mileage"], MissingNames(initial));
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-review-no-mileage");
         var saved = await harness.WorkspaceStore.SaveAsync(
@@ -288,7 +342,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                 null,
                 lease.Token)
             {
-                Completeness = new(true, true)
+                Vehicle = VehicleAsRecorded(initial) with { Make = "Vauxhall" }
             },
             default);
 
@@ -633,7 +687,7 @@ public sealed class CaseDataCompletenessPersistenceTests
         return CaseDataSnapshotFactory.Create(accepted, receipt,
             new(receiptId, 1, ActionActor.SystemWorker("system-worker:intake-processing"),
                 "provenance-probe", CaseType.Inspection, "PCH",
-                new(true, false), new(false, "completeness-probe", 1),
+                new(true, false),
                 new Pegasus.Core.Workflow.CaseWorkflowConfiguration("completeness-probe", 1), CaseInspectionMode.PhysicalAddress),
             DateTimeOffset.UtcNow,
             claimSource,
@@ -716,7 +770,7 @@ public sealed class CaseDataCompletenessPersistenceTests
 
         Assert.NotNull(projection);
         Assert.Equal(CaseLifecycleState.Review, projection.State);
-        Assert.True(projection.Completeness.Evaluation.SatisfiesPolicy);
+        Assert.True(projection.Completeness.RequiredEvaluation.NothingHolds);
         Assert.Equal(harness.ReceiptId, projection.Origin.IntakeReceiptId);
         Assert.Equal("mailbox-item-immutable-1", projection.Origin.ExternalReceiptToken);
         Assert.Equal(harness.SourceHash, projection.Origin.SourceHash);
@@ -818,6 +872,17 @@ public sealed class CaseDataCompletenessPersistenceTests
         Assert.Equal("qdos_instruction", extractedAddress.PolicyKey);
         Assert.Equal(1, extractedAddress.PolicyVersion);
     }
+
+    /// <summary>The Vehicle section as the page posts it unchanged: the section saves whole.</summary>
+    private static CaseWorkspaceVehicle VehicleAsRecorded(CaseDataProjection data) => new(
+        data.Vehicle.Registration.Current?.Value,
+        data.Vehicle.Make.Current?.Value,
+        data.Vehicle.Model.Current?.Value,
+        data.Vehicle.Mileage.Current is { } mileage
+            ? new CaseWorkspaceOdometer(mileage.Value, CaseOdometerUnit.Miles, null)
+            : null,
+        null,
+        data.Vehicle.Year.Current?.Value);
 
     /// <summary>
     /// Internal, not private, so the Case workspace persistence tests build

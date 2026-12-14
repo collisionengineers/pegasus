@@ -1,0 +1,12 @@
+@model (Guid CaseId, IReadOnlyList<Pegasus.Web.Presentation.CaseRequirement> Requirements)
+@* What a Case is missing, listed on another page: each item opens the Case at
+   the place that clears it, whose section stands under it. *@
+<ul class="blocker-list">
+    @foreach (var requirement in Model.Requirements)
+    {
+        <li class="blocker" data-case-requirement>
+            <a class="blocker-name" href="@requirement.Href(Model.CaseId)">@requirement.Title</a>
+            <small>@requirement.SectionLabel</small>
+        </li>
+    }
+</ul>

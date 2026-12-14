@@ -7313,6 +7313,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("WorkflowProfileId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValue(new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"));
+
                     b.HasKey("Id");
 
                     b.HasIndex("Code")
@@ -7329,6 +7334,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("SuccessorId")
                         .IsUnique()
                         .HasFilter("[SuccessorId] IS NOT NULL");
+
+                    b.HasIndex("WorkflowProfileId");
 
                     b.ToTable("Principals", null, t =>
                         {
@@ -10209,16 +10216,6 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
-                    b.Property<bool>("RequireImages")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(true);
-
-                    b.Property<bool>("RequireInstructions")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(true);
-
                     b.Property<int>("ReviewTargetDays")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -10275,14 +10272,83 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             PhotoLinkStartLiveCameraOnly = true,
                             PhotoLinkStartMode = "guided",
                             PhotoLinkStartOriginals = true,
-                            RequireImages = true,
-                            RequireInstructions = true,
                             ReviewTargetDays = 1,
                             TriageTargetDays = 1,
                             UnidentifiedTargetDays = 0,
                             Version = 1,
                             WhatsAppAutoIngestLinkedChatImages = true,
                             WhatsAppRetentionDays = 14
+                        });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkflowProfileEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("RequireClaimNumber")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireClaimantName")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireImages")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireIncidentDate")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireInspectionAddress")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleMake")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleMileage")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleModel")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequireVehicleRegistration")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("WorkflowProfiles", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WorkflowProfiles_Name", "[Name] <> ''");
+
+                            t.HasCheckConstraint("CK_WorkflowProfiles_Version", "[Version] > 0");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"),
+                            Name = "Default",
+                            RequireClaimNumber = true,
+                            RequireClaimantName = true,
+                            RequireImages = true,
+                            RequireIncidentDate = true,
+                            RequireInspectionAddress = true,
+                            RequireVehicleMake = true,
+                            RequireVehicleMileage = true,
+                            RequireVehicleModel = true,
+                            RequireVehicleRegistration = true,
+                            Version = 1
                         });
                 });
 
@@ -11475,6 +11541,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("SuccessorId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Pegasus.Infrastructure.Persistence.WorkflowProfileEntity", "WorkflowProfile")
+                        .WithMany()
+                        .HasForeignKey("WorkflowProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Organization");
 
                     b.Navigation("Predecessor");
@@ -11482,6 +11554,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Navigation("SequenceLineage");
 
                     b.Navigation("Successor");
+
+                    b.Navigation("WorkflowProfile");
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PrincipalSubmissionEntity", b =>

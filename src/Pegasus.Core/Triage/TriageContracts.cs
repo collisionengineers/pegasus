@@ -436,7 +436,10 @@ public sealed record TriageDetail(
     /// <summary>The Triage Case's files: its standard Case documents.</summary>
     public IReadOnlyList<CaseDocument> Documents { get; init; } = [];
 
-    /// <summary>The Triage Case's Box folder custody, as every Case has one.</summary>
+    /// <summary>
+    /// The Triage Case's Box folder custody, as every Case has one: Pending
+    /// again while a failed storage is being retried.
+    /// </summary>
     public CaseCustodyState CustodyState { get; init; } = CaseCustodyState.Pending;
 
     /// <summary>The Box folder of the Triage Case once custody confirmed it.</summary>

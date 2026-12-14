@@ -1472,6 +1472,20 @@ public sealed class EfTriageStore(
                 .Select(item => item.ClaimantName)
                 .FirstOrDefaultAsync(cancellationToken)
             : null;
+        var custodyState = EfCaseQueryStore.ParseCustodyState(entity.Case.CustodyState);
+        // The Case records its failed storage until a retry confirms it; the
+        // folder itself is being prepared again meanwhile.
+        if (custodyState == CaseCustodyState.Failed
+            && await context.ExternalWorkItems.AsNoTracking().AnyAsync(
+                work => work.CaseId == caseId
+                    && work.Kind == ExternalWorkKinds.CreateCaseCustody
+                    && work.State != ExternalWorkStatePersistence.Failed
+                    && work.State != ExternalWorkStatePersistence.Completed,
+                cancellationToken))
+        {
+            custodyState = CaseCustodyState.Pending;
+        }
+
         return new TriageDetail(
             Map(entity),
             entity.CreatedAtUtc,
@@ -1486,7 +1500,7 @@ public sealed class EfTriageStore(
             Documents = documents,
             Correspondence = correspondence,
             SentOutcomeReplyVersion = sentOutcomeReplyVersion,
-            CustodyState = EfCaseQueryStore.ParseCustodyState(entity.Case.CustodyState),
+            CustodyState = custodyState,
             CustodyFolderRemoteId = entity.Case.CustodyRootRemoteId
         };
     }

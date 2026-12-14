@@ -804,8 +804,13 @@ public sealed partial class EfCaseWorkflowStore(
             // the words the sweep uses.
             if (previousState == CaseLifecycleState.NotReady && !CaseGarage.Applies(workflow.Case))
             {
-                await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
+                await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken);
             }
+
+            // A storage failure does not move a held Case, so one held from
+            // Review that nobody is working on waits for its storage now.
+            await CaseInstructionCompleteness.ReturnUnstoredFromReviewAsync(
+                context, workflow, now, cancellationToken);
         },
         cancellationToken,
         refuse: workflow => CaseLifecycleRules.RequireCanBeReleased(StateOf(workflow)),
@@ -869,24 +874,41 @@ public sealed partial class EfCaseWorkflowStore(
     public Task<CaseWorkflowRecord> ReturnToReviewAsync(ReturnCaseToReviewRequest request, CancellationToken cancellationToken) =>
         MutateAsync(request, "case_returned_to_review", async (context, workflow, now) =>
         {
-            await RequireReviewReadinessAsync(context, workflow, cancellationToken);
+            await RecordPastNotReadyAsync(context, workflow, entersReview: true, cancellationToken);
             workflow.State = nameof(CaseLifecycleState.Review);
             CaseChaseState.Stop(workflow);
         }, cancellationToken, refuse: workflow => CaseLifecycleRules.RequireCanReturnToReview(StateOf(workflow)));
 
     /// <summary>
-    /// The Review gate reads the case's own persisted completeness
-    /// facts inside this transaction. A caller cannot present its own answer,
-    /// so a forged or merely stale posted boolean can no longer open Review.
+    /// The Case's stored readiness facts, read inside this transaction before
+    /// anything is written. A caller cannot present its own answer, so a
+    /// forged or merely stale posted value cannot open Review.
     /// </summary>
-    private static async Task RequireReviewReadinessAsync(
-        PegasusDbContext context, CaseWorkflowEntity workflow, CancellationToken cancellationToken)
+    private static Task<CaseReadinessFacts> StoredReadinessAsync(
+        PegasusDbContext context, Guid caseId, CancellationToken cancellationToken) =>
+        CaseReadinessReads.Facts(context, context.CaseWorkflows.Where(item => item.CaseId == caseId))
+            .SingleAsync(cancellationToken);
+
+    /// <summary>
+    /// Staff take the Case to a stage past Not ready, so it is recorded as
+    /// having been there. Review is refused while something holds the Case
+    /// from it; the other stages ask nothing.
+    /// </summary>
+    private static async Task RecordPastNotReadyAsync(
+        PegasusDbContext context, CaseWorkflowEntity workflow, bool entersReview, CancellationToken cancellationToken)
     {
-        var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        CaseLifecycleRules.RequireReviewReadiness(
-            workflow.CaseId,
-            !configuration.RequireInstructions || workflow.Case.InstructionComplete,
-            !configuration.RequireImages || workflow.Case.ImagesComplete);
+        var facts = await StoredReadinessAsync(context, workflow.CaseId, cancellationToken);
+        if (entersReview)
+        {
+            CaseLifecycleRules.RequireReviewReadiness(facts, entersReview: true);
+        }
+
+        var snapshot = await context.CaseDataSnapshots
+            .SingleOrDefaultAsync(item => item.WorkId == workflow.CaseId, cancellationToken);
+        if (snapshot is not null)
+        {
+            CaseInstructionCompleteness.Record(snapshot, CaseReadiness.Evaluate(facts), pastNotReady: true);
+        }
     }
 
     private static async Task MarkReportStaleIfEffectiveSignatoryChangedAsync(
@@ -931,7 +953,8 @@ public sealed partial class EfCaseWorkflowStore(
             // already passed it.
             if (workflow.State != nameof(CaseLifecycleState.ReportPreparation))
             {
-                await RequireReviewReadinessAsync(context, workflow, cancellationToken);
+                CaseLifecycleRules.RequireReviewReadiness(
+                    await StoredReadinessAsync(context, workflow.CaseId, cancellationToken), entersReview: false);
             }
 
             var beforeAssignedEngineerId = workflow.AssignedEngineerId;
@@ -1707,6 +1730,11 @@ public sealed partial class EfCaseWorkflowStore(
                 {
                     await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
                         CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                    // The instruction is the Case's own work's, never its Audit's.
+                    if (workId == workflow.CaseId)
+                    {
+                        CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                    }
                 }
             }
         },
@@ -1899,9 +1927,10 @@ public sealed partial class EfCaseWorkflowStore(
     public Task<CaseWorkflowRecord> ReopenAsync(ReopenCaseRequest request, CancellationToken cancellationToken) =>
         MutateAsync(request, $"case_reopened_{request.Destination}", async (context, workflow, now) =>
         {
-            if (request.Destination == CaseReopenDestination.Review)
+            if (request.Destination != CaseReopenDestination.NotReady)
             {
-                await RequireReviewReadinessAsync(context, workflow, cancellationToken);
+                await RecordPastNotReadyAsync(
+                    context, workflow, request.Destination == CaseReopenDestination.Review, cancellationToken);
             }
 
             workflow.State = request.Destination!.Value.ToString();
@@ -1923,6 +1952,7 @@ public sealed partial class EfCaseWorkflowStore(
                 }
                 else
                 {
+                    due.MissingMaterialReason = request.Reason;
                     due.State = nameof(CaseDueWorkState.Scheduled);
                     due.NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(now, (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
                     due.Version++;

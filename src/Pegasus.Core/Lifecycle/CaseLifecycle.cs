@@ -48,20 +48,17 @@ public sealed class ReturnCaseToReview(ICaseWorkflowStore store)
 
 public sealed class AssignCaseEngineer(
     ICaseWorkflowStore store,
-    ICaseWorkflowConfiguration configuration,
     IStaffAccountQueries staffAccounts,
     ICaseStaffNotifier? notifier = null) : IAssignCaseEngineer
 {
     private readonly ICaseWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly ICaseWorkflowConfiguration _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
     private readonly IStaffAccountQueries _staffAccounts = staffAccounts ?? throw new ArgumentNullException(nameof(staffAccounts));
 
     public async Task<CaseWorkflowRecord> ExecuteAsync(
         AssignCaseEngineerRequest request,
         CancellationToken cancellationToken)
     {
-        var workflowConfiguration = await _configuration.GetCurrentAsync(cancellationToken);
-        CaseLifecycleRules.ValidateAssignment(request, workflowConfiguration);
+        CaseLifecycleRules.ValidateAssignment(request);
         // The history reason is composed here for every caller, before the
         // replay check: the operation's hash covers it, so a replay composes
         // the same words.
@@ -718,17 +715,13 @@ public static class CaseLifecycleRules
     /// #1213 ruling 1): Core composes the history reason. A null Engineer is
     /// Unassigned; a given one is a real identifier.
     /// </summary>
-    public static void ValidateAssignment(
-        AssignCaseEngineerRequest request,
-        CaseWorkflowConfiguration configuration)
+    public static void ValidateAssignment(AssignCaseEngineerRequest request)
     {
         ValidateMutation(request, requireReason: false);
         if (request.EngineerId == Guid.Empty)
         {
             throw new ArgumentException("An Engineer identifier is required.", nameof(request));
         }
-
-        ValidateWorkflowConfiguration(configuration);
     }
 
     public static void ValidateReportApproval(RecordCaseReportApprovalRequest request)
@@ -818,30 +811,42 @@ public static class CaseLifecycleRules
         }
     }
 
-    private static void ValidateWorkflowConfiguration(CaseWorkflowConfiguration configuration)
+    /// <summary>
+    /// What refuses a staff move to Review, and an assignment from it, read
+    /// from the facts a store holds in its own transaction: an item the
+    /// Case's workflow profile asks for and its instruction never answered, or
+    /// images asked for and not complete. A registration or a mileage cleared
+    /// after the instruction was complete refuses neither. A failed storage
+    /// refuses the move only: a Case already in Review may still be assigned.
+    /// </summary>
+    public static void RequireReviewReadiness(CaseReadinessFacts facts, bool entersReview)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
-        RequireText(configuration.PolicyKey, "A workflow policy key is required.", 100, nameof(configuration));
-        if (configuration.PolicyVersion < 1)
+        var readiness = CaseReadiness.Evaluate(facts);
+        if (entersReview
+            && readiness.Missing.FirstOrDefault(item => item.Key == CaseReadinessItemKey.DocumentStorage)
+                is { } storage)
         {
-            throw new ArgumentOutOfRangeException(nameof(configuration), "The workflow policy version must be positive.");
+            throw new CaseReviewReadinessException(facts.CaseId, storage.Name);
+        }
+
+        if (!AllowsAssignment(readiness, facts.InstructionComplete))
+        {
+            throw new CaseReviewReadinessException(facts.CaseId);
         }
     }
 
-    /// <summary>
-    /// The one Review readiness rule, applied to the persisted
-    /// completeness facts a transition store reads inside its own transaction.
-    /// A caller cannot reach it with a claim of its own.
-    /// </summary>
-    public static void RequireReviewReadiness(
-        Guid caseId,
-        bool instructionComplete,
-        bool imagesComplete)
+    /// <summary>Whether a Case in Review that is missing <paramref name="readiness"/> may be assigned.</summary>
+    public static bool AllowsAssignment(CaseReadinessEvaluation readiness, bool instructionComplete)
     {
-        if (!instructionComplete || !imagesComplete)
+        ArgumentNullException.ThrowIfNull(readiness);
+        return !readiness.Missing.Any(item => item.Key switch
         {
-            throw new CaseReviewReadinessException(caseId);
-        }
+            CaseReadinessItemKey.Images => true,
+            CaseReadinessItemKey.DocumentStorage
+                or CaseReadinessItemKey.OriginalReport
+                or CaseReadinessItemKey.ExternalEstimate => false,
+            _ => !instructionComplete
+        });
     }
 
     private static void ValidateCaseAndVersion(Guid caseId, long expectedVersion)

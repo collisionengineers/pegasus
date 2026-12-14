@@ -401,6 +401,9 @@ public interface IRetryCaseCustody
 /// </summary>
 public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : IRetryCaseCustody
 {
+    /// <summary>The reason recorded where staff press Retry storage, which asks for none.</summary>
+    public const string StaffReason = "Document storage retried";
+
     public async Task<RetryCaseCustodyResult> ExecuteAsync(
         RetryCaseCustodyRequest request,
         CancellationToken cancellationToken = default)

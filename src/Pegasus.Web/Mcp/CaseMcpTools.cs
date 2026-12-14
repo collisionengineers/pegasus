@@ -68,10 +68,9 @@ internal sealed record CaseRepairerToolItem(
     string? Address);
 
 internal sealed record CaseHoldsToolItem(
-    [property: Description("The Case requirements still unmet, by the names staff see: for example Instructions, Images or the vehicle mileage. Empty when none is.")] IReadOnlyList<string> MissingRequirements,
-    [property: Description("While Instructions is unmet, the instruction items the Case's data still lacks, by their field labels.")] IReadOnlyList<string> MissingInstructionItems,
+    [property: Description("Everything the Case is missing, each by the name staff see: for example Document storage failed, Vehicle mileage or Images. Which instruction items and images are asked for is its Principal's workflow profile's to say. Empty when nothing is.")] IReadOnlyList<string> MissingRequirements,
     [property: Description("The Case's document storage failed, which holds it Not ready until pegasus_document_action retry_custody confirms it.")] bool DocumentStorageFailed,
-    [property: Description("An Audit's original report is not on the Case yet.")] bool OriginalReportMissing);
+    [property: Description("An Audit's original report is not on the Case yet. It holds nothing.")] bool OriginalReportMissing);
 
 internal sealed record CaseGetDetailsToolItem(
     string? ClaimantName,
@@ -152,7 +151,6 @@ internal sealed record SessionToolResult(
 internal sealed class CaseMcpTools(
     SearchCasesByCursor searchCases,
     IGetCaseEditBasis getCaseEditBasis,
-    INotReadyCaseQueries notReadyCases,
     IListCaseDocumentsByCursor listDocuments,
     IListCaseHistoryByCursor listHistory,
     Pegasus.Core.Identity.IStaffAccountQueries staffAccounts,
@@ -279,17 +277,12 @@ internal sealed class CaseMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                // The frame and data are the Case save's own read; the
-                // blockers are the Not ready queue's. Each opens its own
-                // context, so they run side by side.
-                var basisRead = getCaseEditBasis.ExecuteAsync(
-                    new(caseId, context.Actor), cancellationToken);
-                var blockersRead = notReadyCases.GetBlockersAsync([caseId], cancellationToken);
-                await Task.WhenAll(basisRead, blockersRead);
-                var header = await basisRead
+                // The frame and data are the Case save's own read.
+                var header = await getCaseEditBasis.ExecuteAsync(
+                        new(caseId, context.Actor), cancellationToken)
                     ?? throw new McpException("The case was not found.");
-                var blockers = (await blockersRead).GetValueOrDefault(caseId);
                 var data = header.Data;
+                var readiness = data.Completeness.RequiredEvaluation;
                 var claimSource = data.Workspace?.ClaimSource;
                 var repairerName = Accepted(data.Inspection.RepairerName);
                 var repairerAddress = Accepted(data.Inspection.RepairerAddress);
@@ -342,10 +335,9 @@ internal sealed class CaseMcpTools(
                         ? null
                         : new(repairerLink, repairerName, repairerAddress),
                     new(
-                        data.Completeness.Evaluation.MissingRequirements,
-                        data.Completeness.MissingInstructionItems,
-                        blockers?.CustodyFailed ?? false,
-                        blockers?.OriginalReportMissing ?? false),
+                        [.. readiness.Missing.Select(item => item.Name)],
+                        readiness.Lacks(CaseReadinessItemKey.DocumentStorage),
+                        readiness.Lacks(CaseReadinessItemKey.OriginalReport)),
                     header.Frame.ActiveEditLease is { } lease
                         ? new(lease.Holder, lease.ExpiresAtUtc)
                         : null,

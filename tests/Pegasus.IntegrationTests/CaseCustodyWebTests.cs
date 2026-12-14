@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -99,6 +100,146 @@ public sealed class CaseCustodyWebTests
         // The staff upload handler and its refusal path went with the "Retain
         // document" control: the file is already stored, so there was nothing
         // for a person to retain.
+    }
+
+    /// <summary>
+    /// A failed storage reads red beside its folder with Retry storage, at any
+    /// stage and on a closed Case; while the folder is prepared there is no
+    /// button. An archived Case and a Case a colleague is editing offer none,
+    /// and a closed Case leaves its Audit's folder alone.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseLifecycleState.NotReady, "", true, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, "", true, true)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled, "", true, false)]
+    [InlineData(CaseLifecycleState.ReportSent, "archived", false, false)]
+    [InlineData(CaseLifecycleState.NotReady, "colleague", false, false)]
+    [InlineData(CaseLifecycleState.NotReady, "preparing", false, false)]
+    public async Task AFailedStorageOffersRetryStorage(
+        CaseLifecycleState state, string circumstance, bool caseFolder, bool auditFolder)
+    {
+        var folder = circumstance == "preparing" ? CaseCustodyState.Pending : CaseCustodyState.Failed;
+        var store = new RecordingCaseDetailsStore
+        {
+            State = state,
+            CustodyState = folder,
+            AuditCustodyState = folder,
+            LeaseHolder = circumstance == "colleague" ? Guid.NewGuid().ToString("D") : null,
+            Archive = circumstance == "archived"
+                ? new(DateTimeOffset.UnixEpoch, ActionActor.SystemWorker("archiver"), "Archived for this test")
+                : null
+        };
+
+        var html = WebUtility.HtmlDecode(await ReadCaseAsync(store, section: "files", keepDatabase: true));
+
+        Assert.Contains(
+            circumstance == "preparing"
+                ? "<span class=\"status status--amber status--plain\" data-custody-chip>Box case folder: preparing</span>"
+                : "<span class=\"status status--red status--plain\" data-custody-chip>Document storage failed</span>",
+            html,
+            StringComparison.Ordinal);
+        Assert.Equal(caseFolder, html.Contains("data-retry-storage=\"CaseSource\"", StringComparison.Ordinal));
+        Assert.Equal(auditFolder, html.Contains("data-retry-storage=\"AuditReference\"", StringComparison.Ordinal));
+        Assert.Equal(caseFolder, html.Contains(">Retry storage</button>", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Retry storage asks for no reason, records its own, says nothing and
+    /// returns to Files; a refused press only draws the page again.
+    /// </summary>
+    [Fact]
+    public async Task RetryStorageRunsForTheFolderItStandsBeside()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            CustodyState = CaseCustodyState.Failed,
+            AuditCustodyState = CaseCustodyState.Failed
+        };
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IRetryCaseCustody>(services, store));
+
+        foreach (var target in new[] { CustodyTargetKind.CaseSource, CustodyTargetKind.AuditReference })
+        {
+            using var retried = await workspace.PostAsync(
+                "Custody?handler=RetryStorage",
+                workspace.MutationForm($"retry-{target}", reason: string.Empty, ("target", target.ToString())));
+            AssertPrg(retried, store.CaseId, "?section=files");
+            var request = store.StorageRetries[^1];
+            AssertClaimant(workspace, request.Actor);
+            Assert.Equal(target, request.TargetKind);
+            Assert.Equal(store.CaseVersion, request.ExpectedCaseVersion);
+            Assert.Equal("Document storage retried", request.Reason);
+            var page = await workspace.GetWorkspaceAsync();
+            Assert.DoesNotContain("Custody retry", page, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, store.StorageRetries.Count);
+    }
+
+    /// <summary>
+    /// Files opened later in the page offers the same buttons: under this
+    /// browser's edit session each form carries its token and runs; nobody
+    /// editing leaves the token empty; a colleague's session offers none.
+    /// </summary>
+    [Theory]
+    [InlineData(CustodyTargetKind.CaseSource)]
+    [InlineData(CustodyTargetKind.AuditReference)]
+    public async Task FilesOpenedLaterOffersRetryStorageUnderTheSessionThatStands(CustodyTargetKind target)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            CustodyState = CaseCustodyState.Failed,
+            AuditCustodyState = CaseCustodyState.Failed
+        };
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IRetryCaseCustody>(services, store));
+        var page = await workspace.GetWorkspaceAsync();
+
+        var (action, fields) = RetryForm(await GetFilesFragmentAsync(workspace, page), target);
+        Assert.Equal(store.LeaseToken, fields["editLeaseToken"]);
+        Assert.Equal(target.ToString(), fields["target"]);
+        using (var retried = await workspace.Client.PostAsync(action, new FormUrlEncodedContent(fields)))
+        {
+            AssertPrg(retried, store.CaseId, "?section=files");
+        }
+
+        var request = Assert.Single(store.StorageRetries);
+        Assert.Equal((target, fields["editLeaseToken"]), (request.TargetKind, request.EditLeaseToken));
+
+        store.LeaseHolder = null;
+        (_, fields) = RetryForm(await GetFilesFragmentAsync(workspace, page), target);
+        Assert.Equal(string.Empty, fields["editLeaseToken"]);
+
+        store.LeaseHolder = Guid.NewGuid().ToString("D");
+        Assert.DoesNotContain(
+            "data-retry-storage", await GetFilesFragmentAsync(workspace, page), StringComparison.Ordinal);
+    }
+
+    /// <summary>One folder's Retry storage form as rendered: where it posts and what.</summary>
+    private static (string Action, Dictionary<string, string> Fields) RetryForm(string html, CustodyTargetKind target)
+    {
+        var form = Regex.Match(html, $"<form[^>]*data-retry-storage=\"{target}\"[^>]*>[\\s\\S]*?</form>").Value;
+        var action = Regex.Match(form, "action=\"(?<action>[^\"]+)\"");
+        Assert.True(action.Success, $"Files must offer Retry storage for {target}.");
+        return (
+            WebUtility.HtmlDecode(action.Groups["action"].Value),
+            Regex.Matches(form, "<input[^>]*>").ToDictionary(
+                input => Regex.Match(input.Value, " name=\"(?<name>[^\"]+)\"").Groups["name"].Value,
+                input => WebUtility.HtmlDecode(
+                    Regex.Match(input.Value, " value=\"(?<value>[^\"]*)\"").Groups["value"].Value)));
+    }
+
+    /// <summary>History names a retry once, with the reason only where one was given.</summary>
+    [Fact]
+    public void HistoryNamesAStorageRetryOnce()
+    {
+        Assert.Equal("Document storage retried", OperatorLabels.HistoryEvent("custody_retry_requested"));
+        Assert.Equal(
+            "Document storage retried",
+            CaseWorkspaceLabels.Notes.EntryWords("custody_retry_requested", RetryCaseCustody.StaffReason));
+        Assert.Equal(
+            "Document storage retried — The folder was restored.",
+            CaseWorkspaceLabels.Notes.EntryWords("custody_retry_requested", "The folder was restored."));
     }
 
     /// <summary>

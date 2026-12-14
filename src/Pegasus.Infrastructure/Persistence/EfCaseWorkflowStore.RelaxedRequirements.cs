@@ -1,14 +1,13 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The Not ready Cases a Workflow configuration save left with nothing
+/// The Not ready Cases a change of workflow profile left with nothing
 /// missing, moved into Review by the Worker.
 /// </summary>
 public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
@@ -55,58 +54,25 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
     }
 
     /// <summary>
-    /// The Not ready Cases with no Engineer whose last readiness check failed
-    /// and whose stored facts now meet the configured requirements and the
-    /// vehicle gate. A Case that met its requirements and was then returned to
-    /// Not ready by staff is not one: its last check passed. A Garage
-    /// authorisation and invoice Audit whose instruction and images are
-    /// complete is the garage reconciliation's; any other also needs its
-    /// External estimate. A Case somebody is editing
-    /// is left for the next run, so the session's version does not move under it.
+    /// The Not ready Cases that lack nothing their Principal's workflow
+    /// profile now asks for (<see cref="CaseReadinessReads.WaitingForNothing"/>),
+    /// but for the garage reconciliation's own
+    /// (<see cref="CaseReadinessReads.WaitedForTheirEstimate"/>).
     /// </summary>
-    private static async Task<IReadOnlyList<Guid>> RelaxedRequirementCandidatesAsync(
+    internal static async Task<IReadOnlyList<Guid>> RelaxedRequirementCandidatesAsync(
         PegasusDbContext context,
         DateTimeOffset nowUtc,
         Guid? after,
         int limit,
         CancellationToken cancellationToken)
     {
-        var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
-        var (instructions, images) = (configuration.RequireInstructions, configuration.RequireImages);
         var afterId = after ?? Guid.Empty;
-        var notReady = nameof(CaseLifecycleState.NotReady);
-        var audit = CaseTypeCodes.ToCode(CaseType.Audit);
-        var estimates = CaseGarage.Confirmed(context, DocumentSemanticRole.ExternalEstimate);
-        return await context.CaseWorkflows.AsNoTracking()
-            .Where(workflow => workflow.State == notReady
-                && workflow.ArchivedAtUtc == null
-                && workflow.AssignedEngineerId == null
-                && (after == null || workflow.CaseId.CompareTo(afterId) > 0)
-                && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
-                && (workflow.Case.InstructionComplete || !instructions)
-                && (workflow.Case.ImagesComplete || !images)
-                && (workflow.Case.Type != audit
-                    || workflow.Case.AuditWorkflow != PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode
-                    || (!(workflow.Case.InstructionComplete && workflow.Case.ImagesComplete)
-                        && estimates.Any(estimate => estimate.CaseId == workflow.CaseId)))
-                && context.Set<CaseDataSnapshotEntity>().Any(snapshot =>
-                    snapshot.WorkId == workflow.CaseId && !snapshot.CompletenessPolicySatisfied)
-                && context.CaseDataFields.Any(field =>
-                    field.WorkId == workflow.CaseId
-                    && field.FieldName == CaseDataFieldNames.VehicleRegistration
-                    && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                && context.CaseDataFields.Any(field =>
-                    field.WorkId == workflow.CaseId
-                    && field.FieldName == CaseDataFieldNames.VehicleMileage
-                    && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                && !context.CaseDataFields.Any(field =>
-                    field.WorkId == workflow.CaseId
-                    && (field.FieldName == CaseDataFieldNames.VehicleRegistration
-                        || field.FieldName == CaseDataFieldNames.VehicleMileage)
-                    && field.ValueKind == CaseDataCodes.Confirmed
-                    && field.Value == CaseDataFieldValues.ClearedValue))
-            .OrderBy(workflow => workflow.CaseId)
-            .Select(workflow => workflow.CaseId)
+        var waitedForTheirEstimate = CaseReadinessReads.WaitedForTheirEstimate(context, nowUtc);
+        var workflows = context.CaseWorkflows.Where(workflow =>
+            (after == null || workflow.CaseId.CompareTo(afterId) > 0)
+            && !waitedForTheirEstimate.Contains(workflow.CaseId));
+        return await CaseReadinessReads.WaitingForNothing(context, workflows, nowUtc)
+            .OrderBy(caseId => caseId)
             .Take(limit)
             .ToListAsync(cancellationToken);
     }
@@ -124,21 +90,17 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         var now = timeProvider.GetUtcNow();
         if (workflow is null
-            || workflow.State != nameof(CaseLifecycleState.NotReady)
             || workflow.ArchivedAtUtc is not null
-            || workflow.AssignedEngineerId is not null
             || workflow.EditLeaseExpiresAtUtc > now
             || (CaseGarage.Applies(workflow.Case)
-                && workflow.Case.InstructionComplete
-                && workflow.Case.ImagesComplete)
-            || await context.Set<CaseDataSnapshotEntity>().AnyAsync(
-                snapshot => snapshot.WorkId == caseId && snapshot.CompletenessPolicySatisfied, cancellationToken))
+                && await CaseReadinessReads.WaitedForTheirEstimate(context, now)
+                    .ContainsAsync(caseId, cancellationToken)))
         {
             return false;
         }
 
         var beforeJson = JsonSerializer.Serialize(HistoryValue(workflow));
-        if (!await MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
+        if (!await CaseInstructionCompleteness.MoveOnFromNotReadyAsync(context, workflow, now, cancellationToken))
         {
             return false;
         }

@@ -101,9 +101,6 @@
 .report-not-ready .blocker::before{content:"";position:absolute;left:1px;top:12px;width:6px;height:6px;border-radius:50%;background:var(--amber)}
 .report-not-ready .blocker small{font-size:11px;color:var(--muted);margin-top:2px}
 .report-not-ready .blocker small.blocker-how{color:var(--quiet)}
-.blocker-name{display:inline;padding:0;border:0;background:none;font:inherit;font-size:12px;font-weight:650;color:var(--ink);text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
-.blocker-name:hover{text-decoration-color:currentColor}
-span.blocker-name{cursor:default;text-decoration:none}
 .report-not-ready form{display:inline}
 /* A long list stays reachable (operator, 28 September 2026): beside the
    sections the sticky aside is never taller than the space below the

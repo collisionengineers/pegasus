@@ -554,6 +554,22 @@ internal static partial class CaseWebTestSupport
         }
     }
 
+    internal sealed partial class RecordingCaseDetailsStore : Pegasus.Core.Custody.IRetryCaseCustody
+    {
+        public List<Pegasus.Core.Custody.RetryCaseCustodyRequest> StorageRetries { get; } = [];
+
+        Task<Pegasus.Core.Custody.RetryCaseCustodyResult> Pegasus.Core.Custody.IRetryCaseCustody.ExecuteAsync(
+            Pegasus.Core.Custody.RetryCaseCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            ThrowNextFailure();
+            StorageRetries.Add(request);
+            ConsumeLease();
+            return Task.FromResult(new Pegasus.Core.Custody.RetryCaseCustodyResult(
+                Pegasus.Core.Custody.RetryCaseCustodyOutcome.Pending, CaseVersion, "Custody retry is pending."));
+        }
+    }
+
     internal sealed partial class RecordingCaseDetailsStore :
         IAssignCaseEngineer,
         ICreateLinkedReplacement

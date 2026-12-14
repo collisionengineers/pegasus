@@ -247,6 +247,12 @@ and other Case work.
   year, mileage, inspection dates, and the Case-local contact and note values.
   Recent history carries the changed Case-data summary; it does not list every
   separately stored workflow value, such as the Sign-off Engineer pick.
+  What the Case is missing is listed by the names staff see
+  ([cases](cases.md#readiness-not-ready-to-review)), with two flags of its
+  own for failed document storage and a missing original report.
+- `retry_custody` retries a failed `case_source` on a closed Case that is not
+  archived, and `audit_reference` on an open Case only
+  ([documents](documents.md#a-new-cases-files)).
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the

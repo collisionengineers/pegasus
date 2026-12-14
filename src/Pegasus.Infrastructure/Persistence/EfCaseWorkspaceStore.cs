@@ -17,8 +17,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The one transaction behind one Case edit — the one Save (23 September
 /// 2026). Case facts, assessment fields, the damage impacts, the repair
-/// specification the editor shows, the guide cards, an applied valuation,
-/// the two factual completeness controls and the sign-off Engineer are
+/// specification the editor shows, the guide cards, an applied valuation and
+/// the sign-off Engineer are
 /// written together inside a single transaction that commits once, under the
 /// Case's workflow lock, so a Case save either records the whole authorized
 /// snapshot or none of it. It owns that transaction outright: it never calls the case-data,
@@ -494,14 +494,6 @@ public sealed class EfCaseWorkspaceStore(
                 submittedReport.SignOffEngineerId);
         }
 
-        if (movesCase && request.Completeness is { } completeness)
-        {
-            snapshot.Work.Case.InstructionComplete =
-                completeness.InstructionComplete ?? snapshot.Work.Case.InstructionComplete;
-            snapshot.Work.Case.ImagesComplete =
-                completeness.ImagesComplete ?? snapshot.Work.Case.ImagesComplete;
-        }
-
         // A saved required instruction item clears its blocker at once: the
         // instruction is complete as soon as the Case's data answers every
         // required item.
@@ -510,41 +502,19 @@ public sealed class EfCaseWorkspaceStore(
             CaseInstructionCompleteness.CompleteIfPresent(snapshot);
         }
 
-        // Readiness is evaluated from the row that was just written,
-        // never from anything the caller claimed, and never forced to false as
-        // a side effect of editing an unrelated fact.
+        // Readiness is decided from the row that was just written, never from
+        // anything the caller claimed. A save moves a Case on from Not ready
+        // and never back to it.
         var afterCompleteness = Completeness(snapshot);
-        var garage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        var evaluation = CaseCompletenessPolicy.Evaluate(
-            afterCompleteness,
-            configuration,
-            CaseInstructionCompleteness.VehicleGate(snapshot, state, garage));
-        snapshot.CompletenessPolicyKey = evaluation.PolicyKey;
-        snapshot.CompletenessPolicyVersion = evaluation.PolicyVersion;
-        snapshot.CompletenessPolicySatisfied = evaluation.SatisfiesPolicy;
+        CaseReadinessEvaluation? readiness = null;
         if (movesCase
             && workflow.AssignedEngineerId is null
-            && state is CaseLifecycleState.NotReady or CaseLifecycleState.Review)
+            && state == CaseLifecycleState.NotReady)
         {
-            if (evaluation.SatisfiesPolicy)
+            readiness = await CaseInstructionCompleteness.ApplyReadinessAsync(
+                context, workflow, snapshot, now, cancellationToken, staffSave: true);
+            if (workflow.State == nameof(CaseLifecycleState.NotReady))
             {
-                var enteringReview = state != CaseLifecycleState.Review;
-                workflow.State = nameof(CaseLifecycleState.Review);
-                CaseChaseState.Stop(workflow);
-                if (enteringReview)
-                {
-                    workflow.StateEnteredAtUtc = now;
-                }
-            }
-            else
-            {
-                if (state != CaseLifecycleState.NotReady)
-                {
-                    workflow.StateEnteredAtUtc = now;
-                }
-
-                workflow.State = nameof(CaseLifecycleState.NotReady);
                 await CaseDueWorkScheduler.ScheduleAsync(
                     context,
                     workflow,
@@ -724,6 +694,9 @@ public sealed class EfCaseWorkspaceStore(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            // What the Case is missing, where the save has not decided it:
+            // read from the rows just written, in the transaction that wrote them.
+            readiness ??= await ReadinessAsync(context, request.CaseId, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
@@ -749,14 +722,11 @@ public sealed class EfCaseWorkspaceStore(
         // The save's answer is projected from the rows this transaction holds
         // and wrote (#1951): the tracked workflow, snapshot and Case, the
         // assessment fields the write set kept current, and the specification
-        // the save carried with its lines. Nothing is read back, so the version
+        // the save carried with its lines. None of it is read back, so the version
         // is this save's own, not a later read's. Every write above goes
         // through the tracker; a bulk write to one of these rows would have to
         // refresh the tracked entity too.
-        // Read again: the save may have recorded the Outcome the garage facts turn on.
-        var savedGarage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        return Project(snapshot, workflow, assessmentFields, estimateEdit?.Entity, configuration, savedGarage, wasReplay: false)
+        return Project(snapshot, workflow, assessmentFields, estimateEdit?.Entity, configuration, readiness, wasReplay: false)
             with { SessionLease = sessionLease };
     }
 
@@ -792,10 +762,15 @@ public sealed class EfCaseWorkspaceStore(
         var fields = await context.CaseAssessmentFields.AsNoTracking()
             .Where(item => item.WorkId == workId)
             .ToArrayAsync(cancellationToken);
-        var garage = await CaseGarage.ReadAsync(
-            context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken);
-        return Project(snapshot, workflow, fields, estimate, configuration, garage, wasReplay);
+        var readiness = await ReadinessAsync(context, caseId, cancellationToken);
+        return Project(snapshot, workflow, fields, estimate, configuration, readiness, wasReplay);
     }
+
+    private static async Task<CaseReadinessEvaluation> ReadinessAsync(
+        PegasusDbContext context, Guid caseId, CancellationToken cancellationToken) =>
+        CaseReadiness.Evaluate(await CaseReadinessReads
+            .Facts(context, context.CaseWorkflows.Where(item => item.CaseId == caseId))
+            .SingleAsync(cancellationToken));
 
     /// <summary>
     /// The whole Case surface after a save, from the work's snapshot, the
@@ -809,7 +784,7 @@ public sealed class EfCaseWorkspaceStore(
         IReadOnlyCollection<CaseAssessmentFieldEntity> fields,
         CaseRepairSpecificationEntity? estimate,
         CaseWorkflowConfiguration configuration,
-        CaseGarageFacts garage,
+        CaseReadinessEvaluation readiness,
         bool wasReplay)
     {
         var orderedFields = fields.OrderBy(item => item.FieldPath, StringComparer.Ordinal).ToArray();
@@ -817,7 +792,7 @@ public sealed class EfCaseWorkspaceStore(
             ? []
             : estimate.Lines.OrderBy(line => line.Position).ToArray();
         return new(
-            EfCaseDataStore.ApplyConfiguration(EfCaseDataStore.Map(snapshot, workflow), configuration, garage),
+            EfCaseDataStore.Decided(EfCaseDataStore.Map(snapshot, workflow), configuration, readiness),
             EfCaseAssessmentStore.Map(
                 workflow,
                 orderedFields,
@@ -1075,7 +1050,9 @@ public sealed class EfCaseWorkspaceStore(
                 request.Settlement,
                 request.Report,
                 request.ReportWording,
-                request.Completeness
+                // Always null: a save states no completeness. It keeps the
+                // material, and so the replays recorded before, as they were.
+                Completeness = (object?)null
             },
             JsonOptions);
         // A posted Mileage source line, whether the mileage was typed and
