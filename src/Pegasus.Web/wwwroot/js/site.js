@@ -2434,7 +2434,7 @@
 
     var CONTEXT = ['mailbox', 'folder', 'pageNumber', 'search', 'queue', 'sort'];
     // What a landing names for the message it opens, beside `open` itself.
-    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template'];
+    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template', 'rejectionDeleteCaseCorrespondence'];
     var DIALOG = 'mailMessageDialog';
     var latest = 0;
     var opener = null;
@@ -2976,8 +2976,8 @@
 
 // --- Delete case correspondence ----------------------------------------------
 // The tick returns to the way the server drew it each time its form opens, a
-// refused send's redisplay included: ticked on Send report, unticked on the
-// reply composers. A dialog closed without sending keeps its fields while the
+// refused send's redisplay included: Send report and rejection replies start
+// ticked; query and Triage replies start unticked. A dialog closed without sending keeps its fields while the
 // page lives, and the Send report dialog is carried across the Case page's
 // in-place updates, so a tick changed on one would ride a later send.
 (function () {

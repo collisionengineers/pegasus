@@ -232,7 +232,7 @@ internal sealed class SendMcpTools(
         [Description("Files to attach: Case document version ids (documentVersionId from pegasus_case_get), or for triage_reply the origin item's assetIds (pegasus_intake_get).")] Guid[]? attachments = null,
         [Description("reply and reply_all only: mark the replied message's open query done once the Sent item is observed, as the composer's Mark query done tick does.")] bool markQueryDone = false,
         [Description("reply and reply_all only: the Draft ready QueryResponse job (pegasus_ai_job_list) whose draft this reply was composed on; an accepted send completes it, as the staff composer's Send does. A job that is not that message's Draft ready reply is left as it is.")] Guid? aiJobId = null,
-        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it only when the message holds an open query on the Case; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
+        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it when the message holds an open query on the Case or is the instruction of a Case closed as Collision Engineers rejected; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -276,7 +276,7 @@ internal sealed class SendMcpTools(
                     throw new McpException("deleteCaseCorrespondence applies to reply, reply_all and triage_reply only.");
                 }
 
-                var (command, message) = verb switch
+                var (command, message, caseHeader) = verb switch
                 {
                     "chaser" => await ChaserAsync(
                         context.Actor, caseId, expectedVersion, to, cc, fromMailbox, attachments, cancellationToken),
@@ -286,20 +286,29 @@ internal sealed class SendMcpTools(
                         context.Actor, verb, caseId, expectedVersion, messageId, to, cc, fromMailbox, attachments, cancellationToken),
                 };
 
-                // The tick is taken where the composers offer it: a reply to a
-                // message that holds an open query on the Case, and the outcome reply.
+                // The query reply, rejection reply and Triage outcome reply
+                // take the same tick as their staff composers.
                 if (deleteCaseCorrespondence && command is not null)
                 {
                     if (command.Purpose == StaffMailPurpose.TriageChaser)
                     {
                         throw new McpException("deleteCaseCorrespondence applies to the Triage outcome reply, not the chaser.");
                     }
-                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence
-                        && !(message is { } replied
-                            && await CaseQueryRules.HoldsOpenQueryAsync(
-                                caseQueries, command.ContextId, replied, cancellationToken)))
+                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence)
                     {
-                        throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.");
+                        var holdsQuery = message is { } replied
+                            && await CaseQueryRules.HoldsOpenQueryAsync(
+                                caseQueries, command.ContextId, replied, cancellationToken);
+                        var isRejection = false;
+                        if (!holdsQuery && command.ComposeMode == StaffMailComposeMode.Reply)
+                        {
+                            var instruction = await caseSendFrom.GetAsync(command.ContextId, cancellationToken);
+                            isRejection = CaseRejectionFacts.IsInstructionReply(caseHeader, command.ComposeMode, message, instruction);
+                        }
+                        if (!holdsQuery && !isRejection)
+                        {
+                            throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case, or a reply to the instruction e-mail of a Case closed as Collision Engineers rejected.");
+                        }
                     }
                 }
 
@@ -369,7 +378,7 @@ internal sealed class SendMcpTools(
     /// message when there is none to reply to, from the named Outgoing
     /// mailbox or else the default (<see cref="ResolveCaseMailSender"/>).
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> ChaserAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> ChaserAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -404,7 +413,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            sender.ReplyTo?.RetainedMessageId);
+            sender.ReplyTo?.RetainedMessageId, header);
     }
 
     /// <summary>The send-ready Outgoing mailbox among <paramref name="sending"/> at <paramref name="address"/>.</summary>
@@ -435,7 +444,7 @@ internal sealed class SendMcpTools(
     }
 
     /// <summary>The message page's Reply, Reply all or Forward of one retained message.</summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> RetainedReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> RetainedReplyAsync(
         ActionActor actor,
         string verb,
         Guid caseId,
@@ -503,7 +512,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 await CaseAttachmentsAsync(actor, header.Summary.CaseId, attachments, cancellationToken),
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, header);
     }
 
     /// <summary>
@@ -512,7 +521,7 @@ internal sealed class SendMcpTools(
     /// null means the outcome reply of the current completion is already Sent,
     /// which a repeated call reads back rather than sending twice.
     /// </summary>
-    private async Task<(StaffMailSendCommand? Command, Guid? MessageId)> TriageReplyAsync(
+    private async Task<(StaffMailSendCommand? Command, Guid? MessageId, CaseHeader? Header)> TriageReplyAsync(
         ActionActor actor,
         Guid caseId,
         long expectedVersion,
@@ -538,7 +547,7 @@ internal sealed class SendMcpTools(
             ?? throw new McpException("The Triage's originating retained message was not found.");
         if (TriageLifecycleRules.OutcomeReplySent(triage))
         {
-            return (null, detail.Summary.Id);
+            return (null, detail.Summary.Id, null);
         }
         if (triage.Record.Version != expectedVersion)
         {
@@ -590,7 +599,7 @@ internal sealed class SendMcpTools(
                 Body: string.Empty,
                 resolved,
                 OperationKey: string.Empty),
-            detail.Summary.Id);
+            detail.Summary.Id, null);
     }
 
     /// <summary>

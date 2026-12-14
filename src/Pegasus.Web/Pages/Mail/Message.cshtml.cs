@@ -224,14 +224,20 @@ public sealed class MessageModel(
     public bool MarkQueryDone { get; set; }
 
     /// <summary>
-    /// The reply composer's Delete case correspondence tick, offered exactly
-    /// where Mark query done is: once the
-    /// Sent item is observed, the Worker moves the Case's received e-mails to
-    /// Deleted Items. Never set by a link and never drawn from what was
-    /// posted, so it is unticked on every open and after a refused send.
+    /// The reply composer's Delete case correspondence tick: query replies
+    /// start unticked; the verified rejection reply starts ticked and keeps
+    /// the posted choice when a send is refused. The Worker moves the Case's
+    /// received e-mails once the Sent item is observed.
     /// </summary>
     [BindProperty]
     public bool DeleteCaseCorrespondence { get; set; }
+
+    /// <summary>The rejected reply's submitted choice when a failed send reopens.</summary>
+    [BindProperty(SupportsGet = true, Name = "rejectionDeleteCaseCorrespondence")]
+    public bool? RejectionDeleteCaseCorrespondence { get; set; }
+
+    /// <summary>The verified rejection reply to this Case's instruction.</summary>
+    public bool IsRejectionInstructionReply { get; private set; }
 
     /// <summary>Whether this message holds an open query on its linked Case.</summary>
     public bool MessageHoldsOpenQuery { get; private set; }
@@ -1920,7 +1926,7 @@ public sealed class MessageModel(
                     CorrespondenceOperationKey!.Trim(),
                     MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
                     AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
-                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && OffersMarkQueryDone),
+                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply)),
                 cancellationToken);
             CorrespondenceOperation = operation;
             if (operation.State == StaffMailState.Sent)
@@ -1954,7 +1960,10 @@ public sealed class MessageModel(
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
-        return LandOn(id, ModeCode(mode), CorrespondenceOperation?.Id);
+        var failedRejection = IsRejectionInstructionReply && CorrespondenceOperation?.State == StaffMailState.Failed;
+        return LandOn(id, ModeCode(mode), CorrespondenceOperation?.Id,
+            failedRejection ? Template : null,
+            failedRejection ? DeleteCaseCorrespondence : null);
     }
 
     private async Task ResolveCorrespondenceSendersAsync(CancellationToken cancellationToken) =>
@@ -2023,6 +2032,17 @@ public sealed class MessageModel(
                 actor, CorrespondenceCaseReference, cancellationToken);
             correspondenceCaseResolved = true;
             MessageHoldsOpenQuery = await MessageHoldsOpenQueryAsync(cancellationToken);
+        }
+        IsRejectionInstructionReply = CorrespondenceCase is { } rejectionCase
+            && mode == StaffMailComposeMode.Reply
+            && AiJobId is null
+            && string.Equals(Template, nameof(EmailTemplatePurpose.CaseRejection), StringComparison.Ordinal)
+            && CaseRejectionFacts.IsInstructionReply(rejectionCase, mode, Detail.Summary.Id,
+                await caseSendFrom.GetAsync(rejectionCase.Summary.CaseId, cancellationToken));
+        if (initializeForm && IsRejectionInstructionReply)
+        {
+            DeleteCaseCorrespondence = CorrespondenceOperation?.State == StaffMailState.Failed
+                && RejectionDeleteCaseCorrespondence is { } choice ? choice : true;
         }
         if (CorrespondenceCase is not null)
         {
@@ -2409,10 +2429,12 @@ public sealed class MessageModel(
     /// the page. Opened from a Case page, every write returns to that Case
     /// with this message open.
     /// </summary>
-    private RedirectToPageResult LandOn(Guid id, string? compose = null, Guid? mailOperationId = null) =>
+    private RedirectToPageResult LandOn(Guid id, string? compose = null, Guid? mailOperationId = null,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         ReturnCase is { } returnCaseId
-            ? LandOnCase(returnCaseId, id, compose, mailOperationId)
-            : InDialog ? LandOnInbox(id, compose, mailOperationId) : LandOnRecord(id, compose, mailOperationId);
+            ? LandOnCase(returnCaseId, id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
+            : InDialog ? LandOnInbox(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
+                : LandOnRecord(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence);
 
     /// <summary>
     /// The Case page the dialog was opened from, at the list it was opened
@@ -2420,7 +2442,8 @@ public sealed class MessageModel(
     /// <paramref name="open"/> opened by script; with none, the page alone.
     /// A Triage Case's Correspondence is under its Files tab.
     /// </summary>
-    private RedirectToPageResult LandOnCase(Guid caseId, Guid? open, string? compose, Guid? mailOperationId) =>
+    private RedirectToPageResult LandOnCase(Guid caseId, Guid? open, string? compose, Guid? mailOperationId,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage(
             "/Cases/Details",
             pageHandler: null,
@@ -2430,11 +2453,14 @@ public sealed class MessageModel(
                 section = ReturnCaseSection,
                 open,
                 compose,
-                mailOperationId
+                mailOperationId,
+                template,
+                rejectionDeleteCaseCorrespondence
             },
             fragment: ReturnCaseFragment);
 
-    private RedirectToPageResult LandOnRecord(Guid id, string? compose = null, Guid? mailOperationId = null) =>
+    private RedirectToPageResult LandOnRecord(Guid id, string? compose = null, Guid? mailOperationId = null,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage(new
         {
             id,
@@ -2446,14 +2472,17 @@ public sealed class MessageModel(
             sort = SortRouteValue,
             dir = SortDirectionRouteValue,
             compose,
-            mailOperationId
+            mailOperationId,
+            template,
+            rejectionDeleteCaseCorrespondence
         });
 
     /// <summary>
     /// The Inbox as the operator left it, with <paramref name="open"/> marked
     /// and opened by script; with none, the list alone.
     /// </summary>
-    private RedirectToPageResult LandOnInbox(Guid? open, string? compose, Guid? mailOperationId) =>
+    private RedirectToPageResult LandOnInbox(Guid? open, string? compose, Guid? mailOperationId,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage("/Mail/Index", new
         {
             mailbox = MailboxFilter,
@@ -2466,7 +2495,9 @@ public sealed class MessageModel(
             selected = open,
             open,
             compose,
-            mailOperationId
+            mailOperationId,
+            template,
+            rejectionDeleteCaseCorrespondence
         });
 
     /// <summary>The Case or Triage Case a typed Case / PO reference names exactly; null when it names none.</summary>

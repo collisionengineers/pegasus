@@ -470,9 +470,9 @@ public sealed class StaffCorrespondenceWebTests
             "<div data-close-email-principal=\"CollisionEngineersRejected\">\\s*<label class=\"check\"><input type=\"checkbox\" name=\"emailPrincipal\" value=\"true\" checked /> E-mail the Principal</label>",
             page);
         Assert.DoesNotContain("data-mail-new-message", page, StringComparison.Ordinal);
-        Assert.Equal(
-            string.Empty,
-            TextAreaValue(await IntakeWebDriver.GetHtmlAsync(client, composerUrl), "CorrespondenceBody"));
+        var openComposer = await IntakeWebDriver.GetHtmlAsync(client, composerUrl);
+        Assert.Equal(string.Empty, TextAreaValue(openComposer, "CorrespondenceBody"));
+        Assert.DoesNotContain("data-delete-case-correspondence", openComposer, StringComparison.Ordinal);
 
         using var closed = await CloseCaseAsync(
             factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
@@ -492,10 +492,331 @@ public sealed class StaffCorrespondenceWebTests
             TextAreaValue(composer, "CorrespondenceBody").Replace("\r\n", "\n", StringComparison.Ordinal));
         Assert.Equal("Re: Source subject", InputValue(composer, "CorrespondenceSubject"));
         Assert.Contains("reply@example.invalid", composer, StringComparison.Ordinal);
+        var deleteTick = Regex.Match(composer, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(deleteTick.Success);
+        Assert.Contains("checked", deleteTick.Value, StringComparison.Ordinal);
+        Assert.Equal("CaseRejection", InputValue(composer, "template"));
+        var reopened = await IntakeWebDriver.GetHtmlAsync(client, composerUrl);
+        Assert.Contains("checked", Regex.Match(reopened, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant).Value, StringComparison.Ordinal);
 
         using var newMessage = await client.GetAsync($"/Cases/{caseId:D}/NewMessage?handler=Dialog");
         Assert.Equal(HttpStatusCode.NotFound, newMessage.StatusCode);
         Assert.Equal(0, send.SendCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectionReplyCarriesTheStaffChoice(bool ticked)
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var url = $"/Inbox/{instruction.MessageId:D}?handler=Dialog&compose=reply&template=CaseRejection&returnCase={caseId:D}";
+        var html = await IntakeWebDriver.GetHtmlAsync(client, url);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["template"] = InputValue(html, "template");
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.Equal(ticked, command.TidiesCaseCorrespondence);
+        Assert.False(command.MarksQueryDone);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusedRejectionReplyKeepsThePostedTick(bool ticked)
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var url = $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection&returnCase={caseId:D}";
+        var html = await IntakeWebDriver.GetHtmlAsync(client, url);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["template"] = "CaseRejection";
+        form["CorrespondenceSubject"] = string.Empty;
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        var returned = await response.Content.ReadAsStringAsync();
+        var tick = Regex.Match(returned, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(tick.Success);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
+        Assert.Empty(send.Commands);
+    }
+
+    [Theory]
+    [InlineData("reply-all")]
+    [InlineData("forward")]
+    public async Task RejectionTemplateDoesNotOfferTheTickOnAnotherMode(string mode)
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose={mode}&template=CaseRejection&returnCase={caseId:D}");
+        Assert.DoesNotContain("data-delete-case-correspondence", html, StringComparison.Ordinal);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Ordinary message.");
+        form["template"] = "CaseRejection";
+        form["DeleteCaseCorrespondence"] = "true";
+        if (mode == "forward") form["CorrespondenceTo"] = "forward@example.invalid";
+        var handler = mode == "forward" ? "Forward" : "ReplyAll";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler={handler}", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
+    }
+
+    [Fact]
+    public async Task ForgedRejectionTemplateOnAnotherMessageDoesNotOfferOrCarryTheTick()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        var other = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{other.MessageId:D}?compose=reply&template=CaseRejection&returnCase={caseId:D}");
+        Assert.DoesNotContain("data-delete-case-correspondence", html, StringComparison.Ordinal);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Ordinary reply.");
+        form["template"] = "CaseRejection";
+        form["DeleteCaseCorrespondence"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{other.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
+    }
+
+    [Fact]
+    public async Task RejectionTemplateOnTheWrongCaseDoesNotOfferTheTick()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var otherCaseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var otherReference = (await CaseHeaderAsync(factory, otherCaseId)).Summary.Reference;
+        var url = $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection&correspondenceCaseReference={Uri.EscapeDataString(otherReference)}";
+        var html = await IntakeWebDriver.GetHtmlAsync(client, url);
+        Assert.DoesNotContain("data-delete-case-correspondence", html, StringComparison.Ordinal);
+        var forged = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Ordinary reply.");
+        forged["template"] = "CaseRejection";
+        forged["DeleteCaseCorrespondence"] = "true";
+        using var posted = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(forged));
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
+    }
+
+    [Fact]
+    public async Task RejectedInstructionReplyWithoutTheTemplateCannotCarryTheTick()
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply");
+        Assert.DoesNotContain("data-delete-case-correspondence", html, StringComparison.Ordinal);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Ordinary reply.");
+        form["DeleteCaseCorrespondence"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectingTheWrongCaseAndThenTheInstructionCaseKeepsTheChoice(bool ticked)
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var otherCaseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection");
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["compose"] = "reply";
+        form["template"] = "CaseRejection";
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        form["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, otherCaseId)).Summary.Reference;
+        using var wrong = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(form));
+        var wrongHtml = await wrong.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("data-delete-case-correspondence", wrongHtml, StringComparison.Ordinal);
+        Assert.Equal("CaseRejection", InputValue(wrongHtml, "template"));
+        var retry = RetainedReplyForm(wrongHtml, InputValue(wrongHtml, "CorrespondenceOperationKey"), "Rejection reply.");
+        retry["compose"] = "reply";
+        retry["template"] = InputValue(wrongHtml, "template");
+        retry["DeleteCaseCorrespondence"] = InputValue(wrongHtml, "DeleteCaseCorrespondence");
+        retry["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, caseId)).Summary.Reference;
+        using var right = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(retry));
+        var rightHtml = await right.Content.ReadAsStringAsync();
+        var tick = Regex.Match(rightHtml, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(tick.Success);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectingTheInstructionCaseKeepsTheRejectionTickChoice(bool ticked)
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection");
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["compose"] = "reply";
+        form["template"] = "CaseRejection";
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        form["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, caseId)).Summary.Reference;
+        using var selected = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(form));
+        var selectedHtml = await selected.Content.ReadAsStringAsync();
+        var tick = Regex.Match(selectedHtml, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(tick.Success);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProviderRefusalReopensTheRejectionReplyWithTheSubmittedChoice(bool ticked)
+    {
+        var send = new RecordingStaffMailSend { NextState = StaffMailState.Failed };
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var url = $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection";
+        var html = await IntakeWebDriver.GetHtmlAsync(client, url);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["template"] = "CaseRejection";
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        using var failed = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, failed.StatusCode);
+        var landing = failed.Headers.Location!.ToString();
+        Assert.Contains("template=CaseRejection", landing, StringComparison.Ordinal);
+        Assert.Contains($"rejectionDeleteCaseCorrespondence={ticked}", landing, StringComparison.OrdinalIgnoreCase);
+        var reopened = await IntakeWebDriver.GetHtmlAsync(client, landing);
+        var tick = Regex.Match(reopened, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(tick.Success);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
+        var retry = RetainedReplyForm(reopened, InputValue(reopened, "CorrespondenceOperationKey"), "Rejection reply.");
+        retry["template"] = InputValue(reopened, "template");
+        if (ticked) retry["DeleteCaseCorrespondence"] = "true";
+        send.NextState = StaffMailState.Sent;
+        using var sent = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(retry));
+        Assert.Equal(HttpStatusCode.Redirect, sent.StatusCode);
+        Assert.Equal(2, send.Commands.Length);
+        Assert.Equal(ticked, send.Commands[1].TidiesCaseCorrespondence);
+    }
+
+    [Fact]
+    public async Task RejectionReplyWithAnOpenQueryOffersIndependentTicks()
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        await OpenQueryOnMessageAsync(root, caseId, instruction.ReceiptId);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection");
+        var queryTick = Regex.Match(html, "<input[^>]*data-mark-query-done[^>]*>", RegexOptions.CultureInvariant);
+        var tidyTick = Regex.Match(html, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(queryTick.Success);
+        Assert.DoesNotContain("checked", queryTick.Value, StringComparison.Ordinal);
+        Assert.Contains("checked", tidyTick.Value, StringComparison.Ordinal);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["template"] = "CaseRejection";
+        form["DeleteCaseCorrespondence"] = "true";
+        form["MarkQueryDone"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.True(command.TidiesCaseCorrespondence);
+        Assert.True(command.MarksQueryDone);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ForgedRejectionPostOnCancelledOrReopenedCaseCannotTidy(bool reopened)
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId,
+            reopened ? CaseClosureOutcome.CollisionEngineersRejected : CaseClosureOutcome.PrincipalCancelled, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        if (reopened)
+        {
+            await using var scope = root.Services.CreateAsyncScope();
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            workflow.State = nameof(CaseLifecycleState.Review);
+            await db.SaveChangesAsync();
+        }
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection");
+        Assert.DoesNotContain("data-delete-case-correspondence", html, StringComparison.Ordinal);
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Ordinary reply.");
+        form["template"] = "CaseRejection";
+        form["DeleteCaseCorrespondence"] = "true";
+        using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
     }
 
     [Fact]
@@ -587,6 +908,7 @@ public sealed class StaffCorrespondenceWebTests
         var dialogue = await IntakeWebDriver.GetHtmlAsync(client, dialogueUrl);
         // The one send-e-mail dialogue, under the e-mail dialogue's id.
         Assert.Contains("id=\"mailMessageDialog\"", dialogue, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-delete-case-correspondence", dialogue, StringComparison.Ordinal);
         Assert.Contains("class=\"dialog mail-compose-dialog dialog--send\"", dialogue, StringComparison.Ordinal);
         Assert.Matches("<h2 id=\"mailMessageDialog-title\"[^>]*>New message</h2>", dialogue);
         Assert.Equal(await ReportRecipientsAsync(factory, caseId), Recipients(dialogue, "To"));
@@ -2865,7 +3187,7 @@ public sealed class StaffCorrespondenceWebTests
             get { lock (sync) return commands.Count; }
         }
 
-        public IReadOnlyList<StaffMailSendCommand> Commands
+        public StaffMailSendCommand[] Commands
         {
             get { lock (sync) return commands.ToArray(); }
         }

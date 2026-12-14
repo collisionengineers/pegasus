@@ -636,8 +636,10 @@ rejected". Closing deletes no evidence and stops the chase schedule.
   without opening the e-mail. With it ticked, the Case closes as normal and
   the page returns with the e-mail dialogue open on the Case rejection
   template for staff to edit and send
-  ([reports-and-sending](reports-and-sending.md)). Closing never waits for
-  or sends the e-mail; a refused close, Principal cancelled or no tick opens
+  ([reports-and-sending](reports-and-sending.md)). A rejection reply to the
+  instruction offers **Delete case correspondence**, starting ticked; staff
+  can untick it. A new rejection message without an instruction has no tick.
+  Closing never waits for or sends the e-mail; a refused close, Principal cancelled or no tick opens
   nothing.
 
 ### Correct principal
