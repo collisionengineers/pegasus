@@ -1874,6 +1874,13 @@
         var keepSections = commitLanded || commitRefused || catchingUp;
         // A redraw the operator did not ask for keeps what they have open.
         var held = keepSections ? openWork() : null;
+        // Active file-tab selections (e.g. Files -> Images) are carried across
+        // in-place swaps so a form or staged preparation commit does not snap
+        // back to Documents when window.location.hash points elsewhere.
+        var activeFileTabs = commitRefused ? [] : Array.prototype.map.call(
+            record.querySelectorAll('[data-file-tabs-wrap][id]'),
+            function (wrap) { return { id: wrap.id, tab: wrap.getAttribute('data-file-tabs-active') }; }
+        ).filter(function (savedTab) { return !!savedTab.tab; });
         var filesFocus = null;
         // The section a head Edit was pressed on keeps its place; any other
         // swap keeps the section at the reading line.
@@ -1921,6 +1928,13 @@
                     staged.forEach(function (input) { input.remove(); });
                     var files = sectionFor('files');
                     if (files && nextFiles) {
+                        // A dialog inside Files (e.g. Remove file) closes before
+                        // the section goes, so inertOutside does not stay stuck.
+                        files.querySelectorAll('[data-dialog]:not([hidden])').forEach(function (dialog) {
+                            if (typeof dialog.pegasusClose === 'function') {
+                                dialog.pegasusClose();
+                            }
+                        });
                         filesFocus = focusedControl();
                         files.replaceWith(nextFiles);
                         bindMounted(nextFiles);
@@ -2036,6 +2050,12 @@
         ['[data-case-dialogs]', '[data-case-viewer-host]', '[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '#case-main', '[data-case-aside]'].forEach(function (selector) {
             var root = document.querySelector(selector);
             if (root) { bindMounted(root); }
+        });
+        activeFileTabs.forEach(function (savedTab) {
+            var host = document.getElementById(savedTab.id);
+            if (host && host.getAttribute('data-file-tabs-active') !== savedTab.tab) {
+                openSubTab(host, savedTab.tab);
+            }
         });
         putOpenWorkBack(held);
         refocus(filesFocus);

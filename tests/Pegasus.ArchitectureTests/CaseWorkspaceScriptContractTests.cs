@@ -1356,4 +1356,30 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("report.addEventListener('change', follow);", bind, StringComparison.Ordinal);
         Assert.Contains("window.pegasusMountBinders.push(bindOtherReport);", script, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Issue #2615: an in-place swap preserves the active Files tab even when
+    /// <c>window.location.hash</c> points elsewhere (for example after using the
+    /// section bar or Notes tabs), and replacing <c>#section-files</c> when a
+    /// staged preparation commit lands closes any open dialog inside Files first
+    /// so <c>inertOutside</c> is never left stranded on the page.
+    /// </summary>
+    [Fact]
+    public void InPlaceSwapClosesOpenFilesDialogsAndPreservesTheActiveFileTab()
+    {
+        var script = WorkspaceScript();
+        var swap = FunctionBody(script, "function swap(html, command, preferred, options) {", "    ");
+
+        var closeInFiles = swap.IndexOf("files.querySelectorAll('[data-dialog]:not([hidden])').forEach(", StringComparison.Ordinal);
+        var replaceFiles = swap.IndexOf("files.replaceWith(nextFiles);", StringComparison.Ordinal);
+        Assert.True(closeInFiles >= 0, "Staged preparation swap must close open dialogs inside #section-files.");
+        Assert.True(replaceFiles > closeInFiles, "Open dialogs inside #section-files must close before files.replaceWith(nextFiles).");
+        Assert.Contains("dialog.pegasusClose();", swap[closeInFiles..replaceFiles], StringComparison.Ordinal);
+
+        var captureTabs = swap.IndexOf("record.querySelectorAll('[data-file-tabs-wrap][id]')", StringComparison.Ordinal);
+        var bindMain = swap.IndexOf("if (root) { bindMounted(root); }", StringComparison.Ordinal);
+        var restoreTab = swap.IndexOf("openSubTab(host, savedTab.tab);", StringComparison.Ordinal);
+        Assert.True(captureTabs >= 0 && captureTabs < replaceFiles, "Active file tabs must be read before any section replacement.");
+        Assert.True(bindMain >= 0 && restoreTab > bindMain, "Active file tabs must be restored after bindMounted binds the replacement.");
+    }
 }

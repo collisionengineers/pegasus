@@ -652,8 +652,7 @@ Rules:
 
 Staff remove a file logically from either the **Documents** tab or the
 **Images** tab using **Remove file** with a reason, under the usual edit lease
-and Case version guards (operator, 9 and 14 December 2026: "Same 'Remove file'
-action (Recommended)"). Removing an image returns to the Images tab and drops
+and Case version guards. Removing an image returns to the Images tab and drops
 the image from the Images tab, the Pop out window and the report image lists,
 marking any current generated report stale. The version stays in SQL and in
 Box; nothing in Box is touched, the Case's images-complete state is unchanged, and the removed
