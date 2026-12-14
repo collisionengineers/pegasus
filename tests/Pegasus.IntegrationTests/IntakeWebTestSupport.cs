@@ -12,10 +12,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using MimeKit;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -36,6 +38,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
+using Pegasus.Web.Maintenance;
 using Pegasus.IntegrationTests.Support;
 
 namespace Pegasus.IntegrationTests;
@@ -315,6 +318,12 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
     {
         CaseWebTestSupport.Substitute<IMyStaffNotifications>(services, new EmptyStaffNotifications());
         CaseWebTestSupport.Substitute<IMyReleaseNotes>(services, new NoReleaseNotes());
+        services.RemoveAll<ShutdownScheduleReader>();
+        services.AddSingleton(provider => new ShutdownScheduleReader(
+            _ => Task.FromResult<ShutdownScheduleRow?>(null),
+            provider.GetRequiredService<IMemoryCache>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<ShutdownScheduleReader>>()));
         // After offline initialisation the directory holds the one
         // Administrator, so the stand-in names that account.
         var staff = new CaseWebTestSupport.StubStaffAccounts(

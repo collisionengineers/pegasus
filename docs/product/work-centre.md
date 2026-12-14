@@ -27,9 +27,14 @@ a thin amber band reading **TEST ENVIRONMENT** stays pinned across the top of
 the shell, the sign-in and navless pages, and the pop-out Case images window —
 remaining visible above the Case image viewer and the full-screen expanded
 estimate, hidden in print, and absent from the customer photo capture pages;
-production renders nothing in its place. A scheduled maintenance shutdown shows a dismissible warning with time
-left. The next scheduled warning appears again; after the shutdown time the
-warning is absent. There is no working set of open records and no strip of record tabs;
+production renders nothing in its place. A scheduled maintenance shutdown
+shows a dismissible warning with time left; the next scheduled warning appears
+again. At the end of the countdown, open staff tabs replace the page with the
+Down for maintenance screen in the navless frame, and while the Web host is
+running, staff pages (including sign-in) answer with the same screen. Signed-in
+tabs poll until the release clears the schedule and return automatically to the
+page they were on; a signed-out sign-in page does not poll and returns on
+refresh. There is no working set of open records and no strip of record tabs;
 Search and the command palette are how staff get back to a record.
 
 ### The rail

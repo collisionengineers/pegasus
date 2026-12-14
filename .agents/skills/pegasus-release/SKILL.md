@@ -164,7 +164,17 @@ Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
 before any deployment or estate change. A 75-second lead-in lets each open shell
 learn the schedule before the chosen countdown begins; allow the lead-in plus
 the chosen minutes. Staff receive the applicable 15, 10,
-5, 4, 3, 2 and 1 minute warnings. A resumed outage is not delayed again.
+5, 4, 3, 2 and 1 minute warnings. At the end of the countdown, open staff tabs
+replace the page with the Down for maintenance screen and the running Web host
+serves it on staff browser routes (HTTP `200`, `Cache-Control: no-store`) until
+the full smoke passes, when the script clears `dbo.ShutdownSchedule` and
+signed-in tabs return automatically. `-SkipCountdown` and promotion-only show
+no maintenance page. A new tab or manual refresh cannot see the page while the
+Web App is restarting (Normal route, about 90 seconds) or stopped (`-Provision`
+and Destructive routes, when Azure serves its own stopped-site error page);
+open staff tabs stay on the maintenance screen across all of those windows. A
+resumed outage is not delayed again, and its persisted schedule id in
+`release-record.json` is cleared once the resumed run's full smoke passes.
 
 ## 3. The approved run
 
@@ -174,6 +184,7 @@ pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Normal `
 pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Destructive `
   -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -ApprovedOldWebSourceSha <sha> -CountdownMinutes <1-15>
 pwsh ./scripts/Invoke-Release.ps1 -PromoteOnly -ApprovedReleaseSha <sha>
+pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance [-ReleaseId <guid>]
 ```
 
 The script checks the version is one step above the live tag and the one
@@ -218,7 +229,15 @@ deploys `classifier.zip`, and runs the full smoke with the classifier
 `Running`.
 
 A failure stops the script with the exact read-back; the estate is left as it
-is and reported as it is. After SQL began, recovery is forward only: the same
+is and reported as it is. A failure before the countdown ends clears the
+schedule row cleanly; a failure after the countdown leaves the Down for
+maintenance row in place (bounded by a 60-minute safety ceiling past the
+countdown end) and prints its `ReleaseId` and the `-ClearMaintenance` command
+so an unsmoked or broken site is not exposed prematurely. Resuming the release
+clears the persisted `ReleaseId` right after the full smoke passes; if the
+release is abandoned after confirming the site is healthy, run
+`pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance [-ReleaseId <guid>]` to
+clear it and read the table back empty. After SQL began, recovery is forward only: the same
 `-Execute` line is run again and the script resumes from where the estate is
 (Web `Stopped` before or after the migration, or already serving the release).
 It never contains twice, never starts a package before the new `web.zip` is on

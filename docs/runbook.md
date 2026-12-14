@@ -115,12 +115,29 @@ workstation: `win-x64`/`efbundle.exe` on Windows, `linux-x64`/`efbundle` on
 Linux, with a manifest that matches. The Web deploys as that zip to the Linux
 App Service Web App (`DOTNETCORE|10.0`) and the Worker to its Flex Consumption
 Function App. No container image or registry is part of a release; the order
-and approvals are the release skill's. Normal and Destructive deployment
-requires a shutdown countdown of 1–15 minutes or an explicit skip; Promotion-only
-does not restart and has neither. A 75-second lead-in precedes the selected
-countdown so the shell’s 60-second polling interval can discover it; the wait is
-the lead-in plus the selected minutes. The first release with the feature uses the
-explicit skip because the old app cannot show the notice, and records it.
+and approvals are the release skill's. Normal and Destructive deployment requires a shutdown countdown of 1–15
+minutes or an explicit skip; Promotion-only does not restart and has neither.
+A 75-second lead-in precedes the selected countdown so the shell's 60-second
+polling interval can discover it; the wait is the lead-in plus the selected
+minutes. At the end of the countdown, open staff tabs swap to the Down for
+maintenance page and the running Web host serves the same page on staff
+browser routes (including sign-in and POSTs) with HTTP `200` and
+`Cache-Control: no-store` — never `503`, because `web-http5xx` alerts Sev1 on
+more than one HTTP 5xx response in five minutes — while health, diagnostics,
+static assets, the Graph webhook, anonymous redirects from `/` and `/Cases`,
+machine APIs and public customer photo capture stay untouched. The release
+script clears the `dbo.ShutdownSchedule` row right after the full smoke passes
+(including on a resumed run), or on a pre-countdown abort, and signed-in tabs
+return automatically; a release that stops after the countdown leaves the row
+in place (bounded by a 60-minute safety ceiling past the countdown end) until
+resumed or cleared with `pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance
+[-ReleaseId <guid>]`, which reads the table back empty. `-SkipCountdown` and
+Promotion-only show no maintenance page. A new tab or manual refresh cannot
+see the page while the Web App is not serving HTTP: during the Normal route's
+restart and warm-up (~90 seconds), during a `-Provision` stop, or during a
+Destructive stop (when Azure shows its own stopped-site error page); open tabs
+remain covered through all three. The first release carrying the server gate
+cannot show the server page before its own restart.
 
 ### Platform capability differences
 
@@ -2012,22 +2029,28 @@ keep the session and collect provider startup evidence before closing it:
 On the operator-controlled test instance, insert a single row in
 `dbo.ShutdownSchedule` with `Slot = 1`, a new `ReleaseId`, `StartsAt` at or
 before SQL's UTC time and `EndsAt` in the next 15 minutes. Open a signed-in
-shell to see the warning. Remove that row by its `ReleaseId` when finished;
-the time limit also hides it automatically. This is a test-instance operation,
-not a production release.
+shell to see the warning. Once `EndsAt` passes (and within 60 minutes of
+`EndsAt`), open tabs replace the shell with the Down for maintenance page and
+fresh or reloaded staff pages render it from the server; removing that row by
+its `ReleaseId` returns signed-in tabs automatically (the 60-minute ceiling
+also ends it automatically). This is a test-instance operation, not a
+production release.
 
 For the browser walk, use two signed-in tabs and a schedule made on the test
 instance only. Observe the network poll before inserting the row, then insert
 one with `StartsAt` 75 seconds after SQL UTC now and `EndsAt` one minute later.
-Both tabs must show nothing during the lead-in, then show the one-minute notice
-at the start, and nothing at or after the end. Repeat with a 15-minute duration:
+Both tabs must show nothing during the lead-in, show the one-minute notice at
+the start, and swap to the Down for maintenance page at the end. Open a fresh
+tab or reload during the maintenance window to verify the server-rendered
+page, then delete the row by its `ReleaseId` and confirm signed-in tabs return
+automatically to the page they were on. Repeat with a 15-minute duration:
 check the 15, 10, 5, 4, 3, 2 and 1 minute notices, the changing time left, and
 that dismissing one leaves it closed until the next mark independently in each
 tab, including after navigating to another page in that tab. Hide a tab,
-cancel the row, and return to it: no old warning should appear.
-Repeat with a tab hidden through the deadline and check that it returns with no
-warning. Also leave a warning in a foreground tab, suspend the machine past the
-deadline, then resume it: the old warning must disappear before any fresh result
-is shown, including while offline. A short duration such as seven minutes must
-first warn at five. Remove
-any remaining preview row by its `ReleaseId` afterwards.
+cancel the row before `EndsAt`, and return to it: no old warning or
+maintenance page should appear. Repeat with a tab hidden through the deadline
+after the row has been deleted and check that it returns cleanly. Also leave a
+warning in a foreground tab, suspend the machine past the deadline and delete
+the row, then resume it: the old warning must disappear without flashing the
+maintenance page. A short duration such as seven minutes must first warn at
+five. Remove any remaining preview row by its `ReleaseId` afterwards.

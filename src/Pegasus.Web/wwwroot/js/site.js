@@ -4264,14 +4264,19 @@ window.pegasusPreferences = (function () {
 
 // The 75-second lead-in gives the shell's 60-second poll time to learn a
 // schedule before its first warning. Only a fresh visible-tab answer renders.
+// At zero the open tab swaps itself into the Down for maintenance frame from
+// what it already holds and polls until the release clears the schedule.
 (function () {
     'use strict';
+    var root = document.documentElement;
     var region = document.querySelector('[data-toast-region]');
-    if (!region || typeof window.fetch !== 'function') { return; }
+    var inMaintenance = root.hasAttribute('data-maintenance-active');
+    if ((!region && !inMaintenance) || typeof window.fetch !== 'function') { return; }
     var marks = [900, 600, 300, 240, 180, 120, 60];
     var id = null, deadline = 0, wallDeadline = 0, starts = 0, wallStarts = 0;
     var clockMono = 0, clockWall = 0, duration = 0, shown = null;
     var notice = null, label = null, timer = 0, interval = 0, stopped = false, sequence = 0;
+    var maintenancePollMs = 10000;
     function dismissed(mark) {
         try { return window.sessionStorage.getItem('pegasus.shutdown.' + id) === String(mark); }
         catch (error) { return false; }
@@ -4279,16 +4284,97 @@ window.pegasusPreferences = (function () {
     function remove() {
         if (notice) { notice.remove(); notice = null; label = null; }
     }
+    function returnToPage() {
+        stopped = true;
+        window.clearTimeout(timer);
+        window.clearInterval(interval);
+        var target = root.getAttribute('data-maintenance-return');
+        if (target) {
+            window.location.replace(target);
+        } else {
+            window.location.reload();
+        }
+    }
+    function enterMaintenance() {
+        if (inMaintenance) { return; }
+        inMaintenance = true;
+        ++sequence;
+        id = null;
+        shown = null;
+        remove();
+        window.clearTimeout(timer);
+        window.clearInterval(interval);
+        root.setAttribute('data-maintenance-active', '');
+
+        var heading = root.getAttribute('data-maintenance-heading') || '';
+        var envBanner = document.querySelector('[data-test-environment-banner]');
+        var existingMark = document.querySelector('.brand img');
+        var existingCopy = document.querySelector('.brand .brand-copy');
+
+        var shell = document.createElement('div');
+        shell.className = 'external-shell';
+
+        var identity = document.createElement('aside');
+        identity.className = 'auth-identity';
+
+        var brand = document.createElement('div');
+        brand.className = 'auth-brand';
+        if (existingMark && existingMark.getAttribute('src')) {
+            var mark = existingMark.cloneNode(false);
+            mark.removeAttribute('aria-hidden');
+            mark.setAttribute('alt', '');
+            mark.setAttribute('width', '96');
+            mark.setAttribute('height', '96');
+            brand.appendChild(mark);
+        }
+
+        var copy = document.createElement('div');
+        copy.className = 'brand-copy';
+        if (existingCopy) {
+            Array.prototype.forEach.call(existingCopy.children, function (child) {
+                copy.appendChild(child.cloneNode(true));
+            });
+        }
+        brand.appendChild(copy);
+        identity.appendChild(brand);
+
+        var company = document.createElement('p');
+        company.className = 'auth-company';
+        company.textContent = 'Collision Engineers';
+        identity.appendChild(company);
+        shell.appendChild(identity);
+
+        var main = document.createElement('main');
+        main.id = 'main-content';
+        main.className = 'auth-panel';
+        main.setAttribute('tabindex', '-1');
+
+        var card = document.createElement('section');
+        card.className = 'auth-card';
+        card.setAttribute('role', 'status');
+        card.setAttribute('aria-live', 'polite');
+
+        var title = document.createElement('h1');
+        title.textContent = heading;
+        card.appendChild(title);
+        main.appendChild(card);
+        shell.appendChild(main);
+
+        var kept = envBanner ? [envBanner, shell] : [shell];
+        document.body.replaceChildren.apply(document.body, kept);
+        document.title = heading ? heading + ' \u00b7 Pegasus' : 'Pegasus';
+        interval = window.setInterval(poll, maintenancePollMs);
+    }
     function tick() {
         window.clearTimeout(timer);
-        if (document.hidden) { return; }
+        if (document.hidden || inMaintenance) { return; }
         var now = performance.now(), wall = Date.now();
         if (!id) { remove(); return; }
         if (Math.abs((now - clockMono) - (wall - clockWall)) > 3000) {
             id = null; remove(); ++sequence; poll(); return;
         }
         var seconds = Math.min(deadline - now, wallDeadline - wall) / 1000;
-        if (seconds <= 0) { remove(); id = null; return; }
+        if (seconds <= 0) { enterMaintenance(); return; }
         var untilStart = Math.max(starts - now, wallStarts - wall);
         if (untilStart > 0) {
             remove();
@@ -4339,13 +4425,30 @@ window.pegasusPreferences = (function () {
         window.fetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
             .then(function (response) {
                 if (request !== sequence || document.hidden) { return null; }
+                if (inMaintenance) {
+                    // A stopped Azure App Service site answers 403 and a starting site 502/503;
+                    // keep polling until the site answers 204 (release done) or 401 (sign in again).
+                    if (response.status === 204 || response.status === 401 || response.type === 'opaqueredirect') {
+                        returnToPage();
+                        return null;
+                    }
+                    return response.ok ? response.json() : null;
+                }
                 if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
                     stopped = true; id = null; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
                 }
                 if (response.status === 204) { id = null; remove(); window.clearTimeout(timer); return null; }
                 return response.ok ? response.json() : null;
             }).then(function (status) {
-                if (!status || request !== sequence || document.hidden) { return; }
+                if (!status || status.unavailable || request !== sequence || document.hidden) { return; }
+                if (status.maintenance) {
+                    enterMaintenance();
+                    return;
+                }
+                if (inMaintenance) {
+                    returnToPage();
+                    return;
+                }
                 if (status.id !== id) { id = status.id; shown = null; }
                 duration = status.durationMilliseconds;
                 // Use opposite conservative bounds: never show before SQL's
@@ -4357,15 +4460,19 @@ window.pegasusPreferences = (function () {
                 deadline = started + status.remainingMilliseconds;
                 wallDeadline = startedWall + status.remainingMilliseconds;
                 tick();
-            }).catch(function () { /* A failed poll does not extend the last deadline. */ });
+            }).catch(function () { /* A failed poll keeps polling in maintenance and does not extend a countdown deadline. */ });
     }
     document.addEventListener('visibilitychange', function () {
         ++sequence;
+        if (inMaintenance) {
+            if (!document.hidden) { poll(); }
+            return;
+        }
         window.clearTimeout(timer);
         if (notice && notice.isConnected) { shown = null; }
         remove();
         if (!document.hidden) { poll(); }
     });
-    interval = window.setInterval(poll, 60000);
+    interval = window.setInterval(poll, inMaintenance ? maintenancePollMs : 60000);
     poll();
 }());
