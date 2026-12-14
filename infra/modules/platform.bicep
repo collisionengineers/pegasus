@@ -63,7 +63,7 @@ var transportStorageName = 'pegtrans${suffix}'
 var custodyStorageName = 'pegcustody${suffix}'
 var keyVaultName = 'pegasusprodkv${take(suffix, 8)}'
 // Azure Key Vault secret names allow only [0-9a-zA-Z-] (no underscores), so
-// each reader id maps to whatsapp-reader-<id-with-hyphens>-token. Empty
+// each reader id reads the Key Vault secret whatsapp-reader-<id-with-hyphens>-token. Empty
 // whatsAppReaders renders nothing on Web.
 var rawWhatsAppReaderIds = split(trim(whatsAppReaders), ',')
 var whatsAppReaderEnvironment = [for id in rawWhatsAppReaderIds: {
