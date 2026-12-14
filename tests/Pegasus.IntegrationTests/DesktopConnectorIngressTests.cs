@@ -319,7 +319,7 @@ public sealed class DesktopConnectorIngressTests
             colleagueToken,
             AddDocumentPayload(2, caseId, resumed.CaseVersion, "mcp:desktop-lease-colleague-1", content)))
         {
-            Assert.Contains("case edit authority is already held", await ReadErrorTextAsync(held), StringComparison.Ordinal);
+            Assert.Contains("is currently being edited by desktop-holder. Try again once they finish.", await ReadErrorTextAsync(held), StringComparison.Ordinal);
         }
 
         // A write that presents no token runs under the lease the person holds...

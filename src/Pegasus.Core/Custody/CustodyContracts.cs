@@ -12,6 +12,70 @@ public sealed record CaseCustodyRoot(
     string RemoteId,
     string Reference);
 
+/// <summary>The exact stored file identities to move and to leave in the source folder.</summary>
+public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<string> Keep)
+{
+    private readonly HashSet<string> atSource = new(StringComparer.Ordinal);
+    private readonly HashSet<string> atDestination = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unproved = new(StringComparer.Ordinal);
+    public IReadOnlySet<string> AtSource => atSource;
+    public IReadOnlySet<string> AtDestination => atDestination;
+    public IReadOnlySet<string> Unproved => unproved;
+
+    // A retry can start after any move, including a move made before
+    // reservations existed. The file identity decides where it is now.
+    public void Observe(IEnumerable<string> source, IEnumerable<string> destination)
+    {
+        atSource.Clear();
+        atDestination.Clear();
+        atSource.UnionWith(source);
+        atDestination.UnionWith(destination.Where(id => Move.Contains(id) || Keep.Contains(id)));
+        if (atSource.Overlaps(atDestination)
+            || atSource.Any(id => !Move.Contains(id) && !Keep.Contains(id))
+            || atSource.Count + atDestination.Count != Move.Count + Keep.Count)
+        {
+            // A stray file prevents any more moves. It does not undo a
+            // prior move proved by the same id on the Case alone.
+            atDestination.ExceptWith(atSource);
+            unproved.ExceptWith(atDestination);
+            atSource.Clear();
+            throw new InvalidDataException("The image fold could not account for its retained files.");
+        }
+        unproved.Clear();
+    }
+
+    // Losing the response to a move proves neither location.
+    public void Moving(string id)
+    {
+        atSource.Remove(id);
+        atDestination.Remove(id);
+        unproved.Add(id);
+    }
+
+    public void Moved(string id)
+    {
+        unproved.Remove(id);
+        atDestination.Add(id);
+    }
+
+    // A read after a failed move can prove some files even when the
+    // folder also contains an unexpected file that prevents a merge.
+    public void Locate(IEnumerable<string> ids, bool inCase)
+    {
+        foreach (var id in ids)
+        {
+            if (unproved.Remove(id))
+            {
+                (inCase ? atDestination : atSource).Add(id);
+            }
+        }
+    }
+
+    // Only after complete listings. Any unanswered move still outstanding
+    // now names a file absent from both folders.
+    public void BothFoldersRead() => unproved.Clear();
+}
+
 public sealed record IntakeSourceCustodyReference(
     Guid IntakeReceiptId,
     string SourceFileName,
@@ -56,6 +120,10 @@ public sealed class CustodyProcessingLeaseLostException()
 /// </summary>
 public interface ICaseCustody
 {
+    /// <summary>Read only. An adapter without a proof leaves the request outstanding.</summary>
+    Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<CaseCustodyRoot> CreateCaseRootAsync(
         Guid caseId,
         string caseReference,
@@ -238,6 +306,18 @@ public interface ICaseCustody
     {
         await leaseGuard.RequireCurrentAsync(cancellationToken);
         await MergeImageCaseContentsAsync(imageRoot, caseRoot, operationKey, cancellationToken);
+    }
+
+    Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        if (files.Keep.Count != 0)
+        {
+            throw new NotSupportedException("The adapter cannot leave selected files in the source folder.");
+        }
+        return MergeImageCaseContentsAsync(imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken);
     }
 }
 
@@ -480,6 +560,8 @@ public sealed record ExternalWorkDispatchClaim(
 /// </summary>
 public interface IExternalWorkStore
 {
+    Task PrepareDispatchAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<ExternalWorkDispatchClaim?> ClaimDispatchAsync(
         DateTimeOffset nowUtc,
         TimeSpan leaseDuration,
@@ -629,6 +711,7 @@ public sealed class DispatchPendingExternalWork(
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
+        await workStore.PrepareDispatchAsync(timeProvider.GetUtcNow(), cancellationToken);
         var dispatched = 0;
         while (dispatched < maximumItems)
         {
@@ -695,7 +778,7 @@ public interface IProcessQueuedCustody
     Task ExecuteAsync(Guid workId, CancellationToken cancellationToken);
 }
 
-public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown }
+public enum CaseArtifactCustodyDisposition { Confirmed, Pending, Failed, Unknown, AlreadyHeld }
 
 /// <summary>
 /// Which of a Case's Box folders a retained artifact is filed in: the Case
@@ -729,7 +812,10 @@ public sealed record CaseArtifactCustodyRequest(
     string? RetainedStorageKey = null,
     string? SeriesIdentity = null,
     long? ExpectedAssociationVersion = null,
-    IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null);
+    IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null,
+    Guid? ImageReservationId = null,
+    UploadImageOverride? Override = null,
+    string? DuplicateArrival = null);
 
 public sealed record CaseArtifactFilingProof(
     Guid AssetId, Guid VersionId, string? BoxFileId, string? BoxVersionId, string? CaseRootRemoteId);
@@ -750,7 +836,8 @@ public sealed record CaseArtifactCustodyResult(
 /// </summary>
 public sealed record CaseArtifactVersionRequest(
     ActionActor Actor, Guid CaseId, Guid OccurrenceId, string FileName, string MediaType,
-    long ContentLength, string Sha256, Stream Content);
+    long ContentLength, string Sha256, Stream Content,
+    string? ArrivalKey = null);
 
 /// <summary>
 /// Box definitively said that the configured holding folder does not exist.

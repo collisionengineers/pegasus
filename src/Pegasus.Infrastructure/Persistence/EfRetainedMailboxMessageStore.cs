@@ -17,7 +17,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfRetainedMailboxMessageStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    IMemoryCache cache)
+    IMemoryCache cache,
+    TimeProvider timeProvider)
     : IRetainedMailboxMessageStore, IRetainedMailQueries, IRetainedMailClassificationStore
 {
     // The mailbox list is kept in IMemoryCache like a person's release note.
@@ -217,7 +218,8 @@ internal sealed class EfRetainedMailboxMessageStore(
             resolved[index] = scope;
         }
 
-        if (await TryCountInboxScopesAsync(context, resolved, cancellationToken) is { } singleScanCounts)
+        var cutoff = timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention;
+        if (await TryCountInboxScopesAsync(context, resolved, cutoff, cancellationToken) is { } singleScanCounts)
         {
             return singleScanCounts;
         }
@@ -226,7 +228,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         for (var index = 0; index < resolved.Length; index++)
         {
             var scopeIndex = index;
-            var rows = BuildMatches(context, resolved[index]).Select(_ => scopeIndex);
+            var rows = BuildMatches(context, resolved[index], cutoff).Select(_ => scopeIndex);
             union = union is null ? rows : union.Concat(rows);
         }
 
@@ -402,6 +404,7 @@ internal sealed class EfRetainedMailboxMessageStore(
     private static async Task<int[]?> TryCountInboxScopesAsync(
         PegasusDbContext context,
         MailWorkspaceScope[] scopes,
+        DateTimeOffset cutoff,
         CancellationToken cancellationToken)
     {
         var first = scopes[0];
@@ -413,6 +416,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 || !string.Equals(scope.PrincipalCode, first.PrincipalCode, StringComparison.Ordinal)
                 || !ReferenceEquals(scope.SearchMatches, first.SearchMatches)
                 || scope.UnreadOnly
+                || HasSearch(scope) != HasSearch(first)
                 || (scope.NoCaseFound && scope.DismissedOnly))
             {
                 return null;
@@ -424,13 +428,17 @@ internal sealed class EfRetainedMailboxMessageStore(
         string AddParameter(object value) => AddSqlParameter(parameters, value);
 
         var principalCode = EffectivePrincipalCode(first);
+        var dismissedPredicate = HasSearch(first)
+            ? "[m].[DismissedAtUtc] IS NOT NULL"
+            : "[m].[DismissedAtUtc] > " + AddParameter(cutoff);
         var sql = new StringBuilder();
         sql.Append("SELECT\n")
             .Append("    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NULL THEN 1 ELSE 0 END), 0) AS [AllCount],\n")
             .Append(anyNoCaseFound
                 ? "    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NULL AND [ncf].[ExternalReceiptToken] IS NOT NULL THEN 1 ELSE 0 END), 0) AS [NoCaseFoundCount],\n"
                 : "    0 AS [NoCaseFoundCount],\n")
-            .Append("    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NOT NULL THEN 1 ELSE 0 END), 0) AS [DismissedCount]\n");
+            .Append("    ISNULL(SUM(CASE WHEN ").Append(dismissedPredicate)
+            .Append(" THEN 1 ELSE 0 END), 0) AS [DismissedCount]\n");
 
         if (first.SearchMatches is { } searchMatches)
         {
@@ -542,7 +550,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 await HasUnretainedHistoryAsync(context, scope, cancellationToken));
         }
 
-        var matches = BuildMatches(context, scope);
+        var matches = BuildMatches(context, scope, timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention);
 
         // Counted and paged in SQL. Reading every row to take twenty-five of them
         // makes the list slower the more mail is retained, which is the one thing a
@@ -587,7 +595,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 await HasUnretainedHistoryAsync(context, scope, cancellationToken));
         }
 
-        var matches = BuildMatches(context, scope);
+        var matches = BuildMatches(context, scope, timeProvider.GetUtcNow() - RetainedMailDismissalPolicy.ListRetention);
         if (beforeReceivedAtUtc is not null)
         {
             var received = beforeReceivedAtUtc.Value;
@@ -1992,14 +2000,17 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// </summary>
     private static IQueryable<RetainedMailboxMessageEntity> BuildMatches(
         PegasusDbContext context,
-        MailWorkspaceScope scope)
+        MailWorkspaceScope scope,
+        DateTimeOffset cutoff)
     {
         var matches = WorkspaceMessages(context, scope)
             .AsNoTracking()
             .Where(item => item.FolderScope == ToCode(scope.Folder));
-        // A dismissed message sits in the Dismissed scope and nowhere else.
+        // Searching Dismissed reaches older retained messages too.
         matches = scope.DismissedOnly
-            ? matches.Where(item => item.DismissedAtUtc != null)
+            ? HasSearch(scope)
+                ? matches.Where(item => item.DismissedAtUtc != null)
+                : matches.Where(item => item.DismissedAtUtc > cutoff)
             : matches.Where(item => item.DismissedAtUtc == null);
         if (scope.MailboxId is { } mailboxId)
         {
@@ -2011,6 +2022,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         }
         return matches;
     }
+
+    private static bool HasSearch(MailWorkspaceScope scope) =>
+        !string.IsNullOrWhiteSpace(scope.SearchTerm);
 
     /// <summary>
     /// The distinct message ids a search matched for one folder. A Sent item

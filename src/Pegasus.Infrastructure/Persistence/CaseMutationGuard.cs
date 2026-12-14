@@ -731,7 +731,8 @@ internal static class CaseMutationHistory
         string afterJson,
         string policyVersion,
         DateTimeOffset occurredAtUtc,
-        string? noteReason = null)
+        string? noteReason = null,
+        string? resultJson = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(workflow);
@@ -753,6 +754,7 @@ internal static class CaseMutationHistory
             ActorSubjectId = actor.SubjectId,
             ActorRolesJson = rolesJson,
             Reason = timelineReason,
+            ResultJson = resultJson,
             OccurredAtUtc = occurredAtUtc,
             BeforeVersion = beforeVersion,
             AfterVersion = afterVersion

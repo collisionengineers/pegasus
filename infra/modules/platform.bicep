@@ -51,6 +51,10 @@ param glassRepairProfileId string
 param experianBaseUri string
 param experianTokenUri string
 param photoLinkTextFrom string = ''
+@description('Comma-separated WhatsApp reader ids (empty leaves WhatsApp off with zero settings rendered).')
+param whatsAppReaders string = ''
+@description('Optional comma- or semicolon-separated Collision Engineers own phone numbers for WhatsApp (Web and Worker).')
+param whatsAppOwnNumbers string = ''
 
 var suffix =take(uniqueString(subscription().subscriptionId, resourceGroup().id, 'prod'), 10)
 var prefix = 'pegasus-prod'
@@ -58,6 +62,14 @@ var telemetryDailyCapGb = json('0.5')
 var transportStorageName = 'pegtrans${suffix}'
 var custodyStorageName = 'pegcustody${suffix}'
 var keyVaultName = 'pegasusprodkv${take(suffix, 8)}'
+// Azure Key Vault secret names allow only [0-9a-zA-Z-] (no underscores), so
+// each reader id reads the Key Vault secret whatsapp-reader-<id-with-hyphens>-token. Empty
+// whatsAppReaders renders nothing on Web.
+var rawWhatsAppReaderIds = split(trim(whatsAppReaders), ',')
+var whatsAppReaderEnvironment = [for id in rawWhatsAppReaderIds: {
+  name: 'WhatsApp__Readers__${trim(id)}__Token'
+  value: '@Microsoft.KeyVault(SecretUri=https://${keyVaultName}.vault.azure.net/secrets/whatsapp-reader-${replace(trim(id), '_', '-')}-token)'
+}]
 var documentIntelligenceName = '${prefix}-ocr-${suffix}'
 var communicationServicesName = '${prefix}-acs-${suffix}'
 var contributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')
@@ -534,7 +546,9 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'Experian__TokenUri', value: experianTokenUri }
       ], classifierActivation == 'approved' ? [
         { name: 'ClassifierSweep__ContainerUri', value: 'https://pegclass${suffix}.blob.core.windows.net/classifier-requests' }
-      ] : [], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
+      ] : [], empty(trim(whatsAppReaders)) ? [] : whatsAppReaderEnvironment, empty(trim(whatsAppOwnNumbers)) ? [] : [
+        { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }
+      ], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
     }
   }
   dependsOn: [webTelemetryPublisher, webIntakeQueueSender]
@@ -615,7 +629,7 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
     siteConfig: {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
-      appSettings: [
+      appSettings: concat([
         { name: 'Runtime__Profile', value: 'Production' }
         { name: 'AzureWebJobsStorage__accountName', value: transportStorage.name }
         { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
@@ -660,7 +674,9 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'Dvsa__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${dvsaClientSecretSecretUri})' }
         { name: 'Dvsa__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvsaApiKeySecretUri})' }
         { name: 'Dvsa__Scope', value: dvsaScope }
-      ]
+      ], empty(trim(whatsAppOwnNumbers)) ? [] : [
+        { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }
+      ])
     }
   }
   dependsOn: [
@@ -969,6 +985,52 @@ resource staleInboxAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
           metricMeasureColumn: 'FailedRuns'
           operator: 'GreaterThanOrEqual'
           threshold: 3
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+  }
+}
+
+// One unsampled observation per active Case hold, repeated every minute
+// by the Worker. The dimension makes Azure open and resolve an alert per Case.
+resource caseFolderHoldAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
+  name: '${prefix}-case-folder-hold'
+  location: location
+  tags: tags
+  properties: {
+    displayName: 'Pegasus Case folder filing paused'
+    description: 'Case filing is paused until its Box folder is restored.'
+    severity: 1
+    enabled: true
+    evaluationFrequency: 'PT5M'
+    scopes: [logAnalytics.id]
+    targetResourceTypes: ['Microsoft.OperationalInsights/workspaces']
+    windowSize: 'PT15M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            AppMetrics
+              | where Name == "Pegasus.CaseFolderHold.Active"
+              | extend CaseId = tostring(Properties.CaseId)
+              | where isnotempty(CaseId)
+              | summarize ActiveCount=count() by CaseId
+            '''
+          timeAggregation: 'Total'
+          metricMeasureColumn: 'ActiveCount'
+          dimensions: [
+            { name: 'CaseId', operator: 'Include', values: ['*'] }
+          ]
+          operator: 'GreaterThanOrEqual'
+          threshold: 1
           failingPeriods: {
             numberOfEvaluationPeriods: 1
             minFailingPeriodsToAlert: 1

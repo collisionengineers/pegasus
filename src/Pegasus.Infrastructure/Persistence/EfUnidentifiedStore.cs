@@ -933,7 +933,7 @@ public sealed class EfUnidentifiedStore(
     /// version or on the unique key. A replay's history row names the item
     /// through its foreign key, so a replay always finds it here.
     /// </summary>
-    private static Task<UnidentifiedItemEntity?> LockItemAsync(
+    internal static Task<UnidentifiedItemEntity?> LockItemAsync(
         PegasusDbContext context,
         Guid itemId,
         CancellationToken cancellationToken) =>
@@ -999,7 +999,7 @@ public sealed class EfUnidentifiedStore(
         SourceAssetId = entity.SourceAssetId
     };
 
-    private static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
+    internal static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
         entity.Id,
         entity.UnidentifiedItemId,
         Enum.Parse<UnidentifiedState>(entity.PreviousState),

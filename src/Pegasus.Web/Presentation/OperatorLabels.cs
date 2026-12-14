@@ -4,6 +4,7 @@ using Pegasus.Core;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -65,6 +66,7 @@ public static partial class OperatorLabels
     /// Not ready queue and the Next action name what holds the Case.
     /// </summary>
     public const string DocumentStorageFailed = "Document storage failed";
+    public const string CaseFolderFilingPaused = "Case filing paused: the Case folder is missing in Box.";
 
     /// <summary>
     /// The known principal on a pre-case record — an Image Intake or a Triage.
@@ -720,20 +722,9 @@ public static partial class OperatorLabels
     {
         ImageInitiatedCaseState.AwaitingInstruction => "Awaiting definitive instruction",
         ImageInitiatedCaseState.MergedIntoInstructionCase => "Merged into Instruction-initiated Case",
-        ImageInitiatedCaseState.StaffClosed => "Staff-closed",
+        ImageInitiatedCaseState.StaffClosed => "Closed",
         _ => Humanise(state.ToString())
     };
-
-    /// <summary>
-    /// The same state label where it continues a sentence ("None — awaiting
-    /// definitive instruction"). Only the first character drops case, so
-    /// "Instruction-initiated Case" survives intact.
-    /// </summary>
-    public static string ImageIntakeLifecycleStateContinuation(ImageInitiatedCaseState state)
-    {
-        var label = ImageIntakeLifecycleState(state);
-        return string.Concat(char.ToLowerInvariant(label[0]).ToString(), label.AsSpan(1));
-    }
 
     /// <summary>
     /// Why an Image-initiated Case is not linked automatically. The wording
@@ -837,6 +828,7 @@ public static partial class OperatorLabels
         ServiceHealthPolicy.AutomationService => "Automation clients",
         null or "" => "Unknown",
         ServiceHealthPolicy.ExternalWorkService => ServiceHealthPolicy.ExternalWorkService,
+        ExternalWorkKinds.CaseFolderHold => CaseFolderFilingPaused,
         _ => area == ServiceHealthArea.Custody ? Humanise(service) : service
     };
 
@@ -911,6 +903,7 @@ public static partial class OperatorLabels
     /// </remarks>
     public static string HistoryEvent(string? eventType) => eventType switch
     {
+        Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent => DuplicateImageHistory,
         "operator_note" => "Note",
         Pegasus.Core.Cases.SetCaseUrgency.MarkedEventType => Pegasus.Core.Cases.SetCaseUrgency.MarkedHistory,
         Pegasus.Core.Cases.SetCaseUrgency.ClearedEventType => Pegasus.Core.Cases.SetCaseUrgency.ClearedHistory,
@@ -923,6 +916,7 @@ public static partial class OperatorLabels
         "intake_receipt_reevaluated" => "E-mail reprocessed",
         "image_intake_registered" => "Vehicle images registered",
         "image_intake_registration_reasserted" => "Vehicle images re-registered",
+        "image_intake_registration_corrected" => "Registration corrected",
         "merged_into_instruction_case" => "Merged into Instruction-initiated Case",
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",

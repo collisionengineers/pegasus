@@ -79,21 +79,23 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         {
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
-        var selectedPhotographIds = InstructionEvidenceImages.Select(receipt.AssetRecords)
-            .Select(asset => asset.Id)
-            .ToHashSet();
-        var assets = SelectAssets(receipt, selectedPhotographIds, associationVersion is not null);
+        var assets = SelectAssets(receipt, associationVersion is not null);
         if (assets.Length == 0)
         {
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
 
+        // The first occurrence of a hash wins the reservation. Prefer the
+        // attachment over an embedded copy even when its asset id sorts
+        // later. Keep every placement for the decision and retain the
+        // receipt's own order for the actual writes and proofs below.
+        var pictures = InstructionEvidenceImages.Ordered(assets).Select(asset => asset.Id).ToArray();
         var preparation = await promotionStore.PrepareAsync(
             new(
                 receipt.Id,
                 caseId,
-                assets.Select(asset => asset.Id).ToArray(),
-                selectedPhotographIds.Count != 0,
+                pictures.Union(assets.Select(asset => asset.Id)).ToArray(),
+                pictures.Length != 0,
                 PhotoCapture.PhotoCaptureIntakeRules.DefersCaseImageCompletion(receipt.SourceIdentity.Channel),
                 associationVersion),
             cancellationToken);
@@ -102,7 +104,21 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
 
-        var pending = false;
+        // Proofs and completion count only the admitted part of the original plan.
+        var pending = preparation.WaitingAssetIds is { Count: > 0 };
+        if (preparation.WaitingAssetIds is { Count: > 0 } waiting)
+        {
+            assets = [.. assets.Where(asset => !waiting.Contains(asset.Id))];
+        }
+        if (preparation.SkippedAssetIds is { Count: > 0 } skipped)
+        {
+            assets = [.. assets.Where(asset => !skipped.Contains(asset.Id))];
+            if (assets.Length == 0)
+            {
+                return pending ? AutomaticCaseEvidencePromotionOutcome.Pending
+                    : AutomaticCaseEvidencePromotionOutcome.AlreadyHeld;
+            }
+        }
         var failed = false;
         var incomplete = false;
         var failures = new List<CaseEvidenceFileFailure>();
@@ -211,20 +227,17 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     // takes the type they chose for it;
                     // a photo link's file the type its capture declared by its
                     // kind, with or without a Case when it arrived.
-                    asset.Kind != IntakeAssetKind.Source
-                        ? IntakeCaseEvidenceRoles.For(asset.Kind, asset.MediaType)
-                        : receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture
-                            ? IntakeCaseEvidenceRoles.ForPhotoCapture(asset.MediaType, receipt.DeclaredDocumentType)
-                            : receipt.HasDeclaredDestination
-                                ? IntakeCaseEvidenceRoles.ForDeclaredUpload(asset.MediaType, receipt.DeclaredDocumentType)
-                                : IntakeCaseEvidenceRoles.For(asset.Kind, asset.MediaType),
+                    IntakeCaseEvidenceRoles.ForReceipt(asset, receipt.SourceIdentity.Channel,
+                        receipt.HasDeclaredDestination, receipt.DeclaredDocumentType),
                     DocumentSource.Intake,
                     preparation.ExpectedCaseVersion,
                     IsAutomaticIntakeEvidencePromotion: true,
                     // The bytes were just read, and verified, from this copy.
                     RetainedStorageKey: asset.StorageKey,
                     ExpectedAssociationVersion: associationVersion,
-                    CompletionProofs: completionProofs), cancellationToken);
+                    CompletionProofs: completionProofs,
+                    ImageReservationId: preparation.Reservations is { } reservations
+                        && reservations.TryGetValue(asset.Id, out var id) ? id : null), cancellationToken);
         }
         catch (Exception exception) when (associationVersion is not null
             && exception is (IntakeArtifactIntegrityException or InvalidDataException or FileNotFoundException
@@ -240,10 +253,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         }
     }
 
-    private static IntakeAssetRecord[] SelectAssets(
-        IntakeReceipt receipt,
-        HashSet<Guid> selectedPhotographs,
-        bool includeInvalid)
+    private static IntakeAssetRecord[] SelectAssets(IntakeReceipt receipt, bool includeInvalid)
     {
         if (IntakeFileIdentity.SourceAsset(receipt) is null)
         {
@@ -254,8 +264,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 && asset.Disposition == IntakeAssetDisposition.Source
                 || asset.Kind == IntakeAssetKind.Attachment
                 && asset.Disposition == IntakeAssetDisposition.Attachment
-                && !InstructionEvidenceImages.IsImage(asset.MediaType)
-                || selectedPhotographs.Contains(asset.Id))
+                || InstructionEvidenceImages.IsImage(asset.MediaType))
             .Where(asset => includeInvalid || HasUsableMetadata(asset))
             .DistinctBy(asset => asset.Id)
             .ToArray();
@@ -292,7 +301,8 @@ public enum AutomaticCaseEvidencePromotionOutcome
     NotApplicable,
     Pending,
     Failed,
-    Confirmed
+    Confirmed,
+    AlreadyHeld
 }
 
 public enum AutomaticCaseEvidencePromotionPreparationDisposition
@@ -304,7 +314,10 @@ public enum AutomaticCaseEvidencePromotionPreparationDisposition
 public sealed record AutomaticCaseEvidencePromotionPreparation(
     AutomaticCaseEvidencePromotionPreparationDisposition Disposition,
     Guid CaseId = default,
-    long ExpectedCaseVersion = 0);
+    long ExpectedCaseVersion = 0,
+    IReadOnlyDictionary<Guid, Guid>? Reservations = null,
+    IReadOnlyCollection<Guid>? SkippedAssetIds = null,
+    IReadOnlyCollection<Guid>? WaitingAssetIds = null);
 
 /// <param name="DefersCaseImageCompletion">
 /// A photo link's photos complete the Case's images when the capture settles,
@@ -322,7 +335,10 @@ public sealed record AutomaticCaseEvidencePromotionRequest(
 public sealed record AutomaticCaseEvidencePromotionPlan(
     IReadOnlyList<Guid> AssetIds,
     bool HasSelectedPhotographs,
-    bool DefersCaseImageCompletion = false);
+    bool DefersCaseImageCompletion = false,
+    IReadOnlyDictionary<Guid, Guid>? Reservations = null,
+    IReadOnlyCollection<Guid>? SkippedAssetIds = null,
+    bool WaitingForImages = false);
 
 /// <summary>Durably establishes one Case-filing plan before content is handed to custody.</summary>
 public interface IAutomaticCaseEvidencePromotionStore
@@ -423,6 +439,16 @@ public static class IntakeImageOccurrenceIdentity
 /// </summary>
 public static class IntakeCaseEvidenceRoles
 {
+    public static DocumentSemanticRole ForReceipt(IntakeAssetRecord asset, IntakeSourceChannel channel,
+        bool declared, DocumentSemanticRole? documentType)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return asset.Kind != IntakeAssetKind.Source ? For(asset.Kind, asset.MediaType)
+            : channel == IntakeSourceChannel.PhotoCapture ? ForPhotoCapture(asset.MediaType, documentType)
+            : declared ? ForDeclaredUpload(asset.MediaType, documentType)
+            : For(asset.Kind, asset.MediaType);
+    }
+
     public static DocumentSemanticRole For(IntakeAssetKind kind, string mediaType) =>
         InstructionEvidenceImages.IsImage(mediaType) ? DocumentSemanticRole.Image
         : kind == IntakeAssetKind.Source ? DocumentSemanticRole.OriginalSource

@@ -35,6 +35,7 @@ public enum MessageOffer
 
 public sealed class MessageModel(
     GetRetainedMail getRetainedMail,
+    GetIntakeRecordCorrespondence intakeCorrespondence,
     StartQueryResponse startQueryResponse,
     IAiJobQueries aiJobQueries,
     IAiJobStore aiJobStore,
@@ -224,14 +225,20 @@ public sealed class MessageModel(
     public bool MarkQueryDone { get; set; }
 
     /// <summary>
-    /// The reply composer's Delete case correspondence tick, offered exactly
-    /// where Mark query done is: once the
-    /// Sent item is observed, the Worker moves the Case's received e-mails to
-    /// Deleted Items. Never set by a link and never drawn from what was
-    /// posted, so it is unticked on every open and after a refused send.
+    /// The reply composer's Delete case correspondence tick: query replies
+    /// start unticked; the verified rejection reply starts ticked and keeps
+    /// the posted choice when a send is refused. The Worker moves the Case's
+    /// received e-mails once the Sent item is observed.
     /// </summary>
     [BindProperty]
     public bool DeleteCaseCorrespondence { get; set; }
+
+    /// <summary>The rejected reply's submitted choice when a failed send reopens.</summary>
+    [BindProperty(SupportsGet = true, Name = "rejectionDeleteCaseCorrespondence")]
+    public bool? RejectionDeleteCaseCorrespondence { get; set; }
+
+    /// <summary>The verified rejection reply to this Case's instruction.</summary>
+    public bool IsRejectionInstructionReply { get; private set; }
 
     /// <summary>Whether this message holds an open query on its linked Case.</summary>
     public bool MessageHoldsOpenQuery { get; private set; }
@@ -272,6 +279,18 @@ public sealed class MessageModel(
     [BindProperty(SupportsGet = true, Name = "returnCase")]
     public Guid? ReturnCaseId { get; set; }
 
+    [BindProperty(SupportsGet = true, Name = "returnImages")]
+    public Guid? ReturnImageId { get; set; }
+
+    [BindProperty(SupportsGet = true, Name = "returnItem")]
+    public Guid? ReturnItemId { get; set; }
+
+    public IntakeRecord? ReturnRecord { get; private set; }
+    public string ReturnRecordPage => ReturnRecord?.ImageIntakeId is null ? "/Unidentified/Details" : "/ImageIntake/Details";
+    public Guid? ReturnRecordId => ReturnRecord?.ImageIntakeId ?? ReturnRecord?.UnidentifiedItemId;
+    public string ReturnRecordFragment => "record-" + ReturnSectionRouteValue;
+    private bool HasRecordRoute => ReturnImageId.HasValue || ReturnItemId.HasValue;
+
     /// <summary>The Case page's list the dialog was opened from: <c>files</c> (Correspondence) or <c>queries</c>.</summary>
     [BindProperty(SupportsGet = true, Name = "returnSection")]
     public string? ReturnSection { get; set; }
@@ -285,10 +304,10 @@ public sealed class MessageModel(
     /// <summary>The return Case is a Triage Case, whose Correspondence is under its Files tab.</summary>
     private bool returnCaseIsTriage;
 
-    /// <summary>The return list as every form and link carries it; null without a return Case.</summary>
-    public string? ReturnSectionRouteValue => ReturnCase is null
-        ? null
-        : string.Equals(ReturnSection, "queries", StringComparison.Ordinal) ? "queries" : "files";
+    /// <summary>Only the list or record tab a checked origin can actually show.</summary>
+    public string? ReturnSectionRouteValue => ReturnRecord is not null
+        ? ReturnSection == "files" ? "files" : "correspondence"
+        : ReturnCase is null ? null : ReturnSection == "queries" ? "queries" : "files";
 
     /// <summary>
     /// The return Case page's <c>section</c>, as its own section links name
@@ -569,7 +588,7 @@ public sealed class MessageModel(
         }
 
         Detail = detail;
-        await AcceptReturnCaseAsync(actor, detail.Summary, cancellationToken);
+        await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
         OutsideListScope = IsOutsideListScope(detail, listFolder);
         await LoadAssociationSafelyAsync(actor, cancellationToken);
         await LoadAiJobContextAsync(cancellationToken);
@@ -604,15 +623,21 @@ public sealed class MessageModel(
     /// query string names alone. Only a named Case that is not the message's
     /// own costs a read: the Case's Correspondence, as its page lists it.
     /// </summary>
-    private async Task AcceptReturnCaseAsync(
+    private async Task AcceptReturnAsync(
         ActionActor actor,
         RetainedMailSummary summary,
         CancellationToken cancellationToken)
     {
-        if (ReturnCase is not null || ReturnCaseId is not { } candidate || candidate == Guid.Empty)
+        if (HasRecordRoute)
+        {
+            await AcceptReturnRecordAsync(actor, summary.Id, cancellationToken);
+            return;
+        }
+        if (ReturnCase is not null || ReturnCaseId is null || ReturnCaseId.Value == Guid.Empty)
         {
             return;
         }
+        var candidate = ReturnCaseId.Value;
         if (candidate == summary.CaseId)
         {
             ReturnCase = candidate;
@@ -625,6 +650,41 @@ public sealed class MessageModel(
             ReturnCase = candidate;
             ReturnCaseReference = listing.Reference;
             returnCaseIsTriage = listing.IsTriage;
+        }
+    }
+
+    // Trust neither a route nor the form a previous read produced. The same
+    // authorised projection that draws the row must still name this message.
+    private async Task AcceptReturnRecordAsync(ActionActor actor, Guid id, CancellationToken cancellationToken)
+    {
+        if (ReturnCaseId.HasValue || ReturnRecord is not null)
+        {
+            return;
+        }
+        var record = (ReturnImageId, ReturnItemId) switch
+        {
+            (Guid image, null) when image != Guid.Empty => IntakeRecord.VehicleImages(image),
+            (null, Guid item) when item != Guid.Empty => IntakeRecord.Unidentified(item),
+            _ => null
+        };
+        if (record is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var mail = await intakeCorrespondence.ReadMailAsync(actor, record, cancellationToken);
+            if (mail?.RetainedMessageId == id)
+            {
+                ReturnRecord = record;
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException
+            or StaffAuthorizationException or InvalidOperationException)
+        {
+            // Ambiguous retained tokens cannot identify a return record.
+            // Without a checked record the ordinary Inbox landing applies.
         }
     }
 
@@ -665,14 +725,19 @@ public sealed class MessageModel(
     }
 
     /// <summary>
-    /// <see cref="AcceptReturnCaseAsync(ActionActor, RetainedMailSummary, CancellationToken)"/>
+    /// <see cref="AcceptReturnAsync(ActionActor, RetainedMailSummary, CancellationToken)"/>
     /// for a write that has not read the message: it is read only when a
     /// return Case is named, and before the write, so an Unlink still returns
     /// to the Case it unlinked from.
     /// </summary>
-    private async Task AcceptReturnCaseAsync(ActionActor actor, Guid id, CancellationToken cancellationToken)
+    private async Task AcceptReturnAsync(ActionActor actor, Guid id, CancellationToken cancellationToken)
     {
-        if (ReturnCase is not null || ReturnCaseId is not { } candidate || candidate == Guid.Empty)
+        if (HasRecordRoute)
+        {
+            await AcceptReturnRecordAsync(actor, id, cancellationToken);
+            return;
+        }
+        if (ReturnCase is not null || ReturnCaseId is null || ReturnCaseId.Value == Guid.Empty)
         {
             return;
         }
@@ -688,7 +753,7 @@ public sealed class MessageModel(
         }
         if (detail is not null)
         {
-            await AcceptReturnCaseAsync(actor, detail.Summary, cancellationToken);
+            await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
         }
     }
 
@@ -923,7 +988,7 @@ public sealed class MessageModel(
         {
             return NotFound();
         }
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
 
         try
         {
@@ -949,7 +1014,11 @@ public sealed class MessageModel(
         {
             return LandOnCase(returnCaseId, InDialog ? next : id, null, null);
         }
-        return InDialog ? LandOnInbox(next, null, null) : LandOnRecord(id);
+        if (ReturnRecord is not null)
+        {
+            return LandOnIntakeRecord();
+        }
+        return InDialog || HasRecordRoute ? LandOnInbox(next, null, null) : LandOnRecord(id);
     }
 
     /// <summary>
@@ -1113,7 +1182,7 @@ public sealed class MessageModel(
         {
             return NotFound();
         }
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
 
         try
         {
@@ -1378,7 +1447,7 @@ public sealed class MessageModel(
         }
         // Read before the write: an Unlink or a Change returns to the Case it
         // was opened from, which the message no longer names afterwards.
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
 
         try
         {
@@ -1513,7 +1582,7 @@ public sealed class MessageModel(
         {
             return NotFound();
         }
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
         RefuseInvalidCorrection(
             ModelState, ClassificationKey, WorkType, CorrectionReason, out var category, out var workType);
         if (!ModelState.IsValid)
@@ -1572,7 +1641,7 @@ public sealed class MessageModel(
             {
                 return NotFound();
             }
-            await AcceptReturnCaseAsync(actor, detail.Summary, cancellationToken);
+            await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
 
             await openCaseQuery.ExecuteAsync(
                 new(caseId, actor, string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey, id, null, null),
@@ -1605,7 +1674,7 @@ public sealed class MessageModel(
         {
             return NotFound();
         }
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
 
         try
         {
@@ -1709,7 +1778,7 @@ public sealed class MessageModel(
         {
             return NotFound();
         }
-        await AcceptReturnCaseAsync(actor, id, cancellationToken);
+        await AcceptReturnAsync(actor, id, cancellationToken);
 
         try
         {
@@ -1768,7 +1837,7 @@ public sealed class MessageModel(
         conversationRows = null;
         // The record page keeps the Case it was reached from, so its way back
         // and the next write return there.
-        await AcceptReturnCaseAsync(actor, detail.Summary, cancellationToken);
+        await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
         OutsideListScope = IsOutsideListScope(detail, listFolder);
         await LoadAssociationSafelyAsync(actor, cancellationToken);
         await LoadOutcomeAsync(actor, cancellationToken);
@@ -1821,7 +1890,7 @@ public sealed class MessageModel(
         if (detail is null)
             return NotFound();
         Detail = detail;
-        await AcceptReturnCaseAsync(actor, detail.Summary, cancellationToken);
+        await AcceptReturnAsync(actor, detail.Summary, cancellationToken);
 
         // The durable send boundary owns idempotency: a same-key replay
         // returns its operation, and a fresh key is a further reply.
@@ -1920,7 +1989,7 @@ public sealed class MessageModel(
                     CorrespondenceOperationKey!.Trim(),
                     MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
                     AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
-                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && OffersMarkQueryDone),
+                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply)),
                 cancellationToken);
             CorrespondenceOperation = operation;
             if (operation.State == StaffMailState.Sent)
@@ -1954,7 +2023,10 @@ public sealed class MessageModel(
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
-        return LandOn(id, ModeCode(mode), CorrespondenceOperation?.Id);
+        var failedRejection = IsRejectionInstructionReply && CorrespondenceOperation?.State == StaffMailState.Failed;
+        return LandOn(id, ModeCode(mode), CorrespondenceOperation?.Id,
+            failedRejection ? Template : null,
+            failedRejection ? DeleteCaseCorrespondence : null);
     }
 
     private async Task ResolveCorrespondenceSendersAsync(CancellationToken cancellationToken) =>
@@ -2023,6 +2095,17 @@ public sealed class MessageModel(
                 actor, CorrespondenceCaseReference, cancellationToken);
             correspondenceCaseResolved = true;
             MessageHoldsOpenQuery = await MessageHoldsOpenQueryAsync(cancellationToken);
+        }
+        IsRejectionInstructionReply = CorrespondenceCase is { } rejectionCase
+            && mode == StaffMailComposeMode.Reply
+            && AiJobId is null
+            && string.Equals(Template, nameof(EmailTemplatePurpose.CaseRejection), StringComparison.Ordinal)
+            && CaseRejectionFacts.IsInstructionReply(rejectionCase, mode, Detail.Summary.Id,
+                await caseSendFrom.GetAsync(rejectionCase.Summary.CaseId, cancellationToken));
+        if (initializeForm && IsRejectionInstructionReply)
+        {
+            DeleteCaseCorrespondence = CorrespondenceOperation?.State == StaffMailState.Failed
+                && RejectionDeleteCaseCorrespondence is { } choice ? choice : true;
         }
         if (CorrespondenceCase is not null)
         {
@@ -2407,12 +2490,24 @@ public sealed class MessageModel(
     /// Where a write lands. The dialog's writes return to the Inbox with this
     /// message open, so the list behind it shows the change; the page's return to
     /// the page. Opened from a Case page, every write returns to that Case
-    /// with this message open.
+    /// with this message open. From a checked intake record, return to its tab.
     /// </summary>
-    private RedirectToPageResult LandOn(Guid id, string? compose = null, Guid? mailOperationId = null) =>
+    private RedirectToPageResult LandOn(Guid id, string? compose = null, Guid? mailOperationId = null,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         ReturnCase is { } returnCaseId
-            ? LandOnCase(returnCaseId, id, compose, mailOperationId)
-            : InDialog ? LandOnInbox(id, compose, mailOperationId) : LandOnRecord(id, compose, mailOperationId);
+            ? LandOnCase(returnCaseId, id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
+            : ReturnRecord is not null ? LandOnIntakeRecord(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
+            : InDialog || HasRecordRoute ? LandOnInbox(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence)
+                : LandOnRecord(id, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence);
+
+    // As on a Case, the reopened dialog consumes this message's notices
+    // and loads the operation even when the send failed. Dismiss closes it.
+    private RedirectToPageResult LandOnIntakeRecord(
+        Guid? open = null, string? compose = null, Guid? mailOperationId = null,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
+        RedirectToPage(ReturnRecordPage, null,
+            new { id = ReturnRecordId, open, compose, mailOperationId, template, rejectionDeleteCaseCorrespondence },
+            ReturnRecordFragment);
 
     /// <summary>
     /// The Case page the dialog was opened from, at the list it was opened
@@ -2420,7 +2515,8 @@ public sealed class MessageModel(
     /// <paramref name="open"/> opened by script; with none, the page alone.
     /// A Triage Case's Correspondence is under its Files tab.
     /// </summary>
-    private RedirectToPageResult LandOnCase(Guid caseId, Guid? open, string? compose, Guid? mailOperationId) =>
+    private RedirectToPageResult LandOnCase(Guid caseId, Guid? open, string? compose, Guid? mailOperationId,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage(
             "/Cases/Details",
             pageHandler: null,
@@ -2430,11 +2526,14 @@ public sealed class MessageModel(
                 section = ReturnCaseSection,
                 open,
                 compose,
-                mailOperationId
+                mailOperationId,
+                template,
+                rejectionDeleteCaseCorrespondence
             },
             fragment: ReturnCaseFragment);
 
-    private RedirectToPageResult LandOnRecord(Guid id, string? compose = null, Guid? mailOperationId = null) =>
+    private RedirectToPageResult LandOnRecord(Guid id, string? compose = null, Guid? mailOperationId = null,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage(new
         {
             id,
@@ -2446,14 +2545,17 @@ public sealed class MessageModel(
             sort = SortRouteValue,
             dir = SortDirectionRouteValue,
             compose,
-            mailOperationId
+            mailOperationId,
+            template,
+            rejectionDeleteCaseCorrespondence
         });
 
     /// <summary>
     /// The Inbox as the operator left it, with <paramref name="open"/> marked
     /// and opened by script; with none, the list alone.
     /// </summary>
-    private RedirectToPageResult LandOnInbox(Guid? open, string? compose, Guid? mailOperationId) =>
+    private RedirectToPageResult LandOnInbox(Guid? open, string? compose, Guid? mailOperationId,
+        string? template = null, bool? rejectionDeleteCaseCorrespondence = null) =>
         RedirectToPage("/Mail/Index", new
         {
             mailbox = MailboxFilter,
@@ -2466,7 +2568,9 @@ public sealed class MessageModel(
             selected = open,
             open,
             compose,
-            mailOperationId
+            mailOperationId,
+            template,
+            rejectionDeleteCaseCorrespondence
         });
 
     /// <summary>The Case or Triage Case a typed Case / PO reference names exactly; null when it names none.</summary>
@@ -2651,7 +2755,7 @@ public sealed class MessageModel(
     // Opened from the Case page that lists it, the message was in no Inbox
     // list, so nothing is stated. Run after the return Case is taken.
     private bool IsOutsideListScope(RetainedMailDetail detail, MailFolderScope listFolder) =>
-        ReturnCase is null
+        ReturnCase is null && ReturnRecord is null
         && (ListDismissed != (detail.Summary.DismissedAtUtc is not null)
             || detail.Folder != listFolder
             || (MailboxFilter is { } mailbox

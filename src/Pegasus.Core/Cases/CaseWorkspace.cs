@@ -485,6 +485,19 @@ public sealed record SaveCaseWorkspaceResult(
 /// </summary>
 public sealed record CaseSessionLease(string Token, DateTimeOffset ExpiresAtUtc);
 
+/// <summary>Reads the committed version of a staff member's own Case save.</summary>
+public sealed class FindCaseWorkspaceSave(ICaseWorkspaceStore store)
+{
+    public Task<long?> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
+        StaffAuthorization.Require(actor, StaffAccessRight.AccessStaffApplication);
+        if (actor.Kind != ActorKind.Staff) return Task.FromResult<long?>(null);
+        return store.FindSaveAsync(caseId, operationKey.Trim(), actor, cancellationToken);
+    }
+}
+
 public interface ICaseWorkspaceStore
 {
     /// <summary>
@@ -496,6 +509,8 @@ public interface ICaseWorkspaceStore
         SaveCaseWorkspaceRequest request,
         CancellationToken cancellationToken,
         IReadOnlyList<SignOffEngineerProfile>? signOffProfiles = null);
+
+    Task<long?> FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken);
 }
 
 public interface ISaveCaseWorkspace

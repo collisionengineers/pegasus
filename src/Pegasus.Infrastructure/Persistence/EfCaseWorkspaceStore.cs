@@ -33,6 +33,19 @@ public sealed class EfCaseWorkspaceStore(
 {
     internal const string EventType = "case_workspace_saved";
 
+    public async Task<long?> FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        return await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey
+                && item.EventType == EventType && item.ActorKind == nameof(ActorKind.Staff)
+                && item.ActorSubjectId == actor.SubjectId)
+            .Select(item => (long?)item.AfterVersion).SingleOrDefaultAsync(cancellationToken);
+    }
+
+
     /// <summary>
     /// The row staff picked from the Mileage source list, or null when the
     /// save is no pick: no line posted (Custom, or no list), or the line the

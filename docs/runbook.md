@@ -773,6 +773,22 @@ dotnet run --project ./scripts/reference-data-loader -- apply `
    correlation id starts `ref04:<batch>:`, which equal the apply report's
    writes.
 
+## Case folder missing in Box
+
+A Case-folder hold means Box confirmed that the recorded Case folder is
+missing or trashed and the approved custody root remains readable. The
+Case's Files section and Health show it; the operations action group receives
+an alert. A 403, timeout, throttling or service error alone is not that proof.
+The hold's committed Case read requires the database's read-committed snapshot
+setting; verify it with the database check in this runbook.
+
+Find the original folder by the Case's recorded Box identity and restore it
+from the trash or move it back beneath the approved root, keeping its name and
+identity. Do not create a replacement. Pegasus checks that same folder at most
+once every ten minutes; after a successful proof it clears the hold and its
+pending filing resumes automatically. There is no manual retry for the hold.
+See [operations](operations.md#monitoring-and-alerts) for alert delivery limits.
+
 ## Approved mailbox estate
 
 Mailbox onboarding is `/Administration/Mailboxes`. Adding a mailbox there is
@@ -953,13 +969,290 @@ Rotating a reader's token keeps its configured `<id>` unchanged; the old token
 is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
 security event.
 
-**Production starts with automatic image intake off.** The order of the
-switch-over is: set each reader's token and restart the Web; untick
-**Automatic image intake** in the WhatsApp panel of Administration ›
-Configuration and save; only then point the readers at production. Chats and
-text flow from the first load; files come only for a chat switched on by
-itself and for a message linked to a Case, until the box is ticked
-([WhatsApp](product/whatsapp.md#retention)). The test instance keeps it on.
+**Production starts with automatic image intake off.** The order of enabling
+production is: store each reader's token in Key Vault and provision the Web
+App with `PEGASUS_WHATSAPP_READERS`; confirm **Automatic image intake** is
+unticked in the WhatsApp panel of Administration › Configuration; only then
+add each office PC's production reader task (`PegasusWhatsAppSyncProduction`)
+beside its existing test task. Chats and text flow from the first load; files
+come only for a chat enabled by itself and for a message linked to a Case,
+until the box is ticked ([WhatsApp](product/whatsapp.md#retention)). The test
+instance keeps automatic image intake on and keeps both of its readers
+running.
+
+### Production readers
+
+Four readers run in all: each office PC (`CEALEX-MAY25` and `CE-LISA-OCT2025`)
+keeps its existing `PegasusWhatsAppSync` task feeding the test instance
+untouched and adds a second task, `PegasusWhatsAppSyncProduction`, for
+production (operator, 14 December 2026: *"Second task per PC, keep test fed
+(Recommended)"*). Two readers on one PC use roughly 600 MiB instead of 300;
+both read the same WhatsApp Desktop database read-only with separate cursors.
+
+Production declares WhatsApp through two optional `azd` inputs in
+`pegasus-prod` (`PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS`,
+both empty by default). When both are empty, Bicep renders zero `WhatsApp__*`
+settings on Web and Worker, release preflight requires no WhatsApp Key Vault
+secrets, and `/api/whatsapp` answers 404.
+
+Because Azure Key Vault secret names allow only `[0-9a-zA-Z-]` (no
+underscores) while App Service setting names disallow hyphens, each reader id
+`<id>` uses lowercase ASCII letters, digits and single internal underscores
+(starting and ending with a letter or digit) and maps to Key Vault secret
+`whatsapp-reader-<id-with-hyphens>-token` in `pegasusprodkv252ow37g` (for
+example `cealex_may25` → `whatsapp-reader-cealex-may25-token` and
+`ce_lisa_oct2025` → `whatsapp-reader-ce-lisa-oct2025-token`). Bicep projects
+each id to `WhatsApp__Readers__<id>__Token` as a Key Vault reference; exact-scope
+`Key Vault Secrets User` grants stay out of Bicep and are assigned per secret to
+`pegasus-prod-web-id-252ow37gij`.
+
+**Which release route carries the inputs.** `Invoke-Release.ps1` provisions
+only as part of a deployable release (it refuses when `main` equals `dev` or
+when the range is promotion-only; there is no stand-alone provision-only route
+today, and `azd provision` is never run by hand). Set the `azd` inputs before
+the next deployable release so its `-Provision` step applies them.
+
+Ordered steps to enable production readers (on operator approval):
+
+1. **[Azure write]** Generate one distinct random bearer token (at least 32
+   bytes) per reader and store it enabled in `pegasusprodkv252ow37g` under
+   `whatsapp-reader-<id-with-hyphens>-token`. Record the secret version ids,
+   never the values.
+2. **[Azure write]** Grant `Key Vault Secrets User` to
+   `pegasus-prod-web-id-252ow37gij` at each secret's exact scope
+   (`<vaultId>/secrets/whatsapp-reader-<id-with-hyphens>-token`).
+3. **[Local azd config]** In the primary checkout, set the reader list (and own
+   numbers if configured) before the deployable release:
+   `azd env set PEGASUS_WHATSAPP_READERS "cealex_may25,ce_lisa_oct2025" -e pegasus-prod`
+   (and optionally `azd env set PEGASUS_WHATSAPP_OWN_NUMBERS "<numbers>" -e pegasus-prod`).
+4. **[Read-only]** Run `pwsh ./scripts/Invoke-Release.ps1` against a deployable
+   candidate on `dev`. Confirm preflight plans `-Provision`, validates each
+   derived secret enabled with its exact-scope grant on
+   `pegasus-prod-web-id-252ow37gij`, and prints the approval request.
+5. **[Azure write]** After operator approval, execute that deployable release
+   with `-Provision`. Confirm `Invoke-ProductionSmoke.ps1` reads every
+   `WhatsApp__Readers__<id>__Token` reference back as `Resolved`.
+6. **[Production check]** Before touching any office PC:
+   - Open production **Administration › Configuration → WhatsApp** and confirm
+     **Automatic image intake** is unticked (if ticked, untick and save).
+   - Open **Administration › Health** and confirm each configured reader row
+     appears (*No recorded activity*).
+   - Call `GET https://pegasus-prod-web-252ow37gij.azurewebsites.net/api/whatsapp/state`
+     with each reader's bearer token and confirm HTTP `200` with both
+     `mediaEligibleChatJids` and `requestedMedia` empty (`[]`).
+7. **[PC write]** Add `PegasusWhatsAppSyncProduction` on one office PC at a
+   time (`CEALEX-MAY25`, then `CE-LISA-OCT2025`) with the commands below; leave
+   each PC's `PegasusWhatsAppSync` test task untouched. After each PC, read
+   back:
+   - `%LOCALAPPDATA%\Pegasus\WhatsApp-Production\sync.log` lines after the last
+     `started` entry (`took in and protected: token`, `sent N parts, M
+     messages`, no `failed:` lines) and confirm `bridge-token.txt` is deleted
+     after 60 seconds.
+   - Production **Administration › Health** (that PC's row healthy, zero
+     decrypt failures), `/WhatsApp` chats populated, and **Image Intake**
+     showing no unwanted bursts.
+   - The existing `PegasusWhatsAppSync` test task still `Running` on that PC
+     and the test instance's **Administration › Health** still showing that
+     PC's row current and receiving.
+8. **[Docs]** Update [operations](operations.md) with the active production and
+   test-instance readers.
+
+#### Per-PC production task and rollback commands
+
+Each PC already holds its own DPAPI-protected `ear_keys.dpapi` and published
+`app\WhatsAppSync.exe` in `%LOCALAPPDATA%\Pegasus\WhatsApp` for its signed-in
+Windows account. Keep that folder and its `PegasusWhatsAppSync` test task
+untouched. Do not re-run `capture-key` during setup. The add block gives
+production its own copy of the program in
+`%LOCALAPPDATA%\Pegasus\WhatsApp-Production\app` and runs
+`PegasusWhatsAppSyncProduction` from that copy with
+`--data-dir "%LOCALAPPDATA%\Pegasus\WhatsApp-Production"`, holding its own
+`sync.lock`, cursor (`cursor.json.gz`), `pending-media.json`, `sync.log`,
+production token (`bridge-token.dpapi`), and a copy of that PC's
+`ear_keys.dpapi` for the same Windows user. It is registered directly with
+`Register-ScheduledTask` (using `New-ScheduledTaskSettingsSet -Disable` and
+the same triggers, principal and remaining settings as
+`Register-WhatsAppSyncTask.ps1` in `collision-packages`, which registers only
+the single standard `PegasusWhatsAppSync` task without `--data-dir`).
+
+**First load vs start from now.** On a fresh machine,
+`%LOCALAPPDATA%\Pegasus\WhatsApp-Production` starts with no `cursor.json.gz`,
+so the production task's first run sends the full chat, group and identity
+directory plus up to 14 days of messages (`--bootstrap-days` 1–14, default 14).
+To start from now instead (only if the operator explicitly chooses so), set
+`$startFromNow = $true` at the top of the add block so it copies
+`cursor.json.gz` from `%LOCALAPPDATA%\Pegasus\WhatsApp` into `$prodDir` before
+registering and starting (starting from a copied cursor omits unchanged chats
+and identities from production's directory until they next change). Note that
+rolling back keeps `WhatsApp-Production`'s `cursor.json.gz`,
+`pending-media.json`, `sync.log`, `ear_keys.dpapi` and `app`, so a later
+re-add resumes from that kept cursor rather than replaying 14 days unless you
+delete `cursor.json.gz` first.
+
+**If WhatsApp Desktop's key is re-captured later.** `capture-key` writes only
+to the data folder it is given (normally the test folder). Whenever
+`capture-key` is re-run for `%LOCALAPPDATA%\Pegasus\WhatsApp`, copy
+`ear_keys.dpapi` to `%LOCALAPPDATA%\Pegasus\WhatsApp-Production` again
+(disable and stop `PegasusWhatsAppSyncProduction`, copy `ear_keys.dpapi`, then
+enable and start `PegasusWhatsAppSyncProduction`), or production will fail to
+decrypt new messages.
+
+Add the production task on one PC (run as its signed-in Windows account; the
+block prompts for that PC's production reader token with
+`Read-Host -AsSecureString` so the token is never pasted into the block text
+or PowerShell command history, and refuses any token under 32 characters).
+Wrapped in `& { ... }` so pasting line by line
+stops the whole block on any error: it refuses if
+`PegasusWhatsAppSyncProduction` already exists or if the existing `app` or
+`ear_keys.dpapi` is missing, copies `app` (removing
+`Register-WhatsAppSyncTask.ps1` from the production copy, because running it
+from there registers the default `PegasusWhatsAppSync` task with `-Force` and
+no `--data-dir` and would re-point the test task to production) and
+`ear_keys.dpapi` into
+`WhatsApp-Production`, registers the task **disabled** (`-Disable`), checks
+both the program path and the `--server` / `--data-dir` arguments, writes
+`bridge-token.txt` inside the `try` only after every check passes, and enables
+and starts the task inside the same `try`. On any failure, the `catch` block
+disables and stops `PegasusWhatsAppSyncProduction` and deletes
+`bridge-token.txt`; if the task was already registered before the failure, run
+the rollback block first to unregister it before retrying:
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $taskName = 'PegasusWhatsAppSyncProduction'
+    $testDir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
+    $prodDir = "$env:LOCALAPPDATA\Pegasus\WhatsApp-Production"
+    $prodServer = 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/'
+    $startFromNow = $false
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        throw "Refusing to overwrite existing scheduled task '$taskName'. Run the rollback block first if retrying."
+    }
+    $testApp = Join-Path $testDir 'app'
+    if (-not (Test-Path -LiteralPath (Join-Path $testApp 'WhatsAppSync.exe'))) {
+        throw "Existing reader program not found under '$testApp'."
+    }
+    $testKey = Join-Path $testDir 'ear_keys.dpapi'
+    if (-not (Test-Path -LiteralPath $testKey)) {
+        throw "Existing key ring not found at '$testKey'; capture-key must stay intact in the test data dir."
+    }
+    if ($startFromNow -and -not (Test-Path -LiteralPath (Join-Path $testDir 'cursor.json.gz'))) {
+        throw "Start-from-now requested, but no test cursor found at '$testDir\cursor.json.gz'."
+    }
+    $secureToken = Read-Host -Prompt 'Production reader token' -AsSecureString
+    $token = (New-Object System.Net.NetworkCredential('', $secureToken)).Password
+    $secureToken.Dispose()
+    if ([string]::IsNullOrWhiteSpace($token) -or $token.Trim().Length -lt 32) {
+        throw 'Production reader token must be at least 32 characters (check that the full token was pasted).'
+    }
+    New-Item -ItemType Directory -Force -Path $prodDir | Out-Null
+    $prodApp = Join-Path $prodDir 'app'
+    if (Test-Path -LiteralPath $prodApp) { Remove-Item -LiteralPath $prodApp -Recurse -Force }
+    Copy-Item -LiteralPath $testApp -Destination $prodApp -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $prodApp 'Register-WhatsAppSyncTask.ps1') -Force -ErrorAction SilentlyContinue
+    $program = (Resolve-Path -LiteralPath (Join-Path $prodApp 'WhatsAppSync.exe')).ProviderPath
+    Copy-Item -LiteralPath $testKey -Destination (Join-Path $prodDir 'ear_keys.dpapi') -Force
+    if ($startFromNow) {
+        Copy-Item -LiteralPath (Join-Path $testDir 'cursor.json.gz') -Destination (Join-Path $prodDir 'cursor.json.gz') -Force
+    }
+    $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $program `
+        -Argument "sync --server $prodServer --data-dir `"$prodDir`"" `
+        -WorkingDirectory (Split-Path -Parent $program)
+    $triggers = @(
+        (New-ScheduledTaskTrigger -AtLogOn -User $user),
+        (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5))
+    )
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -Disable -Hidden -StartWhenAvailable -MultipleInstances IgnoreNew `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd `
+        -ExecutionTimeLimit ([TimeSpan]::Zero)
+    $tokenPath = Join-Path $prodDir 'bridge-token.txt'
+    try {
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers `
+            -Principal $principal -Settings $settings | Out-Null
+        $task = Get-ScheduledTask -TaskName $taskName
+        $execText = ($task.Actions | ForEach-Object { $_.Execute }) -join ' '
+        $argsText = ($task.Actions | ForEach-Object { $_.Arguments }) -join ' '
+        if ($execText -ne $program -or $argsText -notlike "*--server $prodServer*" -or $argsText -notlike "*--data-dir `"$prodDir`"*") {
+            throw "Task action does not match production program, server and data dir: $execText $argsText"
+        }
+        Set-Content -LiteralPath $tokenPath -Value $token -NoNewline -Encoding ascii
+        $token = $null
+        Enable-ScheduledTask -TaskName $taskName | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+    }
+    catch {
+        $token = $null
+        Disable-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    Get-ScheduledTask -TaskName $taskName, PegasusWhatsAppSync |
+        Select-Object TaskName, State, @{n='Exe';e={$_.Actions.Execute}}, @{n='Args';e={$_.Actions.Arguments}}
+    if (Test-Path -LiteralPath (Join-Path $prodDir 'sync.log')) {
+        Get-Content -LiteralPath (Join-Path $prodDir 'sync.log') -Tail 25
+    }
+}
+```
+
+Wait 60 seconds and check:
+- `Test-Path -LiteralPath "$env:LOCALAPPDATA\Pegasus\WhatsApp-Production\bridge-token.txt"`
+  (expect `False` once the reader's 60-second import tick takes it in; if it is
+  still `True`, run the rollback block below so no plain-text token remains on
+  disk).
+- In `%LOCALAPPDATA%\Pegasus\WhatsApp-Production\sync.log`, inspect the lines
+  after the last `started` entry: expect `took in and protected: token`,
+  `sent N parts, M messages`, and no `failed:` lines.
+- On production **Administration › Health**, confirm that PC's row is healthy
+  with zero decrypt failures.
+- Confirm `PegasusWhatsAppSync` is still `Running` on the PC and the test
+  instance's **Administration › Health** still shows that PC's row current and
+  receiving.
+
+Roll back production on one PC (disables and stops
+`PegasusWhatsAppSyncProduction` only, removes both token files from
+`%LOCALAPPDATA%\Pegasus\WhatsApp-Production` and verifies neither remains, then
+unregisters `PegasusWhatsAppSyncProduction` so a failed token deletion leaves
+the task disabled and lets rollback be run again; keeps
+`cursor.json.gz`, `pending-media.json`, `sync.log`, `ear_keys.dpapi` and `app`
+in place; the test task `PegasusWhatsAppSync` keeps running throughout):
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $taskName = 'PegasusWhatsAppSyncProduction'
+    $prodDir = "$env:LOCALAPPDATA\Pegasus\WhatsApp-Production"
+    if (-not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
+        throw "Refusing rollback: scheduled task '$taskName' does not exist."
+    }
+    Disable-ScheduledTask -TaskName $taskName | Out-Null
+    Stop-ScheduledTask -TaskName $taskName
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
+        if ((Get-Date) -gt $deadline) {
+            throw "Task '$taskName' is still running; stop it before continuing."
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    foreach ($f in 'bridge-token.txt', 'bridge-token.dpapi') {
+        $p = Join-Path $prodDir $f
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+        if (Test-Path -LiteralPath $p) { throw "Token file still present after rollback: '$p'." }
+    }
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    Get-ScheduledTask -TaskName PegasusWhatsAppSync |
+        Select-Object TaskName, State, @{n='Exe';e={$_.Actions.Execute}}, @{n='Args';e={$_.Actions.Arguments}}
+}
+```
+
+Removing the production tasks stops ingestion into production immediately while
+leaving the test instance fed. To turn production's `/api/whatsapp` endpoints
+off again as well, clear the input
+(`azd env set PEGASUS_WHATSAPP_READERS "" -e pegasus-prod`) so the next
+deployable release with `-Provision` drops `WhatsApp__Readers__*` (there is no
+stand-alone provision-only command today; already-ingested rows remain stored).
 
 ### The reader on an office PC
 
@@ -968,13 +1261,16 @@ can each run a reader. Each has its own `<id>` and token, and Pegasus stores
 what they send once: a message by its provider id, a file by its SHA-256.
 
 The reader is `WhatsAppSync.exe`, built from `tools/WhatsAppReader.Cli` in
-the `collision-packages` repository; the publish, update and remove commands
-are in that repository's `src/CollisionEngineers.WhatsAppReader/README.md`. It runs with no window as the scheduled task
-`PegasusWhatsAppSync`, in the Windows account that is signed in and running
-WhatsApp Desktop. Everything it keeps is in
-`%LOCALAPPDATA%\Pegasus\WhatsApp`: the program in `app`, the token and the
-key ring protected for that account, its position (`cursor.json.gz`) and
-`sync.log`, which holds counts and outcomes only.
+the `collision-packages` repository; the single-task publish, update and remove
+commands are in that repository's `src/CollisionEngineers.WhatsAppReader/README.md`.
+It runs with no window in the Windows account that is signed in and running
+WhatsApp Desktop. Each reader copy keeps everything in its own folder —
+`%LOCALAPPDATA%\Pegasus\WhatsApp` for the test task (`PegasusWhatsAppSync`) and
+`%LOCALAPPDATA%\Pegasus\WhatsApp-Production` for the production task
+(`PegasusWhatsAppSyncProduction`) — including its own `app` copy of
+`WhatsAppSync.exe`, its token and key ring protected for that account, its
+position (`cursor.json.gz`), `pending-media.json`, `sync.lock` and `sync.log`,
+which holds counts and outcomes only.
 
 - **Install.** Publish into `app`, put `bridge-token.txt` (the token alone)
   and `ear_key.json` (that PC's key file) in the folder, and run
@@ -985,12 +1281,33 @@ key ring protected for that account, its position (`cursor.json.gz`) and
   self-contained publish made on another machine
   (`dotnet publish … -r win-x64 --self-contained true -p:Windowless=true`,
   which builds on Linux too) and copied into `app`.
+- **Update and remove with two copies on one PC.** Update one copy at a time:
+  disable and stop only that copy's task (`PegasusWhatsAppSync` or
+  `PegasusWhatsAppSyncProduction`), wait until that task's `State` is no longer
+  `Running` (do not wait on `Get-Process -Name WhatsAppSync` or `Wait-Process`,
+  which see both readers), replace only that copy's `app` folder (for
+  `WhatsApp-Production\app`, delete `Register-WhatsAppSyncTask.ps1` afterwards
+  so it cannot be run from there and re-point `PegasusWhatsAppSync`), then
+  enable and start it again. The test update never touches `WhatsApp-Production`
+  and the production update never touches `WhatsApp`, so a new build can be
+  proved on the test reader first. Removing one copy unregisters only that
+  copy's task and deletes only that copy's folder.
+  `Register-WhatsAppSyncTask.ps1 -Start` waits on every `WhatsAppSync` process
+  on the machine, so if re-registering the test task with `-Start`, disable and
+  stop `PegasusWhatsAppSyncProduction` first (and enable and start it
+  afterwards, because a stop alone lasts only until the next five-minute
+  offer); or omit `-Start`, then stop `PegasusWhatsAppSync`, wait until its
+  `State` is no longer `Running`, and run
+  `Start-ScheduledTask -TaskName PegasusWhatsAppSync`.
 - **The key is each PC's own.** WhatsApp Desktop's key differs between PCs
   signed in to the same account: another PC's key file loads and decrypts
   nothing, and `check` counts every message as a decrypt failure. Capture it
   on the PC itself with the reader's `capture-key`, while WhatsApp Desktop is
   open with its window. `check` with that key reads healthy before the reader
-  is registered.
+  is registered. Whenever `capture-key` is re-run for the test folder, copy
+  `ear_keys.dpapi` to `WhatsApp-Production` again (disable and stop
+  `PegasusWhatsAppSyncProduction`, copy `ear_keys.dpapi`, then enable and start
+  it), or production fails to decrypt new messages.
 - **WhatsApp Desktop must be open, not only running.** After a restart
   Windows starts WhatsApp's background process (`WhatsApp.Root.exe` with
   `/nowindow`) without its window. That process holds no key and writes no
@@ -1000,7 +1317,9 @@ key ring protected for that account, its position (`cursor.json.gz`) and
 - **The PC stays on and signed in.** The reader runs only while its Windows
   account is logged on. A scheduled shutdown, or a restart for Windows Update
   that nobody signs in after, stops it until the next log-on.
-- **A new token** is a new `bridge-token.txt` dropped in the folder.
+- **A new token** is a new `bridge-token.txt` dropped in that reader's own
+  folder (`%LOCALAPPDATA%\Pegasus\WhatsApp` for test,
+  `%LOCALAPPDATA%\Pegasus\WhatsApp-Production` for production).
 - **Starts.** The task starts the reader at log-on and, while that account
   is logged on, offers a start every five minutes, so a reader that has
   ended is running again within five minutes. While Pegasus does not answer
@@ -1008,7 +1327,8 @@ key ring protected for that account, its position (`cursor.json.gz`) and
   again after 5, 15 and then every 60 seconds; a refused batch is held, not
   dropped.
 - **Stop.** `Disable-ScheduledTask -TaskName PegasusWhatsAppSync`, then
-  `Stop-ScheduledTask -TaskName PegasusWhatsAppSync`. Stopping alone lasts
+  `Stop-ScheduledTask -TaskName PegasusWhatsAppSync` (or `-TaskName
+  PegasusWhatsAppSyncProduction` for the production task). Stopping alone lasts
   until the next offer.
 - **Send the first load again.** Disable and stop the task, delete
   `cursor.json.gz`, enable and start it. The reader sends the directory and
@@ -1103,6 +1423,8 @@ running classifier to be `Resolved`.
 | `GLASS_REPAIR_PROFILE_ID` | The numeric repair-estimate profile new estimates start against; `4063` for the current account. No default. |
 | `EXPERIAN_BASE_URI`, `EXPERIAN_TOKEN_URI` | Experian's API root and OAuth2 token endpoint, HTTPS on an `experian.com` host, as Experian supplies them. No default. |
 | `PEGASUS_PHOTO_LINK_TEXT_FROM` | The SMS-enabled UK mobile number, in E.164, bought by hand on the `pegasus-prod-acs-` Communication Services resource; photo-link texts are sent from it. Empty (the default) leaves texting unavailable. |
+| `PEGASUS_WHATSAPP_READERS` | Comma-separated office PC WhatsApp reader ids (for example `cealex_may25,ce_lisa_oct2025`). Each id projects to `WhatsApp__Readers__<id>__Token` referencing Key Vault secret `whatsapp-reader-<id-with-hyphens>-token` on the Web App. Empty (the default) renders no reader settings, requires no Key Vault secrets and leaves WhatsApp off. |
+| `PEGASUS_WHATSAPP_OWN_NUMBERS` | Optional comma- or semicolon-separated Collision Engineers own phone numbers for WhatsApp, projected to `WhatsApp__OwnNumbers` on both Web and Worker. Default empty. |
 | `ANTHROPIC_API_KEY_SECRET_URI` | Versioned secret URI of the classifier's Anthropic key. The classifier identity reads it, and the Automation client secret, through grants at each secret's scope. No default. |
 
 Bicep gives the Web App the vault origin and the indexed certificate URI

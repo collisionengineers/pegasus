@@ -549,6 +549,12 @@ public sealed class EfIntakeWorkStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (terminal)
+        {
+            var stageId = await context.IntakeWorkItems.Where(work => work.Id == workItemId)
+                .Select(work => work.StagedReceiptId).SingleAsync(cancellationToken);
+            await ReleaseAbandonedAsync(context, stageId, dueAtUtc, cancellationToken);
+        }
         var item = await Locked(context, workItemId).SingleOrDefaultAsync(
             candidate => candidate.LeaseToken == leaseToken,
             cancellationToken)
@@ -840,6 +846,10 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // Probe and lock the destination before changing the work row.
+        // Losing the conditional update rolls back the whole release.
+        await ReleaseAbandonedAsync(context, stagedReceiptId, failedAtUtc, cancellationToken);
         var changed = await context.IntakeWorkItems
             .Where(item => item.StagedReceiptId == stagedReceiptId
                 && item.State != "completed"
@@ -858,6 +868,12 @@ public sealed class EfIntakeWorkStore(
         {
             throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
         }
+        if (changed == 0)
+        {
+            return;
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<int> RecoverInterruptedWorkAsync(
@@ -892,7 +908,14 @@ public sealed class EfIntakeWorkStore(
                     $"Unknown recoverable intake work state '{candidate.State}'.")
             };
             var failureCode = terminal ? "processing_lease_expired" : null;
-            recovered += await context.IntakeWorkItems
+            await using var transaction = terminal
+                ? await context.Database.BeginReadCommittedAsync(cancellationToken)
+                : null;
+            if (terminal)
+            {
+                await ReleaseAbandonedAsync(context, candidate.StagedReceiptId, nowUtc, cancellationToken);
+            }
+            var changed = await context.IntakeWorkItems
                 .Where(item => item.Id == candidate.Id
                     && item.State == candidate.State
                     && item.AttemptCount == candidate.AttemptCount
@@ -907,6 +930,18 @@ public sealed class EfIntakeWorkStore(
                         .SetProperty(item => item.LeaseToken, (string?)null)
                         .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null),
                     cancellationToken);
+            if (transaction is not null)
+            {
+                if (changed == 0)
+                {
+                    context.ChangeTracker.Clear();
+                    continue;
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                context.ChangeTracker.Clear();
+            }
+            recovered += changed;
         }
 
         return recovered;
@@ -1169,6 +1204,7 @@ public sealed class EfIntakeWorkStore(
             .Take(maximumItems)
             .Select(item => new RecoveryCandidate(
                 item.Id,
+                item.StagedReceiptId,
                 item.State,
                 item.AttemptCount,
                 item.LeaseToken,
@@ -1179,6 +1215,7 @@ public sealed class EfIntakeWorkStore(
 
     private readonly record struct RecoveryCandidate(
         Guid Id,
+        Guid StagedReceiptId,
         string State,
         int AttemptCount,
         string? LeaseToken,
@@ -1237,12 +1274,82 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var item = await context.IntakeWorkItems.SingleOrDefaultAsync(item =>
-            item.Id == workItemId && item.LeaseToken == leaseToken,
-            cancellationToken)
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var current = await context.IntakeWorkItems.Where(item => item.Id == workItemId && item.LeaseToken == leaseToken)
+            .Select(item => new
+            {
+                Work = item,
+                UnusedCaseId = context.Set<CaseImageFilingEntity>().Where(row =>
+                    row.StagedReceiptId == item.StagedReceiptId && row.OwnsHash && row.VersionId == null
+                    && !context.IntakeManualAssociations.Any(link => link.IntakeReceiptId == item.ProcessedReceiptId
+                        && link.IsActive && link.CaseId == row.CaseId))
+                    .Select(row => (Guid?)row.CaseId).FirstOrDefault()
+            }).SingleOrDefaultAsync(cancellationToken)
             ?? throw new InvalidOperationException("The intake work item lease was lost before its state could be persisted.");
-        update(item);
+        update(current.Work);
+        if (current.UnusedCaseId is { } caseId)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+            await ReleaseUnusedRosterAsync(context, caseId, current.Work.StagedReceiptId,
+                current.Work.CompletedAtUtc!.Value, cancellationToken);
+        }
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task ReleaseAbandonedAsync(PegasusDbContext context, Guid stageId,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // A failure before receipt creation can leave the declared roster.
+        // A later one can also leave the receipt's own unbound photographs.
+        var work = await context.IntakeWorkItems.Where(row => row.StagedReceiptId == stageId)
+            .Select(row => new
+            {
+                row.ProcessedReceiptId,
+                Destination = context.IntakeManualAssociations
+                    .Where(link => link.IntakeReceiptId == row.ProcessedReceiptId && link.IsActive)
+                    .Select(link => (Guid?)link.CaseId).FirstOrDefault(),
+                UnusedCaseId = context.Set<CaseImageFilingEntity>().Where(filing =>
+                    filing.StagedReceiptId == stageId && filing.OwnsHash && filing.VersionId == null)
+                    .Select(filing => (Guid?)filing.CaseId).FirstOrDefault()
+            }).SingleOrDefaultAsync(cancellationToken);
+        if (work is null)
+        {
+            return;
+        }
+        // A declared upload can have moved. Take both destinations in
+        // the same order even for two uploads moving in opposite directions.
+        if (work.UnusedCaseId is { } declared && declared != work.Destination)
+        {
+            if (work.Destination is { } target && target.CompareTo(declared) < 0)
+            {
+                await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, target, cancellationToken);
+            }
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, declared, cancellationToken);
+        }
+        if (work.ProcessedReceiptId is { } receiptId && work.Destination is { } caseId)
+        {
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(context, caseId, receiptId, now, cancellationToken);
+        }
+        if (work.UnusedCaseId is { } unused && unused != work.Destination)
+        {
+            await ReleaseUnusedRosterAsync(context, unused, stageId, now, cancellationToken);
+        }
+    }
+
+    private static async Task ReleaseUnusedRosterAsync(PegasusDbContext context, Guid caseId, Guid stageId,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // The probe can precede a version binding or a link. Only track
+        // owners still unbound and unused under the destination lock.
+        var unused = await context.Set<CaseImageFilingEntity>().Where(row =>
+            row.CaseId == caseId && row.StagedReceiptId == stageId && row.OwnsHash && row.VersionId == null
+            && !context.IntakeWorkItems.Any(work => work.StagedReceiptId == stageId
+                && context.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId
+                    && link.IsActive && link.CaseId == caseId)))
+            .ToArrayAsync(cancellationToken);
+        await EfDocumentCustodyStore.ReleaseAsync(context, caseId, unused,
+            unused.Select(row => row.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase), now, cancellationToken);
     }
 
     private sealed record SettlementIdentity(

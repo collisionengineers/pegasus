@@ -64,6 +64,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/EfGlassRepairEstimateSessionStore.cs", 2, "Reads a session's recorded owner back by kind."),
         ("Pegasus.Infrastructure/Persistence/EfImageIntakeStore.cs", 1, "Reads a recorded actor back by kind."),
         ("Pegasus.Infrastructure/Persistence/EfIntakeAllocationStore.cs", 1, "Reads a recorded actor back by kind."),
+        ("Pegasus.Infrastructure/Persistence/EfIntakeMutationStore.cs", 2, "Identifies links made by Automation or a staff connector and records their duplicate pictures before the Worker files. Staff using Upload keep the per-picture override."),
         ("Pegasus.Infrastructure/Persistence/EfManualCaseCreationStore.cs", 1, "The history reason by kind; a member of staff's Case is created by staff."),
         ("Pegasus.Infrastructure/Persistence/EfPhotoCaptureCaseWriter.cs", 2, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/EfPhotoCaptureQueries.cs", 1, "Reads a recorded actor back by kind."),

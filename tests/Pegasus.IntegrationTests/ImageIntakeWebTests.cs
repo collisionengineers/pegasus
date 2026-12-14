@@ -26,6 +26,39 @@ namespace Pegasus.IntegrationTests;
 
 public sealed class ImageIntakeWebTests
 {
+    private static readonly string[] ProtectedRecordActions = ["AddNote", "WhatsAppTab"];
+
+    [Theory]
+    [InlineData("VehicleImages")]
+    [InlineData("Unidentified")]
+    public async Task ARecordNoteNeedsAntiforgeryAndBothNoteAndChatRequireCasework(string page)
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var address = $"/{page}/{Guid.NewGuid():D}";
+        foreach (var action in ProtectedRecordActions)
+        {
+            var method = action == "AddNote" ? HttpMethod.Post : HttpMethod.Get;
+            var route = $"{address}?handler={action}";
+            using var anonymousRequest = new HttpRequestMessage(method, route);
+            anonymousRequest.Headers.Add("X-Test-Anonymous", "1");
+            using var anonymous = await client.SendAsync(anonymousRequest);
+            Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+            Assert.Contains("/Account/SignIn", anonymous.Headers.Location!.OriginalString, StringComparison.Ordinal);
+            using var rolelessRequest = new HttpRequestMessage(method, route);
+            rolelessRequest.Headers.Add("X-Test-Roleless", "1");
+            using var roleless = await client.SendAsync(rolelessRequest);
+            Assert.Equal(HttpStatusCode.Forbidden, roleless.StatusCode);
+        }
+
+        using var missing = await client.PostAsync(address + "?handler=AddNote",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["note"] = "This must not be saved.", ["operationKey"] = Guid.NewGuid().ToString("N")
+            }));
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    }
+
     [Fact]
     public async Task StaffRegistersAnImageOnlyReceiptAndFindsItEverywhere()
     {
@@ -89,7 +122,7 @@ public sealed class ImageIntakeWebTests
             .GetByOriginReceiptAsync(receiptId, CancellationToken.None);
         var imageIntakePage = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail!.Record.Id:D}");
         Assert.Contains("AB12CDE-01", imageIntakePage);
-        Assert.Contains("awaiting definitive instruction", imageIntakePage);
+        Assert.Contains("Awaiting definitive instruction", imageIntakePage);
         Assert.Equal($"/Cases?tab=unassigned&selected={detail.Record.Id:D}", BackToCasesHref(imageIntakePage));
         // The attach decision lives on the Cases list; the original file opens
         // through the kept source route.
@@ -197,8 +230,27 @@ public sealed class ImageIntakeWebTests
         Assert.Contains("<dt>Image Source</dt>", page, StringComparison.Ordinal);
         Assert.Contains("data-image-source=\"contact\"", page, StringComparison.Ordinal);
         Assert.Contains("data-image-suggested-principal=\"QDOS\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-image-suggested-principal=\"QDOS\">QDOS</dd>", page, StringComparison.Ordinal);
+        Assert.Contains("data-case-whatsapp-host", page, StringComparison.Ordinal);
+        var feed = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}?handler=WhatsAppTab");
+        Assert.Contains("data-case-wa-msg=", feed, StringComparison.Ordinal);
+        Assert.Contains("Oakwood Repairs", feed, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-unlink", feed, StringComparison.Ordinal);
         Assert.Contains("Oakwood Repairs · Sam", page, StringComparison.Ordinal);
         Assert.DoesNotContain("No confirmed contact", page, StringComparison.Ordinal);
+
+        // The same receipt with the bridge unavailable, or its anchor now
+        // revoked, has no readable count. Neither means a known zero.
+        using var disabled = IntakeWebDriver.CreateClient(baseFactory);
+        var withoutChannel = await IntakeWebDriver.GetHtmlAsync(disabled, $"/VehicleImages/{recordId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", withoutChannel, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", withoutChannel, StringComparison.Ordinal);
+        await using var db = await (await baseFactory.DatabaseAsync).CreateContextAsync();
+        await db.Set<RetainedWhatsAppMessageEntity>().Where(message => message.ProviderMessageId == "m-source")
+            .ExecuteUpdateAsync(update => update.SetProperty(message => message.RevokedAtUtc, at.AddMinutes(1)));
+        var withoutAnchor = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", withoutAnchor, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", withoutAnchor, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -248,6 +300,8 @@ public sealed class ImageIntakeWebTests
                 var sixToken = WhatsAppBurstIntake.GroupToken(firstIds["m-six"]);
                 foreach (var (recordId, token) in new[] { (three, threeToken), (six, sixToken) })
                 {
+                    await context.Database.ExecuteSqlAsync(
+                        $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = (SELECT OriginReceiptId FROM ImageIntakes WHERE Id = {recordId})");
                     await context.Database.ExecuteSqlAsync(
                         $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {recordId}");
                 }
@@ -370,6 +424,10 @@ public sealed class ImageIntakeWebTests
             var open = Assert.IsType<Pegasus.Core.Intake.Unidentified.UnidentifiedItem>(item);
             Assert.Equal(Pegasus.Core.Intake.Unidentified.UnidentifiedState.Open, open.State);
             unidentifiedId = open.Id;
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await scope.ServiceProvider.GetRequiredService<IIntakeRecordTimelineStore>().AddAsync(
+                new(IntakeRecord.Unidentified(open.Id), actor, "before-register", "Both photographs came from the garage."),
+                IntakeWebApplicationFactory.FixedUtcNow, CancellationToken.None);
         }
 
         var detailsBefore = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{unidentifiedId:D}");
@@ -427,6 +485,12 @@ public sealed class ImageIntakeWebTests
                 Pegasus.Core.Intake.Unidentified.UnidentifiedResolutionTargetKind.ImageIntake,
                 item.ResolutionTargetKind);
             Assert.Equal(recordId.ToString("N"), item.ResolutionTargetId);
+            var sourceNotes = await scope.ServiceProvider.GetRequiredService<IIntakeRecordTimelineStore>()
+                .ListNotesAsync(IntakeRecord.VehicleImages(recordId), 1, CancellationToken.None);
+            var note = Assert.Single(sourceNotes.Items);
+            Assert.Equal(unidentifiedId, note.UnidentifiedItemId);
+            Assert.Equal(item.Reference, note.UnidentifiedReference);
+            Assert.Equal("Both photographs came from the garage.", note.Reason);
         }
 
         var search = await IntakeWebDriver.GetHtmlAsync(client, "/Search?registration=AB12CDE&kind=images");
@@ -906,11 +970,29 @@ public sealed class ImageIntakeWebTests
         var imageIntakeId = await RegisterImageIntakeForPrincipalAsync(factory, client);
 
         var initial = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
+        foreach (var tab in new[] { "files", "correspondence", "notes", "history" })
+        {
+            Assert.Contains($"data-file-tab=\"{tab}\"", initial, StringComparison.Ordinal);
+            Assert.Contains($"data-file-tab-panel=\"{tab}\"", initial, StringComparison.Ordinal);
+        }
+        Assert.Contains("data-record-note-form", initial, StringComparison.Ordinal);
+        Assert.Contains("maxlength=\"2000\"", initial, StringComparison.Ordinal);
+        using var posted = await client.PostAsync(
+            $"/VehicleImages/{imageIntakeId:D}?handler=AddNote",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client),
+                ["operationKey"] = Guid.NewGuid().ToString("N"),
+                ["note"] = "Please confirm the Principal."
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Equal($"/VehicleImages/{imageIntakeId:D}#record-notes", posted.Headers.Location?.OriginalString);
         AssertPrincipalFact(initial, "Not known");
         Assert.Contains("Edit record", initial, StringComparison.Ordinal);
         Assert.DoesNotContain($"value=\"{alpha:D}\"", initial, StringComparison.Ordinal);
 
         var edit = await ClaimEditAsync(factory, client, imageIntakeId);
+        Assert.Contains("Please confirm the Principal.", edit.Html, StringComparison.Ordinal);
         Assert.Contains($"value=\"{alpha:D}\"", edit.Html, StringComparison.Ordinal);
         Assert.Contains($"value=\"{beta:D}\"", edit.Html, StringComparison.Ordinal);
         Assert.DoesNotContain($"value=\"{retired:D}\"", edit.Html, StringComparison.Ordinal);
@@ -981,6 +1063,7 @@ public sealed class ImageIntakeWebTests
         Assert.Contains("AB12CDX", after, StringComparison.Ordinal);
         Assert.Contains("AB12CDE-01", after, StringComparison.Ordinal);
         Assert.Contains("Registration corrected from AB12CDE to AB12CDX.", after, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(after, "Registration corrected"));
     }
 
     /// <summary>

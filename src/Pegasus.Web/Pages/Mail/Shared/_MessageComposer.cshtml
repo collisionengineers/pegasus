@@ -76,10 +76,14 @@
         @if (Model.OffersMarkQueryDone)
         {
             <label class="choice"><input type="checkbox" name="MarkQueryDone" value="true" checked="@Model.MarkQueryDone" data-mark-query-done /><span>@OperatorLabels.StaffMail.MarkQueryDone</span></label>
-            @* Offered exactly where Mark query done is. A plain input, not
-               bound to what was posted, so it is unticked on every open and after
-               a refused send. *@
-            <label class="choice"><input type="checkbox" name="DeleteCaseCorrespondence" value="true" data-delete-case-correspondence /><span>@OperatorLabels.StaffMail.DeleteCaseCorrespondence</span></label>
+        }
+        @if (Model.OffersMarkQueryDone || Model.IsRejectionInstructionReply)
+        {
+            <label class="choice"><input type="checkbox" name="DeleteCaseCorrespondence" value="true" checked="@(Model.IsRejectionInstructionReply && Model.DeleteCaseCorrespondence)" data-delete-case-correspondence /><span>@OperatorLabels.StaffMail.DeleteCaseCorrespondence</span></label>
+        }
+        else if (Model.Template == "CaseRejection" && Model.CorrespondenceMode == "reply")
+        {
+            <input type="hidden" name="DeleteCaseCorrespondence" value="@Model.DeleteCaseCorrespondence.ToString().ToLowerInvariant()" />
         }
     </text>;
     var routeValues = new
@@ -92,6 +96,8 @@
         queue = Model.QueueFilter,
         sort = Model.SortRouteValue,
         dir = Model.SortDirectionRouteValue,
+        returnImages = Model.ReturnRecord?.ImageIntakeId,
+        returnItem = Model.ReturnRecord?.UnidentifiedItemId,
         returnCase = Model.ReturnCase,
         returnSection = Model.ReturnSectionRouteValue,
     };
@@ -110,6 +116,15 @@
     {
         @* Opened from a Case page, the send returns there. *@
         hidden.Add(new("returnCase", returnCaseId.ToString("D")));
+        hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
+    }
+    if (Model.Template is not null)
+    {
+        hidden.Add(new("template", Model.Template));
+    }
+    if (Model.ReturnRecord is { } record)
+    {
+        hidden.Add(new(record.ImageIntakeId.HasValue ? "returnImages" : "returnItem", Model.ReturnRecordId?.ToString("D")));
         hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
     }
     hidden.Add(new(nameof(Model.CorrespondenceOperationKey), Model.CorrespondenceOperationKey));

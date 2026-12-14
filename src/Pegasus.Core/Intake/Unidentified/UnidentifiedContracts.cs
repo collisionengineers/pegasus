@@ -662,6 +662,14 @@ public static class UnidentifiedValidation
 
     public static void RequireDetail(string value) => RequireText(value, MaximumDetailLength, nameof(value));
 
+    public static void RequireOpen(UnidentifiedState state)
+    {
+        if (state != UnidentifiedState.Open)
+        {
+            throw new UnidentifiedVersionConflictException();
+        }
+    }
+
     private static void RequireOperation(string value) => RequireText(value, MaximumOperationKeyLength, nameof(value));
 
     private static void RequireActorForRegistration(ActionActor actor)

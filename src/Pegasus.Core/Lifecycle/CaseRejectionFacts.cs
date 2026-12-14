@@ -26,6 +26,14 @@ public sealed record CaseRejectionFacts(
     string? PrincipalName,
     string? Reason)
 {
+    /// <summary>Whether this is a rejected Case's reply to its own instruction.</summary>
+    public static bool IsInstructionReply(CaseHeader? details, StaffMailComposeMode mode,
+        Guid? messageId, CaseInstructionEmail? instruction) =>
+        details?.Workflow.State == CaseLifecycleState.CollisionEngineersRejected
+        && mode == StaffMailComposeMode.Reply
+        && messageId is { } id
+        && instruction?.RetainedMessageId == id;
+
     /// <summary>The placeholder values this Case supplies, by placeholder name.</summary>
     public IReadOnlyDictionary<string, string?> Values() =>
         new Dictionary<string, string?>(StringComparer.Ordinal)

@@ -38,6 +38,15 @@ internal sealed class EfAutomaticRequestStore(
     internal static readonly string[] WorkKinds =
         [.. Enum.GetValues<AutomaticRequestKind>().Select(WorkKind)];
 
+    /// <summary>Automatic valuation kinds eligible for the one ask again on unexpected failure or crash recovery.</summary>
+    private static readonly string[] ValuationWorkKinds =
+    [
+        ExternalWorkKinds.GuideValuation,
+        ExternalWorkKinds.BregoGuideValuation,
+        ExternalWorkKinds.CazanaGuideValuation,
+        ExternalWorkKinds.CapGuideValuation,
+    ];
+
     /// <summary>The external work kind of each automatic request; Glass's keeps the one its waiting rows carry.</summary>
     internal static string WorkKind(AutomaticRequestKind kind) => kind switch
     {
@@ -196,8 +205,11 @@ internal sealed class EfAutomaticRequestStore(
                 : row.CaseId is { } id
                     ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
                     : null;
-        // Processing is never picked again: if the host stops while the
-        // provider answers, the request is not asked a second time.
+        // Processing holds a ten-minute lease matching GuideValuationFetchPolicy.ClaimDuration
+        // so an in-flight call is never raced while a crashed or restarted host's row
+        // can be recovered once the lease expires.
+        var leaseToken = Guid.NewGuid().ToString("N");
+        var leaseExpiresAtUtc = nowUtc + AutomaticRequestPolicy.ProcessingLeaseDuration;
         var begun = await context.ExternalWorkItems
             .Where(item => item.Id == request.WorkItemId
                 && WorkKinds.Contains(item.Kind)
@@ -211,12 +223,14 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Processing)
                     .SetProperty(item => item.AttemptCount, item => item.AttemptCount + 1)
                     .SetProperty(item => item.WorkId, workId)
-                    .SetProperty(item => item.DueAtUtc, nowUtc),
+                    .SetProperty(item => item.DueAtUtc, nowUtc)
+                    .SetProperty(item => item.LeaseToken, leaseToken)
+                    .SetProperty(item => item.LeaseExpiresAtUtc, leaseExpiresAtUtc),
                 cancellationToken) == 1;
         return begun && workId is { } pinned
             ? new AutomaticRequestClaim(
                 request.WorkItemId, pinned, IsAskedAgain(request.FailureCode), request.FailureCode,
-                nowUtc, request.AttemptCount + 1)
+                nowUtc, request.AttemptCount + 1, leaseToken)
             : null;
     }
 
@@ -237,22 +251,78 @@ internal sealed class EfAutomaticRequestStore(
         // ask again keeps the work it began on (WorkId is left as it is). Beginning
         // counted the ask in AttemptCount; it is given back here, so
         // AttemptCount counts only the waits for the Case's files and the ask
-        // again spends none of ReadingWaitLimit. A settled request is not moved.
+        // again spends none of ReadingWaitLimit. A settled or recovered request
+        // (different LeaseToken or already AskedAgainCode) is never moved.
         return await context.ExternalWorkItems
             .Where(item => item.Id == claim.WorkItemId
-                && WorkKinds.Contains(item.Kind)
+                && ValuationWorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Processing
                 && item.WorkId == claim.WorkId
                 && item.FailureCode == claim.FailureCode
+                && item.FailureCode != AskedAgainCode
                 && item.DueAtUtc == claim.DueAtUtc
-                && item.AttemptCount == claim.AttemptCount)
+                && item.AttemptCount == claim.AttemptCount
+                && item.LeaseToken == claim.LeaseToken)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
                     .SetProperty(item => item.DueAtUtc, dueAtUtc)
                     .SetProperty(item => item.FailureCode, AskedAgainCode)
-                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount - 1),
+                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount > 0 ? item.AttemptCount - 1 : 0)
+                    .SetProperty(item => item.LeaseToken, (string?)null)
+                    .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null),
                 cancellationToken) == 1;
+    }
+
+    public async Task<int> RecoverStaleProcessingAsync(
+        DateTimeOffset nowUtc,
+        DateTimeOffset staleBeforeUtc,
+        DateTimeOffset askAgainDueAtUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // 1. Settle directly to Completed + Unavailable (never ask again):
+        //    - any legacy row with no lease (written before leases existed, past staleBeforeUtc),
+        //    - any expired second-ask valuation (FailureCode == Unavailable), and
+        //    - any expired history check (asked once only).
+        var ended = await context.ExternalWorkItems
+            .Where(item => WorkKinds.Contains(item.Kind)
+                && item.State == ExternalWorkStatePersistence.Processing
+                && ((item.LeaseExpiresAtUtc == null && item.DueAtUtc <= staleBeforeUtc)
+                    || (item.LeaseExpiresAtUtc != null
+                        && item.LeaseExpiresAtUtc <= nowUtc
+                        && (!ValuationWorkKinds.Contains(item.Kind)
+                            || item.FailureCode == AskedAgainCode))))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
+                    .SetProperty(item => item.FailureCode, AskedAgainCode)
+                    .SetProperty(item => item.FailureReason, (string?)null)
+                    .SetProperty(item => item.LeaseToken, (string?)null)
+                    .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null)
+                    .SetProperty(item => item.CompletedAtUtc, nowUtc),
+                cancellationToken);
+
+        // 2. Move any expired leased first-ask valuation atomically back to
+        //    Pending marked as asked before, due at askAgainDueAtUtc so the
+        //    ten-minute fetch-ledger Asking claim has lapsed before retry.
+        var requeued = await context.ExternalWorkItems
+            .Where(item => ValuationWorkKinds.Contains(item.Kind)
+                && item.State == ExternalWorkStatePersistence.Processing
+                && item.LeaseExpiresAtUtc != null
+                && item.LeaseExpiresAtUtc <= nowUtc
+                && (item.FailureCode == null || item.FailureCode != AskedAgainCode))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
+                    .SetProperty(item => item.DueAtUtc, askAgainDueAtUtc)
+                    .SetProperty(item => item.FailureCode, AskedAgainCode)
+                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount > 0 ? item.AttemptCount - 1 : 0)
+                    .SetProperty(item => item.LeaseToken, (string?)null)
+                    .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null),
+                cancellationToken);
+
+        return ended + requeued;
     }
 
     public async Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
@@ -268,6 +338,7 @@ internal sealed class EfAutomaticRequestStore(
         var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
         var settled = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.OperationKey == operationKey
+                && WorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Completed
                 && item.WorkId != null
                 && selectedWorkIds.Contains(item.WorkId.Value))
@@ -347,7 +418,8 @@ internal sealed class EfAutomaticRequestStore(
                 && item.WorkId == expectedClaim.WorkId
                 && item.DueAtUtc == expectedClaim.DueAtUtc
                 && item.AttemptCount == expectedClaim.AttemptCount
-                && item.FailureCode == expectedClaim.FailureCode);
+                && item.FailureCode == expectedClaim.FailureCode
+                && item.LeaseToken == expectedClaim.LeaseToken);
         }
         else
         {
@@ -363,6 +435,8 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.FailureCode, code)
                     .SetProperty(item => item.FailureReason, reason)
                     .SetProperty(item => item.WorkId, item => item.WorkId ?? workId)
+                    .SetProperty(item => item.LeaseToken, (string?)null)
+                    .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null)
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
                 cancellationToken) == 1;
     }
@@ -381,6 +455,7 @@ internal sealed class EfAutomaticRequestStore(
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
@@ -388,6 +463,19 @@ internal sealed class EfAutomaticRequestStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        if (claim is not null)
+        {
+            var ownsLease = await context.ExternalWorkItems.AsNoTracking().AnyAsync(
+                item => item.Id == claim.WorkItemId
+                    && item.State == ExternalWorkStatePersistence.Processing
+                    && item.WorkId == workId
+                    && item.LeaseToken == claim.LeaseToken,
+                cancellationToken);
+            if (!ownsLease)
+            {
+                return false;
+            }
+        }
         var workflow = await context.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
@@ -443,7 +531,7 @@ internal sealed class EfAutomaticRequestStore(
 
         var operationKey = OperationKey(kind, workflow.CaseId);
         var request = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.OperationKey == operationKey)
+            .Where(item => item.OperationKey == operationKey && WorkKinds.Contains(item.Kind))
             .Select(item => new { item.AttemptCount, item.FailureCode, item.WorkId })
             .SingleOrDefaultAsync(cancellationToken);
         // A request asked again is for the work its first ask began on, so

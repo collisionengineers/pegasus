@@ -454,12 +454,17 @@ internal sealed partial class BoxContentClient(
 
     public string RootFolderId => options.RootFolderId;
 
-    public Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+    public async Task<IReadOnlyList<BoxItem>> ListChildrenAsync(
+        string parentId,
+        CancellationToken cancellationToken) =>
+        (await CollectChildrenAsync(parentId, nameFilter: null, cancellationToken)).Children;
+
+    internal Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ListChildrenWithCompletenessAsync(
         string parentId,
         CancellationToken cancellationToken) =>
         CollectChildrenAsync(parentId, nameFilter: null, cancellationToken);
 
-    private async Task<IReadOnlyList<BoxItem>> CollectChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> CollectChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
@@ -470,16 +475,23 @@ internal sealed partial class BoxContentClient(
 
     /// <summary>
     /// The children of a folder whose ancestry the caller has already proved,
-    /// listed without walking it again.
+    /// listed without walking it again. Follows Box's offset paging contract:
+    /// advance by the requested page limit and stop once the next offset
+    /// reaches <c>total_count</c> or exceeds Box's 9,999 offset maximum; short
+    /// or empty middle pages are normal. When <c>total_count</c> is absent or
+    /// invalid, or when more items remain beyond the maximum offset, stops
+    /// without throwing and marks the listing as not proven complete.
     /// </summary>
-    private async Task<IReadOnlyList<BoxItem>> ReadChildrenAsync(
+    private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ReadChildrenAsync(
         string parentId,
         string? nameFilter,
         CancellationToken cancellationToken)
     {
         const int pageLimit = 1000;
-        var offset = 0;
+        const long maxOffset = 9999;
+        long offset = 0;
         var children = new List<BoxItem>();
+        var provenComplete = true;
         while (true)
         {
             var uri = new Uri(options.BaseUri,
@@ -490,13 +502,34 @@ internal sealed partial class BoxContentClient(
             children.AddRange(entries
                 .Where(item => nameFilter is null || ReadString(item, "name") == nameFilter)
                 .Select(ParseItem));
-            if (entries.Length < pageLimit)
+            // Box caps offset-based pagination at 9,999; offset stays within
+            // [0, maxOffset], so adding pageLimit cannot overflow.
+            var nextOffset = offset + pageLimit;
+            if (document.RootElement.TryGetProperty("total_count", out var totalProperty)
+                && totalProperty.TryGetInt64(out var totalCount)
+                && totalCount >= 0)
             {
-                break;
+                if (nextOffset >= totalCount)
+                {
+                    break;
+                }
+                if (nextOffset > maxOffset)
+                {
+                    provenComplete = false;
+                    break;
+                }
             }
-            offset += entries.Length;
+            else
+            {
+                provenComplete = false;
+                if (entries.Length < pageLimit || nextOffset > maxOffset)
+                {
+                    break;
+                }
+            }
+            offset = nextOffset;
         }
-        return children;
+        return (children, provenComplete);
     }
 
     public async Task<BoxItem?> FindChildAsync(
@@ -504,7 +537,7 @@ internal sealed partial class BoxContentClient(
         string name,
         string type,
         CancellationToken cancellationToken) =>
-        SelectChild(await CollectChildrenAsync(parentId, name, cancellationToken), name, type);
+        SelectChild((await CollectChildrenAsync(parentId, name, cancellationToken)).Children, name, type);
 
     /// <summary>
     /// The one child with this exact name and type, or null — the duplicate and
@@ -545,6 +578,7 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveCaseFolderAsync(
         string folderId,
         string caseFolderName,
+        string? recordedCaseFolderId,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
@@ -557,6 +591,12 @@ internal sealed partial class BoxContentClient(
                     $"folders/{Uri.EscapeDataString(folderId)}?fields=id,name,type,parent,trashed_at"),
                 null,
                 cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound
+                && string.Equals(folderId, recordedCaseFolderId, StringComparison.Ordinal)
+                && await ApprovedRootReadableAsync(cancellationToken))
+            {
+                throw new CaseFolderMissingException(folderId);
+            }
             using var document = await ReadSuccessJsonAsync(response, cancellationToken);
             var folder = ParseItem(document.RootElement);
             if (!string.Equals(folder.Id, folderId, StringComparison.Ordinal)
@@ -566,6 +606,8 @@ internal sealed partial class BoxContentClient(
             }
             if (IsTrashed(document.RootElement))
             {
+                if (string.Equals(folderId, recordedCaseFolderId, StringComparison.Ordinal)
+                    && await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(folderId);
                 throw new UnauthorizedAccessException("A Box custody object is in trash.");
             }
             if (!string.Equals(folder.Name, caseFolderName, StringComparison.Ordinal))
@@ -585,6 +627,29 @@ internal sealed partial class BoxContentClient(
         }
     }
 
+    // A 404 can also mean lost access. Only an independently readable
+    // approved root makes an exact-folder 404 or trash a missing proof.
+    private async Task<bool> ApprovedRootReadableAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await SendAsync(HttpMethod.Get,
+                new Uri(options.BaseUri, $"folders/{Uri.EscapeDataString(options.RootFolderId)}?fields=id,type,trashed_at"), null, timeout.Token);
+            if (!response.IsSuccessStatusCode) return false;
+            using var document = await ReadSuccessJsonAsync(response, timeout.Token);
+            var root = ParseItem(document.RootElement);
+            return string.Equals(root.Id, options.RootFolderId, StringComparison.Ordinal)
+                && string.Equals(root.Type, "folder", StringComparison.Ordinal) && !IsTrashed(document.RootElement);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Proves that a folder is not in the trash and sits under the approved
     /// root, at any depth. This is the proof for a folder whose name the caller
@@ -596,6 +661,7 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveFolderAsync(
         string folderId,
         bool classifyConfiguredHoldingFolderNotFound = false,
+        string? recordedCaseFolderId = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
@@ -605,6 +671,7 @@ internal sealed partial class BoxContentClient(
             captureItem: false,
             provedAncestor: null,
             classifyInitialFolderIdentity404: classifyConfiguredHoldingFolderNotFound,
+            recordedCaseFolderId: recordedCaseFolderId,
             cancellationToken: cancellationToken);
         return new ProvedFolder(folderId);
     }
@@ -612,9 +679,11 @@ internal sealed partial class BoxContentClient(
     public async Task<BoxItem> CreateFolderAsync(
         string parentId,
         string name,
+        string? recordedCaseFolderId,
         CancellationToken cancellationToken)
     {
-        await EnsureDescendantAsync(parentId, cancellationToken);
+        await WalkToRootAsync(parentId, isFile: false, captureItem: false, provedAncestor: null,
+            recordedCaseFolderId: recordedCaseFolderId, cancellationToken: cancellationToken);
         using var content = JsonContent.Create(new { name, parent = new { id = parentId } });
         using var response = await SendAsync(HttpMethod.Post, new Uri(options.BaseUri, "folders"), content, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
@@ -1167,7 +1236,7 @@ internal sealed partial class BoxContentClient(
     {
         // The folder was proved for this upload, so its own ancestry is not
         // walked again; only its items are listed.
-        var existing = SelectChild(await ReadChildrenAsync(folder.Id, name, cancellationToken), name, "file")
+        var existing = SelectChild((await ReadChildrenAsync(folder.Id, name, cancellationToken)).Children, name, "file")
             ?? throw new HttpRequestException(
                 "Box reported an occupied file name but the exact existing file could not be resolved.",
                 null,
@@ -2071,6 +2140,7 @@ internal sealed partial class BoxContentClient(
         bool captureItem,
         ProvedFolder? provedAncestor,
         bool classifyInitialFolderIdentity404 = false,
+        string? recordedCaseFolderId = null,
         CancellationToken cancellationToken = default)
     {
         if (itemId.Equals(options.RootFolderId, StringComparison.Ordinal))
@@ -2104,11 +2174,20 @@ internal sealed partial class BoxContentClient(
                     RecordBoxRequestId(failure, response);
                     throw new BoxFolderIdentityNotFoundException(itemId, failure);
                 }
+                if (!isFile && string.Equals(current, recordedCaseFolderId, StringComparison.Ordinal)
+                    && response.StatusCode == HttpStatusCode.NotFound && await ApprovedRootReadableAsync(cancellationToken))
+                {
+                    throw new CaseFolderMissingException(current);
+                }
                 var document = await ReadSuccessJsonAsync(response, cancellationToken);
                 using (document)
                 {
                     if (IsTrashed(document.RootElement))
                     {
+                        if (!isFile && string.Equals(current, recordedCaseFolderId, StringComparison.Ordinal)
+                            && string.Equals(ReadString(document.RootElement, "id"), current, StringComparison.Ordinal)
+                            && string.Equals(ReadString(document.RootElement, "type"), "folder", StringComparison.Ordinal)
+                            && await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(current);
                         throw new UnauthorizedAccessException("A Box custody object is in trash.");
                     }
                     if (depth == 0 && captureItem)
@@ -2481,7 +2560,7 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken)
             ?? throw new InvalidOperationException("The case custody root has not been created.");
         var root = new CaseCustodyRoot(caseId, folder.Id, caseReference);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, cancellationToken: cancellationToken);
         return root;
     }
 
@@ -2496,7 +2575,7 @@ internal sealed partial class BoxCaseCustody(
         CancellationToken cancellationToken)
     {
         var root = new CaseCustodyRoot(caseId, remoteId, caseReference);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, recordedCaseFolderId: remoteId, cancellationToken: cancellationToken);
         return root;
     }
 
@@ -2616,6 +2695,31 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
     }
 
+    public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        // The destination can prove a move even if the emptied source
+        // folder no longer exists. No file name is evidence of a move.
+        // Check the destination again only for a file absent from both
+        // listings. A move could have landed between the first two reads.
+        var allListingsComplete = true;
+        foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
+        {
+            if (files.Unproved.Count == 0)
+            {
+                return;
+            }
+            var proof = await ProveRootAsync(root, cancellationToken: cancellationToken);
+            var (children, provenComplete) = await client.ListChildrenWithCompletenessAsync(proof.Id, cancellationToken);
+            allListingsComplete &= provenComplete;
+            files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
+        }
+        if (allListingsComplete)
+        {
+            files.BothFoldersRead();
+        }
+    }
+
     public async Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
@@ -2633,12 +2737,18 @@ internal sealed partial class BoxCaseCustody(
         => await MergeImageCaseContentsCoreAsync(
             imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken);
 
+    public Task MergeImageCaseContentsAsync(
+        CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot, string operationKey,
+        ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken) =>
+        MergeImageCaseContentsCoreAsync(imageRoot, caseRoot, operationKey, leaseGuard, cancellationToken, files);
+
     private async Task MergeImageCaseContentsCoreAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,
         string operationKey,
         CustodyEffectLeaseGuard? leaseGuard,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ImageCaseFold? files = null)
     {
         ArgumentNullException.ThrowIfNull(imageRoot);
         ArgumentNullException.ThrowIfNull(caseRoot);
@@ -2653,6 +2763,12 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
         if (imageFolder is null)
         {
+            if (files is not null)
+            {
+                var destinationFiles = await client.ListChildrenAsync(
+                    (await ProveRootAsync(caseRoot, cancellationToken: cancellationToken)).Id, cancellationToken);
+                files.Observe([], destinationFiles.Where(file => file.Type == "file").Select(file => file.Id));
+            }
             return;
         }
         ValidateCase(imageRoot.CaseId, imageRoot.Reference);
@@ -2663,7 +2779,7 @@ internal sealed partial class BoxCaseCustody(
         // The fold proves its image folder once, here, and that proof dies
         // with the call. The Case folder's proof is the one this adapter
         // already keeps for the root object. Every move relies on both.
-        var caseProof = await ProveRootAsync(caseRoot, cancellationToken);
+        var caseProof = await ProveRootAsync(caseRoot, cancellationToken: cancellationToken);
         var imageProof = await client.ProveFolderAsync(imageRoot.RemoteId, cancellationToken: cancellationToken);
 
         // Flat, like everything else in the case folder (operator direction,
@@ -2673,9 +2789,11 @@ internal sealed partial class BoxCaseCustody(
         var destination = caseRoot.RemoteId;
 
         var children = await client.ListChildrenAsync(imageRoot.RemoteId, cancellationToken);
+        var destinationFilesNow = await client.ListChildrenAsync(destination, cancellationToken);
+        files?.Observe(children.Where(child => child.Name != CaseBindingFileName).Select(child => child.Id),
+            destinationFilesNow.Where(child => child.Type == "file").Select(child => child.Id));
         var destinationNames = new HashSet<string>(
-            (await client.ListChildrenAsync(destination, cancellationToken))
-                .Select(item => item.Name),
+            destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
         try
         {
@@ -2686,7 +2804,8 @@ internal sealed partial class BoxCaseCustody(
                     throw new InvalidDataException(
                         "The image-case custody folder holds an unexpected non-file child; the fold fails closed.");
                 }
-                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal))
+                if (string.Equals(child.Name, CaseBindingFileName, StringComparison.Ordinal)
+                    || files?.Keep.Contains(child.Id) == true)
                 {
                     continue;
                 }
@@ -2704,7 +2823,9 @@ internal sealed partial class BoxCaseCustody(
                     destinationNames.Add(targetName);
                 }
                 await RequireLeaseAsync(leaseGuard, cancellationToken);
+                files?.Moving(child.Id);
                 await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                files?.Moved(child.Id);
             }
         }
         catch (Exception exception) when (BoxContentClient.IsFenceFailure(exception))
@@ -2717,6 +2838,10 @@ internal sealed partial class BoxCaseCustody(
             throw;
         }
 
+        if (files?.AtSource.Count > 0)
+        {
+            return;
+        }
         var binding = BoxContentClient.SelectChild(children, CaseBindingFileName, "file");
         if (binding is not null)
         {
@@ -2757,7 +2882,7 @@ internal sealed partial class BoxCaseCustody(
         ArgumentNullException.ThrowIfNull(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(auditReference);
         ValidateOperation(operationKey);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, cancellationToken: cancellationToken);
         var folder = await GetOrCreateOwnedFolderAsync(
             root.RemoteId,
             CustodyNames.SafeName(auditReference),
@@ -2776,14 +2901,15 @@ internal sealed partial class BoxCaseCustody(
     /// </summary>
     private async Task<BoxContentClient.ProvedFolder> ProveRootAsync(
         CaseCustodyRoot root,
-        CancellationToken cancellationToken)
+        string? recordedCaseFolderId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(root);
         ValidateCase(root.CaseId, root.Reference);
         var proof = provedRoots.GetValue(
             root,
             held => new(() => client.ProveCaseFolderAsync(
-                held.RemoteId, CaseFolderName(held.Reference), cancellationToken)));
+                held.RemoteId, CaseFolderName(held.Reference), recordedCaseFolderId, cancellationToken)));
         try
         {
             return await proof.Value;
@@ -2820,7 +2946,7 @@ internal sealed partial class BoxCaseCustody(
         CustodyEffectLeaseGuard? leaseGuard,
         CancellationToken cancellationToken)
     {
-        var folder = await ProveRootAsync(root, cancellationToken);
+        var folder = await ProveRootAsync(root, cancellationToken: cancellationToken);
         var (content, actualHash) = await ReadVerifiedSourceAsync(source, cancellationToken);
         var attempt = 0;
         var file = (await BoxDocumentContentStore.RetryTransientAsync(
@@ -2907,7 +3033,7 @@ internal sealed partial class BoxCaseCustody(
         if (staging is null)
         {
             await RequireLeaseAsync(leaseGuard, cancellationToken);
-            staging = await client.CreateFolderAsync(parentId, stagingName, cancellationToken);
+            staging = await client.CreateFolderAsync(parentId, stagingName, null, cancellationToken);
             // Creating staging is the only point where the final name could
             // have been taken since the listing, so ask Box again only here.
             finalConflict = await client.FindChildAsync(parentId, finalName, "folder", cancellationToken);

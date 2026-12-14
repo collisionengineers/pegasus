@@ -926,6 +926,9 @@ function Assert-LiveKeyVaultReferences {
                 throw "Unable to parse Key Vault secret references for '$($plan.ResourceName)' in '$($plan.ModuleName)' template at $CandidateSha."
             }
             foreach ($templateRef in $templateRefs) {
+                if ($templateRef.SettingName) {
+                    [void]$keptNames.Add([string]$templateRef.SettingName)
+                }
                 if ($templateRef.SecretUri) {
                     $candidateUris[$templateRef.SettingName] = $templateRef.SecretUri.TrimEnd('/')
                 }

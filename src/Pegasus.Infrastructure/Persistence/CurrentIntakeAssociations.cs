@@ -160,13 +160,24 @@ internal static class CurrentIntakeAssociations
     /// query to compose into one statement.
     /// </summary>
     internal static IQueryable<Guid> ReceiptIdsLinkedTo(PegasusDbContext context, Guid caseId) =>
-        context.IntakeReceipts
-            .Where(receipt => context.IntakeManualAssociations.Any(item =>
-                    item.IntakeReceiptId == receipt.Id && item.IsActive && item.CaseId == caseId)
-                || (!context.IntakeManualAssociations.Any(item => item.IntakeReceiptId == receipt.Id)
-                    && context.CaseIntakeLinks.Any(item =>
-                        item.IntakeReceiptId == receipt.Id && item.CaseId == caseId)))
-            .Select(receipt => receipt.Id);
+        LinksTo(context, context.Cases.Where(item => item.Id == caseId).Select(item => item.Id))
+            .Select(link => link.IntakeReceiptId);
+
+    internal sealed class ReceiptLink
+    {
+        public Guid CaseId { get; init; }
+        public Guid IntakeReceiptId { get; init; }
+    }
+
+    // Start at each CaseId index. A manual row, even one staff reversed,
+    // excludes the accepted link for that receipt, so the sets are disjoint.
+    internal static IQueryable<ReceiptLink> LinksTo(PegasusDbContext context, IQueryable<Guid> caseIds) =>
+        context.IntakeManualAssociations
+            .Where(link => link.IsActive && caseIds.Contains(link.CaseId))
+            .Select(link => new ReceiptLink { CaseId = link.CaseId, IntakeReceiptId = link.IntakeReceiptId })
+            .Concat(context.CaseIntakeLinks.Where(link => caseIds.Contains(link.CaseId)
+                    && !context.IntakeManualAssociations.Any(row => row.IntakeReceiptId == link.IntakeReceiptId))
+                .Select(link => new ReceiptLink { CaseId = link.CaseId, IntakeReceiptId = link.IntakeReceiptId }));
 
     /// <summary>
     /// The Cases the given receipts hold, as the mail association evidence

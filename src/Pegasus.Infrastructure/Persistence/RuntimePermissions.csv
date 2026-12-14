@@ -23,6 +23,7 @@ pegasus_web_runtime_role,D,DELETE,CaseDueChasers
 pegasus_web_runtime_role,D,DELETE,CaseDueWork
 pegasus_web_runtime_role,D,DELETE,CaseEditLeaseOperations
 pegasus_web_runtime_role,D,DELETE,CaseHistory
+pegasus_web_runtime_role,D,DELETE,CaseImageFilings
 pegasus_web_runtime_role,D,DELETE,CaseIntakeLinks
 pegasus_web_runtime_role,D,DELETE,CaseListPresets
 pegasus_web_runtime_role,D,DELETE,CaseManualChases
@@ -68,6 +69,7 @@ pegasus_web_runtime_role,D,DELETE,IntakeMutationHistory
 pegasus_web_runtime_role,D,DELETE,IntakeOcrOperations
 pegasus_web_runtime_role,D,DELETE,IntakeReceiptEvents
 pegasus_web_runtime_role,D,DELETE,IntakeReceipts
+pegasus_web_runtime_role,D,DELETE,IntakeRecordNotes
 pegasus_web_runtime_role,D,DELETE,IntakeSourceCandidates
 pegasus_web_runtime_role,D,DELETE,IntakeStagedReceipts
 pegasus_web_runtime_role,D,DELETE,IntakeWorkItems
@@ -181,6 +183,7 @@ pegasus_web_runtime_role,G,INSERT,CaseDueWork
 pegasus_web_runtime_role,G,INSERT,CaseEditLeaseOperations
 pegasus_web_runtime_role,G,INSERT,CaseEstimateLines
 pegasus_web_runtime_role,G,INSERT,CaseHistory
+pegasus_web_runtime_role,G,INSERT,CaseImageFilings
 pegasus_web_runtime_role,G,INSERT,CaseIntakeLinks
 pegasus_web_runtime_role,G,INSERT,CaseListPresets
 pegasus_web_runtime_role,G,INSERT,CaseManualChases
@@ -229,6 +232,7 @@ pegasus_web_runtime_role,G,INSERT,IntakeManualAssociations
 pegasus_web_runtime_role,G,INSERT,IntakeMutationHistory
 pegasus_web_runtime_role,G,INSERT,IntakeOcrOperations
 pegasus_web_runtime_role,G,INSERT,IntakeReceiptEvents
+pegasus_web_runtime_role,G,INSERT,IntakeRecordNotes
 pegasus_web_runtime_role,G,INSERT,IntakeStagedReceipts
 pegasus_web_runtime_role,G,INSERT,IntakeSubmissionGroupHistory
 pegasus_web_runtime_role,G,INSERT,IntakeSubmissionGroupMembers
@@ -312,6 +316,7 @@ pegasus_web_runtime_role,G,SELECT,CaseDueWork
 pegasus_web_runtime_role,G,SELECT,CaseEditLeaseOperations
 pegasus_web_runtime_role,G,SELECT,CaseEstimateLines
 pegasus_web_runtime_role,G,SELECT,CaseHistory
+pegasus_web_runtime_role,G,SELECT,CaseImageFilings
 pegasus_web_runtime_role,G,SELECT,CaseIntakeLinks
 pegasus_web_runtime_role,G,SELECT,CaseListPresets
 pegasus_web_runtime_role,G,SELECT,CaseManualChases
@@ -368,6 +373,7 @@ pegasus_web_runtime_role,G,SELECT,IntakeManualAssociations
 pegasus_web_runtime_role,G,SELECT,IntakeMutationHistory
 pegasus_web_runtime_role,G,SELECT,IntakeOcrOperations
 pegasus_web_runtime_role,G,SELECT,IntakeReceipts
+pegasus_web_runtime_role,G,SELECT,IntakeRecordNotes
 pegasus_web_runtime_role,G,SELECT,IntakeSearchDocuments
 pegasus_web_runtime_role,G,SELECT,IntakeSourceCandidates
 pegasus_web_runtime_role,G,SELECT,IntakeStagedReceipts
@@ -448,6 +454,7 @@ pegasus_web_runtime_role,G,UPDATE,CaseDeclaredReportSends
 pegasus_web_runtime_role,G,UPDATE,CaseDataSnapshots
 pegasus_web_runtime_role,G,UPDATE,CaseDueWork
 pegasus_web_runtime_role,G,UPDATE,CaseEstimateLines
+pegasus_web_runtime_role,G,UPDATE,CaseImageFilings
 pegasus_web_runtime_role,G,UPDATE,CaseListPresets
 pegasus_web_runtime_role,G,UPDATE,CaseMatchIndex
 pegasus_web_runtime_role,G,UPDATE,CaseQueries
@@ -548,6 +555,7 @@ pegasus_worker_runtime_role,D,DELETE,CaseDueChasers
 pegasus_worker_runtime_role,D,DELETE,CaseDueWork
 pegasus_worker_runtime_role,D,DELETE,CaseEditLeaseOperations
 pegasus_worker_runtime_role,D,DELETE,CaseHistory
+pegasus_worker_runtime_role,D,DELETE,CaseImageFilings
 pegasus_worker_runtime_role,D,DELETE,CaseIntakeLinks
 pegasus_worker_runtime_role,D,DELETE,CaseListPresets
 pegasus_worker_runtime_role,D,DELETE,CaseManualChases
@@ -597,6 +605,7 @@ pegasus_worker_runtime_role,D,DELETE,IntakeMutationHistory
 pegasus_worker_runtime_role,D,DELETE,IntakeOcrOperations
 pegasus_worker_runtime_role,D,DELETE,IntakeReceiptEvents
 pegasus_worker_runtime_role,D,DELETE,IntakeReceipts
+pegasus_worker_runtime_role,D,DELETE,IntakeRecordNotes
 pegasus_worker_runtime_role,D,DELETE,IntakeSourceCandidates
 pegasus_worker_runtime_role,D,DELETE,IntakeStagedReceipts
 pegasus_worker_runtime_role,D,DELETE,IntakeWorkItems
@@ -684,6 +693,7 @@ pegasus_worker_runtime_role,G,INSERT,CaseDocuments
 pegasus_worker_runtime_role,G,INSERT,CaseDueChasers
 pegasus_worker_runtime_role,G,INSERT,CaseDueWork
 pegasus_worker_runtime_role,G,INSERT,CaseHistory
+pegasus_worker_runtime_role,G,INSERT,CaseImageFilings
 pegasus_worker_runtime_role,G,INSERT,CaseIntakeLinks
 pegasus_worker_runtime_role,G,INSERT,CaseManualChases
 pegasus_worker_runtime_role,G,INSERT,CaseMatchIndex
@@ -767,6 +777,7 @@ pegasus_worker_runtime_role,G,SELECT,CaseDueChasers
 pegasus_worker_runtime_role,G,SELECT,CaseDueWork
 pegasus_worker_runtime_role,G,SELECT,CaseEditLeaseOperations
 pegasus_worker_runtime_role,G,SELECT,CaseHistory
+pegasus_worker_runtime_role,G,SELECT,CaseImageFilings
 pegasus_worker_runtime_role,G,SELECT,CaseIntakeLinks
 pegasus_worker_runtime_role,G,SELECT,CaseManualChases
 pegasus_worker_runtime_role,G,SELECT,CaseMatchIndex
@@ -868,6 +879,7 @@ pegasus_worker_runtime_role,G,UPDATE,CaseDataSnapshots
 pegasus_worker_runtime_role,G,UPDATE,CaseDocuments
 pegasus_worker_runtime_role,G,UPDATE,CaseDueChasers
 pegasus_worker_runtime_role,G,UPDATE,CaseDueWork
+pegasus_worker_runtime_role,G,UPDATE,CaseImageFilings
 pegasus_worker_runtime_role,G,UPDATE,CaseMatchIndex
 pegasus_worker_runtime_role,G,UPDATE,CaseQueries
 pegasus_worker_runtime_role,G,UPDATE,CaseReportGenerations

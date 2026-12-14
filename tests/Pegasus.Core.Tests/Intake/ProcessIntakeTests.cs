@@ -1408,6 +1408,46 @@ public sealed class ProcessIntakeTests
         Assert.Equal("QDOS", Assert.IsType<InstructionDraft>(result.InstructionDraft).SuggestedPrincipalCode);
     }
 
+    [Fact]
+    public async Task MultiSenderForwardExcludesTheOtherSendersTextFromMatchingAndExtraction()
+    {
+        const string body = "From: garage@example.invalid\nSent: today\nTo: desk@collisionengineers.co.uk\nSubject: Reply\n\nRegistration: AB12 CDE\n\n"
+            + "From: handler@qdosassist.co.uk\nSent: yesterday\nTo: desk@collisionengineers.co.uk\nSubject: Request\n\nPlease inspect.";
+        var read = Readable(transportEvidence:
+        [
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
+            new(IntakeEvidenceSource.Sender, "garage@example.invalid", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+        ], content: [new(IntakeEvidenceSource.EmailBody, "message, quoted history", body,
+            IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))]);
+        var matchPolicy = new CapturingMatchPolicy();
+        var sut = CreateSut(new StubReader(read), new RecordingStore(),
+            caseMatchEvaluator: new EvaluateIntakeCaseMatch([matchPolicy], new NoCaseMatchCandidates()));
+        var result = await sut.ExecuteAsync(CreateSource() with
+        {
+            FileName = "forward.eml", MediaType = "message/rfc822",
+            SourceIdentity = new(IntakeSourceChannel.Mailbox, "multi-forward")
+        });
+        Assert.Equal("handler@qdosassist.co.uk", result.MailRouteDecision?.EffectiveSender?.Address);
+        Assert.DoesNotContain("AB12 CDE", matchPolicy.Content, StringComparison.Ordinal);
+        Assert.Contains("Please inspect.", matchPolicy.Content, StringComparison.Ordinal);
+        Assert.Null(result.InstructionDraft?.VehicleRegistration);
+    }
+
+    private sealed class CapturingMatchPolicy : IPrincipalCaseMatchPolicy
+    {
+        public string PrincipalCode => "QDOS";
+        public string PolicyKey => "qdos_case_match";
+        public int PolicyVersion => 1;
+        public string Content { get; private set; } = string.Empty;
+        public CaseMatchKeys ExtractMatchKeys(IntakeSourceReadResult readResult)
+        {
+            Content = string.Join("\n", readResult.Content.Select(item => item.Text));
+            return new(null, null, null, null, null);
+        }
+        public CaseMatchIndexKeys DeriveIndexKeys(CaseMatchSourceData data) => new(null, null, null, null, null);
+    }
+
     [Theory]
     [InlineData(IntakeSourceChannel.ManualUpload)]
     [InlineData(IntakeSourceChannel.Automation)]
@@ -1478,6 +1518,23 @@ public sealed class ProcessIntakeTests
         Assert.Equal(1, registry.Loads);
         Assert.Same(loaded, Assert.Single(routePolicy.Intermediaries));
         Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
+    }
+
+    [Fact]
+    public async Task SeveralForwardedSendersLoadIntermediariesWithoutAProfile()
+    {
+        var registry = new FixedIntermediaryRegistry(new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]));
+        var read = Readable(transportEvidence:
+        [
+            new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
+            new(IntakeEvidenceSource.Sender, "desk@connexus.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline"),
+            new(IntakeEvidenceSource.Sender, "handler@qdosassist.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+        ], content: [new(IntakeEvidenceSource.EmailBody, "body", "Please see attached.")]);
+        var result = await CreateSut(new StubReader(read), new RecordingStore(), intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with { FileName = "forward.eml", MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "multi-intermediary") });
+        Assert.Equal(1, registry.Loads);
+        Assert.Equal(IntakeDecision.NeedsSorting, result.Decision);
     }
 
     [Fact]

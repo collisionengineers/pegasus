@@ -2,9 +2,11 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -482,6 +484,63 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         Assert.Equal(operation.Version, row.Version);
         Assert.Empty(await context.CaseWorkflowEvents.AsNoTracking().ToArrayAsync());
         Assert.Equal(operation.Id, Assert.Single(await store.ListDueAsync(10, CancellationToken.None)).OperationId);
+    }
+
+    [Fact]
+    public async Task ATickedRejectionReplyIsDueOnlyOnceSentAndRecordsTheExistingNotesLabel()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var messageId = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId);
+        var failed = Operation(estate, SentAtUtc.AddMinutes(-1), StaffMailPurpose.GeneralCorrespondence,
+            StaffMailComposeMode.Reply, StaffMailState.Failed, contextId: estate.CaseId);
+        var operation = Operation(estate, SentAtUtc, StaffMailPurpose.GeneralCorrespondence,
+            StaffMailComposeMode.Reply, StaffMailState.Submitted, contextId: estate.CaseId);
+        await AddAsync(database, failed);
+        await AddAsync(database, operation);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == estate.CaseId);
+            workflow.State = nameof(CaseLifecycleState.CollisionEngineersRejected);
+            await context.SaveChangesAsync();
+        }
+        var store = Store(database);
+        Assert.Empty(await store.ListDueAsync(10, CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            var row = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id);
+            row.State = StaffMailState.Sent;
+            row.ObservedSentAtUtc = SentAtUtc;
+            await context.SaveChangesAsync();
+        }
+        var candidate = Assert.Single(await store.ListDueAsync(10, CancellationToken.None));
+        Assert.Equal(estate.CaseId, candidate.CaseId);
+        var mover = new RecordingMover();
+        var result = await new TidySentCaseCorrespondence(store, mover, TimeProvider.System)
+            .ExecuteAsync(10, ActionActor.SystemWorker(Actor), CancellationToken.None);
+        Assert.Equal(1, result.MovedCount);
+        Assert.Equal(ImmutableId(messageId), Assert.Single(mover.Moves).ImmutableMessageId);
+        await using var read = await database.CreateContextAsync();
+        var entry = Assert.Single(await read.CaseWorkflowEvents.AsNoTracking().ToArrayAsync());
+        Assert.Equal("Case e-mails moved to Deleted Items", OperatorLabels.HistoryEvent(entry.EventType));
+        Assert.Empty(await store.ListDueAsync(10, CancellationToken.None));
+    }
+
+    private sealed class RecordingMover : IRetainedMessageMover
+    {
+        public bool IsAvailable => true;
+        public List<RetainedMessageMove> Moves { get; } = [];
+        public Task<string?> GetParentFolderIdAsync(string mailboxIdentity, string immutableMessageId, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>("inbox");
+        public Task<string> ResolveDeletedItemsFolderIdAsync(string mailboxIdentity, CancellationToken cancellationToken) =>
+            Task.FromResult("deleted");
+        public Task<IReadOnlyList<MailboxMessageLocation>> FindMessagesAsync(string mailboxIdentity, string internetMessageId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<MailboxMessageLocation>>([]);
+        public Task MoveAsync(RetainedMessageMove move, CancellationToken cancellationToken)
+        {
+            Moves.Add(move);
+            return Task.CompletedTask;
+        }
     }
 
     [Fact]

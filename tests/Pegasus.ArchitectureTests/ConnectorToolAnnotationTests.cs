@@ -68,7 +68,8 @@ public sealed partial class ConnectorToolAnnotationTests
         "pegasus_whatsapp_message_window",
         "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
-        "pegasus_whatsapp_status"
+        "pegasus_whatsapp_status",
+        "pegasus_work_centre_list"
     ];
 
     /// <summary>What only a tool that changes something does in its own body.</summary>

@@ -107,6 +107,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         Assert.Equal(50, settlement.MaximumItems);
         // The Case-filing replay asks for a page of 50; with none due it logs nothing.
         Assert.Equal(50, caseFilings.MaximumItems);
+        Assert.Equal(50, caseFilings.PageSizeBeforeImageChecks);
         Assert.Equal(50, pairing.MaximumItems);
         Assert.Equal(50, triagePairing.MaximumItems);
         // The thumbnail sweep asks for a dozen each run; with none to make it
@@ -583,6 +584,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             DateTimeOffset? sinceUtc, int maximum, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition>>([]);
 
+        public Task<Pegasus.Core.WhatsApp.WhatsAppMergePass> LinkMergedCorrespondenceAsync(
+            IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
         public Task<Pegasus.Core.WhatsApp.WhatsAppAssociationEvidence?> ReadEvidenceAsync(
             Guid messageId, CancellationToken cancellationToken) => throw new InvalidOperationException();
 
@@ -695,6 +700,18 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
 
     private sealed class EmptyCaseFilingReplayStore : ICaseFilingReplayStore
     {
+        public int PageSizeBeforeImageChecks { get; private set; }
+
+        public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+            CancellationToken cancellationToken)
+        {
+            PageSizeBeforeImageChecks = MaximumItems;
+            return Task.CompletedTask;
+        }
+
+        public Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
         public int MaximumItems { get; private set; }
 
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
@@ -1020,6 +1037,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Guid id,
             CancellationToken cancellationToken) =>
             throw UnexpectedCall();
+
+        public Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+            Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
 
         public Task<Guid?> GetCasePrincipalIdAsync(
             Guid caseId,

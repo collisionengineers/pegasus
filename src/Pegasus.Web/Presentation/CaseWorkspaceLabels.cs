@@ -1130,18 +1130,23 @@ public static class CaseWorkspaceLabels
 
         /// <summary>Which entries of a tab the page shows: "51 to 100 of 120".</summary>
         public static string Range(Pegasus.Core.Cases.CaseTimelinePage page)
+            => Range(page.Page, page.Items.Count, page.Total);
+
+        public static string Range(int page, int count, int total)
         {
-            var first = ((page.Page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
+            var first = ((page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
             return string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $"{first} to {first + page.Items.Count - 1} of {page.Total}");
+                $"{first} to {first + count - 1} of {total}");
         }
 
         /// <summary>
         /// The words on a History entry or note, without its actor and time.
         /// </summary>
         public static string? EntryWords(string eventType, string? reason) =>
-            eventType == "report_sent_mark_removed"
+            eventType == Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent
+                ? OperatorLabels.DuplicateImageHistory
+                : eventType == "report_sent_mark_removed"
                 ? "Report sent mark removed."
                 : eventType == $"state_{CaseLifecycleState.ReportPreparation}"
                 && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)
@@ -1700,11 +1705,13 @@ public static class CaseWorkspaceLabels
         public const string KeepOpen = "Keep this window open.";
 
         /// <summary>
-        /// The vehicle picker a plate Glass's does not know opens on (round
-        /// v65, operator, 10 December 2026: J and B approved as drawn).
+        /// A plate with a conflicting candidate is known. Only an unknown
+        /// plate gets the full introduction (round v65, 10 December 2026).
         /// </summary>
-        public static string PickerLead(string registration) =>
-            $"Glass's does not know {registration}. Choose the vehicle.";
+        public const string ChooseVehicle = "Choose the vehicle.";
+
+        public static string PickerLead(string registration, bool candidateMismatch) =>
+            candidateMismatch ? ChooseVehicle : $"Glass's does not know {registration}. {ChooseVehicle}";
 
         public const string PlateYear = "Plate year";
         public const string PlateMonth = "Plate month";

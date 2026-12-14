@@ -238,6 +238,10 @@ and other Case work.
   login. Glass's has its own scope, so a grant can hold casework without acting
   in Glass's. Get valuation uses Pegasus's own valuation account and is not a
   session.
+- `pegasus_work_centre_list` reads the four Work Centre tabs for a staff
+  connector, using the page's ordering, columns, record ids and paging.
+  It does not mark the person's New cases visit. The service Automation Actor
+  does not have the staff application's access right and is refused.
 - Every staff casework act has a tool, for a connector and for the Automation
   Actor alike unless this document says otherwise. A tool takes what the staff page
   takes, passes the resolved actor (never actor data from the caller) and
@@ -251,7 +255,8 @@ and other Case work.
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
-  answer again. Read tools say what is offered (`canDismiss` on an
+  answer again, except Triage note, finding, response-evidence and state
+  replays return the current Triage detail. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
@@ -320,14 +325,19 @@ there is none of is written as `null`, never left out.
 
 **Writes and leases.**
 
-- Every change takes an operation key, and a repeat with the same key and
-  details replays the first answer. Writes take the version the caller
-  observed; a stale version is refused and nothing is written.
+- Every change takes an operation key. Document add, Mark report sent, and
+  Triage note, finding, response-evidence and state changes check an identical
+  repeat before claiming a one-command lease; a changed request with the same
+  key is refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
+  own replay check. A new write with a stale version is refused and nothing
+  is written.
 - A write given no edit lease token claims the record's lease through the
   same Core port as staff, runs its one command and releases it. While
   another editor holds the record, or the expected version is newer than the
-  record's, the claim is refused. An act missing an input is refused before
-  any lease is claimed.
+  record's, the claim is refused. When a Case is held by a named member of
+  staff, the refusal names the Case and editor; if the holder is Automation
+  or cannot be named, it keeps the general refusal. An act missing an input
+  is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
   write by the Automation Actor or through a connector keeps the lease, so one
@@ -401,13 +411,25 @@ the Documents scope. The asset's recorded length is checked against the
 are verified before custody. A missing pair, a mixed source, an unknown
 receipt or asset, missing bytes, an integrity mismatch or an oversized asset
 is refused. The caller still supplies the destination file name, media type
-and role; the Image role's JPEG/PNG rule and completion of the Case's images
-still apply. Adding identical bytes under a new operation key and the default
-source identity creates another document just as `contentBase64` does; there
-is no hash-only deduplication. Pegasus files
-attachments on a linked message's Case itself, so this source is for an intake
-asset that is not already on the Case. The result carries the version's
-custody state (`Confirmed` or `Pending`). When the Case has no Box folder yet
+and role. This tool requires JPEG or PNG for Image.
+
+For all three sources, adding an [Image already on the Case](documents.md#images-already-on-the-case)
+succeeds with `custodyState` set to `AlreadyHeld` and its file name in
+`filesAlreadyHeld`. No new document, occurrence or version is returned.
+A new operation key cannot force a second copy. A replay returns the same
+decision. Other roles keep their usual filing behaviour.
+
+The same `filesAlreadyHeld` list appears in the details returned by
+`pegasus_intake_get`, `pegasus_mail_get`, `pegasus_upload_group_get`,
+`pegasus_image_intake_get` and `pegasus_unidentified_get`. For queued
+filing, read the detail again once custody finishes. Each arrival with
+omitted pictures adds one [History line](case-workspace.md#files).
+WhatsApp omits pictures silently. For an image follow-on,
+`pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
+out a duplicate and returns no document occurrence id.
+
+For a new filing the result carries the version's custody state
+(`Confirmed` or `Pending`). When the Case has no Box folder yet
 (initial custody still pending or failed), the verified bytes are staged and
 the version is recorded `Pending` for custody reconciliation to file once the
 folder exists; completing the Case's images for an `Image` waits until
@@ -460,7 +482,10 @@ never send. EVA submission is not part of it.
   `pegasus_report_list` marks such a generation `initial`.
 - `deleteCaseCorrespondence` is taken where the staff composers offer the
   tick (a report send, a reply or reply all to a message holding an open
-  query, the Triage outcome reply) and refused anywhere else.
+  query, the rejection reply to the instruction of a Case closed as Collision
+  Engineers rejected, and the Triage outcome reply) and refused anywhere else.
+  The caller leaves it off unless it sets it; no rejection new-message mode is
+  offered.
 - A reply may name the Draft ready Query response job it was composed on: a
   send the provider accepts completes it. A send that leaves the job as it
   was returns "The AI draft job was not completed by this send: {reason}.",
@@ -469,6 +494,11 @@ never send. EVA submission is not part of it.
   same line.
 
 ## WhatsApp
+
+In the chat, message list, window and search results, each standing Case
+link reports `heldOnCaseByContent` when a different filing owns the kept
+picture's bytes there. `isFiledOnCase` covers that and a direct filing
+from the message. Only a direct filing sets `promotedCaseDocumentId`.
 
 Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
 Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read

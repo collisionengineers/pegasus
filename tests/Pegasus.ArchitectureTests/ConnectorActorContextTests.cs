@@ -1,5 +1,7 @@
 using ModelContextProtocol;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Workflow;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Web.Mcp;
@@ -127,4 +129,51 @@ public sealed class ConnectorActorContextTests
                 }));
         Assert.Equal("The Automation actor is not authorized for this action.", automationRefusal.Message);
     }
+    [Theory]
+    [InlineData(ActorKind.Staff, "Sarah Patel", true)]
+    [InlineData(ActorKind.Staff, null, false)]
+    [InlineData(ActorKind.Automation, "Sarah Patel", false)]
+    public async Task CaseLeaseConflictNamesOnlyAResolvedStaffHolder(ActorKind kind, string? name, bool named)
+    {
+        var caseId = Guid.NewGuid();
+        var actor = ActionActor.Automation("automation");
+        var frame = new CaseSectionFrame(
+            new CaseSearchItem(caseId, "QDOS123", null, CaseType.Inspection, "QDOS",
+                CaseLifecycleState.NotReady, null, null, null, null,
+                DateTimeOffset.UtcNow, "mail", DateTimeOffset.UtcNow),
+            null!, new CaseEditLeaseSnapshot(Guid.NewGuid().ToString("D"), kind, DateTimeOffset.UtcNow.AddMinutes(5), "key"));
+        var message = await AutomationActorResolver.DescribeCaseLeaseConflictAsync(
+            new FixedCaseFrame(frame), new FixedHolder(name), caseId, actor, CancellationToken.None);
+        Assert.Equal(named ? "QDOS123 is currently being edited by Sarah Patel. Try again once they finish." : null, message);
+        var context = AutomationActorContext.ForAutomation("automation", Scopes, "trace");
+        context.DescribeCaseLeaseConflictAsync = _ => Task.FromResult(message);
+        var error = await Assert.ThrowsAsync<McpException>(() => AutomationMcpErrors.ExecuteAsync<int>(context,
+            () => throw new CaseEditLeaseConflictException(caseId, 9)));
+        if (named) Assert.Equal(message, error.Message);
+        else Assert.Contains("case edit authority is already held", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task UnreadableCaseLeaseKeepsTheExistingRefusal()
+    {
+        var context = AutomationActorContext.ForAutomation("automation", Scopes, "trace");
+        context.DescribeCaseLeaseConflictAsync = _ => throw new InvalidOperationException("unavailable");
+        var error = await Assert.ThrowsAsync<McpException>(() => AutomationMcpErrors.ExecuteAsync<int>(context,
+            () => throw new CaseEditLeaseConflictException(Guid.NewGuid(), 9)));
+        Assert.Contains("case edit authority is already held", error.Message, StringComparison.Ordinal);
+        Assert.Contains("version 9", error.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class FixedCaseFrame(CaseSectionFrame frame) : IGetCaseSectionFrame
+    {
+        public Task<CaseSectionFrame?> ExecuteAsync(GetCaseQuery query, CancellationToken cancellationToken) =>
+            Task.FromResult<CaseSectionFrame?>(frame);
+    }
+
+    private sealed class FixedHolder(string? name) : IDescribeCaseEditAuthorityHolder
+    {
+        public Task<CaseEditAuthorityHolder> ExecuteAsync(ActorKind? kind, string subject,
+            ActionActor actor, CancellationToken cancellationToken) => Task.FromResult(new CaseEditAuthorityHolder(name));
+    }
+
 }

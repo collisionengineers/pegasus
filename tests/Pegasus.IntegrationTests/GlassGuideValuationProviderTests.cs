@@ -49,6 +49,22 @@ public sealed class GlassGuideValuationProviderTests
         Assert.Equal(0, mva.Count("GET /pdf-print/"));
     }
 
+    [Theory]
+    [InlineData("N/C: {code}<br>N/C: {code}")]
+    [InlineData("N/C: &nbsp;{code}")]
+    [InlineData("N/C: {code} additional text")]
+    public async Task ExistingCandidateMatchesStillValueWhenTheStrictMismatchReadWouldNot(string content)
+    {
+        var harness = Harness.Create();
+        var html = "<div class=\"three_phase_car_info car1\">"
+            + content.Replace("{code}", NatCode, StringComparison.Ordinal) + "</div>";
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK,
+            System.Text.Json.JsonSerializer.Serialize(new { success = true, html })));
+        var quote = await harness.Provider.GetAsync(Request(), default);
+        Assert.Equal(17717m, quote.RetailValue);
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/1/source/vrm/"));
+    }
+
     /// <summary>
     /// Glass's looks the VIN up from the plate when the vehicle is stocked;
     /// the stocked vehicle's details page names it (operator, 7 October 2026).
@@ -218,7 +234,10 @@ public sealed class GlassGuideValuationProviderTests
         var unavailable = await Assert.ThrowsAsync<GuideValuationProviderUnavailableException>(() =>
             harness.Provider.GetAsync(Request(), default));
 
-        Assert.IsType<GlassMvaStageException>(unavailable.InnerException);
+        var failure = Assert.IsType<GlassMvaStageException>(unavailable.InnerException);
+        Assert.Equal(code, failure.FailureCode);
+        Assert.Equal(code == GlassFailure.CandidatesNone, failure.SingleCandidateMismatch);
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
         Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
         // A valuation never stands in a placeholder for a plate it cannot find.
         Assert.Equal(0, harness.Mva.Count("POST /index/unqualified-vehicle-insert"));

@@ -233,9 +233,25 @@ Where a change belongs:
   override; the execution strategy retries transient faults only outside a
   transaction. **Why.** Serializable gap locks deadlock concurrent acts,
   and a retry inside a store's transaction would replay half its work.
+- **Decision.** A writer locking both WhatsApp messages and a Case takes
+  the retained messages first, the workflow or Triage second and the
+  standing links last. Batches pass distinct message IDs in sorted order.
+  A query or manual chase checks its replay before enforcing the standing
+  link. A lost race retries the whole transaction. **Why.** A Case action
+  and a link or merge on the same message must queue on the same first
+  lock. A later Unlink cannot undo an action already committed.
 - **Decision.** Test databases turn read-committed snapshot on; production's
   setting is read back, never written. **Why.** Azure SQL has it on by
   default; LocalDB and the container do not.
+- **Decision.** A Case-folder hold takes a transaction-scoped application lock
+  keyed to the Case, independently of the caller's WhatsApp message, Case or
+  Triage workflow, capture, document and filing, and standing-link locks (in
+  that existing order). It takes no Case-row or workflow lock: read-committed
+  snapshot reads the recorded root. This work kind stores the owning Case ID
+  in `ExternalWorkItems.WorkId` (which has no foreign key) and leaves `CaseId`
+  null; for automatic requests `WorkId` continues to name the selected work.
+  The hold transaction never waits for a caller's Case row while that caller waits for the hold. **Why.** A filing
+  may discover the missing folder while its own transaction holds those rows.
 - **Decision.** Case references come from one allocator that locks the
   lineage's sequence row, never `MAX + 1`. **Why.** A reference is never
   duplicated or reused; [cases](product/cases.md) owns the numbering.
@@ -323,6 +339,38 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
+- **Decision.** Core's `CaseImageFiling` selects incoming Images.
+  `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
+  workflow or Triage lock and checks the whole batch before any Box write.
+  Lock order is Case, photo capture, document, then claims. One SQL command
+  reads the Case's documents and versions through existing indexes, then
+  records each decision in `CaseImageFilings`. **Why.** Two arrivals can
+  race before either has a document, especially when moving a folder.
+  The filtered unique key on Case and SHA-256 permits one owner. The
+  unique Case and operation key makes retries repeatable. An explicit
+  [Upload override](product/intake.md#duplicate-pictures-on-upload)
+  records who chose it and when, outside the owner filter.
+- **Decision.** A writer binds its reservation to the version in the same
+  save. When another filing has reserved the picture but has no version,
+  an interactive writer waits up to three seconds between attempts in
+  total. Queued work retries. A folder move waits before moving any file.
+  After a failed move the worker checks both folders by file id. A file
+  proved on the Case gets a version. Terminal failure releases claims for
+  moves never attempted, files still at source and files missing from both
+  fully read folders. For a missing file, the worker checks the Case again
+  in case the move landed between reads. An incomplete check keeps unresolved
+  files reserved. After the regular filing replay, the same timer checks those
+  moves again without moving any files. It allows ten seconds per merge and
+  twenty seconds for the batch, and logs each failure separately. Unused
+  claims expire when the automatic filing window closes. **Why.** A failed
+  folder check must leave unrelated filings free to proceed.
+- **Decision.** When staff withdraw a pending receipt, the oldest eligible
+  linked arrival skipped for its picture takes the claim in the same
+  transaction. An exhausted link cannot take it. The successor's retained
+  bytes enter pending custody even after plan completion. A returning link
+  reuses its pending version. An open plan proves the full set before
+  completing. Automatic discard stays terminal. **Why.** A retry can finish
+  interrupted work without losing a picture or reviving a withdrawn filing.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent
   in Box's answer; chunked uploads send two parts at a time and abort on a

@@ -374,6 +374,7 @@ public sealed class PrincipalSubmissionTests
             .ExecuteAsync(Active, submissionId, CancellationToken.None);
 
         Assert.Equal("QDOS26002", result?.CaseReference);
+        Assert.Equal("skipped.jpg", Assert.Single(result!.FilesAlreadyHeld));
         Assert.Equal(IntakeDecision.CaseCreated, result?.Decision);
         Assert.Equal(1, store.CasePrincipalReads);
     }
@@ -742,6 +743,10 @@ public sealed class PrincipalSubmissionTests
 
         public Dictionary<Guid, Guid> CasePrincipals { get; } = [];
         public int CasePrincipalReads { get; private set; }
+
+        public Task<IReadOnlyList<string>> FilesAlreadyHeldAsync(
+            Guid receiptId, Guid principalId, string caseReference, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(["skipped.jpg"]);
 
         public Task<Guid?> GetCasePrincipalIdAsync(Guid caseId, CancellationToken cancellationToken)
         {

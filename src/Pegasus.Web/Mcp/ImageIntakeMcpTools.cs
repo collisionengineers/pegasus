@@ -105,7 +105,8 @@ internal sealed record ImageIntakeToolDetail(
     IReadOnlyList<ImageIntakeToolPrincipal> PrincipalOptions,
     IReadOnlyList<ImageIntakeToolHistoryEntry> History,
     string CorrelationId,
-    ImageIntakeSourceToolItem? ImageSource = null);
+    ImageIntakeSourceToolItem? ImageSource = null,
+    IReadOnlyList<string>? FilesAlreadyHeld = null);
 
 /// <summary>
 /// The Image Intake record (staff label Vehicle images) for the Automation
@@ -119,6 +120,7 @@ internal sealed record ImageIntakeToolDetail(
 [McpServerToolType]
 internal sealed class ImageIntakeMcpTools(
     IImageIntakeStore imageIntakes,
+    Pegasus.Core.Intake.IUploadImageReview imageFilings,
     IVrmSuggestionStore vrmSuggestions,
     IImageIntakeCaseCandidates caseCandidates,
     ITriageQueries triages,
@@ -357,7 +359,11 @@ internal sealed class ImageIntakeMcpTools(
             correlationId,
             mayReadChats && record.Origin.SourceIdentity.Channel == Pegasus.Core.Intake.IntakeSourceChannel.WhatsApp
                 ? ImageSourceToolItem.From(await sourceReads!.ReadAsync([record.Origin.SourceIdentity.ExternalReceiptToken], cancellationToken))
-                : null);
+                : null,
+            detail.AssociatedCaseId is { } destination
+                ? await imageFilings.FilesAlreadyHeldAsync(
+                    images.Select(image => image.ReceiptId).Distinct().ToArray(), destination, cancellationToken)
+                : []);
     }
 }
 

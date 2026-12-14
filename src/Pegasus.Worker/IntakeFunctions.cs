@@ -17,6 +17,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Transport;
 using Pegasus.Infrastructure.Custody;
+using Pegasus.Infrastructure.Persistence;
 using System.Runtime.ExceptionServices;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
@@ -66,7 +67,8 @@ public sealed partial class PendingWorkRecoveryFunction(
     TimeProvider timeProvider,
     ILogger<PendingWorkRecoveryFunction> logger,
     PhotoCaptureWorkerGate? photoCaptureGate = null,
-    SettlePhotoCaptures? settlePhotoCaptures = null)
+    SettlePhotoCaptures? settlePhotoCaptures = null,
+    EfCaseFolderHold? caseFolderHold = null)
 {
     /// <summary>The folded jobs run on every minute that divides by this.</summary>
     private const int FoldedJobMinuteInterval = 5;
@@ -105,6 +107,10 @@ public sealed partial class PendingWorkRecoveryFunction(
         var foldedFailures = new List<ExceptionDispatchInfo>();
         try
         {
+            if (caseFolderHold is not null)
+            {
+                await RunFoldedJobAsync("case-folder holds", caseFolderHold.PublishActiveAsync, foldedFailures, cancellationToken);
+            }
             if (photoCaptureGate is { Enabled: true } && settlePhotoCaptures is not null)
             {
                 // A photo link's capture settles here on every minute:
@@ -827,6 +833,11 @@ public sealed partial class StagedArtifactReconciliationFunction(
             }
         }, failures, cancellationToken);
 
+        await RunStepAsync("failed image moves", () =>
+            replayCaseFilings.ResolveFailedImageMovesAsync(50,
+                (id, error) => LogImageMoveCheckFailed(logger, error, id), cancellationToken),
+            failures, cancellationToken);
+
         // Records an original report recognised while an editor held its
         // Case, once the lease has ended (#1981).
         await RunStepAsync("original report recordings", async () =>
@@ -1283,6 +1294,11 @@ public sealed partial class StagedArtifactReconciliationFunction(
         int settled,
         int waiting,
         int failures);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Could not check image moves for failed merge {WorkId}. The next sweep will try again.")]
+    private static partial void LogImageMoveCheckFailed(ILogger logger, Exception exception, Guid workId);
 
     [LoggerMessage(
         Message = "Replayed Case filings: {Candidates} candidates, {Filed} filed, {Failures} failures, {Exhausted} exhausted.")]

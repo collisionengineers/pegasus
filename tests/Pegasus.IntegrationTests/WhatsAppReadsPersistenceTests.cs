@@ -1638,11 +1638,15 @@ public sealed class WhatsAppReadsPersistenceTests
             new(actor, [ids[2]], WhatsAppTriageDecision.PrePegasusCase, null, "mcp:mark-4"), At.AddHours(4), CancellationToken.None);
         Assert.Equal(WhatsAppMarkOutcome.Marked, Assert.Single(afterUnlink).Outcome);
 
-        // Marked chatter is no longer a message that needs a Case, and the sweep skips it.
+        // Marked chatter no longer needs a Case. Only the completed-merge
+        // pass sees these messages. An ended link is final for both passes.
         var reads = new EfWhatsAppReads(Factory(database));
         Assert.Equal(0, (await reads.ListChatsAsync(
             new(WhatsAppChatScope.NeedsCase, null, 0, 10), CancellationToken.None)).Total);
-        Assert.Empty(await new EfWhatsAppCaseAssociationStore(Factory(database)).ListUnlinkedAsync(null, 10, CancellationToken.None));
+        var associations = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var page = await associations.ListUnlinkedAsync(null, 10, CancellationToken.None);
+        Assert.Equal([ids[0], ids[1]], page.Select(item => item.MessageId));
+        Assert.Null(await associations.ReadEvidenceAsync(ids[0], CancellationToken.None));
     }
 
     /// <summary>

@@ -5,8 +5,8 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Infrastructure.Glass;
 
 /// <summary>
-/// The vehicle picker a plate Glass's does not know opens on (round v65,
-/// operator, 10 December 2026). The launch stops before anything is made at
+/// The vehicle picker for an unknown plate or a sole candidate whose type
+/// number differs from the lookup. The launch stops before anything is made at
 /// Glass's and the session waits, Active and holding the account
 /// (<see cref="GlassVehiclePick.AwaitsVehiclePick"/>); the window reads
 /// Glass's search tree for the Engineer's filters, and the pick, or a blank
@@ -147,23 +147,28 @@ public sealed partial class GlassRepairEstimateGateway
         GlassRepairEstimateSession session, ProviderState provider, GlassLogin credential,
         GlassTreeQuery? query, CancellationToken cancellationToken)
     {
+        // The current Case selects the tree, never a posted filter. If the
+        // type changed to one without a picker, no old row may create a vehicle.
+        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
+        var vehicleType = GlassVehiclePick.VehicleTypeFor(facts.VehicleType, provider.CandidateMismatch)
+            ?? throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: "vehicle_type=unsupported");
         var cookies = new Dictionary<string, string>(provider.Cookies, StringComparer.Ordinal);
         var client = NewClient(cookies);
         try
         {
-            return await PickerAsync(client, session, provider, query, cancellationToken);
+            return await PickerAsync(client, session, provider, facts, vehicleType, query, cancellationToken);
         }
         catch (GlassMvaStageException refused) when (refused.FailureCode == GlassFailure.TreeRequest)
         {
             cookies.Clear();
             await StageAsync(session, "SignIn", () => client.SignInAsync(
                 credential.Username, credential.Password, cancellationToken));
-            return await PickerAsync(client, session, provider, query, cancellationToken);
+            return await PickerAsync(client, session, provider, facts, vehicleType, query, cancellationToken);
         }
     }
 
     /// <summary>
-    /// Fails a waiting session whose tree Glass's would not answer, and frees
+    /// Fails a waiting session whose tree cannot be read, and frees
     /// the account, only while it still waits at the version that was read: a
     /// read racing an accepted pick writes nothing.
     /// </summary>
@@ -189,22 +194,20 @@ public sealed partial class GlassRepairEstimateGateway
 
     /// <summary>
     /// The picker for the filters asked, or, with none, for the Case: its kept
-    /// vehicle's filters while it records the same registration, otherwise its
+    /// vehicle's filters for the same registration and tree, otherwise its
     /// own facts. Each filter is tagged where its value is the one the Case's
     /// facts give.
     /// </summary>
     private async Task<(GlassVehiclePicker Picker, IReadOnlyList<GlassTreeRow> Rows)> PickerAsync(
         GlassMvaClient client, GlassRepairEstimateSession session, ProviderState provider,
-        GlassTreeQuery? asked, CancellationToken cancellationToken)
+        GlassVehicleFacts facts, string vehicleType, GlassTreeQuery? asked, CancellationToken cancellationToken)
     {
-        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
-        var kept = GlassVehiclePick.KeptFor(facts);
+        var kept = GlassVehiclePick.KeptFor(facts, provider.CandidateMismatch);
         var plate = GlassVehiclePick.PlateDate(facts.Year, facts.FirstUsedOn);
         var preset = asked ?? kept?.Query;
         var query = (preset ?? new GlassTreeQuery(
                 null, plate.Year, plate.Month, null, null, null, null, null, null, null))
-            // Car is the one type Glass's tree has been read for.
-            with { VehicleType = GlassVehiclePick.CarVehicleType };
+            with { VehicleType = vehicleType };
 
         var years = PlateYears();
         query = query with
@@ -231,8 +234,11 @@ public sealed partial class GlassRepairEstimateGateway
         if (query.Make is not null)
         {
             var model = bare with { Make = query.Make, Model = query.Model };
-            bodies = await client.TreeOptionsAsync(GlassMvaClient.TreeField.BodyType, model, cancellationToken);
-            doors = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Doors, model, cancellationToken);
+            if (GlassVehiclePick.OffersBodyAndDoors(vehicleType))
+            {
+                bodies = await client.TreeOptionsAsync(GlassMvaClient.TreeField.BodyType, model, cancellationToken);
+                doors = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Doors, model, cancellationToken);
+            }
             fuels = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Fuel, model, cancellationToken);
             transmissions = await client.TreeOptionsAsync(GlassMvaClient.TreeField.Transmission, model, cancellationToken);
             engines = await client.TreeOptionsAsync(GlassMvaClient.TreeField.EngineSize, model, cancellationToken);
@@ -250,15 +256,19 @@ public sealed partial class GlassRepairEstimateGateway
             EngineSize = GlassVehiclePick.Offered(engines, query.EngineSize),
         };
 
-        // The count first: Glass's lists every row it has (557 for one model in
-        // the fifth read), so rows are asked for only up to Pegasus's limit.
+        // Use the same offered choices for the decision and the window.
+        var body = Filter(bodies, query.BodyType, caseBody);
+        var door = Filter(doors, query.Doors, null);
+        var fuel = Filter(fuels, query.Fuel, caseFuel);
+        var transmission = Filter(transmissions, query.Transmission, caseTransmission);
+        var engine = Filter(engines, query.EngineSize, null);
         long? count = null;
         IReadOnlyList<GlassTreeRow> rows = [];
         if (GlassVehiclePick.Countable(query))
         {
             count = await client.TreeCountAsync(query, cancellationToken);
         }
-        var answer = GlassVehiclePick.Answer(query, count);
+        var answer = GlassVehiclePick.Answer(query, count, [body, door, fuel, transmission, engine]);
         if (answer == GlassTreeAnswer.List)
         {
             rows = await client.TreeRowsAsync(query, provider.MileageMiles, cancellationToken);
@@ -273,20 +283,21 @@ public sealed partial class GlassRepairEstimateGateway
             session.Id,
             session.Version,
             provider.Registration,
+            provider.CandidateMismatch,
             query,
-            new([new(GlassVehiclePick.CarVehicleType, GlassVehiclePick.CarVehicleType)], query.VehicleType,
-                GlassVehiclePick.VehicleTypeFor(facts.VehicleType) is not null ? GlassPresetSource.Case : GlassPresetSource.None),
+            new([new(vehicleType, facts.VehicleType?.Trim() ?? string.Empty)], vehicleType,
+                string.IsNullOrWhiteSpace(facts.VehicleType) ? GlassPresetSource.None : GlassPresetSource.Case),
             new(years, Key(query.PlateYear),
                 plate.Year is not null && plate.Year == query.PlateYear ? plate.YearSource : GlassPresetSource.None),
             new(GlassVehiclePick.PlateMonths, Key(query.PlateMonth),
                 plate.Month is not null && plate.Month == query.PlateMonth ? plate.MonthSource : GlassPresetSource.None),
             Filter(makes, query.Make, caseMake),
             Filter(models, query.Model, caseModel),
-            Filter(bodies, query.BodyType, caseBody),
-            Filter(doors, query.Doors, null),
-            Filter(fuels, query.Fuel, caseFuel),
-            Filter(transmissions, query.Transmission, caseTransmission),
-            Filter(engines, query.EngineSize, null),
+            body,
+            door,
+            fuel,
+            transmission,
+            engine,
             answer,
             count,
             rows,

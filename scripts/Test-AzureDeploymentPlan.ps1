@@ -130,6 +130,14 @@ $classifierAppResource = $classifierAppMatches[0].Value
 Assert-Text $mainBicep "param\s+classifierDryRun\s+string\s*=\s*'false'" 'Base provisioning must leave the classifier out of dry run by default.'
 Assert-Text $parameters '"classifierDryRun"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_CLASSIFIER_DRY_RUN=false\}"\s*\}' 'The azd parameter map must default PEGASUS_CLASSIFIER_DRY_RUN to false.'
 Assert-Text $classifierAppResource "name:\s*'CLASSIFIER_DRY_RUN',\s*value:\s*classifierDryRun" 'The classifier CLASSIFIER_DRY_RUN setting must take its value from the classifierDryRun parameter.'
+Assert-Text $mainBicep "param\s+whatsAppReaders\s+string\s*=\s*''" 'Base provisioning must leave WhatsApp readers empty by default.'
+Assert-Text $mainBicep "param\s+whatsAppOwnNumbers\s+string\s*=\s*''" 'Base provisioning must leave WhatsApp own numbers empty by default.'
+Assert-Text $parameters '"whatsAppReaders"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_WHATSAPP_READERS=\}"\s*\}' 'The azd parameter map must default PEGASUS_WHATSAPP_READERS to empty.'
+Assert-Text $parameters '"whatsAppOwnNumbers"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_WHATSAPP_OWN_NUMBERS=\}"\s*\}' 'The azd parameter map must default PEGASUS_WHATSAPP_OWN_NUMBERS to empty.'
+Assert-Text $platformBicep "WhatsApp__Readers__\$\{trim\(id\)\}__Token'[\s\S]*?@Microsoft\.KeyVault\(SecretUri=https://\$\{keyVaultName\}\.vault\.azure\.net/secrets/whatsapp-reader-\$\{replace\(trim\(id\), '_', '-'\)\}-token\)" 'WhatsApp reader tokens must come only from Key Vault references named for each reader id.'
+Assert-Text $webAppResource "empty\(trim\(whatsAppReaders\)\)\s*\?\s*\[\]\s*:\s*whatsAppReaderEnvironment" 'Web must render no WhatsApp reader settings when whatsAppReaders is empty.'
+Assert-Text $webAppResource "empty\(trim\(whatsAppOwnNumbers\)\)\s*\?\s*\[\]\s*:\s*\[\s*\{\s*name:\s*'WhatsApp__OwnNumbers'" 'Web must render WhatsApp__OwnNumbers only when non-empty.'
+Assert-Text $platformBicep "resource\s+workerApp[\s\S]*?empty\(trim\(whatsAppOwnNumbers\)\)\s*\?\s*\[\]\s*:\s*\[\s*\{\s*name:\s*'WhatsApp__OwnNumbers'" 'Worker must render WhatsApp__OwnNumbers only when non-empty.'
 
 # Transport and credential security.
 Assert-Text $webAppResource "httpsOnly:\s*true" 'The Web App must be HTTPS only.'
@@ -195,6 +203,7 @@ foreach ($locked in @('sqlDatabase', 'transportStorage', 'custodyStorage')) {
     Assert-Text $platformBicep "resource\s+${locked}Lock\s+'Microsoft\.Authorization/locks@[^']+'\s*=\s*\{[\s\S]{0,120}?scope:\s*$locked\s+properties:\s*\{\s*level:\s*'CanNotDelete'" "The template must hold a delete lock on $locked."
 }
 Assert-Text $platformBicep "resource\s+staleInboxAlert[\s\S]*?Name == `"PendingWorkRecoveryFunction`" and Success == false[\s\S]*?threshold:\s*3\b[\s\S]*?actionGroups:\s*\[actionGroup\.id\]" 'The stale-Inbox alert must page on three failed PendingWorkRecoveryFunction runs.'
+Assert-Text $platformBicep "resource\s+caseFolderHoldAlert[\s\S]*?Case filing is paused until its Box folder is restored\.[\s\S]*?Pegasus\.CaseFolderHold\.Active[\s\S]*?dimensions:[\s\S]*?CaseId[\s\S]*?autoMitigate:\s*true[\s\S]*?actionGroups:\s*\[actionGroup\.id\]" 'The Case-folder hold alert must use the unsampled per-Case signal and existing operations action group.'
 Assert-Text $platformBicep "resource\s+actionGroup[\s\S]*?emailAddress:\s*alertSecondEmailAddress" 'The action group must carry the second recipient.'
 Assert-Text $parameters 'PEGASUS_ALERT_EMAIL_SECOND' 'The second alert recipient must be a release input.'
 Assert-TextAbsent $combined '(?i)box-?link' 'The unused box-links container has left the template.'
@@ -261,7 +270,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $compiledWorkerNameMatches = [regex]::Matches(
     $compiledTemplateJson,
-    '"name"\s*:\s*"(AzureWebJobs\.[^"]+\.Disabled)"'
+    "createObject\('name',\s*'(AzureWebJobs\.[^']+\.Disabled)'"
 )
 $compiledWorkerNames = @($compiledWorkerNameMatches | ForEach-Object { $_.Groups[1].Value })
 Assert-ExactOrdinalCensus `
@@ -270,7 +279,7 @@ Assert-ExactOrdinalCensus `
     -Failure 'The compiled template must contain the exact five-function disabled-setting name census.'
 $compiledWorkerConditionalMatches = [regex]::Matches(
     $compiledTemplateJson,
-    '"name"\s*:\s*"(AzureWebJobs\.[^"]+\.Disabled)"\s*,\s*"value"\s*:\s*"\[if\(variables\(''workerActivationApproved''\), ''false'', ''true''\)\]"'
+    "createObject\('name',\s*'(AzureWebJobs\.[^']+\.Disabled)',\s*'value',\s*if\(variables\('workerActivationApproved'\),\s*'false',\s*'true'\)\)"
 )
 $compiledConditionalWorkerNames = @(
     $compiledWorkerConditionalMatches | ForEach-Object { $_.Groups[1].Value }
@@ -281,6 +290,19 @@ Assert-ExactOrdinalCensus `
     -Failure 'The compiled template must contain the exact five-function fail-closed Worker setting expressions.'
 Assert-Text $compiledTemplateJson '"workerActivationApproved"\s*:\s*"\[equals\(parameters\(''workerActivation''\), ''approved-live-worker''\)\]"' 'The compiled template must enable the Worker only for the exact approved-live-worker input.'
 Assert-Text $compiledTemplateJson '"workerActivation"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*"disabled"' 'The compiled template must retain the fail-closed Worker activation default.'
+Assert-Text $compiledTemplateJson '"whatsAppReaders"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppReaders.'
+Assert-Text $compiledTemplateJson '"whatsAppOwnNumbers"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppOwnNumbers.'
+Assert-Text $compiledTemplateJson "if\(empty\(trim\(parameters\('whatsAppReaders'\)\)\), createArray\(\), variables\('whatsAppReaderEnvironment'\)\)" 'The compiled template must emit no WhatsApp reader settings when whatsAppReaders is empty.'
+$compiledOwnNumbersGatePattern = "if\(empty\(trim\(parameters\('whatsAppOwnNumbers'\)\)\), createArray\(\), createArray\(createObject\('name', 'WhatsApp__OwnNumbers', 'value', trim\(parameters\('whatsAppOwnNumbers'\)\)\)\)\)"
+if ([regex]::Matches($compiledTemplateJson, $compiledOwnNumbersGatePattern).Count -ne 2) {
+    throw 'The compiled template must gate WhatsApp__OwnNumbers on empty(trim(...)) on both Web and Worker.'
+}
+# With both inputs unset, neither Web nor Worker may emit any unconditional WhatsApp__ setting:
+# after removing the two gated own-number expressions and the unused whatsAppReaderEnvironment copy input,
+# no WhatsApp__ setting name may remain anywhere in the compiled template.
+$compiledWithoutGatedWhatsApp = [regex]::Replace($compiledTemplateJson, $compiledOwnNumbersGatePattern, '')
+$compiledWithoutGatedWhatsApp = [regex]::Replace($compiledWithoutGatedWhatsApp, '"name"\s*:\s*"\[format\(''WhatsApp__Readers__\{0\}__Token'',[^"]+\)\]"', '')
+Assert-TextAbsent $compiledWithoutGatedWhatsApp 'WhatsApp__' 'When whatsAppReaders and whatsAppOwnNumbers are unset, neither Web nor Worker may emit any WhatsApp__ setting.'
 
 $expectedRenderedValue = if ($WorkerActivation -eq 'approved-live-worker') {
     'false'

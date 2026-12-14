@@ -585,6 +585,13 @@ public sealed class IndexModel(
                             new WhatsAppFileToCase(actor, caseId, messageId, target, fileKey, claim.Version, claim.Token),
                             cancellationToken),
                         cancellationToken);
+                    if (filing.DocumentOccurrenceId is null)
+                    {
+                        // A stale selection can include a picture just filed
+                        // elsewhere. Its one-command lease has ended too.
+                        refreshWorkflow = true;
+                        continue;
+                    }
                     outcomes.Add(filing.AlreadyFiled
                         ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, linked.FileName)
                         : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, linked.FileName));
@@ -611,6 +618,10 @@ public sealed class IndexModel(
             return Forbid();
         }
 
+        if (outcomes.Count == 0)
+        {
+            return RedirectToCurrent();
+        }
         if (outcomes.All(item => item.State == WhatsAppReadyFileState.NotOnCase))
         {
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound);
@@ -1437,10 +1448,10 @@ public sealed class IndexModel(
                     : string.IsNullOrWhiteSpace(holder.DisplayName)
                         ? "another member of staff"
                         : holder.DisplayName;
-                return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, editorName);
+                return OperatorLabels.CaseCurrentlyBeingEdited(caseReference, editorName);
             }
 
-            return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
+            return OperatorLabels.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
         }
 
         return Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(exception);
@@ -1533,7 +1544,7 @@ public sealed class IndexModel(
             if (pm.FileKept && !string.IsNullOrWhiteSpace(pm.MimeType))
             {
                 var filedCaseIds = pm.Cases
-                    .Where(c => c.PromotedCaseDocumentId is not null)
+                    .Where(c => c.IsFiledOnCase)
                     .Select(c => c.CaseId.ToString("D"))
                     .Distinct()
                     .ToArray();

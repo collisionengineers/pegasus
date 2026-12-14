@@ -37,6 +37,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
     public Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,
@@ -72,4 +73,8 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(Guid caseId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<GuideValuationAnswer>>([]);
+
+    public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
 }

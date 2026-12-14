@@ -60,7 +60,10 @@ public sealed record ServiceHealthRow(
     ServiceHealthState State,
     DateTimeOffset? LatestEvidenceAtUtc,
     ServiceHealthDependency Dependency,
-    string? FailureCode = null);
+    string? FailureCode = null)
+{
+    public string? CaseReference { get; init; }
+}
 
 public sealed record ServiceHealthSnapshot(
     DateTimeOffset AsOfUtc,
@@ -206,7 +209,8 @@ public static class ServiceHealthPolicy
                 or ExternalWorkKinds.CreateAuditReferenceCustody
                 or ExternalWorkKinds.CreateImageCaseCustody
                 or ExternalWorkKinds.MergeImageCaseCustody
-                or ExternalWorkKinds.CopyTriageCaseFiles => ServiceHealthDependency.Box,
+                or ExternalWorkKinds.CopyTriageCaseFiles
+                or ExternalWorkKinds.CaseFolderHold => ServiceHealthDependency.Box,
             _ => ServiceHealthDependency.Worker
         };
 
@@ -219,36 +223,33 @@ public static class ServiceHealthPolicy
         IReadOnlyList<RequestOperationProjection> operations)
     {
         ArgumentNullException.ThrowIfNull(operations);
+        var holds = operations.Where(item => item.ExternalKind == ExternalWorkKinds.CaseFolderHold
+                && item.State == RequestOperationState.Pending)
+            .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody, ExternalWorkKinds.CaseFolderHold,
+                ServiceHealthState.Partial, item.LastActivityAtUtc, ServiceHealthDependency.Box)
+            {
+                CaseReference = item.CaseReference
+            }).ToList();
         var failed = operations
             .Where(item => item.State == RequestOperationState.Failed && item.CanRetry)
             .OrderBy(item => item.LastActivityAtUtc)
+            .Select(item => new ServiceHealthRow(ServiceHealthArea.Custody,
+                item.ExternalKind ?? ExternalWorkService, ServiceHealthState.Failed,
+                item.LastActivityAtUtc, ExternalWorkDependency(item.ExternalKind)))
             .ToList();
-        if (failed.Count > 0)
+        if (failed.Count > 0 || holds.Count > 0)
         {
-            return failed
-                .Select(item => new ServiceHealthRow(
-                    ServiceHealthArea.Custody,
-                    item.ExternalKind ?? ExternalWorkService,
-                    ServiceHealthState.Failed,
-                    item.LastActivityAtUtc,
-                    ExternalWorkDependency(item.ExternalKind)))
-                .ToList();
+            failed.AddRange(holds);
+            return failed;
         }
 
-        DateTimeOffset? latest = operations.Count == 0
-            ? null
-            : operations.Max(item => item.LastActivityAtUtc);
+        DateTimeOffset? latest = operations.Count == 0 ? null : operations.Max(item => item.LastActivityAtUtc);
         var pending = operations.Any(item => item.State == RequestOperationState.Pending);
         return
         [
-            new(
-                ServiceHealthArea.Custody,
-                ExternalWorkService,
-                latest is null
-                    ? ServiceHealthState.Configured
-                    : pending ? ServiceHealthState.Running : ServiceHealthState.Current,
-                latest,
-                ServiceHealthDependency.Worker)
+            new(ServiceHealthArea.Custody, ExternalWorkService,
+                latest is null ? ServiceHealthState.Configured : pending ? ServiceHealthState.Running : ServiceHealthState.Current,
+                latest, ServiceHealthDependency.Worker)
         ];
     }
 }

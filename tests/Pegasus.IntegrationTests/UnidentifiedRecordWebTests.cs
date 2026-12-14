@@ -50,6 +50,19 @@ public sealed class UnidentifiedRecordWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var (_, itemId, reference) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var address = $"/Unidentified/{itemId:D}";
+        var original = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-record-note-form", original, StringComparison.Ordinal);
+        Assert.Contains("Nothing here yet.", original, StringComparison.Ordinal);
+        Assert.DoesNotContain("No retained correspondence is associated with this Case.", original, StringComparison.Ordinal);
+        using var added = await PostAsync(client, address + "?handler=AddNote", new()
+        {
+            ["note"] = "Awaiting the correct claim number.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        Assert.Equal(address + "#record-notes", added.Headers.Location?.OriginalString);
+
         const string reason = "The claim numbers do not match; PCH asked to reissue the instruction";
 
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
@@ -67,6 +80,16 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Contains(reason, WebUtility.HtmlDecode(record), StringComparison.Ordinal);
         Assert.DoesNotContain("data-unidentified-action=\"close\"", record, StringComparison.Ordinal);
 
+        Assert.Contains("Awaiting the correct claim number.", record, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", record, StringComparison.Ordinal);
+        using var refused = await PostAsync(client, address + "?handler=AddNote", new()
+        {
+            ["note"] = "Already closed.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.DoesNotContain("Already closed.", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
         var open = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=unassigned&show=unidentified");
         Assert.DoesNotContain($">{reference}</a>", open, StringComparison.Ordinal);
         var closedList = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=unassigned&show=closed");
@@ -81,6 +104,10 @@ public sealed class UnidentifiedRecordWebTests
         });
         Assert.Equal(HttpStatusCode.Redirect, reopened.StatusCode);
 
+        var active = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-record-note-form", active, StringComparison.Ordinal);
+        Assert.Contains("Awaiting the correct claim number.", active, StringComparison.Ordinal);
+        Assert.DoesNotContain("Already closed.", active, StringComparison.Ordinal);
         var back = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=unassigned&show=unidentified");
         Assert.Contains($">{reference}</a>", back, StringComparison.Ordinal);
         // The reopen begins a new occurrence, so a Work Centre dismissal before it no longer hides the row.
@@ -106,9 +133,145 @@ public sealed class UnidentifiedRecordWebTests
         });
 
         Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-close-dialog");
         await using var scope = factory.Services.CreateAsyncScope();
         var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.Equal(UnidentifiedState.Open, item!.State);
+    }
+
+    [Fact]
+    public async Task ARefusedLinkToCaseShowsTheAlertWithTheDialogClosedAndSearchStillOpensIt()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=LinkCase", new()
+        {
+            ["caseId"] = Guid.NewGuid().ToString("D"),
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["caseQuery"] = "AB12"
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(
+            html,
+            "unidentified-link-dialog",
+            "The material was not linked because the Case or the item changed, someone is editing the Case, or the link is not permitted.");
+
+        // Searching cases inside the Link to Case dialogue still keeps that dialogue open.
+        var searching = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}?dialog=link&caseQuery=AB12");
+        Assert.Contains(
+            "id=\"unidentified-link-dialog\" class=\"dialog-backdrop\" data-dialog=\"unidentified-link-dialog\" data-dialog-open-on-load=\"true\"",
+            searching,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARefusedRegisterImagesShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (itemId, _) = await UploadUnidentifiedImageAsync(factory, client);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=RegisterImages", new()
+        {
+            ["vehicleRegistration"] = " ",
+            ["reason"] = "Checked the plate.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-register-dialog");
+    }
+
+    [Fact]
+    public async Task ARefusedOpenTriageShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var acceptedMatch = new IntakeEvidence(
+            IntakeEvidenceSource.SystemDefault,
+            IntakeEvidenceStrength.Strong,
+            IntakeEvidenceFinding.AcceptedTriageMatch,
+            string.Empty,
+            "Accepted Triage match held for want of a registration.",
+            MatcherKey: "unidentified-triage-refusal-test",
+            MatcherVersion: 1);
+        var draft = new InstructionDraft(
+            SuggestedPrincipalCode: "QDOS",
+            ClaimantName: null,
+            ClaimNumber: "TRIAGE-REFUSAL-1",
+            VehicleRegistration: null,
+            VehicleMake: null,
+            VehicleModel: null,
+            VehicleMileage: null,
+            AccidentCircumstances: null,
+            DateOfIncident: null,
+            InspectionAddress: null);
+        var (_, itemId, _) = await SeedOpenItemAsync(
+            factory,
+            UnidentifiedReasonCode.NoUsableIdentification,
+            evidence: [acceptedMatch],
+            draft: draft);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=OpenTriage", new()
+        {
+            ["vehicleRegistration"] = " ",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-triage-dialog");
+    }
+
+    [Fact]
+    public async Task ARefusedReopenShowsTheAlertWithTheDialogClosed()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        await CloseAsync(factory, client, itemId);
+
+        using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Reopen", new()
+        {
+            ["expectedVersion"] = (await VersionAsync(factory, itemId)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["reason"] = " "
+        });
+
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal($"/Unidentified/{itemId:D}", refused.Headers.Location?.OriginalString);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        AssertRefusalShownWithDialogsClosed(html, "unidentified-reopen-dialog");
+    }
+
+    private static void AssertRefusalShownWithDialogsClosed(string html, string dialogId, string? expectedText = null)
+    {
+        Assert.Contains($"id=\"{dialogId}\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog-open-on-load=\"true\"", html, StringComparison.Ordinal);
+        var alert = Regex.Match(
+            html,
+            "<div class=\"notice notice--danger\" role=\"alert\">(.*?)</div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(alert.Success, "Expected the refusal alert on the Unidentified page.");
+        var text = WebUtility.HtmlDecode(Regex.Replace(alert.Groups[1].Value, "<[^>]+>", string.Empty)).Trim();
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        if (expectedText is not null)
+        {
+            Assert.Contains(expectedText, text, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -128,7 +291,7 @@ public sealed class UnidentifiedRecordWebTests
 
         var open = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains(
-            $"href=\"/Inbox?open={messageId:D}&amp;compose=reply\" data-unidentified-action=\"request-again\"",
+            $"href=\"/Inbox/{messageId:D}?compose=reply&amp;returnItem={itemId:D}&amp;returnSection=files\" data-unidentified-action=\"request-again\"",
             open,
             StringComparison.Ordinal);
         Assert.DoesNotContain("data-unidentified-action=\"reply\"", open, StringComparison.Ordinal);
@@ -138,7 +301,7 @@ public sealed class UnidentifiedRecordWebTests
         var record = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-state=\"closed\"", record, StringComparison.Ordinal);
         Assert.Contains(
-            $"href=\"/Inbox?open={messageId:D}&amp;compose=reply\" data-unidentified-action=\"reply\"",
+            $"href=\"/Inbox/{messageId:D}?compose=reply&amp;returnItem={itemId:D}&amp;returnSection=files\" data-unidentified-action=\"reply\"",
             record,
             StringComparison.Ordinal);
         Assert.DoesNotContain("data-unidentified-action=\"request-again\"", record, StringComparison.Ordinal);
@@ -251,7 +414,7 @@ public sealed class UnidentifiedRecordWebTests
     }
 
     [Fact]
-    public async Task AGroupItemListsEveryMembersReadingsInMemberOrder()
+    public async Task AGroupItemInterleavesMemberReadingsInHistoryNewestFirst()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -259,10 +422,11 @@ public sealed class UnidentifiedRecordWebTests
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
 
-        // The first member's two readings come before the second member's, though
-        // the second member's was read earliest.
-        var positions = readingIdsInMemberOrder
-            .Select(readingId => html.IndexOf($"data-unidentified-reading=\"{readingId:D}\"", StringComparison.Ordinal))
+        // Readings at three, two and one minutes after the item opened.
+        Assert.DoesNotContain("unidentified-readings-title", html, StringComparison.Ordinal);
+        Assert.Contains("data-case-history=\"history\"", html, StringComparison.Ordinal);
+        var positions = new[] { readingIdsInMemberOrder[1], readingIdsInMemberOrder[0], readingIdsInMemberOrder[2] }
+            .Select(readingId => html.IndexOf($"data-reading=\"{readingId:D}\"", StringComparison.Ordinal))
             .ToArray();
         Assert.All(positions, position => Assert.True(position >= 0));
         Assert.Equal(positions.Order(), positions);
@@ -376,6 +540,14 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Contains("Claim Source", html, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-suggested-principal=\"QDOS\"", html, StringComparison.Ordinal);
         Assert.Contains("Hallam chat · Pat", html, StringComparison.Ordinal);
+
+        await using var read = await (await baseFactory.DatabaseAsync).CreateContextAsync();
+        await read.Set<RetainedWhatsAppMessageEntity>()
+            .Where(message => message.ProviderMessageId == "m-member-1" || message.ProviderMessageId == "m-member-2")
+            .ExecuteUpdateAsync(update => update.SetProperty(message => message.RevokedAtUtc, at.AddMinutes(1)));
+        var unavailable = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("WhatsApp messages could not be loaded.", unavailable, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correspondence · 0", unavailable, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -433,7 +605,11 @@ public sealed class UnidentifiedRecordWebTests
         var zeroMarksHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-state=\"open\"", zeroMarksHtml, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", zeroMarksHtml, StringComparison.Ordinal);
-        Assert.Contains("data-unidentified-chat-messages", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-messages>", zeroMarksHtml, StringComparison.Ordinal);
+        var feed = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}?handler=WhatsAppTab");
+        Assert.Contains("Photos are for AB12 CDE", feed, StringComparison.Ordinal);
+        Assert.DoesNotContain("ZZ99 ZZZ", feed, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-unlink", feed, StringComparison.Ordinal);
         Assert.Contains("Photos are for AB12 CDE", zeroMarksHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("ZZ99 ZZZ", zeroMarksHtml, StringComparison.Ordinal);
         Assert.Contains(
@@ -526,13 +702,43 @@ public sealed class UnidentifiedRecordWebTests
             + Environment.NewLine + "---" + Environment.NewLine + sixDesc);
     }
 
+    [Fact]
+    public async Task TheChatUsesTheCaseCursorEvenWhenSeveralMessagesShareATime()
+    {
+        const string chatJid = "447700900131@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-unidentified-wa-cursor-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        const int take = Pegasus.Web.Pages.Cases.DetailsModel.DefaultCaseWhatsAppTake;
+        var id = await SeedWhatsAppGroupAsync(baseFactory, factory, chatJid, 3, at, "cursor", nearby: take);
+        var address = $"/Unidentified/{id:D}";
+        var record = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains($"Correspondence · {take + 4}", WebUtility.HtmlDecode(record), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-msg=", record, StringComparison.Ordinal);
+
+        var newest = await IntakeWebDriver.GetHtmlAsync(client, address + "?handler=WhatsAppTab");
+        var earlierLink = Regex.Match(newest, "href=\"([^\"]*beforeUtc=[^\"]+)\"");
+        Assert.True(earlierLink.Success);
+        var earlier = await IntakeWebDriver.GetHtmlAsync(client, WebUtility.HtmlDecode(earlierLink.Groups[1].Value));
+        Assert.Contains("Newest messages", earlier, StringComparison.Ordinal);
+        Assert.DoesNotContain("beforeUtc=", earlier, StringComparison.Ordinal);
+        static string[] Ids(string html) =>
+            Regex.Matches(html, "data-case-wa-msg=\"([^\"]+)\"").Select(match => match.Groups[1].Value).ToArray();
+        Assert.Equal(take, Ids(newest).Length);
+        Assert.Equal(4, Ids(earlier).Length);
+        Assert.Empty(Ids(newest).Intersect(Ids(earlier)));
+    }
+
     private static async Task<Guid> SeedWhatsAppGroupAsync(
         IntakeWebApplicationFactory baseFactory,
         WebApplicationFactory<Program> factory,
         string chatJid,
         int memberCount,
         DateTimeOffset at,
-        string prefix)
+        string prefix,
+        int nearby = 0)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -545,6 +751,11 @@ public sealed class UnidentifiedRecordWebTests
             messages.Add(Message(providerId, chatJid, at.AddSeconds(ordinal), "Pat"));
         }
 
+        for (var index = 0; index < nearby; index++)
+        {
+            messages.Add(Message($"{prefix}-nearby-{index}", chatJid, at.AddMinutes(1), "Pat")
+                with { Body = $"Message {index}" });
+        }
         messages.Add(Message($"{prefix}-reg", chatJid, at.AddMinutes(5), "Pat") with { Body = "Vehicle is AB12 CDE" });
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
@@ -806,7 +1017,7 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Equal(VrmRecognitionOutcomeKind.NoReadableResult, reading.Outcome);
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
-        Assert.Contains($"data-unidentified-reading=\"{reading.Id:D}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"data-reading=\"{reading.Id:D}\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain($"id=\"dismiss-reason-{reading.Id:D}\"", html, StringComparison.Ordinal);
 
         using var refused = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=DismissReading", new()
@@ -856,11 +1067,13 @@ public sealed class UnidentifiedRecordWebTests
             candidate => candidate.Id == reading.Id);
     }
 
-    private static async Task<(Guid ReceiptId, Guid ItemId, string Reference)> SeedOpenItemAsync(
+    internal static async Task<(Guid ReceiptId, Guid ItemId, string Reference)> SeedOpenItemAsync(
         IntakeWebApplicationFactory factory,
         UnidentifiedReasonCode reasonCode,
         IReadOnlyList<IntakeAssetRecord>? assets = null,
-        Guid? sourceMessageId = null)
+        Guid? sourceMessageId = null,
+        IReadOnlyList<IntakeEvidence>? evidence = null,
+        InstructionDraft? draft = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -873,21 +1086,29 @@ public sealed class UnidentifiedRecordWebTests
                 IntakeAssetKind.Source, IntakeAssetDisposition.Source, 2048, sourceHash,
                 "test-source-key", null, null, null, null)
         ];
+        var identity = new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N"));
+        if (sourceMessageId is { } messageId)
+        {
+            await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+            var token = await db.RetainedMailboxMessages.Where(message => message.Id == messageId)
+                .Select(message => message.ExternalReceiptToken).SingleAsync();
+            identity = new(IntakeSourceChannel.Mailbox, token!);
+        }
         var receipt = await services.GetRequiredService<IIntakeReceiptStore>().StoreAsync(
             new IntakeReceiptDraft(
                 "unreadable-document.pdf",
                 "application/pdf",
                 2048,
                 sourceHash,
-                new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N")),
+                identity,
                 receivedAt,
                 receivedAt,
                 "test-actor",
                 IntakeDecision.NeedsSorting,
                 "test decision reason",
+                evidence ?? [],
                 [],
-                [],
-                null,
+                draft,
                 [],
                 null,
                 null,
@@ -1075,7 +1296,7 @@ public sealed class UnidentifiedRecordWebTests
         return suggestion.Id;
     }
 
-    private static async Task CloseAsync(IntakeWebApplicationFactory factory, HttpClient client, Guid itemId)
+    internal static async Task CloseAsync(IntakeWebApplicationFactory factory, HttpClient client, Guid itemId)
     {
         using var closed = await PostAsync(client, $"/Unidentified/{itemId:D}?handler=Close", new()
         {
@@ -1090,7 +1311,7 @@ public sealed class UnidentifiedRecordWebTests
     /// A retained e-mail the material came in, in an approved mailbox that is
     /// Outgoing and send-ready, or Incoming only.
     /// </summary>
-    private static async Task<Guid> SeedSourceMessageAsync(IntakeWebApplicationFactory factory, bool sendReady)
+    internal static async Task<Guid> SeedSourceMessageAsync(IntakeWebApplicationFactory factory, bool sendReady)
     {
         const string graphId = "unidentified-source";
         const string address = "desk@collisionengineers.co.uk";

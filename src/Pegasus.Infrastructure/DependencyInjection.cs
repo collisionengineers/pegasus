@@ -116,6 +116,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseFilingReplayStore, EfCaseFilingReplayStore>();
         services.AddScoped<IThreadSiblingAssociationCandidates, EfThreadSiblingAssociationCandidates>();
         services.AddScoped<IQueuedIntakeStatusQueries, EfQueuedIntakeStatusQueries>();
+        services.AddScoped<IUploadImageReview, EfUploadImageReview>();
         services.AddScoped<IIntakeReceiptStore>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         services.AddScoped<IIntakeReceiptQueries>(provider => provider.GetRequiredService<EfIntakeReceiptStore>());
         // Composed once for both hosts: the audit writer, the intake work store
@@ -130,6 +131,9 @@ public static class DependencyInjection
             provider.GetService<ILogger<IntakeProcessingFailureLog>>() ?? NullLogger<IntakeProcessingFailureLog>.Instance));
         services.AddSingleton<IIncomingArtifactHandOverLog>(provider => new IncomingArtifactHandOverLog(
             provider.GetService<ILogger<IncomingArtifactHandOverLog>>() ?? NullLogger<IncomingArtifactHandOverLog>.Instance));
+        services.AddSingleton<IAutomaticRequestLog>(provider => new Pegasus.Infrastructure.Assessment.AutomaticRequestLog(
+            provider.GetService<ILogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>>()
+                ?? NullLogger<Pegasus.Infrastructure.Assessment.AutomaticRequestLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
         services.AddScoped(provider => new DispatchPendingIntakeWork(
             provider.GetRequiredService<IIntakeWorkStore>(),
@@ -223,6 +227,10 @@ public static class DependencyInjection
         // The Image Source of a record's photographs, read from the chats its
         // messages came from: for both hosts, as the WhatsApp reads are.
         services.AddScoped<IImageIntakeSourceReads, EfImageIntakeSourceReads>();
+        services.AddScoped<IIntakeRecordTimelineStore, EfIntakeRecordTimelineStore>();
+        services.AddScoped<AddIntakeRecordNote>();
+        services.AddScoped<IIntakeRecordCorrespondence, EfIntakeRecordCorrespondence>();
+        services.AddScoped<GetIntakeRecordCorrespondence>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
@@ -304,6 +312,7 @@ public static class DependencyInjection
         services.AddScoped<ITriageCasePairing, TriageCasePairing>();
         services.AddScoped<IAssignTriage, AssignTriage>();
         services.AddScoped<AddTriageNote>();
+        services.AddScoped<FindTriageReplay>();
         services.AddScoped<UnassignTriage>();
         services.AddScoped<IAwaitTriageInformation, AwaitTriageInformation>();
         services.AddScoped<IRecordTriageFinding, RecordTriageFinding>();
@@ -635,6 +644,7 @@ public static class DependencyInjection
         services.AddScoped<GetCaseAlertsSection>();
         services.AddScoped<ICaseWorkspaceStore, EfCaseWorkspaceStore>();
         services.AddScoped<ISaveCaseWorkspace, SaveCaseWorkspace>();
+        services.AddScoped<FindCaseWorkspaceSave>();
         services.AddScoped<IRepairSpecificationStore, EfRepairSpecificationStore>();
         services.AddScoped<IRepairSpecificationSnapshotStore, EfRepairSpecificationSnapshotStore>();
         services.AddScoped<IUnroadworthyReasonBankStore, EfUnroadworthyReasonBankStore>();
@@ -1176,8 +1186,18 @@ public static class DependencyInjection
             provider.GetRequiredService<IIntakeArtifactStore>(),
             provider.GetRequiredService<BoxContentClient>(),
             provider.GetService<ILogger<BoxCaseCustody>>()));
+        // The timer can publish an existing hold without resolving Box secrets;
+        // a recheck resolves the Box adapter only when that work is due.
+        services.AddSingleton(provider => new EfCaseFolderHold(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            () => provider.GetRequiredService<ICaseCustody>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<ILogger<EfCaseFolderHold>>() ?? NullLogger<EfCaseFolderHold>.Instance,
+            provider.GetService<ICaseFolderHoldSignal>(),
+            async (folderId, token) => { await provider.GetRequiredService<BoxContentClient>().ProveFolderAsync(folderId, cancellationToken: token); }));
+        services.AddSingleton<IProcessCaseFolderHold>(provider => provider.GetRequiredService<EfCaseFolderHold>());
         services.AddSingleton<IDocumentContentStore>(provider => new BoxDocumentContentStore(
-            provider.GetRequiredService<BoxContentClient>()));
+            provider.GetRequiredService<BoxContentClient>(), provider.GetRequiredService<EfCaseFolderHold>()));
         // The old-system folder search behind pegasus_old_system_folder_search:
         // Unavailable until Box:OldSystemRootFolderId names the folder.
         services.Replace(ServiceDescriptor.Singleton<IOldSystemCaseFolderSearch>(provider =>

@@ -221,7 +221,7 @@ report's own, a Held Case included; otherwise the first that applies:
   of its own, and an unchanged spec or card is not rewritten.
 - One save is in flight at a time; a change made meanwhile saves when it
   lands. An action (Done included) or a link away waits for it; Refresh
-  during a save is declined; a refused or lost save stops what waited. A
+  during a save is declined. A refused or unconfirmed save stops what waited. A
   value the browser cannot accept is not sent; the status word says so.
 - A save's answer redraws the ribbon, notices, aside and dialogs and carries
   the version, token and key the next save sends; nothing reloads. A save
@@ -230,6 +230,21 @@ report's own, a Held Case included; otherwise the first that applies:
   save's own version on every form, so the next save reconciles what system
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
+- The server acknowledges a save separately from its page redraw. If the
+  redraw fails, the save stays confirmed. If the answer is lost, the page
+  checks the save's operation key up to four times. It never resends that
+  save. After confirmation it reads the Case once to catch up. If the check
+  was inconclusive or the read failed, the next change needs a fresh Case
+  read before it can save. The heartbeat continues after those checks end.
+  If the heartbeat or edit watch reports a lease change, the page reads the
+  Case once. If someone took over, editing ends and the values stay on
+  screen to copy.
+- If the answer to a changed Repair Spec is lost, the page cannot match
+  the posted rows to saved lines. It marks the estimate unconfirmed and
+  leaves it out of later saves, including on tab close. Other sections can
+  still save. Anything waiting for that save stops. Pressing Done again
+  ends editing and discards any unsent estimate changes. Edit then draws
+  the saved estimate and allows changes again.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,
@@ -472,7 +487,15 @@ else uses it: no report prints it and no workflow depends on it.
   count line and outcome notice; shown disabled without an edit session or on a
   closed or Held Case; omitted on Triage;
   [whatsapp](whatsapp.md)). Add evidence
-  opens Upload for this Case ([intake](intake.md)).
+  opens Upload for this Case. When a picture was left out, follow the
+  Files notice to [review each picture on Upload](intake.md#duplicate-pictures-on-upload).
+- When one or more [pictures already on the Case](documents.md#images-already-on-the-case)
+  arrive by e-mail, photo link, Vehicle images or an Unidentified item,
+  History shows “A duplicate image was found.” once for the arrival.
+  The same applies to a Triage copy, Automation and Principal API filing.
+  The line appears on the destination's own timeline, including a Triage
+  Case's History. A merge started by staff has the same line and no
+  Upload controls. WhatsApp leaves out repeats silently.
 - Documents, while editing: remove; Change type (type and reason, posted at
   once under the session's lease); Mark as original report on an Audit
   listing Original report missing; Import as repair spec on a confirmed file
@@ -480,12 +503,24 @@ else uses it: no report prints it and no workflow depends on it.
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
   on its own page. Crop is never offered on an archived Case.
+- After [Vehicle images merges](image-intake.md#pairing-and-merge),
+  Images keeps a link by Image reference and a Summary with the record's
+  registration, Registered time, Principal and source. Read the original
+  and its custody, the chat's contacts, senders and Suggested Principal,
+  or the photo link's firm and customer there. Follow the reference for
+  the record's own History. Once filed, the prepared photographs appear
+  once in the Case gallery. Other files go to Documents.
+- A linked source e-mail, including an uploaded .eml, appears in
+  Correspondence. The record's [linked chat](whatsapp.md#case-links)
+  appears under WhatsApp, including messages around the photographs.
+  These messages have the same paging and actions as any other link.
 - Take snapshot: on a Case that is not closed or archived, a confirmed MP4
   or MOV in the viewer offers Take snapshot, in or out of Edit mode, without
   waiting on or ending any lease. The frame files as a JPEG Image, in the
   report by default, named `{video-stem}-frame-{mm}m{ss}s.jpg`; the video
   stays open, and the page says "Snapshot added to Images." or "The video
-  snapshot could not be saved."
+  snapshot could not be saved." Taking a snapshot is a deliberate filing.
+  The frame counts in later checks for duplicate pictures.
 - Pop out opens the images in one window per Case, `/Cases/{id}/Images`; it
   holds no lease and posts nothing. Zoom is exactly twice the fitted displayed
   image or selected crop.
@@ -500,6 +535,14 @@ else uses it: no report prints it and no workflow depends on it.
   entry, report downloads and previews included), each with its count. The
   note box sits above the tabs, needs no session, is offered unless
   archived, and the section opens on Notes. A chase reads back on History.
+- Notes includes entries from every Vehicle images record merged into
+  the Case and the Unidentified item each came from. An Unidentified
+  item linked straight to the Case contributes its notes while that link
+  stands. Each note keeps its writer, time and text. The Image or
+  Unidentified reference opens its source at Notes. The Case reads the
+  originals alongside its own entries before counting and paging. A group
+  with several receipts contributes each note once. No note is copied.
+  Only a Case's own notes can be pinned.
 - Newest first, a heading per day, each entry's time, actor and words. A
   reason equal to its label is printed once; no label is rewritten. An entry
   by the Automation Actor carries the AI tag; actor names are unchanged.
@@ -508,7 +551,7 @@ else uses it: no report prints it and no workflow depends on it.
   show.
 - Notes has no Record chase button: it is an
   [Actions menu](#actions-menu) item.
-- A note can be pinned as it is added (**Pin to sidebar**, beside Add Case
+- A Case note can be pinned as it is added (**Pin to sidebar**, beside Add Case
   note), or pinned and unpinned by the pin at the end of its row, without a
   session. The pin is filled while the note is pinned; its word, **Pin** or
   **Unpin**, names it and shows when it is pointed at or focused. A pinned row
@@ -756,10 +799,12 @@ Inspection, or a standalone Audit Case's first Audit.
 
 ### Triage and Image Intake scopes
 
-- An Image Intake record opens read-only; Edit claims a scope on that
-  record, five minutes with a one-minute heartbeat. Save checks token and
-  version, applies and releases in one transaction; Cancel releases and
-  changes nothing; leaving releases by beacon. A new record has no scope.
+- While a Vehicle images record awaits instruction, Edit claims a scope
+  for five minutes with a one-minute heartbeat. Save checks the token and
+  version, applies and releases in one transaction. Cancel releases and
+  changes nothing. Leaving releases by beacon. A new record has no scope.
+  A merged or closed record takes no edit or hand-over. Adding a
+  [record note](image-intake.md#the-two-record-pages) needs no scope.
 - A Triage Case has no Edit and no Case lease: each change claims its Triage
   scope for that one save, wherever a Case would need a lease (custody and
   upload association included), and releases it. A save posted against a

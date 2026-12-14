@@ -7,7 +7,9 @@ namespace Pegasus.Core.Cases;
 /// <see cref="Compact"/>, where capitals and spaces are ignored, so "Car
 /// Claims" names the contact "CarClaims"; the Claim Source fill in
 /// <see cref="NameKey"/>, which also ignores punctuation, "&amp;"/"and" and
-/// Ltd/Limited. Report sending rules do not read the instruction's text.
+/// Ltd/Limited. An e-mail or web address in the text names nothing, so a
+/// contact's name inside a sender's domain is not the text naming it. Report
+/// sending rules do not read the instruction's text.
 /// </summary>
 public static class NamedInText
 {
@@ -17,8 +19,12 @@ public static class NamedInText
     /// </summary>
     public const string PolicyKey = "intake-contact-named-in-text";
 
-    /// <summary>The version of <see cref="PolicyKey"/>: 2 since the Claim Source fill compares in <see cref="NameKey"/>.</summary>
-    public const int PolicyVersion = 2;
+    /// <summary>
+    /// The version of <see cref="PolicyKey"/>: 2 since the Claim Source fill
+    /// compares in <see cref="NameKey"/>, 3 since addresses in the text name
+    /// nothing.
+    /// </summary>
+    public const int PolicyVersion = 3;
 
     /// <summary>
     /// <paramref name="value"/> without its whitespace and in capitals: the
@@ -82,11 +88,34 @@ public static class NamedInText
             return null;
         }
 
-        var keyedText = key(text);
+        var keyedText = key(WithoutAddresses(text));
         var named = activeContacts
             .Where(contact => contact.IsLinkedTo(principalCode) && Names(keyedText, contact.Name, key))
             .Take(2)
             .ToArray();
         return named.Length == 1 ? named[0] : null;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> without its e-mail and web addresses: each
+    /// whitespace-separated word that holds an "@" or begins "http://",
+    /// "https://" or "www." (after any opening bracket or quote) is left out.
+    /// A signature's "jo@ensurance-claims.co.uk" keys to the name Ensurance
+    /// Claims, but it is where the mail came from, not a contact the text names.
+    /// </summary>
+    private static string WithoutAddresses(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => !IsAddress(word)));
+
+    private static bool IsAddress(string word)
+    {
+        if (word.Contains('@', StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var start = word.TrimStart('<', '(', '[', '"', '\'');
+        return start.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || start.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || start.StartsWith("www.", StringComparison.OrdinalIgnoreCase);
     }
 }

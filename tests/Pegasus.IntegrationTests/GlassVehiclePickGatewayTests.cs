@@ -11,8 +11,8 @@ using static Pegasus.IntegrationTests.GlassProviderFixture;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The vehicle picker a plate Glass's does not know opens on (round v65,
-/// operator, 10 December 2026): the launch waits, Active and holding the
+/// The vehicle picker for an unknown plate or a sole candidate with a
+/// different type number. The launch waits, Active and holding the
 /// account, with nothing made at Glass's; the Engineer's pick is read again
 /// from Glass's tree and claimed once; the chosen row's vehicle is made at the
 /// Case's mileage and proved as a placeholder is. Glass's tree answers here
@@ -28,8 +28,14 @@ public sealed partial class GlassRepairEstimateGatewayTests
     private static GlassVehicleFacts CaseVehicle(GlassVehicleChoice? kept = null, DateOnly? firstUsed = null, string? year = "2009") =>
         new(Registration, "car", year, "PEUGEOT", "207 CC GT", "PETROL", "Convertible", "manual", firstUsed, kept);
 
+    private static GlassVehicleFacts VanVehicle(GlassVehicleChoice? kept = null) =>
+        new(Registration, "van", "2017", "ARBOUR", "Parcel Long", null, null, null, new DateOnly(2018, 3, 14), kept);
+
     private static readonly GlassTreeQuery Listed =
         new(GlassVehiclePick.CarVehicleType, 2009, 6, TreeMakeKey, TreeModelKey, null, null, null, null, null);
+
+    private static readonly GlassTreeOption[] MotorcycleEngineSizes =
+        [new("125", "125"), new("155", "155"), new("300", "300")];
 
     private static Harness PickerHarness(CapturingLogger? logger = null, DateOnly? firstUsed = null)
     {
@@ -73,34 +79,389 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.False(state.GetProperty("placeholder").GetBoolean());
     }
 
-    /// <summary>
-    /// Only a car, or a Case with no vehicle type yet, gets the picker; any
-    /// other type opens on a blank vehicle exactly as before it, with no tree
-    /// read ("Blank vehicle as today", operator, 10 December 2026).
-    /// </summary>
     [Theory]
-    [InlineData("van", false)]
-    [InlineData("motorcycle", false)]
-    [InlineData("trailer", false)]
-    [InlineData("car", true)]
-    [InlineData(null, true)]
-    public async Task OnlyACarOrAnUnrecordedTypeGetsThePicker(string? vehicleType, bool picks)
+    [InlineData("van", "20")]
+    [InlineData("motorcycle", null)]
+    [InlineData("scooter", null)]
+    [InlineData("trailer", null)]
+    [InlineData("other", null)]
+    [InlineData("car", "10")]
+    [InlineData(null, "10")]
+    public async Task TheCaseTypeSelectsTheTreeOrStartsBlank(string? vehicleType, string? tree)
     {
-        // The placeholder's own detail form, which a blank vehicle is proved by.
         var harness = Harness.Create();
         ScriptUnknownPlate(harness.Mva);
-        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = vehicleType };
+        if (vehicleType == "van")
+        {
+            ScriptVanTree(harness.Mva);
+            harness.CaseAuthority.VehicleFacts = VanVehicle() with { BodyType = "Long panel" };
+        }
+        else
+        {
+            harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = vehicleType };
+        }
 
         var session = await harness.LaunchAsync(answerPickerBlank: false);
 
-        Assert.Equal(picks, GlassVehiclePick.AwaitsVehiclePick(session));
-        Assert.Equal(picks ? 0 : 1, harness.Mva.Count(PlaceholderInsert));
-        Assert.Equal(picks, harness.Mva.Count(TreeFill) > 0);
-        if (!picks)
+        Assert.Equal(tree is not null, GlassVehiclePick.AwaitsVehiclePick(session));
+        if (tree is null)
         {
+            Assert.Equal(0, harness.Mva.Count(TreeFill));
+            Assert.Equal(1, harness.Mva.Count(PlaceholderInsert));
             Assert.Equal(PlaceholderVehicleId, session.ProviderVehicleId);
             Assert.Equal(EreId, session.ProviderEstimateId);
+            return;
         }
+
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(7, harness.Mva.Count(TreeFill));
+        Assert.Equal(tree == "20" ? 0 : 1, harness.Mva.Count(TreeRowsRoute));
+        var count = Assert.Single(harness.Mva.Requests, request => request.Path == "/etg/search-tree");
+        Assert.Equal(tree, QueryText(count.Query, "vehicle_type_id"));
+        Assert.Equal(tree == "20" ? VanBodyKey : "00010003", QueryText(count.Query, "bodytype_id"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<div class=\"three_phase_car_info car1\">No type</div>")]
+    [InlineData("<div class=\"three_phase_car_info car1\">N/C: 1234X</div>")]
+    [InlineData("<div class=\"three_phase_car_info car1\"><!-- N/C: 456 --></div>")]
+    [InlineData("<div class=\"three_phase_car_info car1\"><div>N/C: 456</div><div>N/C: 789</div></div>")]
+    [InlineData("<div class=\"three_phase_car_info car1\">N/C: 456</div><div class=\"three_phase_car_info car2\">N/C: 789</div>")]
+    public async Task AnEmptyUnreadableOrMultipleCandidateAnswerDoesNotOfferAPick(string html)
+    {
+        var harness = Harness.Create();
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK,
+            System.Text.Json.JsonSerializer.Serialize(new { success = true, html })));
+
+        var failed = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.CandidatesNone, failed.FailureCode);
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+    }
+
+    [Theory]
+    [InlineData("N/C: {code}<br>N/C: {code}")]
+    [InlineData("N/C: &nbsp;{code}")]
+    [InlineData("N/C: {code} additional text")]
+    public async Task AnExistingCandidateMatchStillLaunchesWhenTheStrictMismatchReadWouldNot(string content)
+    {
+        var harness = Harness.Create();
+        var html = "<div class=\"three_phase_car_info car1\">"
+            + content.Replace("{code}", NatCode, StringComparison.Ordinal) + "</div>";
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK,
+            System.Text.Json.JsonSerializer.Serialize(new { success = true, html })));
+        var launched = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.Equal(VehicleId, launched.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/1/source/vrm/"));
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
+    }
+
+    [Fact]
+    public async Task MismatchLogNamesOnlyTheTwoTypeNumbers()
+    {
+        var logger = new CapturingLogger();
+        var harness = Harness.Create(logger: logger);
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptTree(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Contains(logger.Messages, message => message.Contains(GlassFailure.CandidatesNone, StringComparison.Ordinal)
+            && message.Contains("lookup-type=" + NatCode, StringComparison.Ordinal)
+            && message.Contains("candidate-type=" + MotorcycleNatCode, StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Messages, message => message.Contains(Registration, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OneMatchingTypeNumberAmongSeveralStillUsesItsOrdinal()
+    {
+        var harness = Harness.Create();
+        harness.Mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK, $$"""
+            {"success":true,"html":"<div class=\"three_phase_car_info car1\">N/C: 777</div><div class=\"three_phase_car_info car2\">N/C: {{NatCode}}</div>"}
+            """));
+
+        var launched = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(VehicleId, launched.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/2/source/vrm/"));
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
+    }
+
+    [Theory]
+    [InlineData(true, "car")]
+    [InlineData(false, "trailer")]
+    public async Task AMismatchWithoutAStaffPickerKeepsTheRefusal(bool connector, string type)
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = CaseVehicle() with { VehicleType = type };
+
+        var failed = connector
+            ? await AutomationStartAsync(harness)
+            : await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.CandidatesNone, failed.FailureCode);
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+    }
+
+    [Theory]
+    [InlineData("car", "10")]
+    [InlineData(null, "10")]
+    [InlineData("van", "20")]
+    public async Task ASoleMismatchOffersTheCasesTreeAndBlankWithoutValuingTheCandidate(string? type, string tree)
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        ScriptCandidateMismatch(harness.Mva);
+        if (type == "van")
+        {
+            ScriptVanTree(harness.Mva);
+        }
+        harness.CaseAuthority.VehicleFacts = type == "van"
+            ? VanVehicle()
+            : CaseVehicle(firstUsed: FirstUsedOn) with { VehicleType = type };
+
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Null(waiting.ProviderVehicleId);
+        Assert.Null(waiting.FailureCode);
+        Assert.Equal(7, harness.Mva.Count(TreeFill));
+        var count = Assert.Single(harness.Mva.Requests, request => request.Path == "/etg/search-tree");
+        Assert.Equal(tree, QueryText(count.Query, "vehicle_type_id"));
+        Assert.Equal(0, harness.Mva.Count("GET /three-phase-vehicle/get-values"));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+
+        var blank = await harness.PickAsync(waiting, natCode: null);
+
+        Assert.Equal(PlaceholderVehicleId, blank.ProviderVehicleId);
+        Assert.Equal(1, harness.Mva.Count(PlateSearch));
+        Assert.Equal(1, harness.Mva.Count(PlaceholderInsert));
+        Assert.Empty(harness.Store.Choices);
+    }
+
+    [Theory]
+    [InlineData("motorcycle")]
+    [InlineData("scooter")]
+    public async Task TheMotorcyclePickerLeavesTheCandidateUncheckedAndRechecksTheChosenRow(string type)
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptMotorcycleTree(harness.Mva);
+        ScriptTreeVehicle(harness.Mva, MotorcycleNatCode);
+        // No condition was checked on the captured motorcycle valuation.
+        harness.Mva.Set(TreeValuation, new(HttpStatusCode.OK, "{\"success\":true,\"html\":\"<div></div>\"}"));
+        harness.CaseAuthority.VehicleFacts = new(Registration, type, "2024", "WILLOW", "Fern 125",
+            "Petrol", "Scooter", "Automatic stepless", new DateOnly(2024, 3, 11), null);
+
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Equal(5, harness.Mva.Count(TreeFill));
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, null, CancellationToken.None);
+        Assert.NotNull(picker);
+        Assert.True(picker.CandidateMismatch);
+        Assert.Equal(new GlassTreeQuery("30", 2024, 3, MotorcycleMakeKey, MotorcycleModelKey, null, null,
+            "00901012", "00901015", null), picker.Query);
+        Assert.Equal(5, picker.Rows.Count);
+        Assert.Contains(picker.Rows, row => row.NatCode == MotorcycleNatCode);
+        Assert.Null(picker.ChosenNatCode);
+
+        var posted = picker.Query with { VehicleType = "10", Doors = "0", BodyType = "00881122", EngineSize = "125" };
+        var session = await harness.PickAsync(waiting, MotorcycleNatCode, posted);
+
+        Assert.Equal(TreeVehicleId, session.ProviderVehicleId);
+        Assert.Equal(EreId, session.ProviderEstimateId);
+        Assert.Equal(1, harness.Mva.Count(PlateSearch));
+        Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-vehicles/source/vrm/"));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(1, harness.Mva.Count(TreeCreate + "false"));
+        Assert.Equal(1, harness.Mva.Count($"{TreeValuation}{MotorcycleTypeId}/force/1/valdate/0/mileage/{MileageMiles}/"));
+        Assert.Equal(new GlassVehicleChoice(Registration, MotorcycleNatCode, MotorcycleTypeId,
+            picker.Query with { EngineSize = "125" }), harness.Store.Choices[harness.CaseId].Choice);
+        Assert.Equal(3 * 5, harness.Mva.Count(TreeFill));
+        Assert.Equal(3, harness.Mva.Count(TreeRowsRoute));
+        Assert.All(harness.Mva.Requests.Where(request => request.Path.StartsWith("/etg/", StringComparison.Ordinal)),
+            request =>
+            {
+                Assert.Equal("30", QueryText(request.Query, "vehicle_type_id"));
+                Assert.NotEqual("doors", QueryText(request.Query, "field"));
+                Assert.NotEqual("bodytype", QueryText(request.Query, "field"));
+                Assert.DoesNotContain("doors_id=", request.Query, StringComparison.Ordinal);
+                Assert.DoesNotContain("bodytype_id=", request.Query, StringComparison.Ordinal);
+            });
+    }
+
+    [Fact]
+    public async Task TheVanTreeNarrowsBeforeListingAndUseMakesTheSelectedCommercialVehicle()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        ScriptVanTree(harness.Mva);
+        ScriptTreeVehicle(harness.Mva, VanNatCode);
+        // Same plate, but the car's kept filters do not belong to the van.
+        var car = new GlassVehicleChoice(Registration, TreeNatCode, TreeTypeId, Listed);
+        harness.CaseAuthority.VehicleFacts = VanVehicle(car);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var token = CancellationToken.None;
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Equal(1, harness.Mva.Count(PlateSearch));
+        Assert.Equal(7, harness.Mva.Count(TreeFill));
+        Assert.Equal(0, harness.Mva.Count(TreeRowsRoute));
+
+        var wide = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, null, token);
+        Assert.NotNull(wide);
+        Assert.Equal(GlassTreeAnswer.TooMany, wide.Answer);
+        Assert.Equal(1128L, wide.Count);
+        Assert.Empty(wide.Rows);
+        Assert.Equal(new GlassTreeQuery("20", 2018, 3, VanMakeKey, VanModelKey, null, null, null, null, null), wide.Query);
+        Assert.Equal(GlassPresetSource.Case, wide.VehicleType.Source);
+        Assert.Equal("20", Assert.Single(wide.VehicleType.Options).Key);
+        Assert.Equal("0.0", wide.EngineSize.Options[0].Key);
+        var body = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id,
+            wide.Query with { BodyType = VanBodyKey }, token);
+        Assert.NotNull(body);
+        Assert.Equal(399L, body.Count);
+        Assert.Equal(GlassTreeAnswer.TooMany, body.Answer);
+        Assert.Equal(0, harness.Mva.Count(TreeRowsRoute));
+
+        var doors = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id,
+            body.Query with { Doors = "5" }, token);
+        Assert.NotNull(doors);
+        Assert.Equal(293L, doors.Count);
+        Assert.Equal(GlassTreeAnswer.TooMany, doors.Answer);
+        var manual = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id,
+            doors.Query with { Fuel = "00900012", Transmission = "00900015" }, token);
+        Assert.NotNull(manual);
+        Assert.Equal(251L, manual.Count);
+        Assert.Equal(GlassTreeAnswer.TooMany, manual.Answer);
+        Assert.Equal(0, harness.Mva.Count(TreeRowsRoute));
+
+        var asked = manual.Query with { VehicleType = "10", EngineSize = "2.0" };
+        var narrow = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, asked, token);
+        Assert.NotNull(narrow);
+        Assert.Equal(GlassTreeAnswer.List, narrow.Answer);
+        Assert.Equal(249L, narrow.Count);
+        Assert.Equal(249, narrow.Rows.Count);
+        Assert.Equal(VanNatCode, narrow.Rows[^1].NatCode);
+        Assert.Null(narrow.ChosenNatCode);
+        var session = await harness.PickAsync(waiting, VanNatCode, asked);
+
+        Assert.Equal(TreeVehicleId, session.ProviderVehicleId);
+        Assert.Equal(EreId, session.ProviderEstimateId);
+        Assert.Equal(1, harness.Mva.Count(PlateSearch));
+        Assert.Equal(0, harness.Mva.Count(PlaceholderInsert));
+        Assert.Equal(1, harness.Mva.Count(TreeCreate + TreeCondition));
+        Assert.Equal(1, harness.Mva.Count($"{TreeValuation}{VanTypeId}/force/1/valdate/0/mileage/{MileageMiles}/"));
+        Assert.Equal(new GlassVehicleChoice(Registration, VanNatCode, VanTypeId, asked with { VehicleType = "20" }),
+            harness.Store.Choices[harness.CaseId].Choice);
+        // Launch, open, four changes and Use each refresh the seven
+        // options and count. Only the final change and Use may read rows.
+        Assert.Equal(7 * 7, harness.Mva.Count(TreeFill));
+        Assert.Equal(7, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
+        Assert.Equal(2, harness.Mva.Count(TreeRowsRoute));
+        Assert.All(harness.Mva.Requests.Where(request => request.Path.StartsWith("/etg/", StringComparison.Ordinal)),
+            request =>
+            {
+                Assert.Equal("20", QueryText(request.Query, "vehicle_type_id"));
+                if (request.Path.StartsWith("/etg/search-tree/tree_search_mileage/", StringComparison.Ordinal))
+                {
+                    Assert.Equal(VanBodyKey, QueryText(request.Query, "bodytype_id"));
+                    Assert.Equal("5", QueryText(request.Query, "doors_id"));
+                    Assert.Equal("00900012", QueryText(request.Query, "fuel_id"));
+                    Assert.Equal("00900015", QueryText(request.Query, "transmission_id"));
+                    Assert.Equal("2.0", QueryText(request.Query, "engine_size"));
+                }
+            });
+    }
+
+    [Fact]
+    public async Task MismatchPickerRereadsTheCaseTypeAndRefusesAnOldScooterRow()
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptMotorcycleTree(harness.Mva);
+        harness.CaseAuthority.VehicleFacts = new(Registration, "scooter", "2024", "WILLOW", "Fern 125",
+            "Petrol", "Scooter", "Automatic stepless", new DateOnly(2024, 3, 11), null);
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Equal("30", QueryText(Assert.Single(harness.Mva.Requests,
+            request => request.Path == "/etg/search-tree").Query, "vehicle_type_id"));
+
+        harness.CaseAuthority.VehicleFacts = CaseVehicle(firstUsed: FirstUsedOn);
+        ScriptTree(harness.Mva);
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, Listed, CancellationToken.None);
+        Assert.NotNull(picker);
+        Assert.Equal("10", picker.Query.VehicleType);
+        Assert.DoesNotContain(picker.Rows, row => row.NatCode == MotorcycleNatCode);
+        var step = await harness.Gateway.PrepareVehiclePickAsync(
+            new GlassVehiclePickRequest(harness.Engineer, waiting.Id, waiting.Version,
+                Listed with { VehicleType = "30" }, MotorcycleNatCode), CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Empty(harness.Store.Choices);
+    }
+
+    [Fact]
+    public async Task AMotorcycleMismatchWithModelAtAnyOpensThePickerWithoutBlankEngineOption()
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptMotorcycleTree(harness.Mva);
+        harness.Mva.Respond(TreeFill, request => new(HttpStatusCode.OK, QueryText(request.Query, "field") switch
+        {
+            "make" => "{\"8123\":\"Willow\"}",
+            "model" => "{\"8754\":\"Fern\"}",
+            "fuel" => "{\"00901012\":\"Petrol\"}",
+            "transmission" => "{\"00901015\":\"Automatic stepless\"}",
+            "engine_size" => string.IsNullOrEmpty(QueryText(request.Query, "model_id"))
+                ? "{\"\":\"\",\"125\":\"125\",\"155\":\"155\",\"300\":\"300\"}"
+                : "{\"125\":\"125\",\"155\":\"155\",\"300\":\"300\"}",
+            _ => "[]"
+        }));
+        harness.Mva.Respond(TreeCount, request => new(HttpStatusCode.OK,
+            string.IsNullOrEmpty(QueryText(request.Query, "model_id")) ? TreeNoCount : "5"));
+        harness.CaseAuthority.VehicleFacts = new(Registration, "motorcycle", "2024", "WILLOW", "Unlisted 125",
+            "Petrol", "Scooter", "Automatic stepless", new DateOnly(2024, 3, 11), null);
+
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Null(waiting.FailureCode);
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, null, CancellationToken.None);
+        Assert.NotNull(picker);
+        Assert.True(picker.CandidateMismatch);
+        Assert.Equal("30", picker.Query.VehicleType);
+        Assert.Equal(MotorcycleMakeKey, picker.Query.Make);
+        Assert.Null(picker.Query.Model);
+        Assert.Equal(MotorcycleEngineSizes, picker.EngineSize.Options);
+        Assert.DoesNotContain(picker.EngineSize.Options, option =>
+            string.IsNullOrWhiteSpace(option.Key) || string.IsNullOrWhiteSpace(option.Label));
+    }
+
+    [Fact]
+    public async Task AnOpenPickerCannotUseTheOldTreeAfterTheCaseChangesToAnUnsupportedType()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        var requests = harness.Mva.Requests.Count;
+        harness.CaseAuthority.VehicleFacts = CaseVehicle() with { VehicleType = "trailer" };
+
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, null, CancellationToken.None);
+
+        Assert.Null(picker);
+        Assert.Equal(requests, harness.Mva.Requests.Count);
+        var stored = (await harness.Store.GetAsync(waiting.Id, CancellationToken.None))!.Session;
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, stored.State);
+        Assert.Equal(GlassFailure.TreeRequest, stored.FailureCode);
     }
 
     /// <summary>Operator, 10 December 2026 (K): a tree Glass's will not answer fails the launch and frees the account.</summary>
@@ -222,8 +583,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// No count when nothing matches (Glass's answers its page-context object),
-    /// a list up to Pegasus's 200, and "narrow" above it with no rows asked for:
-    /// Glass's itself would list them all.
+    /// a list up to 200, and "narrow" above it while filters have choices left.
     /// </summary>
     [Theory]
     [MemberData(nameof(TreeCounts))]
@@ -491,12 +851,20 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>A second answer to the same picker (a double submit, or Blank racing Use) makes nothing.</summary>
-    [Fact]
-    public async Task ASecondAnswerToThePickerMakesNothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondAnswerToThePickerMakesNothing(bool candidateMismatch)
     {
         var harness = PickerHarness();
+        if (candidateMismatch)
+        {
+            ScriptCandidateMismatch(harness.Mva);
+        }
         var waiting = await harness.LaunchAsync(answerPickerBlank: false);
-        await harness.PickAsync(waiting, TreeNatCode, Listed);
+        var picked = await harness.PickAsync(waiting, TreeNatCode, Listed);
+        Assert.Equal(TreeVehicleId, picked.ProviderVehicleId);
+        Assert.Equal(TreeNatCode, harness.Store.Choices[harness.CaseId].Choice.NatCode);
 
         await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
             harness.PickAsync(waiting, natCode: null));
@@ -691,14 +1059,20 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>
-    /// Import and open on a plate Glass's does not know: the build waits for
+    /// Import and open on either route to the picker: the build waits for
     /// the vehicle without being marked interrupted, posts nothing before the
     /// estimate starts, and the pick continues it as a build.
     /// </summary>
-    [Fact]
-    public async Task ABuildWaitsForItsVehicleAndThePickContinuesItAsABuild()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABuildWaitsForItsVehicleAndThePickContinuesItAsABuild(bool candidateMismatch)
     {
         var harness = PickerHarness();
+        if (candidateMismatch)
+        {
+            ScriptCandidateMismatch(harness.Mva);
+        }
         var outside = Outside(
             OutsideLine(1, "specialist_fixed", "Valet", price: 40m),
             OutsideLine(2, "specialist_fixed", Charge, price: 176.96m));

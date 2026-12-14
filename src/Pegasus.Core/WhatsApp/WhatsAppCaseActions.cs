@@ -67,7 +67,7 @@ public sealed record WhatsAppFileToCase(
 
 /// <param name="DocumentOccurrenceId">The Case file the message's file became.</param>
 /// <param name="AlreadyFiled">True when the message's file was filed before and nothing was added.</param>
-public sealed record WhatsAppFileToCaseResult(Guid DocumentOccurrenceId, bool AlreadyFiled);
+public sealed record WhatsAppFileToCaseResult(Guid? DocumentOccurrenceId, bool AlreadyFiled);
 
 /// <summary>The shared checks of the three actions a message's link offers.</summary>
 internal static class WhatsAppCaseActionRules
@@ -154,8 +154,13 @@ public sealed class FileWhatsAppMediaToCase(
                 request.Actor,
                 $"{operationKey}-document",
                 request.ExpectedCaseVersion,
-                request.EditLeaseToken),
+                request.EditLeaseToken,
+                FromWhatsApp: true),
             cancellationToken);
+        if (added.AlreadyHeld)
+        {
+            return new(null, true);
+        }
         await links.RecordFiledAsync(
             request.Actor,
             request.CaseId,

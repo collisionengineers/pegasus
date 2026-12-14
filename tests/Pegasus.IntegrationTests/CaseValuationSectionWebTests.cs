@@ -2689,6 +2689,13 @@ public sealed partial class CaseValuationSectionWebTests
             AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        Task<int> IAutomaticRequestStore.RecoverStaleProcessingAsync(
+            DateTimeOffset nowUtc,
+            DateTimeOffset staleBeforeUtc,
+            DateTimeOffset askAgainDueAtUtc,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
             AutomaticRequest request,
             AutomaticRequestPhase expectedPhase,
@@ -2706,6 +2713,7 @@ public sealed partial class CaseValuationSectionWebTests
             string operationKey,
             ValuationDetails card,
             DateTimeOffset nowUtc,
+            AutomaticRequestClaim? claim,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

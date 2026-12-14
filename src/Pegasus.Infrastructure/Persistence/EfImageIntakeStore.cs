@@ -6,9 +6,12 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Triage;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
@@ -17,8 +20,11 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null) : IImageIntakeStore
+    TimeProvider? timeProvider = null,
+    IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null) : IImageIntakeStore
 {
+    internal const string MergedEventType = "image_initiated_case_merged";
+
     public async Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken)
@@ -659,6 +665,17 @@ public sealed class EfImageIntakeStore(
                     || (memberReceiptIds.Length > 0 && memberReceiptIds.Contains(item.OriginReceiptId)),
                 cancellationToken))
         {
+            // The group remains discarded. Its candidate destination is only
+            // an offer for a staff decision on an individual retained picture.
+            var stagedIds = group.Members.Select(member => member.StagedReceiptId).ToArray();
+            var stagedPhotos = await context.IntakeStagedReceipts.AsNoTracking()
+                .Where(staged => stagedIds.Contains(staged.Id)).ToArrayAsync(cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, coverage.CaseId, cancellationToken);
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(context, coverage.CaseId,
+                stagedPhotos.Select(file => new CaseImageCandidate($"discard:{file.Id:N}",
+                    IntakeCaseEvidenceRoles.For(IntakeAssetKind.Source, file.MediaType),
+                    file.MediaType, file.SourceHash, StagedReceiptId: file.Id)),
+                now, cancellationToken, existingOnly: true);
             var discardOperationKey = $"upload-superseded:{group.Id:N}";
             var discardFingerprint = Hash(string.Join(
                 '|',
@@ -975,50 +992,6 @@ public sealed class EfImageIntakeStore(
         return ordered.Distinct().ToArray();
     }
 
-    /// <summary>
-    /// The Case a completed merge put this receipt's photographs on, or null:
-    /// the Image intake whose state is merged and whose receipts (its origin
-    /// and its registered group members, the set the gallery shows) include
-    /// this receipt. An active receipt association alone is not evidence, as
-    /// the pairing writes one per member before a merge that can still fail
-    /// or give way; and a later reversal of the association changes nothing,
-    /// because the merge is where the photographs were filed.
-    /// </summary>
-    internal static async Task<Guid?> FindMergedCaseAsync(
-        PegasusDbContext context,
-        Guid receiptId,
-        CancellationToken cancellationToken)
-    {
-        // The receipt is a record's origin, or the processed receipt of a
-        // group member: the latest evaluation of the member's staged receipt.
-        var groupIds = await (
-                from evaluation in context.IntakeEvaluations.AsNoTracking()
-                where evaluation.ProcessedReceiptId == receiptId
-                join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
-                    on evaluation.StagedReceiptId equals member.StagedReceiptId
-                select (Guid?)member.GroupId)
-            .Distinct()
-            .ToArrayAsync(cancellationToken);
-        var candidates = await context.ImageIntakes.AsNoTracking()
-            .Where(item => item.LifecycleState == ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase)
-                && item.MergedIntoCaseId != null
-                && (item.OriginReceiptId == receiptId
-                    || (item.SubmissionGroupId != null && groupIds.Contains(item.SubmissionGroupId))))
-            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId, item.MergedIntoCaseId })
-            .ToArrayAsync(cancellationToken);
-        foreach (var candidate in candidates)
-        {
-            var receipts = await ResolveOrderedImageReceiptIdsAsync(
-                context, candidate.OriginReceiptId, candidate.SubmissionGroupId, cancellationToken);
-            if (receipts.Contains(receiptId))
-            {
-                return candidate.MergedIntoCaseId;
-            }
-        }
-
-        return null;
-    }
-
     public async Task EnsureRegisteredReceiptDecisionAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken)
@@ -1157,6 +1130,8 @@ public sealed class EfImageIntakeStore(
             throw new DbUpdateConcurrencyException(
                 "This Image Intake changed before the principal assignment.");
         }
+        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
+
         // The system worker (the pairing recording the chat's Principal) holds no
         // lease, as the system merge holds none; staff and the Automation do.
         var leased = request.Actor.Kind != ActorKind.SystemWorker;
@@ -1236,6 +1211,7 @@ public sealed class EfImageIntakeStore(
                 "This Image Intake changed before the registration was corrected.");
         }
 
+        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
         var now = timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
         await EfEditScopeStore.RequireAsync(
             context,
@@ -1247,8 +1223,6 @@ public sealed class EfImageIntakeStore(
             request.EditLeaseToken,
             now,
             cancellationToken);
-        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
-
         if (string.Equals(entity.NormalizedVehicleRegistration, registration, StringComparison.Ordinal))
         {
             EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
@@ -1330,7 +1304,51 @@ public sealed class EfImageIntakeStore(
         return rows.Select(Map).ToArray();
     }
 
-    private async Task<ImageIntakeRecord> TransitionAsync(
+    private Task<ImageIntakeRecord> TransitionAsync(
+        Guid imageIntakeId,
+        long expectedVersion,
+        string operationKey,
+        ActionActor actor,
+        string reason,
+        string editLeaseToken,
+        string eventType,
+        ImageInitiatedCaseState targetState,
+        Guid? caseId,
+        long? expectedStaffOriginAssociationVersion,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => TransitionOnceAsync(imageIntakeId, expectedVersion, operationKey, actor, reason,
+                editLeaseToken, eventType, targetState, caseId, expectedStaffOriginAssociationVersion, token),
+            cancellationToken);
+
+    private async Task<EfWhatsAppCaseAssociationStore.MergeCorrespondence?> ReadCorrespondenceAsync(
+        Guid imageIntakeId, long expectedVersion, Guid caseId, CancellationToken cancellationToken)
+    {
+        // Autocommit READ COMMITTED on a separate context. No burst search
+        // or earlier-window range lock outlives this read.
+        await using var read = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var source = await read.ImageIntakes.AsNoTracking()
+            .Where(image => image.Id == imageIntakeId && image.SourceChannel == whatsapp
+                && image.LifecycleVersion == expectedVersion && image.MergedIntoCaseId == null)
+            .Select(image => new { image.OriginReceiptId, image.SubmissionGroupId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (source is null)
+        {
+            return null;
+        }
+        var receipts = await MergeReceiptsAsync(read, source.OriginReceiptId, source.SubmissionGroupId, cancellationToken);
+        return await EfWhatsAppCaseAssociationStore.ReadAtMergeAsync(read, caseId, receipts, cancellationToken);
+    }
+
+    private static async Task<Guid[]> MergeReceiptsAsync(
+        PegasusDbContext context, Guid originReceiptId, Guid? groupId, CancellationToken cancellationToken)
+    {
+        var images = await ListImagesAsync(context, originReceiptId, groupId, cancellationToken);
+        return images.Select(image => image.ReceiptId).Prepend(originReceiptId).Distinct().ToArray();
+    }
+
+    private async Task<ImageIntakeRecord> TransitionOnceAsync(
         Guid imageIntakeId,
         long expectedVersion,
         string operationKey,
@@ -1348,13 +1366,24 @@ public sealed class EfImageIntakeStore(
         var operation = operationKey.Trim();
         var fingerprint = TransitionFingerprint(imageIntakeId, eventType, actor, reason, caseId,
             expectedStaffOriginAssociationVersion);
+        var correspondence = caseId is { } destination
+            ? await ReadCorrespondenceAsync(imageIntakeId, expectedVersion, destination, cancellationToken)
+            : null;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // Serializable: an automatic merge is decided on the one eligible Case
         // among every Case with the registration, and on each member
         // receipt's association; no one row covers them.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
-        var replay = await context.ImageIntakeLifecycleEvents.AsNoTracking()
-            .SingleOrDefaultAsync(item => item.OperationKey == operation, cancellationToken);
+        // A mark or link already holding a message can itself need the Case.
+        // Never hold a Case, intake or replay-key range while waiting for it.
+        var messages = correspondence is null
+            ? []
+            : await EfWhatsAppCaseAssociationStore.LockAtMergeAsync(context, correspondence, cancellationToken);
+        // Reserve the replay key on read. Two merges in the same empty
+        // range would otherwise both need to upgrade shared locks at save.
+        var replay = await context.ImageIntakeLifecycleEvents
+            .FromSqlInterpolated($"SELECT * FROM [ImageIntakeLifecycleEvents] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {operation}")
+            .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
             var replayEntity = await context.ImageIntakes.AsNoTracking()
@@ -1390,6 +1419,8 @@ public sealed class EfImageIntakeStore(
         ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
 
         string? caseReference = null;
+        Guid[] memberIds = [];
+        var supplyRegistration = false;
         CaseMutationGuard? mergeAuthority = null;
         if (caseId is { } targetCaseId)
         {
@@ -1399,8 +1430,7 @@ public sealed class EfImageIntakeStore(
                 ?? throw new KeyNotFoundException($"Case '{targetCaseId}' does not exist.");
             caseAuthority.RequireMutable(anyLifecycleState: true);
 
-            var images = await ListImagesAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
-            var memberIds = images.Select(image => image.ReceiptId).Prepend(entity.OriginReceiptId).Distinct().ToArray();
+            memberIds = await MergeReceiptsAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
             var associations = await context.IntakeManualAssociations.AsNoTracking()
                 .Where(item => memberIds.Contains(item.IntakeReceiptId)).ToArrayAsync(cancellationToken);
             // The recorded association owns the decision, not the actor running
@@ -1445,6 +1475,7 @@ public sealed class EfImageIntakeStore(
                     throw new IntakeAssociationConflictException("The automatic image association is no longer unambiguous.");
                 }
             }
+            supplyRegistration = ImageIntakeLifecycleRules.SuppliesRegistration(staffDecision, ParseChannel(entity.SourceChannel));
             caseReference = caseAuthority.Case.Reference;
             mergeAuthority = caseAuthority;
         }
@@ -1482,6 +1513,12 @@ public sealed class EfImageIntakeStore(
         var foldWaitsForAFolder = false;
         if (caseId is { } linkedCaseId)
         {
+            if (correspondence is not null)
+            {
+                await EfWhatsAppCaseAssociationStore.LinkAtMergeAsync(
+                    context, correspondence, messages, memberIds, now, cancellationToken);
+            }
+
             // Fold the image-case Box folder into the paired case through the
             // same durable outbox that created it: the transition commits here
             // regardless of Box availability, and the queued work moves the
@@ -1515,6 +1552,8 @@ public sealed class EfImageIntakeStore(
                 // merge is a system completion, so it advances the version a
                 // member of staff's next save is checked against.
                 var beforeCaseVersion = workflow.Version;
+                var filled = await FillAtMergeAsync(
+                    context, workflow, entity, supplyRegistration, now, cancellationToken);
                 mergeAuthority.CompleteSystemMutation();
                 CaseMutationHistory.Add(
                     context,
@@ -1522,14 +1561,19 @@ public sealed class EfImageIntakeStore(
                     actor,
                     $"{operation}:formal-case",
                     formalCaseReason,
-                    "image_initiated_case_merged",
+                    MergedEventType,
                     fingerprint,
                     beforeCaseVersion,
                     workflow.Version,
                     JsonSerializer.Serialize(new { ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(ImageInitiatedCaseState.AwaitingInstruction) }),
-                    JsonSerializer.Serialize(new { ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(targetState), CaseReference = caseReference }),
+                    JsonSerializer.Serialize(new
+                    {
+                        ImageIntakeId = entity.Id, entity.ImageIntakeReference, State = ToCode(targetState),
+                        CaseReference = caseReference, Facts = filled
+                    }),
                     "image-intake-lifecycle/v1",
-                    now);
+                    now,
+                    resultJson: filled.Count == 0 ? null : JsonSerializer.Serialize(new { facts = filled }));
             }
             else
             {
@@ -1537,7 +1581,7 @@ public sealed class EfImageIntakeStore(
                 {
                     Id = Guid.NewGuid(),
                     CaseId = linkedCaseId,
-                    EventType = "image_initiated_case_merged",
+                    EventType = MergedEventType,
                     Actor = actor.SubjectId,
                     Reason = formalCaseReason,
                     OperationKey = $"{operation}:formal-case",
@@ -1552,6 +1596,81 @@ public sealed class EfImageIntakeStore(
         // A waiting fold is not handed back to publish: its claim would find
         // nothing due.
         return Map(entity) with { PendingExternalWorkId = foldWaitsForAFolder ? null : mergeWorkId };
+    }
+
+    // The merge already holds the destination and records a single workflow
+    // transition. Supply only absent facts on the current work. Keep the
+    // names with that transition for a save prepared before the merge.
+    private async Task<List<string>> FillAtMergeAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        ImageIntakeEntity image,
+        bool supplyRegistration,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var photoLink = ParseChannel(image.SourceChannel) == IntakeSourceChannel.PhotoCapture;
+        if ((!supplyRegistration && !photoLink)
+            || !Enum.TryParse<CaseLifecycleState>(workflow.State, out var state)
+            || CaseLifecycleRules.IsTerminal(state))
+        {
+            return [];
+        }
+
+        var caseId = workflow.CaseId;
+        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var snapshot = await context.CaseDataSnapshots.AsNoTracking().Include(row => row.Fields)
+            .SingleOrDefaultAsync(row => row.WorkId == workId, cancellationToken);
+        if (snapshot is null)
+        {
+            return [];
+        }
+
+        var fields = snapshot.Fields;
+        List<string> filled;
+        if (photoLink)
+        {
+            filled = await EfWhatsAppPartyFillStore.FillFromStandingLinkAsync(
+                context, workflow, image.Id, workId, fields, cancellationToken);
+        }
+        else
+        {
+            if (fields.Exists(field => field.FieldName == CaseDataFieldNames.VehicleRegistration
+                && field.ValueKind != CaseDataCodes.Suggestion))
+            {
+                return [];
+            }
+
+            var registration = new CaseDataFieldEntity
+            {
+                WorkId = workId,
+                FieldName = CaseDataFieldNames.VehicleRegistration,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = image.NormalizedVehicleRegistration,
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = image.Id.ToString("D"),
+                SourceLabel = image.ImageIntakeReference,
+                PolicyKey = "image-intake-lifecycle",
+                PolicyVersion = 1
+            };
+            context.CaseDataFields.Add(registration);
+            fields.Add(registration);
+            filled = [registration.FieldName];
+            var projected = CaseMatchIndexProjector.Project(workflow.Case, fields, caseMatchPolicies ?? [], now);
+            if (projected is not null)
+            {
+                CaseMatchIndexProjector.Apply(context,
+                    await context.CaseMatchIndex.SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken),
+                    projected);
+            }
+        }
+        if (filled.Count > 0)
+        {
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId, workId,
+                CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+        }
+        return filled;
     }
 
     public async Task<IReadOnlyList<ImageIntakeSummary>> ListAsync(
@@ -2100,17 +2219,15 @@ public sealed class EfImageIntakeStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Reversal can end a receipt link, but cannot undo the completed
+        // fold. A source reached both ways still appears once.
+        var receiptIds = CurrentIntakeAssociations.ReceiptIdsLinkedTo(context, caseId)
+            .Concat(context.ImageIntakes.Where(image => image.MergedIntoCaseId == caseId).Select(image => image.OriginReceiptId));
         var rows = await ProjectAsync(
-            context.ImageIntakes.AsNoTracking().Where(intake =>
-                context.IntakeManualAssociations.Any(association =>
-                    association.IntakeReceiptId == intake.OriginReceiptId
-                    && association.IsActive && association.CaseId == caseId)
-                || (!context.IntakeManualAssociations.Any(association =>
-                        association.IntakeReceiptId == intake.OriginReceiptId)
-                    && context.CaseIntakeLinks.Any(link =>
-                        link.IntakeReceiptId == intake.OriginReceiptId && link.CaseId == caseId))),
+            context.ImageIntakes.AsNoTracking().Where(intake => receiptIds.Contains(intake.OriginReceiptId)),
             context,
-            cancellationToken);
+            cancellationToken,
+            filesOfCase: caseId);
         return rows;
     }
 
@@ -2436,7 +2553,8 @@ public sealed class EfImageIntakeStore(
     private static async Task<IReadOnlyList<ImageIntakeSummary>> ProjectAsync(
         IQueryable<ImageIntakeEntity> query,
         PegasusDbContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? filesOfCase = null)
     {
         var rows = await query
             .Select(intake => new
@@ -2484,14 +2602,17 @@ public sealed class EfImageIntakeStore(
                     ? members.Select(member => member.ProcessedReceiptId)
                     : []));
         var allReceiptIds = receiptIdsByIntake.Values.SelectMany(value => value).Distinct().ToArray();
+        var originals = new Dictionary<Guid, IntakeAssetRecord>();
         var selectedByReceipt = allReceiptIds.Length == 0
             ? new Dictionary<Guid, int>()
             : (await context.IntakeAssets.AsNoTracking()
                     .Where(asset => allReceiptIds.Contains(asset.IntakeReceiptId))
-                    // Only the columns InstructionEvidenceImages.Select reads.
+                    // The existing image count read can carry original custody
+                    // too, without fetching the receipt or its stored content.
                     .Select(asset => new
                     {
                         asset.IntakeReceiptId,
+                        Custody = filesOfCase.HasValue ? asset.CustodyStatus : null,
                         asset.Id,
                         asset.FileName,
                         asset.MediaType,
@@ -2504,23 +2625,42 @@ public sealed class EfImageIntakeStore(
                 .GroupBy(asset => asset.IntakeReceiptId)
                 .ToDictionary(
                     group => group.Key,
-                    group => InstructionEvidenceImages.Select(group.Select(asset => new IntakeAssetRecord(
-                        asset.Id,
-                        string.Empty,
-                        asset.FileName,
-                        asset.MediaType,
-                        EfIntakeReceiptStore.ParseAssetKind(asset.Kind),
-                        EfIntakeReceiptStore.ParseAssetDisposition(asset.Disposition),
-                        asset.ContentLength,
-                        asset.ContentHash,
-                        string.Empty,
-                        null,
-                        null,
-                        null,
-                        null))).Count);
+                    group =>
+                    {
+                        var assets = group.Select(asset => new IntakeAssetRecord(
+                            asset.Id,
+                            string.Empty,
+                            asset.FileName,
+                            asset.MediaType,
+                            EfIntakeReceiptStore.ParseAssetKind(asset.Kind),
+                            EfIntakeReceiptStore.ParseAssetDisposition(asset.Disposition),
+                            asset.ContentLength,
+                            asset.ContentHash,
+                            string.Empty,
+                            null,
+                            null,
+                            null,
+                            null,
+                            EfIntakeReceiptStore.AssetCustody(asset.Custody))).ToArray();
+                        if (filesOfCase.HasValue && IntakeFileIdentity.SourceOfAssets(assets) is { } original)
+                        {
+                            originals.Add(group.Key, original);
+                        }
+                        return InstructionEvidenceImages.Select(assets).Count;
+                    });
         var imageCounts = receiptIdsByIntake.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Sum(receiptId => selectedByReceipt.GetValueOrDefault(receiptId)));
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var chats = rows
+            .Where(row => filesOfCase.HasValue && row.MergedIntoCaseId == filesOfCase && row.SourceChannel == whatsapp)
+            .ToDictionary(row => row.Id, row => receiptIdsByIntake[row.Id]);
+        var tokens = await EfImageSourceResolution.TokensByReceiptAsync(context,
+            chats.Values.SelectMany(ids => ids).Distinct().ToArray(), cancellationToken);
+        var bursts = await EfImageSourceResolution.BurstsAsync(context, chats.ToDictionary(
+            pair => pair.Key, pair => pair.Value.Where(tokens.ContainsKey).Select(id => tokens[id]).ToArray()), cancellationToken);
+        var sources = await EfImageIntakeSourceReads.SourcesAsync(context, bursts, cancellationToken);
+
         var associatedCaseIds = rows
             .Select(row => CurrentCaseId(
                 row.Association?.IsActive,
@@ -2546,6 +2686,7 @@ public sealed class EfImageIntakeStore(
                     row.Association?.IsActive,
                     row.Association?.CaseId,
                     row.AcceptedCaseId);
+                var original = originals.GetValueOrDefault(row.OriginReceiptId);
                 return new ImageIntakeSummary(
                     row.Id,
                     row.OriginReceiptId,
@@ -2567,8 +2708,15 @@ public sealed class EfImageIntakeStore(
                     // The fold files them on the Case the record merged into,
                     // which after a reversal may not be the Case it is
                     // associated with now.
-                    row.CustodyState == ImageCustodyStates.Merged && row.MergedIntoCaseId == caseId,
-                    row.DeclaredIncidentDate);
+                    row.CustodyState == ImageCustodyStates.Merged && row.MergedIntoCaseId == (filesOfCase ?? caseId),
+                    row.DeclaredIncidentDate)
+                {
+                    MergedSource = filesOfCase.HasValue && row.MergedIntoCaseId == filesOfCase
+                        ? new(row.SubmissionGroupId, original?.FileName,
+                            original?.CustodyState ?? IncomingArtifactCustodyState.Unknown,
+                            sources.GetValueOrDefault(row.Id))
+                        : null
+                };
             })
             .ToArray();
     }
@@ -2739,7 +2887,7 @@ public sealed class EfImageIntakeStore(
         _ => throw new InvalidDataException($"Unknown Image-initiated state '{state}'.")
     };
 
-    private static ImageIntakeLifecycleEvent Map(ImageIntakeLifecycleEventEntity entity) => new(
+    internal static ImageIntakeLifecycleEvent Map(ImageIntakeLifecycleEventEntity entity) => new(
         entity.Id,
         entity.ImageIntakeId,
         entity.EventType,

@@ -1,0 +1,14 @@
+@model Pegasus.Web.Pages.IntakeRecordPageModel
+@using Labels = Pegasus.Web.Presentation.CaseWorkspaceLabels
+<div class="triage-tabrow">
+    <div class="tabs" role="tablist" aria-label="@Model.RecordReference" data-file-tabs hidden>
+        <button type="button" class="tab" role="tab" data-file-tab="files" id="tab-files"
+                aria-controls="record-files" aria-selected="true">Files · @Model.FileCount</button>
+        <button type="button" class="tab" role="tab" data-file-tab="correspondence" id="tab-correspondence"
+                aria-controls="record-correspondence" aria-selected="false">@(Labels.Files.CorrespondenceTab)@if (Model.CorrespondenceCount is { } count) {<text> · @count</text>}</button>
+        <button type="button" class="tab" role="tab" data-file-tab="notes" id="tab-notes"
+                aria-controls="record-notes" aria-selected="false">@Labels.Notes.NotesTab · @Model.Timeline.Notes.Total</button>
+        <button type="button" class="tab" role="tab" data-file-tab="history" id="tab-history"
+                aria-controls="record-history" aria-selected="false">@Labels.Notes.HistoryTab · @Model.Timeline.History.Total</button>
+    </div>
+</div>

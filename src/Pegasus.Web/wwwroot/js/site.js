@@ -2434,7 +2434,7 @@
 
     var CONTEXT = ['mailbox', 'folder', 'pageNumber', 'search', 'queue', 'sort'];
     // What a landing names for the message it opens, beside `open` itself.
-    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template'];
+    var LANDING = ['compose', 'mailOperationId', 'correspondenceCaseReference', 'markQueryDone', 'aiJob', 'template', 'rejectionDeleteCaseCorrespondence'];
     var DIALOG = 'mailMessageDialog';
     var latest = 0;
     var opener = null;
@@ -2726,6 +2726,11 @@
         if (openedLink) {
             // The row's own link carries the Inbox's list context.
             var linked = new URL(openedLink.href, window.location.href);
+            // A composer opened from Files on Unidentified uses its
+            // Correspondence row again, but still returns to Files.
+            if (address.hash === '#record-files' && linked.searchParams.has('returnItem')) {
+                linked.searchParams.set('returnSection', 'files');
+            }
             url.searchParams.forEach(function (value, key) { linked.searchParams.set(key, value); });
             url = linked;
         }
@@ -2976,8 +2981,8 @@
 
 // --- Delete case correspondence ----------------------------------------------
 // The tick returns to the way the server drew it each time its form opens, a
-// refused send's redisplay included: ticked on Send report, unticked on the
-// reply composers. A dialog closed without sending keeps its fields while the
+// refused send's redisplay included: Send report and rejection replies start
+// ticked; query and Triage replies start unticked. A dialog closed without sending keeps its fields while the
 // page lives, and the Send report dialog is carried across the Case page's
 // in-place updates, so a tick changed on one would ride a later send.
 (function () {
@@ -4196,10 +4201,45 @@ window.pegasusPreferences = (function () {
             if (!strip || !panels.length || !buttons.length) { return; }
             wrap.dataset.fileTabsBound = 'true';
             var prefix = '#' + (wrap.getAttribute('data-file-tabs-hash') || 'case-files-');
+            var record = wrap.classList.contains('intake-record');
+            if (record) {
+                var block = wrap.querySelector('[data-sticky-block]');
+                if (block && window.ResizeObserver) {
+                    new ResizeObserver(function () {
+                        wrap.style.setProperty('--sticky-h', block.offsetHeight + 'px');
+                    }).observe(block);
+                }
+                strip.addEventListener('keydown', function (event) {
+                    var index = buttons.indexOf(event.target);
+                    if (index < 0) { return; }
+                    switch (event.key) {
+                        case 'ArrowLeft': index = (index + buttons.length - 1) % buttons.length; break;
+                        case 'ArrowRight': index = (index + 1) % buttons.length; break;
+                        case 'Home': index = 0; break;
+                        case 'End': index = buttons.length - 1; break;
+                        default: return;
+                    }
+                    event.preventDefault();
+                    buttons[index].click();
+                    buttons[index].focus();
+                });
+            }
             function show(name, remember) {
                 panels.forEach(function (panel) { panel.hidden = panel.getAttribute('data-file-tab-panel') !== name; });
                 buttons.forEach(function (button) { button.setAttribute('aria-selected', button.getAttribute('data-file-tab') === name ? 'true' : 'false'); });
                 wrap.setAttribute('data-file-tabs-active', name);
+                if (record) {
+                    buttons.forEach(function (button) { button.tabIndex = button.getAttribute('data-file-tab') === name ? 0 : -1; });
+                    // A form returning to this record carries the selected fragment.
+                    // That includes Refresh and the action dialogs outside the article.
+                    Array.prototype.forEach.call(document.forms, function (form) {
+                        var target = new URL(form.action || location.href, location.href);
+                        if (target.origin === location.origin && target.pathname === location.pathname) {
+                            target.hash = prefix + name;
+                            form.action = target.href;
+                        }
+                    });
+                }
                 if (remember && window.history && window.history.replaceState) {
                     window.history.replaceState(null, '', prefix + name);
                 }

@@ -111,7 +111,8 @@ internal sealed record MailToolDetail(
     bool CanLinkCase,
     bool CanChangeLinkedCase,
     long? LinkedCaseVersion,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 /// <summary>One attachment's extracted text, as pegasus_mail_attachment_text returns it.</summary>
 internal sealed record MailToolAttachmentText(
@@ -215,6 +216,7 @@ internal enum MailLinkAction
 /// </summary>
 [McpServerToolType]
 internal sealed class MailMcpTools(
+    IUploadImageReview imageFilings,
     ListRetainedMail listRetainedMail,
     ListRetainedMailByCursor listRetainedMailByCursor,
     GetRetainedMail getRetainedMail,
@@ -339,7 +341,7 @@ internal sealed class MailMcpTools(
     [Description("Lists the retained mail workspace, newest first: one page of messages with the mailboxes that hold retained mail and how fresh the workspace is. Each message names its Case by caseId and caseReference; isTriageCase is true when that Case is a Triage Case, whose reference starts t. and which is not an instruction Case; classificationActor is who decided its current type (system-worker: for the pipeline). Defaults to every mailbox and the inbox scope. The first page, called without a continuation, also carries awaitingDecisionCount: the Inbox messages the pipeline decided that are Unclassified or have no Case, counted outside this list's filters. Reads the retained record only; nothing is marked read in any mailbox.")]
     public async Task<MailToolPage> ListAsync(
         [Description("Optional exact mailbox identity from the mailboxes list. Omit for every mailbox.")] string? mailbox = null,
-        [Description("Optional folder scope: inbox, sent, or dismissed. Defaults to inbox.")] string? folder = null,
+        [Description("Optional folder scope: inbox, sent, or dismissed. Defaults to inbox. dismissed lists messages dismissed in the last 30 days; an older one is still read by its id.")] string? folder = null,
         [Description("Opaque continuation returned by the preceding call.")] string? continuation = null,
         [Description("Page size from 1 to 100; 0 selects 50.")] int pageSize = 0,
         CancellationToken cancellationToken = default)
@@ -893,7 +895,10 @@ internal sealed class MailMcpTools(
             receipt is not null && IntakeAssociationDestinationPolicy.CanOffer(receipt),
             receipt is not null && IntakeAssociationDestinationPolicy.CanOfferToChange(receipt),
             linked?.Version,
-            context.TraceIdentifier);
+            context.TraceIdentifier,
+            receipt?.CurrentCaseId is { } caseId
+                ? await imageFilings.FilesAlreadyHeldAsync([receipt.Id], caseId, cancellationToken)
+                : []);
     }
 
     /// <summary>

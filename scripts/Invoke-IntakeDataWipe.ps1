@@ -40,7 +40,7 @@ $wipeTables = @(
     'ApprovedInboxPoisonMessages', 'ApprovedSentPollOutcomes',
     'CaseAlertAcknowledgements', 'CaseAlerts', 'CaseAssessmentFields', 'CaseDataFields', 'CaseDataSnapshots', 'CaseDocuments',
     'CaseDueChasers', 'CaseDueWork', 'CaseEditLeaseOperations', 'CaseEstimateLines',
-    'CaseHistory', 'CaseIntakeLinks', 'CaseManualChases', 'CaseMatchIndex', 'CaseNotePins', 'CaseQueries',
+    'CaseHistory', 'CaseImageFilings', 'CaseIntakeLinks', 'CaseManualChases', 'CaseMatchIndex', 'CaseNotePins', 'CaseQueries',
     'CaseRepairSpecificationSnapshots', 'CaseRepairSpecifications',
     'CaseReportApprovals', 'CaseReportGenerations', 'CaseReportSentEvidence', 'CaseReportWordings',
     'CaseTasks', 'CaseValuations', 'CaseWorkflowEvents', 'CaseWorkflows', 'CaseWorks', 'Cases',
@@ -49,7 +49,7 @@ $wipeTables = @(
     'DocumentContentCacheEntries', 'DocumentOccurrenceTags', 'DocumentOccurrences', 'DocumentVersions',
     'EditScopes', 'EmailResponseEvidence', 'ExternalWorkItems', 'GeneratedCaseArtifacts',
     'GlassRepairEstimateSessions', 'GlassVehicleChoices', 'GuideValuationFetches',
-    'ImageIntakeLifecycleEvents', 'ImageIntakes', 'ImageVrmSuggestions', 'InstructionDrafts',
+    'IntakeRecordNotes', 'ImageIntakeLifecycleEvents', 'ImageIntakes', 'ImageVrmSuggestions', 'InstructionDrafts',
     'IntakeAllocationAttempts', 'IntakeAssetPreparations', 'IntakeAssetTags', 'IntakeAssets',
     'IntakeCaseMatchDecisions', 'IntakeEvaluations',
     'IntakeMailClassificationDecisions', 'IntakeMailClassificationHistory', 'IntakeMailRouteDecisions',
@@ -284,7 +284,10 @@ Write-Output ("Blobs remaining in {0}: {1}" -f $container, $afterBlobCount)
 if ($afterBlobCount -ne 0) { $connection.Close(); throw 'Intake blobs remain; SQL was not wiped.' }
 
 Write-Output "`n=== Deleting SQL rows ==="
-$names = $wipe | ForEach-Object { "[{0}].[{1}]" -f $_.SchemaName, $_.TableName }
+# The note has two possible parents. Delete it before either owner.
+$names = $wipe |
+    Sort-Object -Property @{ Expression = { $_.TableName -ne 'IntakeRecordNotes' } }, TableName |
+    ForEach-Object { "[{0}].[{1}]" -f $_.SchemaName, $_.TableName }
 $batch = @()
 $batch += $names | ForEach-Object { "ALTER TABLE $_ NOCHECK CONSTRAINT ALL;" }
 $batch += $names | ForEach-Object { "DELETE FROM $_;" }

@@ -18,6 +18,7 @@ var host = new HostBuilder()
         // Worker's managed-identity credential. WorkerAzureClientFactory defines
         // it once; Production registers it and DevelopmentOffline does not.
         services.AddWorkerTelemetryCredential();
+        services.AddSingleton<Pegasus.Core.Custody.ICaseFolderHoldSignal, CaseFolderHoldTelemetry>();
 
         services.AddPegasusWorker(context.Configuration, context.HostingEnvironment);
     })

@@ -281,6 +281,7 @@ if (productionProfile)
             builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
     {
         builder.Services.AddApplicationInsightsTelemetry();
+        builder.Services.AddSingleton<Pegasus.Core.Custody.ICaseFolderHoldSignal, Pegasus.Web.CaseFolderHoldTelemetry>();
         // Probe, ping and static-file rows carry nothing and spend the daily
         // cap; the SDK runs this before adaptive sampling.
         builder.Services.AddApplicationInsightsTelemetryProcessor<QuietRequestTelemetryFilter>();

@@ -624,7 +624,7 @@ public sealed class CaseMatchIntegrationTests
             .Where(item => item.ExternalReceiptToken == "mail-case-association-token")
             .Select(item => item.Id)
             .SingleAsync();
-        var retainedDetail = await new EfRetainedMailboxMessageStore(harness.Factory, new MemoryCache(new MemoryCacheOptions()))
+        var retainedDetail = await new EfRetainedMailboxMessageStore(harness.Factory, new MemoryCache(new MemoryCacheOptions()), TimeProvider.System)
             .GetAsync(retainedMessageId, CancellationToken.None);
         Assert.Equal(accepted.Identity.CaseId, retainedDetail?.Summary.CaseId);
 

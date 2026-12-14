@@ -472,17 +472,25 @@ public sealed partial class DetailsModel
         var successNotice = target == WhatsAppFileTarget.Image
             ? OperatorLabels.WhatsApp.FiledToCaseImages
             : OperatorLabels.WhatsApp.FiledToCaseDocuments;
-        return ExecuteCaseCommandAsync(
+        return ExecuteCommandAsync(
             id,
             editLeaseToken,
             "file_whatsapp_media",
-            actor => fileWhatsAppMediaToCase.ExecuteAsync(
-                new WhatsAppFileToCase(actor, id, messageId, target, key, expectedVersion, editLeaseToken),
-                cancellationToken),
-            successNotice,
+            async actor =>
+            {
+                var result = await fileWhatsAppMediaToCase.ExecuteAsync(
+                    new WhatsAppFileToCase(actor, id, messageId, target, key, expectedVersion, editLeaseToken),
+                    cancellationToken);
+                if (result.DocumentOccurrenceId is null)
+                {
+                    ContinueSession(editLeaseToken);
+                    return null;
+                }
+                return successNotice;
+            },
+            ex => ex is WhatsAppCaseLinkException wa ? OperatorLabels.WhatsApp.CaseLinkErrorText(wa.Error) : CaseCommandRefused,
             caseId => RedirectToCaseWhatsApp(caseId, isTriage: false),
-            keepEditing: true,
-            refusal: ex => ex is WhatsAppCaseLinkException wa ? OperatorLabels.WhatsApp.CaseLinkErrorText(wa.Error) : null);
+            keepEditing: true);
     }
 
     public Task<IActionResult> OnPostRecordWhatsAppChaseAsync(

@@ -583,6 +583,18 @@ internal static class GlassProviderFixture
     public const string TreeValues = "GET /three-phase-vehicle/get-values/vehicle/1/source/searchtree";
     public const string TreeCreate = "GET /index/create-new-vehicle/value/0/valuate/1/mileage/33000/condition/";
 
+    // The plate search and its candidate disagree. The candidate answer's
+    // vehicle_type must never override the Case, even on a car or a van.
+    public static void ScriptCandidateMismatch(ScriptedGlass mva)
+    {
+        ArgumentNullException.ThrowIfNull(mva);
+        mva.Set("GET /index/search-vrm/vrms_reg_no/AB12CDE/valuate/1/vrms_mileage/33000", new(HttpStatusCode.OK,
+            "{\"stockcount\":0,\"vehicle_id\":0,\"vrm_lookup\":3,\"natcode\":\"" + NatCode + "\"}"));
+        mva.Set("GET /three-phase-vehicle/get-vehicles", new(HttpStatusCode.OK, $$"""
+            {"success":true,"vehicle_type":"30","html":"<div class=\"three_phase_car_info car1\"><div class=\"three_phase_car_options\">Scooter, Petrol, 125cc, N\/C: {{MotorcycleNatCode}}   <\/div><\/div>"}
+            """));
+    }
+
     /// <summary>One filter's options, keyed as Glass's keys them.</summary>
     public static string TreeOptions(string field) => field switch
     {
@@ -632,12 +644,100 @@ internal static class GlassProviderFixture
         mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, count > 0 ? TreeRows() : TreeNoRows + TreeMark));
     }
 
+    // Synthetic identifiers and names, with the counts from the 10 December
+    // commercial tree. The chosen vehicle is the last of the 249 matches.
+    public const string VanMakeKey = "9314";
+    public const string VanModelKey = "9472";
+    public const string VanBodyKey = "00881014";
+    public const string VanNatCode = "912345671";
+    public const string VanTypeId = "typeId_20_9314_9472_912345671__2018_03";
+
+    public static string VanRows() =>
+        "[" + string.Join(",", Enumerable.Range(1, 249).Select(index =>
+        {
+            var code = index == 249 ? VanNatCode : "922000" + index.ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+            return $$"""
+                {"derivative":"Parcel Long 2.0 2018MY","importbegin":"201702","importend":"202007",
+                 "bodytype":"00881014","body_type":"Long panel","transmission_type":"Manual gearbox",
+                 "fuel_type":"Diesel","engine_size":"1997","engine_power":"110bhp / 82kw","doors":"5",
+                 "natcode":"{{code}}","makeid":"9314","modelid":"9472","typeId":"typeId_20_9314_9472_{{code}}__2018_03"}
+                """;
+        })) + "]";
+
+    public static void ScriptVanTree(ScriptedGlass mva)
+    {
+        ArgumentNullException.ThrowIfNull(mva);
+        mva.Respond(TreeFill, request => new(HttpStatusCode.OK, QueryText(request.Query, "field") switch
+        {
+            "make" => "{\"9314\":\"Arbour\"}",
+            "model" => "{\"9472\":\"Parcel\"}",
+            "bodytype" => "{\"00881013\":\"Short panel\",\"00881014\":\"Long panel\"}",
+            "doors" => "{\"2\":\"2\",\"3\":\"3\",\"4\":\"4\",\"5\":\"5\"}",
+            "fuel" => "{\"00900012\":\"Diesel\"}",
+            "transmission" => "{\"00900015\":\"Manual gearbox\",\"00900016\":\"Automatic transmission\"}",
+            "engine_size" => "{\"\":\"0.0\",\"2.0\":\"2.0\",\"2.2\":\"2.2\"}",
+            _ => "[]"
+        }));
+        mva.Respond(TreeCount, request => new(HttpStatusCode.OK,
+            (QueryText(request.Query, "bodytype_id") != VanBodyKey ? "1128"
+            : QueryText(request.Query, "doors_id") != "5" ? "399"
+            : QueryText(request.Query, "transmission_id") != "00900015" ? "293"
+            : QueryText(request.Query, "engine_size") != "2.0" ? "251" : "249") + TreeMark));
+        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, VanRows() + TreeMark));
+    }
+
+    // Invented names and ids in the shape of the five motorcycle rows from
+    // 10 December. The make/model option keys need not equal the row's ids.
+    public const string MotorcycleMakeKey = "8123";
+    public const string MotorcycleModelKey = "8754";
+    public const string MotorcycleNatCode = "941110004";
+    public const string MotorcycleTypeId = "typeId_30_8123_8234_941110004__2024_03";
+
+    public static string MotorcycleRows(string engine = "") =>
+        "[" + string.Join(",", Enumerable.Range(1, 5).Select(index =>
+        {
+            var series = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var code = "94111000" + series;
+            var size = index == 3 ? "155" : "125";
+            return (Size: size, Row: $$"""
+                {"derivative":"Fern {{size}}cc Series {{series}}","importbegin":"202303","importend":"202511",
+                 "bodytype":"00881122","body_type":"Scooter","transmission_type":"Automatic stepless",
+                 "fuel_type":"Petrol","engine_size":"{{size}}","engine_power":"12bhp / 9kw","doors":"0",
+                 "natcode":"{{code}}","makeid":"8123","modelid":"8234","typeId":"typeId_30_8123_8234_{{code}}__2024_03"}
+                """);
+        }).Where(item => engine.Length == 0 || item.Size == engine).Select(item => item.Row)) + "]";
+
+    public static void ScriptMotorcycleTree(ScriptedGlass mva)
+    {
+        ArgumentNullException.ThrowIfNull(mva);
+        mva.Respond(TreeFill, request => new(HttpStatusCode.OK, QueryText(request.Query, "field") switch
+        {
+            "make" => "{\"8123\":\"Willow\"}",
+            "model" => "{\"8754\":\"Fern\"}",
+            "bodytype" => "{\"00881122\":\"Scooter\"}",
+            "doors" => "[\"0\"]",
+            "fuel" => "{\"00901012\":\"Petrol\"}",
+            "transmission" => "{\"00901015\":\"Automatic stepless\"}",
+            "engine_size" => "{\"125\":\"125\",\"155\":\"155\",\"300\":\"300\"}",
+            _ => "[]"
+        }));
+        mva.Respond(TreeCount, request => new(HttpStatusCode.OK, QueryText(request.Query, "engine_size") switch
+        {
+            "125" => "4",
+            "155" => "1",
+            "300" => TreeNoCount,
+            _ => "5"
+        }));
+        mva.Respond(TreeRowsRoute, request => new(HttpStatusCode.OK,
+            MotorcycleRows(QueryText(request.Query, "engine_size")) + TreeMark));
+    }
+
     /// <summary>
     /// Making a vehicle from the tree: the row's valuation with its condition
     /// checked, the values, the create's answer, and the vehicle's detail
     /// form, which reads as a placeholder's with the row's type number.
     /// </summary>
-    public static void ScriptTreeVehicle(ScriptedGlass mva)
+    public static void ScriptTreeVehicle(ScriptedGlass mva, string natCode = TreeNatCode)
     {
         ArgumentNullException.ThrowIfNull(mva);
         mva.Set(TreeValuation, new(
@@ -646,9 +746,9 @@ internal static class GlassProviderFixture
             + "<input type=\\\"radio\\\" name=\\\"three_phase_vehicle_condition\\\" value=\\\"" + TreeCondition + "\\\" checked=\\\"checked\\\" />\"}" + TreeMark));
         mva.Set(TreeValues, new(HttpStatusCode.OK, Values()));
         mva.Set(TreeCreate, new(HttpStatusCode.OK, TreeMark + "{\"vrm\":\"Vehicle details\",\"id\":" + TreeVehicleId + "}" + TreeMark));
-        var detail = PlaceholderDetail(vehicleId: TreeVehicleId, natCode: TreeNatCode);
+        var detail = PlaceholderDetail(vehicleId: TreeVehicleId, natCode: natCode);
         mva.Set("GET /index/vehicle-details-value/", new(HttpStatusCode.OK, detail));
-        LockProfileOnStart(mva, detail, PlaceholderDetail(vehicleId: TreeVehicleId, natCode: TreeNatCode, locked: true));
+        LockProfileOnStart(mva, detail, PlaceholderDetail(vehicleId: TreeVehicleId, natCode: natCode, locked: true));
     }
 
     /// <summary>One query value of a recorded request, decoded; empty when absent.</summary>

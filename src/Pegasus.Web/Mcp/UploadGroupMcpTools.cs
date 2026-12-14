@@ -46,7 +46,8 @@ internal sealed record UploadGroupToolDetail(
     bool CanDiscard,
     IReadOnlyList<UploadGroupToolReceiptVersion> DiscardVersions,
     bool CanLeave,
-    string CorrelationId);
+    string CorrelationId,
+    IReadOnlyList<string> FilesAlreadyHeld);
 
 internal sealed record UploadGroupActionToolResult(
     Guid GroupId,
@@ -68,6 +69,7 @@ internal sealed record UploadGroupActionToolResult(
 /// </summary>
 [McpServerToolType]
 internal sealed class UploadGroupMcpTools(
+    IUploadImageReview imageFilings,
     IIntakeSubmissionGroupStore groups,
     IQueuedIntakeStatusQueries statuses,
     IGetIntake intake,
@@ -307,7 +309,9 @@ internal sealed class UploadGroupMcpTools(
             state.CanDiscard,
             Versions(state.GroupMemberReceiptIds, state.GroupMemberReceiptVersions),
             state.OffersLeave,
-            correlation);
+            correlation,
+            await imageFilings.FilesAlreadyHeldAsync(
+                state.GroupMemberReceiptIds, null, cancellationToken));
     }
 
     /// <summary>The versions in the upload's own member order.</summary>

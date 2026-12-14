@@ -1,0 +1,46 @@
+@model Pegasus.Web.Pages.IntakeWhatsAppView
+@using Wa = Pegasus.Web.Presentation.OperatorLabels.WhatsApp
+@{
+    var shown = Model.Feed.Messages;
+}
+<div class="panel-head">
+    <h2 id="record-correspondence-title">WhatsApp</h2>
+    @if (shown.Count > 0)
+    {
+        <div class="panel-actions">
+            <a class="btn btn--small" asp-page="/WhatsApp/Index" asp-route-chatId="@(shown[^1].ChatId)">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                <span>@Wa.OpenInWhatsApp</span>
+            </a>
+        </div>
+    }
+</div>
+<div class="panel-body stack" data-evidence-set>
+    @if (Model.HasEarlier || Model.IsEarlier)
+    {
+        <div class="button-row">
+            @if (Model.HasEarlier)
+            {
+                <a class="btn btn--small" data-case-wa-load
+                   href="@Url.Page(null, "WhatsAppTab", new { id = Model.Id, beforeUtc = shown[0].TimestampUtc.ToString("O"), beforeId = shown[0].MessageId })">@Wa.LoadEarlierMessages</a>
+            }
+            @if (Model.IsEarlier)
+            {
+                <a class="btn btn--small" data-case-wa-load
+                   href="@Url.Page(null, "WhatsAppTab", new { id = Model.Id })">@Wa.NewestMessages</a>
+            }
+        </div>
+    }
+    @if (shown.Count == 0)
+    {
+        <p class="empty-line">@Wa.NoMessagesKept</p>
+    }
+    else
+    {
+        <partial name="Shared/_WhatsAppFeed" model="Model.Feed" />
+    }
+</div>
+@if (Model.Feed.Details.Receipts.Count > 0)
+{
+    <partial name="Shared/_WhatsAppReceipts" />
+}

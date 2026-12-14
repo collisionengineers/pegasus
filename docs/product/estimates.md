@@ -442,8 +442,9 @@ What it does depends on where it is pressed:
   because it was empty, it reopens that saved estimate in a new session under
   the pressing staff member's own login. No vehicle is made. Otherwise, and
   always on **New repair spec**, it starts a new estimate on a new stock vehicle.
-  This is how a Case holds a second Glass's spec. On a plate Glass's does not
-  know, the window first asks which vehicle
+  This is how a Case holds a second Glass's spec. When the plate is unknown
+  or its sole candidate has a different type number, the window can ask
+  which vehicle to use
   ([A plate Glass's does not know](#a-plate-glasss-does-not-know)).
 
 A launch is refused when the Case records no registration, no mileage or an
@@ -611,24 +612,44 @@ part of the build, so the list stays until the staff member's next press of
 
 ### A plate Glass's does not know
 
-A member of staff's press that starts a new estimate on a plate Glass's does
-not know opens a vehicle picker in the Glass's window, so the estimate starts
-on the real car (operator, 10 December 2026). Only a car, or a Case with no
-vehicle type recorded yet, gets the picker: a van, motorcycle, scooter,
-trailer or any other type opens on a blank vehicle exactly as before, with no
-tree read. A connector's session starts on a placeholder vehicle, as it did
-before; a reopen and a continued session do not search the plate.
+When Glass's returns one candidate with a different type number from the
+plate lookup, staff starting a new estimate choose the vehicle in the picker
+(operator, 11 December 2026, #2669). This includes **Import and open**.
+The picker also opens for a plate Glass's does not know. The Case's Vehicle
+type decides which search tree is available on each route.
 
-- The launch's plate search is made once. An answer without a type number
-  settles nothing. Pegasus then reads Glass's search tree once, and the session
+| Case Vehicle type | Unknown plate | Sole candidate with a different type number |
+| --- | --- | --- |
+| Car or unrecorded | Car (`10`) | Car (`10`) |
+| Van | Light commercial (`20`) | Light commercial (`20`) |
+| Motorcycle or Scooter | Blank vehicle | Motorcycle (`30`) |
+| Any other recorded type | Blank vehicle | Launch refused |
+
+The picker shows only the Case's type, or Car when unrecorded. To change
+trees, correct Vehicle type on the Case and start the estimate again.
+A connector gets a placeholder for an unknown plate and a refusal for the
+mismatch. A reopen, and a session whose vehicle is already known, do not search the plate. A launch continued before its plate search finished does search.
+
+- The launch searches the plate once. One matching candidate, even among
+  several, starts the estimate as usual. An empty or unreadable list,
+  several candidates with no match or more than one matching candidate
+  still refuse the launch. A different number on a sole candidate never
+  selects a vehicle for the Engineer.
+- When a choice is needed, Pegasus reads Glass's search tree once. The session
   waits, open and holding the account, with no vehicle and no estimate. A tree
   Glass's will not answer fails the launch (`glass.tree.request`) as any
-  launch stage does, and frees the account. The host log says the session
-  waits for its vehicle.
-- The picker says "Glass's does not know <registration>. Choose the vehicle."
-  Its filters are Vehicle type (Car), Plate year (1999 to the current year,
+  launch stage does, and frees the account. The same happens if a picker
+  read finds the Case has changed to a type with no tree. The host log says
+  when the session waits for its vehicle.
+- For a different type number the picker says "Choose the vehicle." For
+  an unknown plate it says "Glass's does not know <registration>. Choose
+  the vehicle." Its filters are Vehicle type, Plate year (1999 to the current year,
   where Glass's tree answers), Plate month, Make, Model,
-  Body type, Doors, Fuel, Transmission and Engine. They start from what the
+  Body type, Doors, Fuel, Transmission and Engine. The motorcycle tree
+  omits the Body type and Doors filters and gives Engine in cc. Any filter
+  option Glass's lists with neither a key nor words is left out of the filter,
+  and those vehicles are still listed when that filter is at Any. The
+  results still show all eight columns. Filters start from what the
   Case records: plate year and month from the vehicle lookup's first-use
   date, tagged Lookup, or without one the Case's Year, with the month left to
   the Engineer, and a year outside the picker's range is left unset; make
@@ -639,13 +660,17 @@ before; a reopen and a continued session do not search the plate.
   never preset. A filter the Case set is tagged Case.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
   Glass's counts and lists only with a make and a model, and lists every row
-  it has, so Pegasus asks for the count first and the rows only up to 200.
+  it has, so Pegasus asks for the count first. For 1 to 200 matches it asks
+  for the rows. Above 200 it asks the Engineer to narrow the choices while
+  any of Body type, Doors, Fuel, Transmission or Engine is at Any and offers
+  more than one choice. Once each is set or has at most one option, Pegasus
+  lists every match, even above 200.
   With no plate year the picker says "Choose the plate year to list the
-  vehicles."; with a year but no plate month, "Choose the plate month to list the
-  vehicles."; with no match, "No vehicle matches these choices."; above 200,
-  or with Make or Model at Any, "More than 200 vehicles match. Narrow the
-  choices." Otherwise it counts
-  them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
+  vehicles." With a year but no plate month it says "Choose the plate month
+  to list the vehicles." With no match it says "No vehicle matches these
+  choices." When further narrowing is needed or Make or Model is at Any,
+  it says "More than 200 vehicles match. Narrow the choices." Otherwise it
+  counts them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
   Engine, Power, Transmission and Fuel, one choice each. A single row is not
   chosen for the Engineer. Without script, Apply sends the filters.
 - **Use this vehicle** makes a stock vehicle from the chosen row at the Case's
@@ -664,7 +689,8 @@ before; a reopen and a continued session do not search the plate.
   carries on as after any press.
 - The vehicle chosen is kept for the Case, whoever chose it, and is already
   chosen the next time the picker opens on that Case while it records the
-  same registration. The picker still shows.
+  same registration and uses the same tree. A different tree starts from
+  the Case's facts again. The picker still shows.
 - A press of Glass's while the picker waits opens it again; the Case page does
   not report a stalled estimator while it shows. Close session ends the
   session and frees the account. A return from Glass's to a waiting session
@@ -681,7 +707,8 @@ before; a reopen and a continued session do not search the plate.
   names is recorded on the session, not compared, so an Engineer who chose the
   wrong trim corrects it inside the estimator. An export with no positions is
   not imported, and the next press reopens it.
-- Get valuation on such a plate is not valued
+- Get valuation never opens the picker. An unknown plate gives the no-data
+  notice. A candidate mismatch gives the unavailable notice
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
 
 ### Proving the vehicle

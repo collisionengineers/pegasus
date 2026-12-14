@@ -1089,6 +1089,13 @@ public sealed class AutomationQueueIngressTests
         using var client = mcpFactory.CreateClient();
         var recordId = Guid.NewGuid();
 
+        var casesClient = await RequestTokenAsync(client, "automation.cases");
+        using (var serviceDenied = await PostMcpAsync(client, casesClient,
+            ToolCallPayload(0, "pegasus_work_centre_list", new { tab = "new-cases" })))
+        {
+            Assert.Contains("not authorized", await ReadErrorTextAsync(serviceDenied), StringComparison.OrdinalIgnoreCase);
+        }
+
         var intakeOnly = await RequestTokenAsync(client, "automation.intake");
         using (var denied = await PostMcpAsync(client, intakeOnly, ToolCallPayload(1, "pegasus_work_centre_dismiss", new
         {

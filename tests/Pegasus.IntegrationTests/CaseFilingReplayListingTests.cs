@@ -1,17 +1,19 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The Case-filing replay's page against SQL Server: one statement for the
-/// page and one grouped read of its plans, eligibility decided in SQL as
+/// The Case-filing replay's page against SQL Server: one read of held Cases,
+/// one statement for the page and one grouped read of its plans, eligibility decided in SQL as
 /// <see cref="CaseFilingTargetRule"/> decides it, the pipeline's associations
 /// windowed from the cutoff Core passes in, and the replay history it records.
 /// (#1498, #1499).
@@ -19,6 +21,57 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class CaseFilingReplayListingTests
 {
+    [Fact]
+    public async Task ClosedAutomaticWindowReleasesOnlyUnboundClaimsAndOnlyForExpiredPipelineLinks()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddHours(-2);
+        foreach (var (actor, linked) in new[]
+        {
+            (ActorKind.SystemWorker, cutoff), (ActorKind.SystemWorker, now), (ActorKind.Staff, cutoff)
+        })
+        {
+            var target = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+            var receipt = await harness.AddReceiptAsync(target, actor, linked);
+            await using var db = await harness.Database.CreateContextAsync();
+            var asset = await db.IntakeAssets.SingleAsync(file => file.IntakeReceiptId == receipt.ReceiptId);
+            var key = AutomaticCaseEvidencePromotionOperationKey.For(target, receipt.ReceiptId, asset.Id);
+            await using var transaction = await db.Database.BeginReadCommittedAsync(default);
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, target,
+                [new(key, DocumentSemanticRole.Image, asset.MediaType, asset.ContentHash, asset.Id)], linked, default);
+            await transaction.CommitAsync();
+        }
+        await harness.Store.ReleaseExpiredImagesAsync(cutoff, now, 20, default);
+        await using var verify = await harness.Database.CreateContextAsync();
+        Assert.Equal(2, await verify.Set<CaseImageFilingEntity>().CountAsync(row => row.OwnsHash));
+        var released = await verify.Set<CaseImageFilingEntity>().SingleAsync(row => row.ReleasedAtUtc != null);
+        Assert.Equal(cutoff, released.RecordedAtUtc);
+        Assert.Equal(now, released.ReleasedAtUtc);
+    }
+
+    [Fact]
+    public async Task TechnicalResultsFollowTheCurrentCaseWhenAnUploadMoves()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var first = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var second = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var receipt = await harness.AddReceiptAsync(first, ActorKind.Staff, DateTimeOffset.UtcNow);
+        await using var db = await harness.Database.CreateContextAsync();
+        var asset = await db.IntakeAssets.SingleAsync(row => row.IntakeReceiptId == receipt.ReceiptId);
+        db.Add(new CaseImageFilingEntity
+        {
+            Id = Guid.NewGuid(), CaseId = first, Sha256 = asset.ContentHash, RecordedAtUtc = DateTimeOffset.UtcNow,
+            IntakeAssetId = asset.Id, OperationKey = AutomaticCaseEvidencePromotionOperationKey.For(first, receipt.ReceiptId, asset.Id)
+        });
+        await db.SaveChangesAsync();
+        var review = new EfUploadImageReview(harness.Factory, null!, null!);
+        Assert.Equal(asset.FileName, Assert.Single(await review.FilesAlreadyHeldAsync([receipt.ReceiptId], null, default)));
+        await db.IntakeManualAssociations.Where(link => link.IntakeReceiptId == receipt.ReceiptId)
+            .ExecuteUpdateAsync(set => set.SetProperty(link => link.CaseId, second));
+        Assert.Empty(await review.FilesAlreadyHeldAsync([receipt.ReceiptId], null, default));
+    }
+
     [Fact]
     public async Task ActiveCurrentWorkMarkBlocksAutomaticFilingButAllowsStaffAndMergeFiling()
     {
@@ -46,6 +99,65 @@ public sealed class CaseFilingReplayListingTests
     }
 
     [Fact]
+    public async Task FailedIntakeWithStaffLinkWaitsWithoutSpendingAttemptsOrTakingAPageSlot()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var heldCase = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var otherCase = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var now = DateTimeOffset.UtcNow;
+        var held = await harness.AddReceiptAsync(heldCase, ActorKind.Staff, now.AddMinutes(-10));
+        var other = await harness.AddReceiptAsync(otherCase, ActorKind.Staff, now.AddMinutes(-5));
+        await using (var setup = await harness.Database.CreateContextAsync())
+        {
+            var receipt = await setup.IntakeReceipts.SingleAsync(item => item.Id == held.ReceiptId);
+            var staged = await setup.IntakeStagedReceipts.SingleAsync(item => item.Id == held.StagedReceiptId);
+            var work = await setup.IntakeWorkItems.SingleAsync(item => item.StagedReceiptId == held.StagedReceiptId);
+            var link = await setup.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == held.ReceiptId);
+            receipt.SourceChannel = "mailbox";
+            staged.SourceChannel = "mailbox";
+            work.State = "failed";
+            work.ProcessedReceiptId = null;
+            setup.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = held.ReceiptId, CaseId = heldCase,
+                EventType = "intake_case_linked", ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "test",
+                ActorRolesJson = "[]", OperationKey = link.LastOperationKey, RequestFingerprint = new string('e', 64),
+                OccurredAtUtc = now, AfterJson = "{\"TerminalFilingAuthorized\":true}"
+            });
+            await setup.SaveChangesAsync();
+        }
+        var initial = Assert.Single(await harness.ListAsync(), item => item.ReceiptId == held.ReceiptId);
+        await harness.Store.RecordAsync(new(initial, CaseFilingReplayEvent.Failed, 1, "custody_dependency_failure", now), default);
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(), WorkId = heldCase, Kind = ExternalWorkKinds.CaseFolderHold,
+                OperationKey = EfCaseFolderHold.OperationKey(heldCase), State = "pending", DueAtUtc = now
+            });
+            await db.SaveChangesAsync();
+        }
+        var page = await harness.ListAsync(1);
+        Assert.Equal(other.ReceiptId, Assert.Single(page).ReceiptId);
+        var promotion = new ScriptedPromotionStore(null);
+        var swept = await harness.Sweep(promotion).ExecuteAsync(1);
+        Assert.Equal(1, swept.Candidates);
+        Assert.Equal(1, promotion.Calls);
+        var holdKey = EfCaseFolderHold.OperationKey(heldCase);
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.IntakeReceiptId == held.ReceiptId
+                && item.EventType == EfCaseFilingReplayStore.ReplayFailedEventType));
+            Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == held.ReceiptId
+                && item.EventType == EfCaseFilingReplayStore.ReplayExhaustedEventType));
+            await db.ExternalWorkItems.Where(item => item.OperationKey == holdKey)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, "completed"));
+        }
+        var resumed = Assert.Single(await harness.ListAsync(), item => item.ReceiptId == held.ReceiptId);
+        Assert.Equal(1, resumed.FailedAttempts);
+    }
+
+    [Fact]
     public async Task TheGroupListingReturnsGroupMembersOnly()
     {
         await using var harness = await Harness.CreateAsync();
@@ -65,8 +177,8 @@ public sealed class CaseFilingReplayListingTests
     /// <summary>
     /// A pipeline association to a Case it may no longer file on, or to a
     /// Triage Case, and any association to an archived Case, is neither listed
-    /// nor evaluated one by one: the page is one statement however many there
-    /// are (OO-1465-T5). With Engineer (ReportPreparation) is a state the
+    /// nor evaluated one by one: the page uses a bounded number of statements
+    /// regardless of how many there are (OO-1465-T5). With Engineer (ReportPreparation) is a state the
     /// pipeline files into, so it is listed.
     /// </summary>
     [Theory]
@@ -101,13 +213,12 @@ public sealed class CaseFilingReplayListingTests
         var listed = await harness.ListAsync();
 
         Assert.Equal([withEngineer.ReceiptId], listed.Select(item => item.ReceiptId));
-        // The page, then the one grouped plan read only when a listed pair has
-        // a plan; this one has none.
-        Assert.True(harness.Commands.Count == 1, harness.Commands.Describe());
+        // The held Case set and the page; this page has no plan to read.
+        Assert.True(harness.Commands.Count == 2, harness.Commands.Describe());
     }
 
     [Fact]
-    public async Task APageIsTwoStatementsWhateverTheBacklog()
+    public async Task APageIsThreeStatementsWhateverTheBacklog()
     {
         await using var harness = await Harness.CreateAsync();
         var linkedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-10);
@@ -130,7 +241,7 @@ public sealed class CaseFilingReplayListingTests
             Assert.Equal(1, item.RecordedOccurrences);
             Assert.Equal(1, item.PendingOccurrences);
         });
-        Assert.True(harness.Commands.Count <= 2, harness.Commands.Describe());
+        Assert.True(harness.Commands.Count <= 3, harness.Commands.Describe());
         // The work items are joined on the receipt. A cross join compares
         // every association with every work item (#2641).
         Assert.True(
@@ -477,7 +588,7 @@ public sealed class CaseFilingReplayListingTests
             Database = database;
             Factory = factory;
             Commands = commands;
-            Store = new EfCaseFilingReplayStore(factory);
+            Store = new EfCaseFilingReplayStore(factory, new UnavailableCaseCustody());
             GroupStore = new EfIntakeSubmissionGroupStore(factory);
         }
 

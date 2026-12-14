@@ -24,7 +24,8 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
     public async Task<ImageIntakeSource?> ReadAsync(
         IReadOnlyCollection<string> memberTokens,
         CancellationToken cancellationToken,
-        bool includeRegistrationMessages = false)
+        bool includeRegistrationMessages = false,
+        bool includeMessageCount = false)
     {
         ArgumentNullException.ThrowIfNull(memberTokens);
         var tokens = memberTokens
@@ -50,51 +51,17 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
 
         var chatId = resolved[0].ChatId;
         var chatBurst = resolved.Where(message => message.ChatId == chatId).ToArray();
-        var chatName = await context.Set<WhatsAppChatEntity>()
-            .AsNoTracking()
-            .Where(chat => chat.Id == chatId)
-            .Select(chat => chat.DisplayName)
-            .SingleAsync(cancellationToken);
+        var sources = await SourcesAsync(context,
+            new Dictionary<Guid, ResolvedBurstMessage[]> { [chatId] = chatBurst }, cancellationToken);
+        var source = sources[chatId];
         var registrationMessages = new List<ImageIntakeChatRegistrationMessage>();
+        var messageCount = 0;
+        var window = includeRegistrationMessages || includeMessageCount
+            ? await EfImageSourceResolution.WindowAsync(context, tokens, chatBurst, cancellationToken)
+            : null;
         if (includeRegistrationMessages)
         {
-            // Before every burst member is marked, ResolveAsync may return only
-            // the anchored first row. Any remaining canonical member tokens of
-            // that anchored burst carry their actual image time on their
-            // WhatsApp intake receipts (unique index on channel + token), so
-            // the ±15-minute window is still measured from the actual last image.
-            var markedTokens = chatBurst
-                .Where(message => !string.IsNullOrWhiteSpace(message.MediaBurstKey))
-                .Select(message => message.MediaBurstKey!)
-                .ToHashSet(StringComparer.Ordinal);
-            var anchorIds = chatBurst.Select(message => message.Id).ToHashSet();
-            var missingTokens = tokens
-                .Where(token => !markedTokens.Contains(token)
-                    && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstId)
-                    && anchorIds.Contains(firstId)
-                    && !string.Equals(token, WhatsAppBurstIntake.GroupToken(firstId), StringComparison.Ordinal))
-                .ToArray();
-            var burstTimes = chatBurst.Select(message => message.TimestampUtc).ToList();
-            if (missingTokens.Length > 0)
-            {
-                var whatsappChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
-                var receiptTimes = await context.IntakeReceipts
-                    .AsNoTracking()
-                    .Where(receipt => receipt.SourceChannel == whatsappChannel
-                        && missingTokens.Contains(receipt.ExternalReceiptToken))
-                    .Select(receipt => receipt.ReceivedAtUtc)
-                    .ToListAsync(cancellationToken);
-                burstTimes.AddRange(receiptTimes);
-            }
-
-            var windowFrom = burstTimes.Min() - ImageIntakeSource.CorrespondenceWindow;
-            var windowTo = burstTimes.Max() + ImageIntakeSource.CorrespondenceWindow;
-            var windowMessages = await context.Set<RetainedWhatsAppMessageEntity>()
-                .AsNoTracking()
-                .Where(message => message.ChatId == chatId
-                    && message.RevokedAtUtc == null
-                    && message.TimestampUtc >= windowFrom
-                    && message.TimestampUtc <= windowTo)
+            var windowMessages = await window!.Messages(context)
                 .OrderBy(message => message.TimestampUtc)
                 .ThenBy(message => message.Id)
                 .Select(message => new
@@ -110,6 +77,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     message.FileName
                 })
                 .ToListAsync(cancellationToken);
+            messageCount = windowMessages.Count;
             foreach (var message in windowMessages)
             {
                 var extractionText = string.Join('\n', new[] { message.Body, message.Caption, message.FileName }
@@ -133,7 +101,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                         ? name
                         : message.SenderPhoneNormalized?.Trim() is { Length: > 0 } phone
                             ? phone
-                            : chatName);
+                            : source.ChatName);
                 registrationMessages.Add(new ImageIntakeChatRegistrationMessage(
                     message.Id,
                     message.TimestampUtc,
@@ -142,13 +110,41 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     registrations));
             }
         }
+        else if (window is not null)
+        {
+            messageCount = await window.Messages(context).CountAsync(cancellationToken);
+        }
 
+        return source with { RegistrationMessages = registrationMessages, MessageCount = messageCount };
+    }
+
+    /// <summary>
+    /// The same live Image Source on a record and on its Case. A Case may
+    /// have several records from one chat. Its contacts are shared, while
+    /// each record names only the senders of its own burst.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, ImageIntakeSource>> SourcesAsync(
+        PegasusDbContext context,
+        IReadOnlyDictionary<Guid, ResolvedBurstMessage[]> bursts,
+        CancellationToken cancellationToken)
+    {
+        var chatIds = bursts.Values.Select(burst => burst[0].ChatId).Distinct().ToArray();
+        if (chatIds.Length == 0)
+        {
+            return [];
+        }
+
+        var names = await context.Set<WhatsAppChatEntity>()
+            .AsNoTracking()
+            .Where(chat => chatIds.Contains(chat.Id))
+            .ToDictionaryAsync(chat => chat.Id, chat => chat.DisplayName, cancellationToken);
         var contacts = await (
                 from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
                 join organization in context.Organizations.AsNoTracking() on link.OrganizationId equals organization.Id
-                where link.ChatId == chatId && link.State == WhatsAppLinkStates.Confirmed
+                where chatIds.Contains(link.ChatId) && link.State == WhatsAppLinkStates.Confirmed
                 select new
                 {
+                    link.ChatId,
                     organization.Id,
                     organization.Name,
                     organization.Role,
@@ -157,33 +153,43 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                 })
             .ToListAsync(cancellationToken);
         var organizationIds = contacts.Select(contact => contact.Id).Distinct().ToArray();
-        var senders = Senders(chatBurst
-            .Where(message => !message.FromMe && !message.IsCollisionEngineersSender)
-            .Select(message => (message.SenderDisplayName, message.SenderPhoneNormalized)));
+        var principals = await SuggestedPrincipalsAsync(context, organizationIds, cancellationToken);
+        var byChat = contacts.OrderBy(contact => contact.Name, StringComparer.OrdinalIgnoreCase)
+            .ToLookup(contact => contact.ChatId, contact => new ImageIntakeSourceContact(
+                contact.Id,
+                contact.Name,
+                EfContactDirectoryAdministration.ParseRole(contact.Role),
+                principals.GetValueOrDefault(contact.Id) ?? [],
+                EfContactDirectoryAdministration.FullAddress(contact.Address, contact.Postcode)));
+        return bursts.ToDictionary(pair => pair.Key, pair =>
+        {
+            var chatId = pair.Value[0].ChatId;
+            var senders = Senders(pair.Value
+                .Where(message => !message.FromMe && !message.IsCollisionEngineersSender)
+                .Select(message => (message.SenderDisplayName, message.SenderPhoneNormalized)));
+            return new ImageIntakeSource(names[chatId], senders, [.. byChat[chatId]]);
+        });
+    }
+
+    private static async Task<Dictionary<Guid, IReadOnlyList<ImageIntakePrincipal>>> SuggestedPrincipalsAsync(
+        PegasusDbContext context, Guid[] organizationIds, CancellationToken cancellationToken)
+    {
         if (organizationIds.Length == 0)
         {
-            return new ImageIntakeSource(chatName, senders, [])
-            {
-                RegistrationMessages = registrationMessages
-            };
+            return [];
         }
 
-        // A Principal contact's own Principals (a Principal record stands behind
-        // its organisation), and the Principals a Claim Source or Repairer is
-        // linked to; only the active ones are a suggestion.
-        var own = await context.Principals
-            .AsNoTracking()
+        // A Principal contact's own Principals and the Principals a Claim
+        // Source or Repairer is linked to. Only active ones are suggestions.
+        var own = context.Principals.AsNoTracking()
             .Where(principal => principal.IsActive && organizationIds.Contains(principal.OrganizationId))
-            .Select(principal => new { principal.OrganizationId, principal.Id, principal.Code })
-            .ToListAsync(cancellationToken);
-        var linked = await (
-                from link in context.Set<ContactPrincipalLinkEntity>().AsNoTracking()
-                join principal in context.Principals.AsNoTracking() on link.PrincipalId equals principal.Id
-                where principal.IsActive && organizationIds.Contains(link.OrganizationId)
-                select new { link.OrganizationId, principal.Id, principal.Code })
-            .ToListAsync(cancellationToken);
-        var principals = own
-            .Concat(linked)
+            .Select(principal => new { principal.OrganizationId, principal.Id, principal.Code });
+        var linked =
+            from link in context.Set<ContactPrincipalLinkEntity>().AsNoTracking()
+            join principal in context.Principals.AsNoTracking() on link.PrincipalId equals principal.Id
+            where principal.IsActive && organizationIds.Contains(link.OrganizationId)
+            select new { link.OrganizationId, principal.Id, principal.Code };
+        return (await own.Concat(linked).ToListAsync(cancellationToken))
             .GroupBy(principal => principal.OrganizationId)
             .ToDictionary(
                 group => group.Key,
@@ -191,20 +197,6 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     .Select(principal => new ImageIntakePrincipal(principal.Id, principal.Code))
                     .DistinctBy(principal => principal.Id)
                     .OrderBy(principal => principal.Code, StringComparer.OrdinalIgnoreCase)]);
-        return new ImageIntakeSource(
-            chatName,
-            senders,
-            [.. contacts
-                .OrderBy(contact => contact.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(contact => new ImageIntakeSourceContact(
-                    contact.Id,
-                    contact.Name,
-                    EfContactDirectoryAdministration.ParseRole(contact.Role),
-                    principals.GetValueOrDefault(contact.Id) ?? [],
-                    EfContactDirectoryAdministration.FullAddress(contact.Address, contact.Postcode)))])
-        {
-            RegistrationMessages = registrationMessages
-        };
     }
 
     /// <summary>

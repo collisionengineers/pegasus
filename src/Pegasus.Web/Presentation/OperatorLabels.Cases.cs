@@ -16,6 +16,9 @@ namespace Pegasus.Web.Presentation;
 
 public static partial class OperatorLabels
 {
+    public static string CaseCurrentlyBeingEdited(string caseReference, string editorName) =>
+        $"{caseReference} is currently being edited by {editorName}. Try again once they finish.";
+
     /// <summary>Management Reports' Case list and its presets — one list.</summary>
     public static class CaseList
     {

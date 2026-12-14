@@ -36,6 +36,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>
         Set<IntakeMutationHistoryEntity>();
+    internal DbSet<IntakeRecordNoteEntity> IntakeRecordNotes => Set<IntakeRecordNoteEntity>();
     internal DbSet<CaseHistoryEntity> CaseHistory => Set<CaseHistoryEntity>();
     internal DbSet<ExternalWorkItemEntity> ExternalWorkItems => Set<ExternalWorkItemEntity>();
     internal DbSet<VehicleLookupRequestEntity> VehicleLookupRequests =>
@@ -811,6 +812,43 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        builder.Entity<IntakeRecordNoteEntity>(entity =>
+        {
+            entity.ToTable("IntakeRecordNotes", table => table.HasCheckConstraint(
+                "CK_IntakeRecordNotes_OneOwner",
+                "([ImageIntakeId] IS NOT NULL AND [UnidentifiedItemId] IS NULL) OR " +
+                "([ImageIntakeId] IS NULL AND [UnidentifiedItemId] IS NOT NULL)"));
+            entity.HasKey(item => item.Id);
+            entity.HasOne<ImageIntakeEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.ImageIntakeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UnidentifiedItemEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.UnidentifiedItemId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(item => item.Note).HasMaxLength(Pegasus.Core.Cases.AddCaseNote.MaximumLength).IsRequired();
+            entity.Property(item => item.ActorKind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.ActorSubjectId).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.ActorRolesJson).HasMaxLength(500).IsRequired();
+            entity.Property(item => item.OperationKey).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.RequestHash).HasMaxLength(64).IsFixedLength().IsRequired();
+
+            // Each record has its own replay keys and the same newest-first order as Case Notes.
+            entity.HasIndex(item => new { item.ImageIntakeId, item.OperationKey })
+                .IsUnique()
+                .HasFilter("[ImageIntakeId] IS NOT NULL");
+            entity.HasIndex(item => new { item.UnidentifiedItemId, item.OperationKey })
+                .IsUnique()
+                .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+            entity.HasIndex(item => new { item.ImageIntakeId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("[ImageIntakeId] IS NOT NULL");
+            entity.HasIndex(item => new { item.UnidentifiedItemId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+        });
+
         builder.Entity<ImageIntakeLifecycleEventEntity>(entity =>
         {
             entity.ToTable("ImageIntakeLifecycleEvents");
@@ -867,6 +905,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.CustodyState).HasMaxLength(40);
             entity.Property(item => item.CustodyRootRemoteId).HasMaxLength(200);
             entity.HasIndex(item => new { item.LifecycleState, item.CreatedAtUtc });
+            entity.HasIndex(item => item.MergedIntoCaseId)
+                .HasFilter("[MergedIntoCaseId] IS NOT NULL")
+                .IncludeProperties(item => new
+                {
+                    item.ImageIntakeReference, item.SubmissionGroupId, item.OriginReceiptId, item.SourceChannel, item.LifecycleState
+                });
             entity.HasIndex(item => item.OriginReceiptId).IsUnique();
             entity.HasIndex(item => new { item.SourceChannel, item.ExternalReceiptToken }).IsUnique();
             entity.HasIndex(item => item.ImageIntakeReference).IsUnique();
@@ -1462,6 +1506,25 @@ internal sealed class IntakeMutationHistoryEntity
     public string? AfterJson { get; set; }
 }
 
+/// <summary>
+/// A note belongs to one Vehicle images record or Unidentified item. A merge
+/// lets the Case read the original note through the record that owns it.
+/// </summary>
+internal sealed class IntakeRecordNoteEntity
+{
+    public Guid Id { get; init; }
+    public Guid? ImageIntakeId { get; init; }
+    public Guid? UnidentifiedItemId { get; init; }
+    public required string Note { get; init; }
+    public required string ActorKind { get; init; }
+    public required string ActorSubjectId { get; init; }
+    public required string ActorRolesJson { get; init; }
+    public bool ViaConnector { get; init; }
+    public DateTimeOffset OccurredAtUtc { get; init; }
+    public required string OperationKey { get; init; }
+    public required string RequestHash { get; init; }
+}
+
 internal sealed class CaseHistoryEntity
 {
     public Guid Id { get; set; }
@@ -1508,9 +1571,10 @@ internal sealed class ExternalWorkItemEntity
 
     /// <summary>
     /// The work an automatic request was made for, set when the request
-    /// settles; null for any other kind of work and for a request settled
-    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
-    /// typed not-valued reason.
+    /// settles. A Case-folder hold uses this field for its owning Case ID,
+    /// without taking a Case foreign-key lock in the hold transaction. Other
+    /// kinds leave it null. With <see cref="FailureReason"/> an automatic
+    /// request holds a guide's typed not-valued reason.
     /// </summary>
     public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }

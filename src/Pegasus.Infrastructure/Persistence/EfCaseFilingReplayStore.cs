@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -17,7 +18,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// reads no clock of its own.
 /// </summary>
 internal sealed class EfCaseFilingReplayStore(
-    IDbContextFactory<PegasusDbContext> contextFactory) : ICaseFilingReplayStore
+    IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody) : ICaseFilingReplayStore
 {
     internal const string ReplayFailedEventType = "replay_failed";
     internal const string ReplayExhaustedEventType = "replay_exhausted";
@@ -27,6 +28,56 @@ internal sealed class EfCaseFilingReplayStore(
 
     /// <summary>The system work whose association files as a member of staff's does.</summary>
     private const string ReachActorId = Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.ReachActorId;
+
+    // A delayed sweep may miss the last retry entirely. Look only at
+    // unbound receipt claims whose original processing has ended. Staff
+    // and reach links have no cutoff. Recheck under the destination lock.
+    public async Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var claims = context.Set<CaseImageFilingEntity>().Where(row => row.OwnsHash && row.VersionId == null
+            && (row.OperationKey.StartsWith("case-intake:") || row.OperationKey.StartsWith("upload:")));
+        var processingEnded = context.IntakeWorkItems.Where(work => work.State == "completed"
+            && work.ProcessedReceiptId != null);
+        var prepared =
+            from claim in claims
+            join asset in context.IntakeAssets on claim.IntakeAssetId equals asset.Id
+            join work in processingEnded on asset.IntakeReceiptId equals work.ProcessedReceiptId
+            select new { claim.CaseId, work.ProcessedReceiptId };
+        var staged =
+            from claim in claims
+            join work in processingEnded on claim.StagedReceiptId equals work.StagedReceiptId
+            where claim.IntakeAssetId == null
+            select new { claim.CaseId, work.ProcessedReceiptId };
+        var expired =
+            from claim in prepared.Concat(staged)
+            join link in context.IntakeManualAssociations on claim.ProcessedReceiptId equals link.IntakeReceiptId
+            where claim.CaseId == link.CaseId && link.IsActive && link.ActorKind == SystemWorkerKind
+                && link.ActorSubjectId != ReachActorId && link.LinkedAtUtc <= cutoff
+            select new { link.CaseId, link.IntakeReceiptId, link.Version };
+        var page = await expired.Distinct().OrderBy(row => row.CaseId).ThenBy(row => row.IntakeReceiptId)
+            .Take(maximumItems).ToArrayAsync(cancellationToken);
+        foreach (var item in page)
+        {
+            await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, item.CaseId, cancellationToken);
+            if (await expired.AnyAsync(row => row.CaseId == item.CaseId
+                && row.IntakeReceiptId == item.IntakeReceiptId && row.Version == item.Version, cancellationToken))
+            {
+                await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                    context, item.CaseId, item.IntakeReceiptId, now, cancellationToken);
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            context.ChangeTracker.Clear();
+        }
+    }
+
+    public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+        CancellationToken cancellationToken) =>
+        EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+            contextFactory, custody, now, maximumItems, onFailure, cancellationToken);
 
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,
@@ -55,6 +106,10 @@ internal sealed class EfCaseFilingReplayStore(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var automaticStates = IntakePromotionTarget.AutomaticPromotionEligibleStates;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // A failed intake linked by staff waits without consuming a replay attempt or page slot.
+        var heldCases = await EfCaseFolderHold.Active(context).AsNoTracking()
+            .Where(item => item.WorkId != null).Select(item => item.WorkId!.Value)
+            .ToArrayAsync(cancellationToken);
         // Each work item beside the receipt it files for. A completed item
         // names its receipt; a failed mailbox item is matched to the receipt
         // of the same message. The two are separate reads joined to the
@@ -89,6 +144,7 @@ internal sealed class EfCaseFilingReplayStore(
                 on association.CaseId equals workflowRow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             where association.IsActive
+                && (work.State != "failed" || !heldCases.Contains(association.CaseId))
                 && (stagedReceiptId == null || (work.StagedReceiptId == stagedReceiptId && work.State == "failed"))
                 && (work.State == "completed"
                     || (work.State == "failed"
@@ -258,6 +314,21 @@ internal sealed class EfCaseFilingReplayStore(
         var operationKey = entry.OperationKey;
         var intakeVersion = entry.Candidate.IntakeVersion;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = entry.Kind == CaseFilingReplayEvent.Exhausted
+            ? await context.Database.BeginReadCommittedAsync(cancellationToken)
+            : null;
+        if (transaction is not null)
+        {
+            var candidate = entry.Candidate;
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, candidate.CaseId, cancellationToken);
+            if (await context.IntakeManualAssociations.AnyAsync(link =>
+                link.CaseId == candidate.CaseId && link.IntakeReceiptId == candidate.ReceiptId
+                && link.IsActive && link.Version == candidate.AssociationVersion, cancellationToken))
+            {
+                await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                    context, candidate.CaseId, candidate.ReceiptId, entry.OccurredAtUtc, cancellationToken);
+            }
+        }
         context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
         {
             Id = Guid.NewGuid(),
@@ -280,6 +351,10 @@ internal sealed class EfCaseFilingReplayStore(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
         catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
         {
