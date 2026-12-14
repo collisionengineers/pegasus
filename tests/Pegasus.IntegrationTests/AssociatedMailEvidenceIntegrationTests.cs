@@ -138,6 +138,91 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         });
     }
 
+    [Fact]
+    public async Task PipelineReplayRecordsPendingFilesDuringALongCaseFolderHold()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, _) = await LinkWithoutFilingAsync(services, caseId);
+        var database = await factory.DatabaseAsync;
+        var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var hold = new EfCaseFolderHold(dbFactory, () => services.GetRequiredService<ICaseCustody>(),
+            new FixedTestClock(now), NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        var box = new CaseFolderBox();
+        var store = BoxStore(box, hold);
+        await using (var db = await database.CreateContextAsync())
+        {
+            var link = await db.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receipt.Id);
+            Assert.Equal(nameof(ActorKind.SystemWorker), link.ActorKind);
+        }
+        var replay = ReplayWithBox(services, store, new FixedTestClock(now));
+        var result = await replay.ExecuteAsync(50);
+        Assert.Equal(1, result.Candidates);
+        Assert.Equal(1, result.Filed);
+        Assert.Equal(0, result.Failures);
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Pending);
+        await using (var db = await database.CreateContextAsync())
+        {
+            Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receipt.Id
+                && (item.EventType == "replay_failed" || item.EventType == "replay_exhausted")));
+            var holdKey = EfCaseFolderHold.OperationKey(caseId);
+            await db.ExternalWorkItems.Where(item => item.OperationKey == holdKey)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, "completed"));
+            await db.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receipt.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.LinkedAtUtc, now.AddHours(-3)));
+        }
+        var expired = await services.GetRequiredService<ICaseFilingReplayStore>().ListDueAsync(
+            null, now.AddHours(1), 50, default);
+        Assert.DoesNotContain(expired, item => item.ReceiptId == receipt.Id);
+        var reconcile = new ReconcilePendingArtifactCustody(dbFactory, store,
+            services.GetRequiredService<IIntakeArtifactStore>(), new FixedTestClock(now.AddHours(3)), null, null, hold);
+        var filed = await reconcile.ExecuteAsync(50, default);
+        Assert.Equal(6, filed.Confirmed);
+        Assert.Equal(0, filed.Failures);
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+    }
+
+    [Fact]
+    public async Task ConfirmedPipelineReplayOnAHeldCaseSpendsNoAttempt()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, _) = await LinkWithoutFilingAsync(services, caseId);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var box = new CaseFolderBox();
+        Assert.Equal(1, (await ReplayWithBox(services, box).ExecuteAsync(50)).Filed);
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        var database = await factory.DatabaseAsync;
+        await using (var db = await database.CreateContextAsync())
+        {
+            await db.IntakeMutationHistory.Where(item => item.IntakeReceiptId == receipt.Id
+                && item.EventType == "intake_case_evidence_promotion_completed").ExecuteDeleteAsync();
+        }
+        var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(dbFactory, () => services.GetRequiredService<ICaseCustody>(),
+            new FixedTestClock(now), NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        var store = BoxStore(box, hold);
+        var before = box.Requests.Count;
+        var candidate = Assert.Single(await services.GetRequiredService<ICaseFilingReplayStore>().ListDueAsync(
+            null, now.AddHours(-2), 50, default), item => item.ReceiptId == receipt.Id);
+        Assert.True(candidate.RecordedOccurrences > 0);
+        Assert.Equal(0, candidate.PendingOccurrences);
+        var result = await ReplayWithBox(services, store, new FixedTestClock(now)).ExecuteAsync(50);
+        Assert.Equal(1, result.Candidates);
+        Assert.Equal(0, result.Failures);
+        Assert.Equal(before, box.Requests.Count);
+        await using var verify = await database.CreateContextAsync();
+        Assert.False(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receipt.Id
+            && (item.EventType == "replay_failed" || item.EventType == "replay_exhausted")));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -3540,7 +3625,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private static BoxDocumentContentStore BoxStore(CaseFolderBox box)
+    private static BoxDocumentContentStore BoxStore(CaseFolderBox box, EfCaseFolderHold? hold = null)
     {
         var client = new BoxContentClient(
             new(
@@ -3552,7 +3637,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             new StaticBoxAuthorizationHeaderProvider(),
             TimeProvider.System,
             new MemoryCache(new MemoryCacheOptions()));
-        return new BoxDocumentContentStore(client);
+        return new BoxDocumentContentStore(client, hold);
     }
 
     private static async Task<ReceivedIntake> ReceiveAndDispatchFollowUpAsync(

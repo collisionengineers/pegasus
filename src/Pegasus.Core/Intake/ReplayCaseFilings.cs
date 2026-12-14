@@ -62,7 +62,7 @@ public interface ICaseFilingReplayStore
 {
     /// <summary>
     /// One page of up to <paramref name="maximumItems"/> receipts, excluding
-    /// Cases whose filing is held, strictly after <paramref name="after"/> in
+    /// failed intakes linked to Cases whose filing is held, strictly after <paramref name="after"/> in
     /// (<c>LinkedAtUtc</c>, receipt) order: each actively associated with a
     /// Case <see cref="CaseFilingTargetRule"/> answers Current for, with a
     /// completed evaluation and a retained source the filer can file, not a

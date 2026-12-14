@@ -47,7 +47,7 @@ public sealed class CaseFilingReplayListingTests
     }
 
     [Fact]
-    public async Task HeldCaseReplayWaitsWithoutSpendingAttemptsOrTakingAPageSlot()
+    public async Task FailedIntakeWithStaffLinkWaitsWithoutSpendingAttemptsOrTakingAPageSlot()
     {
         await using var harness = await Harness.CreateAsync();
         var heldCase = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
@@ -55,6 +55,25 @@ public sealed class CaseFilingReplayListingTests
         var now = DateTimeOffset.UtcNow;
         var held = await harness.AddReceiptAsync(heldCase, ActorKind.Staff, now.AddMinutes(-10));
         var other = await harness.AddReceiptAsync(otherCase, ActorKind.Staff, now.AddMinutes(-5));
+        await using (var setup = await harness.Database.CreateContextAsync())
+        {
+            var receipt = await setup.IntakeReceipts.SingleAsync(item => item.Id == held.ReceiptId);
+            var staged = await setup.IntakeStagedReceipts.SingleAsync(item => item.Id == held.StagedReceiptId);
+            var work = await setup.IntakeWorkItems.SingleAsync(item => item.StagedReceiptId == held.StagedReceiptId);
+            var link = await setup.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == held.ReceiptId);
+            receipt.SourceChannel = "mailbox";
+            staged.SourceChannel = "mailbox";
+            work.State = "failed";
+            work.ProcessedReceiptId = null;
+            setup.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = held.ReceiptId, CaseId = heldCase,
+                EventType = "intake_case_linked", ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "test",
+                ActorRolesJson = "[]", OperationKey = link.LastOperationKey, RequestFingerprint = new string('e', 64),
+                OccurredAtUtc = now, AfterJson = "{\"TerminalFilingAuthorized\":true}"
+            });
+            await setup.SaveChangesAsync();
+        }
         var initial = Assert.Single(await harness.ListAsync(), item => item.ReceiptId == held.ReceiptId);
         await harness.Store.RecordAsync(new(initial, CaseFilingReplayEvent.Failed, 1, "custody_dependency_failure", now), default);
         await using (var db = await harness.Database.CreateContextAsync())
