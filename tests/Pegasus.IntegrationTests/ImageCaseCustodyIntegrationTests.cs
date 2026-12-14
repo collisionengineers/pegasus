@@ -157,7 +157,12 @@ public sealed class ImageCaseCustodyIntegrationTests
             var sweep = services.GetRequiredService<ICaseFilingReplayStore>();
             var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
             await sweep.ReleaseExpiredImagesAsync(now.AddHours(-2), now, 10, default);
-            await sweep.ReleaseExpiredImagesAsync(now.AddHours(-2), now, 10, default);
+            Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+                && row.OwnsHash && row.RequestFingerprint != null && row.VersionId == null));
+            var failures = new List<Guid>();
+            await sweep.ResolveFailedImageMovesAsync(now, 10, (id, _) => failures.Add(id), default);
+            await sweep.ResolveFailedImageMovesAsync(now, 10, (id, _) => failures.Add(id), default);
+            Assert.Empty(failures);
             Assert.Equal(1, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
                 && row.ReleasedAtUtc != null));
         }
@@ -178,6 +183,57 @@ public sealed class ImageCaseCustodyIntegrationTests
         Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == caseId));
         Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
             && row.OwnsHash && row.VersionId != null));
+    }
+
+    [Fact]
+    public async Task AnUnreadableFirstMergeDoesNotBlockReleasingFilesAbsentFromBothFoldersOfTheSecond()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        foreach (var reference in new[] { "IMG26020", "IMG26021" })
+        {
+            var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+            await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+            var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], reference, imagesComplete: false);
+            await FailWithUnansweredMovesAsync(services, await LinkAndMergeAsync(services, record, receipts, caseId));
+        }
+
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        // Use SQL Server's order, the same as the sweep's, regardless of the generated ids.
+        var failed = await db.ExternalWorkItems.AsNoTracking().Where(row =>
+            row.Kind == ExternalWorkKinds.MergeImageCaseCustody && row.State == "failed").OrderBy(row => row.Id).ToArrayAsync();
+        Assert.Equal(2, failed.Length);
+        var roots = Path.Combine(factory.ArtifactDirectory, "custody", "cases");
+        var first = Path.Combine(roots, failed[0].ImageIntakeId!.Value.ToString("N"));
+        var second = Path.Combine(roots, failed[1].ImageIntakeId!.Value.ToString("N"), "images");
+        Directory.Move(first, first + "-unavailable");
+        Directory.Move(second, second + "-elsewhere");
+
+        var sweep = services.GetRequiredService<ICaseFilingReplayStore>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var failures = new List<Guid>();
+        await sweep.ResolveFailedImageMovesAsync(now, 10, (id, _) => failures.Add(id), default);
+        Assert.Equal(failed[0].Id, Assert.Single(failures));
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row =>
+            row.CaseId == failed[0].CaseId && row.OwnsHash && row.RequestFingerprint != null));
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row =>
+            row.CaseId == failed[1].CaseId && row.ReleasedAtUtc != null));
+
+        Directory.Move(first + "-unavailable", first);
+        await sweep.ResolveFailedImageMovesAsync(now, 10, (id, _) => failures.Add(id), default);
+        Assert.Single(failures);
+        Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync(row => row.OwnsHash));
+    }
+
+    internal static async Task FailWithUnansweredMovesAsync(IServiceProvider services, Guid workId)
+    {
+        var failing = ProcessorWith(services, new FailingCustody(
+            () => new InvalidDataException("Move replies lost.")));
+        await Assert.ThrowsAsync<InvalidDataException>(() => failing.ExecuteAsync(workId, default));
     }
 
     private static ActionActor StaffActor() => ActionActor.Staff(
@@ -2407,6 +2463,16 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// </summary>
     private sealed class FailingCustody(Func<Exception> failure) : ICaseCustody
     {
+        public Task MergeImageCaseContentsAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+            string operationKey, ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken)
+        {
+            foreach (var id in files.Move)
+            {
+                files.Moving(id);
+            }
+            return Task.FromException(failure());
+        }
+
         public Task<CaseCustodyRoot> CreateCaseRootAsync(
             Guid caseId,
             string caseReference,

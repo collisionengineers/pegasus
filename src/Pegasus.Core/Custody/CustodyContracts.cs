@@ -70,6 +70,10 @@ public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<strin
             }
         }
     }
+
+    // Only after complete listings. Any unanswered move still outstanding
+    // now names a file absent from both folders.
+    public void BothFoldersRead() => unproved.Clear();
 }
 
 public sealed record IntakeSourceCustodyReference(

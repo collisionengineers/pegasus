@@ -2621,7 +2621,9 @@ internal sealed partial class BoxCaseCustody(
     {
         // The destination can prove a move even if the emptied source
         // folder no longer exists. No file name is evidence of a move.
-        foreach (var root in new[] { caseRoot, imageRoot })
+        // Check the destination again only for a file absent from both
+        // listings. A move could have landed between the first two reads.
+        foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
         {
             if (files.Unproved.Count == 0)
             {
@@ -2631,6 +2633,7 @@ internal sealed partial class BoxCaseCustody(
             var children = await client.ListChildrenAsync(proof.Id, cancellationToken);
             files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
         }
+        files.BothFoldersRead();
     }
 
     public async Task MergeImageCaseContentsAsync(

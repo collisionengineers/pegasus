@@ -322,16 +322,18 @@ internal sealed partial class EfDocumentCustodyStore
                                 SUBSTRING(o.OperationKey, 46, 32), 21, 0, '-'), 17, 0, '-'), 13, 0, '-'), 9, 0, '-'))))))
         """;
 
+    // Read each Case's documents once, then match exact pairs. Joining
+    // every requested hash to its Case first multiplies the version reads.
     private const string HeldImagesSql = $"""
         DECLARE @wanted TABLE (CaseId uniqueidentifier, Sha256 nchar(64), PRIMARY KEY (CaseId, Sha256));
         INSERT @wanted SELECT CaseId, Sha256 FROM OPENJSON(@pictures)
         WITH (CaseId uniqueidentifier, Sha256 nchar(64));
 
-        SELECT w.CaseId, w.Sha256
-        FROM @wanted AS w
-        JOIN dbo.CaseDocuments AS d ON d.CaseId = w.CaseId
+        SELECT d.CaseId, v.Sha256
+        FROM (SELECT DISTINCT CaseId FROM @wanted) AS c
+        JOIN dbo.CaseDocuments AS d ON d.CaseId = c.CaseId
         JOIN dbo.DocumentVersions AS v ON v.DocumentId = d.Id
-        WHERE v.Sha256 = w.Sha256
+        WHERE EXISTS (SELECT 1 FROM @wanted AS w WHERE w.CaseId = d.CaseId AND w.Sha256 = v.Sha256)
         {StoredImagePredicateSql}
         UNION
         SELECT w.CaseId, w.Sha256

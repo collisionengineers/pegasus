@@ -456,10 +456,6 @@ public sealed class UploadGroupStatusModel(
             return NotFound();
         }
 
-        if (actor is not null && state.Group.Channel == IntakeSourceChannel.ManualUpload)
-        {
-            await LoadPicturesAsync(id, actor, cancellationToken);
-        }
         _state = state;
         Group = state.Group;
         Statuses = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Status);
@@ -498,7 +494,12 @@ public sealed class UploadGroupStatusModel(
     private async Task BuildReviewAsync(Guid id, int? inspect, bool discard, bool register, CancellationToken cancellationToken)
     {
         var haveActor = TryGetActor(out var actor);
-        // The poll never draws the suggestions, so only a page that is drawn reads them.
+        // Neither the status poll nor checking a posted roster draws a
+        // review. Only the rendered page needs the offers and suggestions.
+        if (haveActor && Group.Channel == IntakeSourceChannel.ManualUpload)
+        {
+            await LoadPicturesAsync(id, actor!, cancellationToken);
+        }
         if (haveActor && OpenGroupDecision)
         {
             GroupSuggestedDestinations = await _caseDecision.GetSuggestionsForUploadsAsync(

@@ -3,6 +3,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -127,30 +128,36 @@ internal sealed class EfUploadImageReview(
 
     private static IQueryable<Offer> Offers(PegasusDbContext db, Guid surfaceId, bool group)
     {
-        var stages = db.IntakeStagedReceipts.Where(stage => stage.SourceChannel == "manual_upload");
+        // A stage belongs to at most one group. Carry that id through
+        // both joins instead of searching all Unidentified origins for
+        // each match and looking up their membership again.
+        var stages =
+            from stage in db.IntakeStagedReceipts
+            from member in db.IntakeSubmissionGroupMembers.Where(row => row.StagedReceiptId == stage.Id).DefaultIfEmpty()
+            where stage.SourceChannel == "manual_upload"
+            select new { stage, GroupId = (Guid?)member.GroupId };
         stages = group
-            ? stages.Where(stage => db.IntakeSubmissionGroupMembers.Any(member =>
-                member.GroupId == surfaceId && member.StagedReceiptId == stage.Id))
-            : stages.Where(stage => stage.Id == surfaceId && !db.IntakeSubmissionGroupMembers.Any(member =>
-                member.StagedReceiptId == stage.Id && member.Group.ExpectedMemberCount > 1));
+            ? stages.Where(row => row.GroupId == surfaceId)
+            : stages.Where(row => row.stage.Id == surfaceId && !db.IntakeSubmissionGroups.Any(upload =>
+                upload.Id == row.GroupId && upload.ExpectedMemberCount > 1));
 
         var automated = EfIntakeMutationStore.AutomatedLinks(db);
         // Separate equality joins let each branch use its filtered index.
         // A staged choice ceases to be stage-only when preparation binds it.
         var filings = db.Set<CaseImageFilingEntity>().Where(row => !row.OwnsHash && row.ReleasedAtUtc == null);
         var processed =
-            from stage in stages
-            join asset in db.IntakeAssets on stage.WorkItem!.ProcessedReceiptId equals asset.IntakeReceiptId
+            from entry in stages
+            join asset in db.IntakeAssets on entry.stage.WorkItem!.ProcessedReceiptId equals asset.IntakeReceiptId
             join filing in filings on asset.Id equals filing.IntakeAssetId
             where filing.IntakeAssetId != null
-            select new { stage, asset = (IntakeAssetEntity?)asset, filing };
+            select new { entry.stage, entry.GroupId, asset = (IntakeAssetEntity?)asset, filing };
         var staged =
-            from stage in stages
-            join filing in filings on stage.Id equals filing.StagedReceiptId
-            from asset in db.IntakeAssets.Where(file => stage.WorkItem != null
-                && file.IntakeReceiptId == stage.WorkItem.ProcessedReceiptId && file.Kind == "source").DefaultIfEmpty()
+            from entry in stages
+            join filing in filings on entry.stage.Id equals filing.StagedReceiptId
+            from asset in db.IntakeAssets.Where(file => entry.stage.WorkItem != null
+                && file.IntakeReceiptId == entry.stage.WorkItem.ProcessedReceiptId && file.Kind == "source").DefaultIfEmpty()
             where filing.StagedReceiptId != null && filing.IntakeAssetId == null
-            select new { stage, asset = (IntakeAssetEntity?)asset, filing };
+            select new { entry.stage, entry.GroupId, asset = (IntakeAssetEntity?)asset, filing };
         return from match in processed.Concat(staged)
                let stage = match.stage
                let asset = match.asset
@@ -160,17 +167,18 @@ internal sealed class EfUploadImageReview(
                from triage in db.Triage.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
                where (workflow != null && workflow.ArchivedAtUtc == null || triage != null)
                    && (filing.OperationKey.StartsWith("discard:")
-                       && db.IntakeSubmissionGroupMembers.Any(member => member.StagedReceiptId == stage.Id
-                           && member.Group.DiscardedAtUtc != null
-                           && member.Group.DiscardOperationKey!.StartsWith("upload-superseded:"))
+                       && db.IntakeSubmissionGroups.Any(upload => upload.Id == match.GroupId
+                           && upload.DiscardedAtUtc != null
+                           && upload.DiscardOperationKey!.StartsWith("upload-superseded:"))
                        || asset != null && !filing.OperationKey.StartsWith("discard:")
                            && (filing.OperationKey.StartsWith("upload:") || filing.OperationKey.StartsWith("case-intake:"))
                            && db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == asset.IntakeReceiptId
                                && link.CaseId == destination.Id && link.IsActive)
                            && !automated.Any(link => link.IntakeReceiptId == asset.IntakeReceiptId)
-                           && !db.UnidentifiedItems.Any(item => item.OriginId == asset.IntakeReceiptId
-                               || db.IntakeSubmissionGroupMembers.Any(member =>
-                                   member.StagedReceiptId == stage.Id && member.GroupId == item.OriginId)))
+                           && !db.UnidentifiedItems.Any(item => item.OriginKind == nameof(UnidentifiedOriginKind.Receipt)
+                               && item.OriginId == asset.IntakeReceiptId)
+                           && !db.UnidentifiedItems.Any(item => item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
+                               && item.OriginId == match.GroupId))
                select new Offer
                {
                    FilingId = filing.Id,

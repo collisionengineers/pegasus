@@ -164,18 +164,23 @@ internal sealed class LocalCaseCustody(
     public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
         ImageCaseFold files, CancellationToken cancellationToken)
     {
-        await ValidateRootAsync(caseRoot, cancellationToken);
-        var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
-        var source = Resolve(imageRoot.RemoteId);
-        if (Directory.Exists(source))
+        foreach (var root in new[] { caseRoot, imageRoot, caseRoot })
         {
-            await ValidateRootAsync(imageRoot, cancellationToken);
+            if (files.Unproved.Count == 0)
+            {
+                return;
+            }
+            await ValidateRootAsync(root, cancellationToken);
+            // Enumerate the parent as well. A valid empty root can have no
+            // images directory, but a failed listing is never proof of absence.
+            var entries = Directory.GetDirectories(Resolve(root.RemoteId), "images")
+                .SelectMany(path => Directory.GetDirectories(path))
+                .Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
+            var requested = files.Unproved.ToArray();
+            files.Locate(requested.Where(id => entries.Contains(Path.GetFileName(id))
+                || root == caseRoot && entries.Contains($"{imageRoot.Reference} {Path.GetFileName(id)}")), root == caseRoot);
         }
-        var requested = files.Unproved.ToArray();
-        files.Locate(requested.Where(id => Directory.Exists(Path.Combine(destination, Path.GetFileName(id)))
-            || Directory.Exists(Path.Combine(destination, $"{imageRoot.Reference} {Path.GetFileName(id)}"))), inCase: true);
-        files.Locate(requested.Where(id => Directory.Exists(Path.Combine(source, "images", Path.GetFileName(id)))),
-            inCase: false);
+        files.BothFoldersRead();
     }
 
     public Task MergeImageCaseContentsAsync(

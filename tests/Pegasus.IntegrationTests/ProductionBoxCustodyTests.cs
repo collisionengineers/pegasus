@@ -1764,6 +1764,13 @@ public sealed class ProductionBoxCustodyTests
         await custody.LocateImageCaseFilesAsync(source, destination, files, default);
         Assert.Contains(photo.RemoteId, files.AtSource);
         Assert.Empty(files.Unproved);
+        var missing = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        missing.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, missing, default);
+        Assert.Empty(missing.AtSource);
+        Assert.Empty(missing.AtDestination);
+        Assert.Empty(missing.Unproved);
         Assert.Equal(before, box.MutationCount);
     }
 

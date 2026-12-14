@@ -222,6 +222,11 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.Equal(3, answer.ProcessedCount);
         Assert.Equal(0, answer.RetryingCount);
         Assert.Equal(3, counter.WholeReceiptReads());
+        Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
+
+        counter.Reset();
+        await IntakeWebDriver.GetHtmlAsync(client, upload.Location!.OriginalString);
+        Assert.Equal(1, counter.CountContaining("CaseImageFilings", "UnidentifiedItems"));
     }
 
     [Fact]

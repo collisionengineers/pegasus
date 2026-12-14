@@ -1916,9 +1916,10 @@ public sealed class ImageIntakePersistenceTests
     /// images (operator, 26 October 2026).
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase(bool held)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task VehicleImagesReachTheInstructionCaseThroughTheirTriageCase(bool held, bool failedFold)
     {
         var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
         using var factory = new IntakeWebApplicationFactory(
@@ -2034,6 +2035,31 @@ public sealed class ImageIntakePersistenceTests
             Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
         }
         var copy = services.GetRequiredService<Pegasus.Core.Triage.IProcessQueuedTriageCaseFiles>();
+        if (failedFold)
+        {
+            // The first photograph has the same bytes as the Triage photograph.
+            var (record, members) = await ImageCaseCustodyIntegrationTests.RegisterTwoPhotographsAsync(factory, client, services);
+            await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateImageCaseCustody, imageIntakeId: record.Id);
+            var mergeId = await ImageCaseCustodyIntegrationTests.LinkAndMergeAsync(services, record, members, instruction.CaseId);
+            await ImageCaseCustodyIntegrationTests.FailWithUnansweredMovesAsync(services, mergeId);
+            await using var waiting = await contexts.CreateDbContextAsync();
+            Assert.Equal("failed", await waiting.ExternalWorkItems.Where(row => row.Id == mergeId)
+                .Select(row => row.State).SingleAsync());
+            await copy.ExecuteAsync(copyWorkId, default);
+            var deferred = await waiting.ExternalWorkItems.AsNoTracking().SingleAsync(row => row.Id == copyWorkId);
+            Assert.Equal("pending", deferred.State);
+            Assert.Equal(0, deferred.AttemptCount);
+            Assert.False(await waiting.Set<DocumentOccurrenceEntity>().AnyAsync(row =>
+                row.CaseId == instruction.CaseId && row.SemanticRole == DocumentSemanticRole.Image));
+
+            var failures = new List<Guid>();
+            await services.GetRequiredService<ICaseFilingReplayStore>().ResolveFailedImageMovesAsync(
+                clock.GetUtcNow(), 10, (id, _) => failures.Add(id), default);
+            Assert.Empty(failures);
+            Assert.Equal(2, await waiting.Set<CaseImageFilingEntity>().CountAsync(row =>
+                row.CaseId == instruction.CaseId && row.ReleasedAtUtc != null));
+            clock.Advance(ImageCustodyRetryPolicy.FolderWait);
+        }
         await copy.ExecuteAsync(copyWorkId, CancellationToken.None);
         // A replay of completed work copies nothing again.
         await copy.ExecuteAsync(copyWorkId, CancellationToken.None);

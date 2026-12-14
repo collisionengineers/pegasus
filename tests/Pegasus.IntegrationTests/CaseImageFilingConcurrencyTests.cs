@@ -248,6 +248,46 @@ public sealed partial class DocumentCustodyDurabilityTests
     }
 
     [Fact]
+    public async Task ConversationBadgeReadsSixtyPairsAcrossThreeCasesWithoutMixingTheirPictures()
+    {
+        var observer = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(observer));
+        var first = await SeedCaseAsync(database);
+        var second = await SeedCaseAsync(database, sequence: 2);
+        var third = await SeedCaseAsync(database, sequence: 3);
+        var a = new string('a', 64);
+        var b = new string('b', 64);
+        await SeedCurrentImageAsync(database, first);
+        await SeedCurrentImageAsync(database, first);
+        var versionId = await VersionIdAsync(database, await SeedCurrentImageAsync(database, second));
+        await SeedCurrentImageAsync(database, third);
+        await using var db = await database.CreateContextAsync();
+        await db.Set<DocumentVersionEntity>().Where(row => row.Id == versionId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Sha256, b));
+
+        // The third Case also holds A, but no message on the page asks
+        // about A on that Case. A cross product would report it anyway.
+        var wanted = new List<EfDocumentCustodyStore.HeldImage>
+        {
+            new(first, a), new(first, b), new(second, a), new(second, b), new(third, b), new(third, new string('c', 64))
+        };
+        foreach (var number in Enumerable.Range(1, 18))
+        {
+            var missing = number.ToString("x64", CultureInfo.InvariantCulture);
+            wanted.Add(new(first, missing));
+            wanted.Add(new(second, missing));
+            wanted.Add(new(third, missing));
+        }
+        observer.Reset();
+        var held = await EfDocumentCustodyStore.HeldImagesAsync(db, [.. wanted], default);
+        Assert.Equal(1, observer.CountContaining("CaseImageFilings", "DocumentVersions"));
+        Assert.Equal(2, held.Length);
+        Assert.Contains(new EfDocumentCustodyStore.HeldImage(first, a), held);
+        Assert.Contains(new EfDocumentCustodyStore.HeldImage(second, b), held);
+    }
+
+    [Fact]
     public async Task AWaitingHashDoesNotBlockTheOtherFiftyNineAndAGrowingBatchRecognisesItsOwnFirstClaim()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

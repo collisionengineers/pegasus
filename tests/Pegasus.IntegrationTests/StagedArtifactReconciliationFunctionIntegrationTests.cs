@@ -107,6 +107,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         Assert.Equal(50, settlement.MaximumItems);
         // The Case-filing replay asks for a page of 50; with none due it logs nothing.
         Assert.Equal(50, caseFilings.MaximumItems);
+        Assert.Equal(50, caseFilings.PageSizeBeforeImageChecks);
         Assert.Equal(50, pairing.MaximumItems);
         Assert.Equal(50, triagePairing.MaximumItems);
         // The thumbnail sweep asks for a dozen each run; with none to make it
@@ -699,6 +700,15 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
 
     private sealed class EmptyCaseFilingReplayStore : ICaseFilingReplayStore
     {
+        public int PageSizeBeforeImageChecks { get; private set; }
+
+        public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+            CancellationToken cancellationToken)
+        {
+            PageSizeBeforeImageChecks = MaximumItems;
+            return Task.CompletedTask;
+        }
+
         public Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
             CancellationToken cancellationToken) => Task.CompletedTask;
 

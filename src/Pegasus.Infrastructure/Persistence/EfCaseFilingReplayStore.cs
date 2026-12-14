@@ -72,9 +72,12 @@ internal sealed class EfCaseFilingReplayStore(
             await transaction.CommitAsync(cancellationToken);
             context.ChangeTracker.Clear();
         }
-        await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
-            contextFactory, custody, now, maximumItems, cancellationToken);
     }
+
+    public Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+        CancellationToken cancellationToken) =>
+        EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+            contextFactory, custody, now, maximumItems, onFailure, cancellationToken);
 
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,

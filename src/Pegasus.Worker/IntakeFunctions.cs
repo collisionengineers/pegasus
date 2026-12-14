@@ -827,6 +827,11 @@ public sealed partial class StagedArtifactReconciliationFunction(
             }
         }, failures, cancellationToken);
 
+        await RunStepAsync("failed image moves", () =>
+            replayCaseFilings.ResolveFailedImageMovesAsync(50,
+                (id, error) => LogImageMoveCheckFailed(logger, error, id), cancellationToken),
+            failures, cancellationToken);
+
         // Records an original report recognised while an editor held its
         // Case, once the lease has ended (#1981).
         await RunStepAsync("original report recordings", async () =>
@@ -1283,6 +1288,11 @@ public sealed partial class StagedArtifactReconciliationFunction(
         int settled,
         int waiting,
         int failures);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Could not check image moves for failed merge {WorkId}. The next sweep will try again.")]
+    private static partial void LogImageMoveCheckFailed(ILogger logger, Exception exception, Guid workId);
 
     [LoggerMessage(
         Message = "Replayed Case filings: {Candidates} candidates, {Filed} filed, {Failures} failures, {Exhausted} exhausted.")]

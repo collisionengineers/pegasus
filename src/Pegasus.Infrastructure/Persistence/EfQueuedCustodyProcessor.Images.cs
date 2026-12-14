@@ -116,20 +116,23 @@ internal sealed partial class EfQueuedCustodyProcessor
         return context.IntakeAssets.Where(asset => asset.BoxParentFolderId == source).Concat(recorded);
     }
 
+    private static readonly TimeSpan ImageMoveCheckLimit = TimeSpan.FromSeconds(10);
+
     private static async Task LocateUnprovedAsync(ICaseCustody custody, CaseCustodyRoot imageRoot,
-        CaseCustodyRoot caseRoot, ImageCaseFold files, CancellationToken cancellationToken)
+        CaseCustodyRoot caseRoot, ImageCaseFold files)
     {
         if (files.Unproved.Count != 0)
         {
+            using var limit = new CancellationTokenSource(ImageMoveCheckLimit);
             try
             {
-                await custody.LocateImageCaseFilesAsync(imageRoot, caseRoot, files, cancellationToken);
+                await custody.LocateImageCaseFilesAsync(imageRoot, caseRoot, files, limit.Token);
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception)
-                || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                || exception is OperationCanceledException)
             {
-                // Keep the original failure. The expiry sweep retries only
-                // the missing proof, never the move.
+                // Preserve the original move failure. The sweep retries the
+                // missing proof, never the move, and logs its own failures.
             }
         }
     }
@@ -138,7 +141,8 @@ internal sealed partial class EfQueuedCustodyProcessor
     // terminal, revisit only the outstanding file identities. Do all remote
     // reads outside the transaction and recheck the work and both roots inside.
     internal static async Task ResolveFailedImageMovesAsync(IDbContextFactory<PegasusDbContext> factory,
-        ICaseCustody custody, DateTimeOffset now, int maximumItems, CancellationToken cancellationToken)
+        ICaseCustody custody, DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+        CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var failed = await db.ExternalWorkItems.Where(work =>
@@ -150,40 +154,82 @@ internal sealed partial class EfQueuedCustodyProcessor
             .OrderBy(work => work.Id).Take(maximumItems)
             .Select(work => new { work.Id, work.ImageIntakeId, work.OperationKey, work.CaseId })
             .ToArrayAsync(cancellationToken);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(20));
         foreach (var work in failed)
         {
-            var payload = await LoadImageMergePayloadAsync(db, work.ImageIntakeId!.Value, work.OperationKey, cancellationToken);
-            if (payload.CaseId != work.CaseId || payload.ImageCustodyRootRemoteId is not { } source
-                || payload.CaseCustodyRootRemoteId is not { } destination)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (budget.IsCancellationRequested)
             {
-                continue;
+                break;
             }
-            var prefix = work.OperationKey + ":photograph:";
-            var ids = await (
-                from row in db.Set<CaseImageFilingEntity>()
-                join asset in db.IntakeAssets on row.IntakeAssetId equals asset.Id
-                where row.CaseId == payload.CaseId && row.OwnsHash && row.VersionId == null
-                    && row.RequestFingerprint != null && row.OperationKey.StartsWith(prefix)
-                    && asset.BoxParentFolderId == source && asset.BoxFileId != null
-                select asset.BoxFileId!).ToArrayAsync(cancellationToken);
-            var files = new ImageCaseFold(ids.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
-            foreach (var id in ids)
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+            limit.CancelAfter(ImageMoveCheckLimit);
+            try
             {
-                files.Moving(id);
+                await ResolveFailedImageMoveAsync(factory, custody, work.Id, work.ImageIntakeId!.Value,
+                    work.CaseId!.Value, work.OperationKey, now, limit.Token);
             }
-            await LocateUnprovedAsync(custody, new(payload.ImageIntakeId, source, payload.ImageReference),
-                new(payload.CaseId, destination, payload.CaseRootReference), files, cancellationToken);
-            if (files.AtSource.Count != 0 || files.AtDestination.Count != 0)
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+                && (IntakeExceptionPolicy.IsRecoverable(exception) || exception is OperationCanceledException))
+            {
+                onFailure(work.Id, exception);
+            }
+        }
+    }
+
+    private static async Task ResolveFailedImageMoveAsync(IDbContextFactory<PegasusDbContext> factory,
+        ICaseCustody custody, Guid workId, Guid imageIntakeId, Guid caseId, string operationKey, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var payload = await LoadImageMergePayloadAsync(db, imageIntakeId, operationKey, cancellationToken);
+        if (payload.CaseId != caseId || payload.ImageCustodyRootRemoteId is not { } source
+            || payload.CaseCustodyRootRemoteId is not { } destination)
+        {
+            throw new InvalidDataException("The image fold changed during custody.");
+        }
+        var prefix = operationKey + ":photograph:";
+        var ids = await (
+            from row in db.Set<CaseImageFilingEntity>()
+            join asset in db.IntakeAssets on row.IntakeAssetId equals asset.Id
+            where row.CaseId == caseId && row.OwnsHash && row.VersionId == null
+                && row.RequestFingerprint != null && row.OperationKey.StartsWith(prefix)
+                && asset.BoxParentFolderId == source && asset.BoxFileId != null
+            select asset.BoxFileId!).ToArrayAsync(cancellationToken);
+        if (ids.Length == 0)
+        {
+            return;
+        }
+        var files = new ImageCaseFold(ids.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+        foreach (var id in ids)
+        {
+            files.Moving(id);
+        }
+        try
+        {
+            await custody.LocateImageCaseFilesAsync(new(imageIntakeId, source, payload.ImageReference),
+                new(caseId, destination, payload.CaseRootReference), files, cancellationToken);
+            if (files.Unproved.Count != 0)
+            {
+                throw new IOException("The image fold locations could not be checked.");
+            }
+        }
+        finally
+        {
+            // A full read can also prove that every requested file is gone.
+            // If a later read failed, keep any earlier positive proof.
+            if (files.Unproved.Count < files.Move.Count)
             {
                 await StoreConcurrencyRetry.ExecuteAsync(token =>
-                    RecordPartialFoldAsync(factory, work.Id, null, payload, files, () => now, token), cancellationToken);
+                    RecordPartialFoldAsync(factory, workId, null, payload, files, () => now, token), cancellationToken);
             }
         }
     }
 
     // Save a partial proof as a batch, even when the next file failed.
     // Confirm only photographs proved in the Case folder. An unknown
-    // location retains the request until a retry or the sweep proves its parent.
+    // location retains the request until a retry or the sweep accounts for the file.
     private static async Task RecordPartialFoldAsync(IDbContextFactory<PegasusDbContext> factory,
         Guid workId, string? leaseToken, ImageMergePayload payload, ImageCaseFold files, Func<DateTimeOffset> utcNow,
         CancellationToken cancellationToken)
@@ -232,7 +278,7 @@ internal sealed partial class EfQueuedCustodyProcessor
             }
             else if (!files.Unproved.Contains(id))
             {
-                // Never attempted, or still in the source. On a live
+                // Never attempted, at source, or gone from both folders. On a live
                 // attempt failure settlement decides whether to release.
                 claim.Filing.RequestFingerprint = null;
                 if (leaseToken is null)

@@ -347,11 +347,14 @@ Where a change belongs:
   total. Queued work retries. A folder move waits before moving any file.
   After a failed move the worker checks both folders by file id. A file
   proved on the Case gets a version. Terminal failure releases claims for
-  files still at source and moves never attempted. Only unresolved move
-  requests stay reserved. The filing expiry sweep checks their locations
-  again without moving them. It also releases unused claims when the
-  automatic filing window closes. **Why.** A failed folder check must
-  leave later arrivals free to file without duplicating a completed move.
+  moves never attempted, files still at source and files missing from both
+  fully read folders. For a missing file, the worker checks the Case again
+  in case the move landed between reads. An incomplete check keeps unresolved
+  files reserved. After the regular filing replay, the same timer checks those
+  moves again without moving any files. It allows ten seconds per merge and
+  twenty seconds for the batch, and logs each failure separately. Unused
+  claims expire when the automatic filing window closes. **Why.** A failed
+  folder check must leave unrelated filings free to proceed.
 - **Decision.** When staff withdraw a pending receipt, the oldest eligible
   linked arrival skipped for its picture takes the claim in the same
   transaction. An exhausted link cannot take it. The successor's retained

@@ -149,7 +149,6 @@ public sealed class UploadStatusModel(
         if (status.Status is not (QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing)
             && TryGetActor(out var actor))
         {
-            await LoadPicturesAsync(id, actor, cancellationToken);
             Receipt = await getIntake.ExecuteAsync(
                 new(status.ProcessedReceiptId ?? status.StagedReceiptId, actor), cancellationToken);
         }

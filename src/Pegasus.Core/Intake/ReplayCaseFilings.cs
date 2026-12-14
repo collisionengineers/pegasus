@@ -63,6 +63,9 @@ public interface ICaseFilingReplayStore
     Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
         CancellationToken cancellationToken);
 
+    Task ResolveFailedImageMovesAsync(DateTimeOffset now, int maximumItems, Action<Guid, Exception> onFailure,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// One page, in one statement, of up to <paramref name="maximumItems"/>
     /// receipts strictly after <paramref name="after"/> in
@@ -141,6 +144,12 @@ public sealed class ReplayCaseFilings(
 {
     /// <summary>The attempts one association gets: the live filing path's own bound.</summary>
     public static int MaximumAttempts => ProcessQueuedIntake.RetryDelays.Length;
+
+    // A separate reconciliation step. Listing or replaying a receipt never
+    // waits for a remote folder check on an unrelated merge.
+    public Task ResolveFailedImageMovesAsync(int maximumItems, Action<Guid, Exception> onFailure,
+        CancellationToken cancellationToken) =>
+        store.ResolveFailedImageMovesAsync(timeProvider.GetUtcNow(), maximumItems, onFailure, cancellationToken);
 
     public async Task<ReplayCaseFilingsResult> ExecuteAsync(
         int maximumItems,

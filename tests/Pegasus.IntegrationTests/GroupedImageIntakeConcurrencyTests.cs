@@ -406,6 +406,9 @@ public sealed class GroupedImageIntakeConcurrencyTests
         await check.SaveChangesAsync();
 
         var repeated = await SubmitAsync("renamed.png");
+        using var response = await client.GetAsync($"/Upload/Status/{repeated:D}?handler=Status");
+        using var poll = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(poll.RootElement.GetProperty("moving").GetBoolean());
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Status/{repeated:D}");
         Assert.Contains("data-upload-override", html, StringComparison.Ordinal);
         Assert.Contains("renamed.png", html, StringComparison.Ordinal);
