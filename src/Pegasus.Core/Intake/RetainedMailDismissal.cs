@@ -41,6 +41,9 @@ public interface IRetainedMailDismissalStore
 
 public static class RetainedMailDismissalPolicy
 {
+    /// <summary>The Dismissed list uses the same period as staff notifications.</summary>
+    public static readonly TimeSpan ListRetention = Pegasus.Core.Notifications.StaffNotificationPolicy.Retention;
+
     public const int MaximumOperationKeyLength = 100;
 
     public static string RequireCasework(ActionActor actor, Guid messageId, string operationKey)

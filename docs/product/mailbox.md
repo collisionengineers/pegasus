@@ -324,7 +324,7 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 | --- | --- |
 | All | Every received message not dismissed, No Case Found mail included |
 | No Case Found (`queue=no_case_found`) | Received, not dismissed mail whose receipt holds no Case (no active association, accepted link, Case created by its allocation or Triage it opened), has registered no Vehicle images record (awaiting instruction or staff-closed), and is not a Pre-Pegasus case |
-| Dismissed | Dismissed messages, and nowhere else |
+| Dismissed | Messages dismissed less than 30 days ago; a search in this scope finds dismissed messages of any age |
 
 - The Automation Actor's inbox list follows the same scopes.
 - The list filters by search, Principal and mailbox, and orders by received
@@ -461,9 +461,12 @@ that page, the dialog offers no Link, Change or Unlink for it.
 
 ## Dismiss and Restore
 
-Dismiss hides a received message in Pegasus: it leaves every other scope and
-appears only under Dismissed, with its evidence, associations and history
-kept. Restore brings it back.
+Dismiss hides a received message in Pegasus: it leaves the other Inbox scopes
+and appears under Dismissed for 30 days from dismissal. A search in Dismissed
+finds dismissed messages of any age. The message, evidence, associations and
+history stay retained, and a linked message remains on its Case. Restore brings
+it back; a later dismissal starts a new 30-day period. The period matches the
+bell notifications' retention.
 
 - A row or the dialog offers Dismiss. In the dialog, Dismiss moves on to the
   next message, else the one before, else the list.

@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Caching.Memory;
 using MimeKit;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
@@ -1727,6 +1728,94 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Null(unlinkedSummary.CaseId);
         Assert.Equal(linkedIntakeId, unlinkedSummary.ImageIntakeId);
         Assert.Equal(2, (await queries.ListAsync(new(null, MailFolderScope.Inbox, NoCaseFound: true), 1, 25, CancellationToken.None)).TotalCount);
+    }
+
+    [Fact]
+    public async Task DismissedWindowUsesLatestDismissalAndSearchStillFindsOlderMail()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var (caseId, _) = await SeedQueryCasesAsync(database);
+        var names = new[] { "retention-recent", "retention-boundary", "retention-older" };
+        foreach (var name in names)
+        {
+            var message = Message(name, subject: name);
+            await RetainAsync(database, message);
+            var receipt = await StoreClassifiedReceiptAsync(database, message,
+                MailClassificationResult.Unclassified([], "fixture", "test", 1));
+            await using var context = await database.CreateContextAsync();
+            context.IntakeSearchDocuments.Add(new()
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = receipt.Id, Ordinal = 0,
+                SourceLabel = "message body", Text = "retention search target"
+            });
+            if (name == "retention-older")
+            {
+                var entity = await context.IntakeReceipts.SingleAsync(item => item.Id == receipt.Id);
+                AddAssociation(context, entity, caseId, true);
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var now = ReceivedAtUtc.AddDays(45);
+        var cutoff = now - RetainedMailDismissalPolicy.ListRetention;
+        Guid olderId;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var rows = await context.RetainedMailboxMessages.Where(item => names.Contains(item.ImmutableMessageId)).ToArrayAsync();
+            foreach (var row in rows)
+            {
+                row.DismissedAtUtc = row.ImmutableMessageId switch
+                {
+                    "retention-recent" => cutoff.AddTicks(1),
+                    "retention-boundary" => cutoff,
+                    _ => cutoff.AddTicks(-1)
+                };
+                row.DismissedBySubjectId = "staff";
+            }
+            olderId = rows.Single(item => item.ImmutableMessageId == "retention-older").Id;
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var clock = new RetentionClock { Now = now };
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var queries = new EfRetainedMailboxMessageStore(factory, cache, clock);
+        var dismissed = new MailWorkspaceScope(null, MailFolderScope.Inbox, DismissedOnly: true);
+        var rail = new[] { new MailWorkspaceScope(null, MailFolderScope.Inbox), dismissed };
+        var page = await queries.ListAsync(dismissed, 1, 25, CancellationToken.None);
+        Assert.Equal("retention-recent", Assert.Single(page.Items).Subject);
+        Assert.Equal(1, page.TotalCount);
+        Assert.Equal([0, 1], await queries.CountManyAsync(rail, CancellationToken.None));
+        Assert.Equal([1, 0], await queries.CountManyAsync(
+            [dismissed, new(null, MailFolderScope.Sent)], CancellationToken.None));
+        Assert.Single((await queries.ListByCursorAsync(dismissed, null, null, 25, CancellationToken.None)).Items);
+
+        var searched = dismissed with { SearchTerm = "retention search target" };
+        var searchedPage = await queries.ListAsync(searched, 1, 25, CancellationToken.None);
+        Assert.Equal(3, searchedPage.TotalCount);
+        Assert.Contains(searchedPage.Items, item => item.Id == olderId);
+        Assert.Equal([0, 3], await queries.CountManyAsync(
+            [rail[0] with { SearchTerm = searched.SearchTerm }, searched], CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            var correspondence = await EfCaseQueryStore.ReadCorrespondenceEmailsAsync(context, caseId, CancellationToken.None);
+            Assert.Contains(correspondence, item => item.RetainedMessageId == olderId);
+        }
+
+        var dismissal = new EfRetainedMailDismissalStore(factory, clock);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await dismissal.RestoreAsync(new(olderId, actor, "retention-restore"), CancellationToken.None);
+        Assert.Null((await queries.GetAsync(olderId, CancellationToken.None))!.Summary.DismissedAtUtc);
+        await dismissal.DismissAsync(new(olderId, actor, "retention-dismiss-again"), CancellationToken.None);
+        Assert.Contains((await queries.ListAsync(dismissed, 1, 25, CancellationToken.None)).Items, item => item.Id == olderId);
+        Assert.Equal(2, (await queries.CountManyAsync([dismissed], CancellationToken.None))[0]);
+    }
+
+    private sealed class RetentionClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Fact]
