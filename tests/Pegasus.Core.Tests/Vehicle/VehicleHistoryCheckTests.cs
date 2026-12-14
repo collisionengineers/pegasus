@@ -356,15 +356,17 @@ public sealed class VehicleHistoryCheckTests
     public async Task AnUnexpectedHistoryCheckFailureSettlesUnavailableAndIsNeverAskedTwice()
     {
         var caseId = Guid.NewGuid();
-        var provider = new ThrowingProvider(new InvalidOperationException("Unexpected history fault."));
+        var failure = new InvalidOperationException("Unexpected history fault.");
+        var provider = new ThrowingProvider(failure);
         var saves = new RecordingAssessmentStore();
         var leases = new ScriptedCaseLeases();
         var store = new RecordingAutomaticStore(AutomaticRequestDoubles.Open());
         var runner = AutomaticCheck(provider, saves, store, leases);
 
-        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default);
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.VehicleHistoryCheck), default));
 
-        Assert.Equal(AutomaticRequestOutcome.Unavailable, first);
+        Assert.Same(failure, thrown);
         Assert.Equal(1, provider.Calls);
         Assert.Empty(saves.Saves);
         Assert.Equal(["begin", "complete:Unavailable"], store.Steps);

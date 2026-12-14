@@ -72,4 +72,8 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(Guid caseId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<GuideValuationAnswer>>([]);
+
+    public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
 }

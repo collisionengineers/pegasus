@@ -2649,6 +2649,7 @@ public sealed partial class CaseValuationSectionWebTests
             string operationKey,
             ValuationDetails card,
             DateTimeOffset nowUtc,
+            AutomaticRequestClaim? claim,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

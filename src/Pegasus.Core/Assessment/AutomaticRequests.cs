@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Vehicle;
@@ -198,13 +199,14 @@ public interface IAutomaticRequestStore
 
     /// <summary>
     /// Recovers automatic requests stranded in <c>processing</c> after a host
-    /// crash, restart or unhandled failure whose processing lease has expired
-    /// (or legacy rows with no lease past <paramref name="staleBeforeUtc"/>):
-    /// an automatic valuation on its first ask is moved back to <c>pending</c>
-    /// due at <paramref name="askAgainDueAtUtc"/> marked as asked before; a
-    /// valuation already asked before, and any history check (asked once only),
-    /// is settled as <see cref="AutomaticRequestOutcome.Unavailable"/>. Returns
-    /// the number of rows recovered.
+    /// crash, restart or unhandled failure whose processing lease has expired:
+    /// a leased automatic valuation on its first ask is moved back to
+    /// <c>pending</c> due at <paramref name="askAgainDueAtUtc"/> marked as
+    /// asked before; a valuation already asked before, any history check
+    /// (asked once only), and any legacy row with no lease past
+    /// <paramref name="staleBeforeUtc"/> is settled directly as
+    /// <see cref="AutomaticRequestOutcome.Unavailable"/> without asking again.
+    /// Returns the number of rows recovered.
     /// </summary>
     Task<int> RecoverStaleProcessingAsync(
         DateTimeOffset nowUtc,
@@ -214,9 +216,10 @@ public interface IAutomaticRequestStore
 
     /// <summary>
     /// Records a valuation's card on the work the request began on
-    /// (<paramref name="workId"/>) in one transaction while the Case is open
-    /// and that work holds no card of the source; false, with nothing written,
-    /// otherwise.
+    /// (<paramref name="workId"/>) in one transaction while the Case is open,
+    /// that work holds no card of the source, and (when <paramref name="claim"/>
+    /// is supplied) the work item still holds that exact <c>processing</c>
+    /// lease; false, with nothing written, otherwise.
     /// </summary>
     Task<bool> RecordAutomaticAsync(
         Guid caseId,
@@ -225,6 +228,7 @@ public interface IAutomaticRequestStore
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken);
 }
 
@@ -497,6 +501,7 @@ public static class AutomaticRequestPolicy
 /// </summary>
 public sealed class RunAutomaticRequest(
     IFetchGuideValuation fetch,
+    IGuideValuationFetchLedger ledger,
     RunVehicleHistoryCheck historyCheck,
     OneCommandEditAuthority editAuthority,
     ICaseDataQueries caseData,
@@ -508,6 +513,7 @@ public sealed class RunAutomaticRequest(
     public const int BatchSize = 10;
 
     private readonly IFetchGuideValuation _fetch = fetch ?? throw new ArgumentNullException(nameof(fetch));
+    private readonly IGuideValuationFetchLedger _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
     private readonly RunVehicleHistoryCheck _historyCheck =
         historyCheck ?? throw new ArgumentNullException(nameof(historyCheck));
     private readonly OneCommandEditAuthority _editAuthority =
@@ -562,21 +568,47 @@ public sealed class RunAutomaticRequest(
         var work = target.AskedBeforeOn is { } askedOn
             ? WorkSelectorOf(request.CaseId, askedOn)
             : CaseWorkSelector.Current;
-        var data = await _caseData.GetAsync(request.CaseId, work, cancellationToken);
         var now = _timeProvider.GetUtcNow();
-        var hasFacts = data is not null && AutomaticRequestPolicy.HasFacts(request.Kind, data);
-        if (data is null || AutomaticRequestPolicy.Waits(request.Kind, target, hasFacts, now))
+
+        // If this is a retry/recovered valuation pass and the first ask already
+        // committed a paid answer to the fetch ledger, reuse that stored answer
+        // directly (even if the month, registration or mileage changed since)
+        // rather than recomputing a key or asking the provider again.
+        GuideValuationAnswer? storedAnswer = null;
+        if (target.AskedBefore && source is { } retrySource)
         {
-            return await DeferAsync(
-                request,
-                now,
-                data is not null && AutomaticRequestPolicy.IsReadingWait(request.Kind, target, hasFacts, now),
+            storedAnswer = await _ledger.FindLatestAnswerByActorAsync(
+                request.CaseId,
+                retrySource,
+                AutomaticRequestPolicy.Actor(request.Kind),
                 cancellationToken);
+        }
+
+        CaseDataProjection? data = null;
+        if (storedAnswer is not null)
+        {
+            if (CaseEditAuthority.IsHeld(target.EditLeaseExpiresAtUtc, now))
+            {
+                return await DeferAsync(request, now, isReadingWait: false, cancellationToken);
+            }
+        }
+        else
+        {
+            data = await _caseData.GetAsync(request.CaseId, work, cancellationToken);
+            var hasFacts = data is not null && AutomaticRequestPolicy.HasFacts(request.Kind, data);
+            if (data is null || AutomaticRequestPolicy.Waits(request.Kind, target, hasFacts, now))
+            {
+                return await DeferAsync(
+                    request,
+                    now,
+                    data is not null && AutomaticRequestPolicy.IsReadingWait(request.Kind, target, hasFacts, now),
+                    cancellationToken);
+            }
         }
 
         if (source is not { } valuationSource)
         {
-            return await CheckHistoryAsync(request, data, now, cancellationToken);
+            return await CheckHistoryAsync(request, data!, now, cancellationToken);
         }
 
         if (await _store.BeginAutomaticAsync(request, now, cancellationToken) is not { } claim)
@@ -586,57 +618,75 @@ public sealed class RunAutomaticRequest(
 
         AutomaticRequestOutcome outcome;
         GuideValuationNotValuedReason? notValuedReason;
-        var unexpectedFailure = false;
+        ExceptionDispatchInfo? unexpectedFailure = null;
         try
         {
-            // Beginning pinned the work the request is for, which is not always the
-            // one readiness was read on: its own facts decide whether it can be asked.
-            var begunData = await _caseData.GetAsync(
-                request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
-            if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
+            if (claim.AskedBefore && storedAnswer is null)
             {
-                // Processing is never picked again, so the request ends as it does
-                // for a Case with no accepted mileage and is never an unhandled throw.
-                return await CompleteBegunAsync(
-                    request,
-                    claim,
-                    AutomaticRequestOutcome.Waiting,
-                    null,
+                storedAnswer = await _ledger.FindLatestAnswerByActorAsync(
+                    request.CaseId,
+                    valuationSource,
+                    AutomaticRequestPolicy.Actor(request.Kind),
                     cancellationToken);
             }
 
-            (outcome, notValuedReason) = await AskAsync(
-                request, valuationSource, claim.WorkId, begunData.Version, cancellationToken);
+            if (storedAnswer is { RetailValue: { } storedRetail, TradeValue: { } storedTrade })
+            {
+                outcome = await RecordStoredAnswerAsync(
+                    request, claim, valuationSource, storedAnswer.Id, storedRetail, storedTrade, storedAnswer.GuideMonth);
+                notValuedReason = null;
+            }
+            else
+            {
+                // Beginning pinned the work the request is for, which is not always the
+                // one readiness was read on: its own facts decide whether it can be asked.
+                var begunData = await _caseData.GetAsync(
+                    request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
+                if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
+                {
+                    // The request has no accepted facts on its pinned work, so settle
+                    // it as waiting without asking.
+                    return await CompleteBegunAsync(
+                        request,
+                        claim,
+                        AutomaticRequestOutcome.Waiting,
+                        null,
+                        CancellationToken.None);
+                }
+
+                (outcome, notValuedReason) = await AskAsync(
+                    request, valuationSource, claim, begunData.Version, cancellationToken);
+            }
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Operator, 11 December 2026 ("Ask once more, then end"): an
             // unexpected failure after Begin never leaves the row stuck in
-            // Processing. Host shutdown cancellation is not caught here so an
-            // interrupted request waits for its ten-minute lease to expire
-            // before restart recovery runs.
-            unexpectedFailure = true;
+            // Processing. Move the row out of Processing first, then rethrow
+            // with its original stack so AutomaticRequestService logs it.
+            // Host shutdown cancellation is not caught here so an interrupted
+            // request waits for its ten-minute lease to expire before recovery.
+            unexpectedFailure = ExceptionDispatchInfo.Capture(exception);
             outcome = AutomaticRequestOutcome.Unavailable;
             notValuedReason = null;
         }
 
-        if (unexpectedFailure)
+        if (unexpectedFailure is not null)
         {
             if (AutomaticRequestPolicy.AsksAgainAfterUnexpectedFailure(request.Kind, claim))
             {
-                if (!await _store.AskAgainAutomaticAsync(
+                await _store.AskAgainAutomaticAsync(
                     claim,
                     _timeProvider.GetUtcNow() + AutomaticRequestPolicy.ProcessingLeaseDuration,
-                    CancellationToken.None))
-                {
-                    return AutomaticRequestOutcome.NotRecorded;
-                }
-
-                return AutomaticRequestOutcome.Waiting;
+                    CancellationToken.None);
+            }
+            else
+            {
+                await CompleteBegunAsync(
+                    request, claim, AutomaticRequestOutcome.Unavailable, null, CancellationToken.None);
             }
 
-            return await CompleteBegunAsync(
-                request, claim, AutomaticRequestOutcome.Unavailable, null, CancellationToken.None);
+            unexpectedFailure.Throw();
         }
 
         // AskAsync answers Unavailable only when the provider could not answer:
@@ -646,7 +696,7 @@ public sealed class RunAutomaticRequest(
             if (!await _store.AskAgainAutomaticAsync(
                 claim,
                 _timeProvider.GetUtcNow() + AutomaticRequestPolicy.AskAgainAfter,
-                cancellationToken))
+                CancellationToken.None))
             {
                 return AutomaticRequestOutcome.NotRecorded;
             }
@@ -655,7 +705,7 @@ public sealed class RunAutomaticRequest(
         }
 
         return await CompleteBegunAsync(
-            request, claim, outcome, notValuedReason, cancellationToken);
+            request, claim, outcome, notValuedReason, CancellationToken.None);
     }
 
     /// <summary>The selector of a work of the Case: the primary work's id is the Case's.</summary>
@@ -665,7 +715,7 @@ public sealed class RunAutomaticRequest(
     private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,
         ValuationSource source,
-        Guid workId,
+        AutomaticRequestClaim claim,
         long caseVersion,
         CancellationToken cancellationToken)
     {
@@ -687,7 +737,7 @@ public sealed class RunAutomaticRequest(
                     new DateOnly(today.Year, today.Month, 1))
                 {
                     // The work the request began on, whichever is current now.
-                    Work = WorkSelectorOf(request.CaseId, workId),
+                    Work = WorkSelectorOf(request.CaseId, claim.WorkId),
                 },
                 cancellationToken);
         }
@@ -712,6 +762,31 @@ public sealed class RunAutomaticRequest(
             return (AutomaticRequestOutcome.Waiting, null);
         }
 
+        // If MarkAnsweredAsync returned null, this pass lost its fetch-ledger
+        // claim (e.g. a slow original finishing after takeover); never record
+        // an untied card over a replacement pass.
+        if (quote.AnswerId is null)
+        {
+            return (AutomaticRequestOutcome.NotRecorded, null);
+        }
+
+        return (
+            await RecordStoredAnswerAsync(
+                request, claim, source, quote.AnswerId.Value, quote.RetailValue, quote.TradeValue, quote.GuideMonth),
+            null);
+    }
+
+    private async Task<AutomaticRequestOutcome> RecordStoredAnswerAsync(
+        AutomaticRequest request,
+        AutomaticRequestClaim claim,
+        ValuationSource source,
+        Guid answerId,
+        decimal retailValue,
+        decimal tradeValue,
+        DateOnly guideMonth)
+    {
+        var actor = AutomaticRequestPolicy.Actor(request.Kind);
+        var operationKey = $"automatic-guide-valuation:{Guid.NewGuid():N}";
         var now = _timeProvider.GetUtcNow();
         var recordedAt = LondonCalendar.TimeAt(now);
         var card = ValuationPolicy.ValidateGuideEntry(
@@ -722,15 +797,14 @@ public sealed class RunAutomaticRequest(
                 TimeOnly.FromDateTime(recordedAt),
                 // A guide card carries no mileage: the Case's own is used.
                 null,
-                quote.RetailValue,
-                quote.TradeValue,
-                quote.GuideMonth,
-                quote.AnswerId));
-        return (
-            await _store.RecordAutomaticAsync(request.CaseId, workId, actor, operationKey, card, now, cancellationToken)
-                ? AutomaticRequestOutcome.Recorded
-                : AutomaticRequestOutcome.NotRecorded,
-            null);
+                retailValue,
+                tradeValue,
+                guideMonth,
+                answerId));
+        return await _store.RecordAutomaticAsync(
+                request.CaseId, claim.WorkId, actor, operationKey, card, now, claim, CancellationToken.None)
+            ? AutomaticRequestOutcome.Recorded
+            : AutomaticRequestOutcome.NotRecorded;
     }
 
     /// <summary>
@@ -772,18 +846,23 @@ public sealed class RunAutomaticRequest(
             }
 
             AutomaticRequestOutcome outcome;
+            ExceptionDispatchInfo? unexpectedFailure = null;
             try
             {
                 outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
                 // A paid history check is asked once only; settle as Unavailable
-                // rather than stranding the row in Processing.
+                // rather than stranding the row in Processing, then rethrow with
+                // its original stack so AutomaticRequestService logs it.
+                unexpectedFailure = ExceptionDispatchInfo.Capture(exception);
                 outcome = AutomaticRequestOutcome.Unavailable;
             }
 
-            return await CompleteBegunAsync(request, requestClaim, outcome, null, CancellationToken.None);
+            var settled = await CompleteBegunAsync(request, requestClaim, outcome, null, CancellationToken.None);
+            unexpectedFailure?.Throw();
+            return settled;
         }
         finally
         {

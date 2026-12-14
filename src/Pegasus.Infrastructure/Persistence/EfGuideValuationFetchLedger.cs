@@ -248,6 +248,47 @@ internal sealed class EfGuideValuationFetchLedger(
         ];
     }
 
+    public async Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId,
+        ValuationSource source,
+        ActionActor actor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        var sourceName = source.ToString();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var row = await context.Set<GuideValuationFetchEntity>().AsNoTracking()
+            .Where(item => item.CaseId == caseId
+                && item.Source == sourceName
+                && item.ActorSubjectId == actor.SubjectId
+                && item.State == GuideValuationFetchModelConfiguration.Answered
+                && item.RetailValue != null
+                && item.TradeValue != null)
+            .OrderByDescending(item => item.AnsweredAtUtc)
+            .ThenByDescending(item => item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var cardIds = await context.CaseValuations.AsNoTracking()
+            .Where(card => card.PricedAtFetchId == row.Id)
+            .Select(card => card.Id)
+            .ToListAsync(cancellationToken);
+        return new GuideValuationAnswer(
+            row.Id,
+            Enum.Parse<ValuationSource>(row.Source),
+            row.QuotedMonth ?? row.GuideMonth,
+            row.Registration,
+            row.Mileage,
+            row.MileageUnit,
+            row.RetailValue,
+            row.TradeValue,
+            row.AnsweredAtUtc ?? DateTimeOffset.MinValue,
+            cardIds);
+    }
+
     /// <summary>
     /// The key in whole miles (<see cref="GuideValuationFetchPolicy.Canonical"/>),
     /// or, when the Case already holds an ask of the same source, month,

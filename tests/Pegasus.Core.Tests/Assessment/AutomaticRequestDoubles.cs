@@ -25,9 +25,11 @@ internal static class AutomaticRequestDoubles
         bool enabled = true,
         RunVehicleHistoryCheck? historyCheck = null,
         ScriptedCaseLeases? leases = null,
-        TimeProvider? clock = null) =>
+        TimeProvider? clock = null,
+        IGuideValuationFetchLedger? ledger = null) =>
         new(
             fetch,
+            ledger ?? new EmptyGuideValuationFetchLedger(),
             historyCheck ?? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(new UnusedAssessmentStore())),
             new OneCommandEditAuthority(
                 new CaseEditLeases(leases ?? new ScriptedCaseLeases(), new RecordingCaseEditSignal()),
@@ -207,8 +209,15 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken)
     {
+        if (claim is not null
+            && (!processing || begunWork != workId || activeLeaseToken != claim.LeaseToken))
+        {
+            return Task.FromResult(false);
+        }
+
         Steps.Add("record");
         Recorded.Add((actor, card));
         RecordedOn.Add(workId);
@@ -316,6 +325,37 @@ internal sealed class NoGuideValuations : IFetchGuideValuation
         throw new NotSupportedException();
 
     public bool IsConnected(ValuationSource source) => false;
+}
+
+internal sealed class EmptyGuideValuationFetchLedger : IGuideValuationFetchLedger
+{
+    public Task<string?> TryClaimAsync(
+        GuideValuationFetchKey key,
+        ActionActor actor,
+        DateTimeOffset nowUtc,
+        DateTimeOffset claimExpiresAtUtc,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<Guid?> MarkAnsweredAsync(
+        GuideValuationFetchKey key,
+        string claimToken,
+        decimal retailValue,
+        decimal tradeValue,
+        DateOnly quotedMonth,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(Guid caseId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<GuideValuationAnswer>>([]);
+
+    public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
+        Task.FromResult<GuideValuationAnswer?>(null);
 }
 
 internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider

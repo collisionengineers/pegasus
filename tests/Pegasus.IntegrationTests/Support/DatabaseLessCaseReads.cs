@@ -404,6 +404,7 @@ internal sealed class DatabaseLessCaseReads :
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 

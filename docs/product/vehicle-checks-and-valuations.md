@@ -768,14 +768,17 @@ beside the automatic lookup: one per source per Case, ever.
   December 2026). A vehicle the provider cannot value is not asked again, and
   Brego, Cazana, CAP and Experian are asked once on a normal unavailable
   answer. On an unexpected failure after an automatic valuation has begun, or
-  when a host restart leaves one in processing past its ten-minute lease, the
-  request is asked once more and then settled as unavailable ("Ask once more,
-  then end", operator, 11 December 2026): any answer already committed to the
-  fetch ledger prevents a second paid call, an in-process unexpected failure
-  waits the ten-minute claim duration before asking again so any live asking
-  claim has lapsed, and a second failure or restart settles it as unavailable
-  with no third ask. An automatic Experian history check that fails
-  unexpectedly or expires in processing after ten minutes settles as
+  when a host restart leaves a leased one in processing past its ten-minute
+  lease, the request is asked once more and then settled as unavailable ("Ask
+  once more, then end", operator, 11 December 2026): if the first ask already
+  committed its paid answer to the fetch ledger, the retry records that stored
+  answer on the card under the facts it was asked with and makes no second call
+  (even if the month, registration or mileage changed in between); otherwise an
+  in-process unexpected failure waits the ten-minute claim duration before
+  asking again so any live asking claim has lapsed, and a second failure or
+  restart settles it as unavailable with no third ask. Any legacy processing
+  row with no lease, and any automatic Experian history check that fails
+  unexpectedly or expires in processing after ten minutes, settles directly as
   unavailable with no second ask. The ask again waits on the request as any wait
   does, is marked on it so it is made only once, and spends none of the ten
   checks for the Case's files. A vehicle it cannot value, or a provider that

@@ -235,6 +235,20 @@ public interface IGuideValuationFetchLedger
     Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
         Guid caseId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The latest answered ask recorded by <paramref name="actor"/> for this
+    /// Case and source (carrying the month the guide quoted and the figures),
+    /// or null when that actor has no committed answer. Lets a retried or
+    /// recovered automatic request record the first ask's already-paid answer
+    /// without recomputing a key from the Case's current facts or asking the
+    /// provider again.
+    /// </summary>
+    Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+        Guid caseId,
+        ValuationSource source,
+        ActionActor actor,
+        CancellationToken cancellationToken);
 }
 
 public static class GuideValuationFetchPolicy

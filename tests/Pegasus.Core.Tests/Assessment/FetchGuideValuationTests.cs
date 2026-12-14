@@ -1159,9 +1159,10 @@ public sealed class FetchGuideValuationTests
             readFailure: failure);
         var runner = Automatic(provider, caseData, store, clock: clock);
 
-        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
 
-        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
+        Assert.Same(failure, thrown);
         Assert.Equal(0, provider.Calls);
         Assert.Equal(
             ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}"],
@@ -1181,7 +1182,8 @@ public sealed class FetchGuideValuationTests
         var clock = new FixedAutomaticClock(Now);
         var provider = new CountingProvider();
         var store = new RecordingAutomaticStore(Open());
-        var ledger = new MemoryLedger { MarkAnsweredFailure = new InvalidOperationException("Answer write failed.") };
+        var failure = new InvalidOperationException("Answer write failed.");
+        var ledger = new MemoryLedger { MarkAnsweredFailure = failure };
         var runner = Automatic(
             provider,
             new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
@@ -1189,9 +1191,11 @@ public sealed class FetchGuideValuationTests
             ledger: ledger,
             clock: clock);
 
-        // Attempt 1: provider answers, MarkAnsweredAsync throws before the answer is recorded.
-        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
-        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
+        // Attempt 1: provider answers, MarkAnsweredAsync throws before the answer is recorded;
+        // the row leaves processing for the one retry and the original exception propagates for logging.
+        var firstThrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Same(failure, firstThrown);
         Assert.Equal(1, provider.Calls);
         Assert.Empty(ledger.Answered);
         Assert.Equal(
@@ -1199,10 +1203,11 @@ public sealed class FetchGuideValuationTests
             store.Steps);
 
         // Attempt 2 after ClaimDuration: lapsed Asking claim is taken over for the one retry;
-        // a second failure ends the request as Unavailable, and a third pass never asks again.
+        // a second failure ends the request as Unavailable, propagates for logging, and never asks a third time.
         clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
-        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
-        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        var secondThrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Same(failure, secondThrown);
         Assert.Equal(2, provider.Calls);
         Assert.Empty(ledger.Answered);
         Assert.Equal(
@@ -1225,17 +1230,20 @@ public sealed class FetchGuideValuationTests
     {
         var caseId = Guid.NewGuid();
         var clock = new FixedAutomaticClock(Now);
-        var provider = new CountingProvider(new InvalidOperationException("Unexpected provider fault."), source);
+        var failure = new InvalidOperationException("Unexpected provider fault.");
+        var provider = new CountingProvider(failure, source);
         var store = new RecordingAutomaticStore(Open());
         var runner = Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), store, clock: clock);
 
-        var first = await runner.ExecuteAsync(new(WorkItem, caseId, kind), default);
-        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
+        var firstThrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, kind), default));
+        Assert.Same(failure, firstThrown);
         Assert.Equal(1, provider.Calls);
 
         clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
-        var second = await runner.ExecuteAsync(new(WorkItem, caseId, kind), default);
-        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        var secondThrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, kind), default));
+        Assert.Same(failure, secondThrown);
         Assert.Equal(2, provider.Calls);
         Assert.Equal(
             ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}", "begin", "complete:Unavailable"],
@@ -1276,32 +1284,77 @@ public sealed class FetchGuideValuationTests
     }
 
     [Fact]
-    public async Task ACommittedAnswerWithFailedFollowUpIsNeverPaidTwice()
+    public async Task ACommittedAnswerWithFailedFollowUpRecordsTheStoredAnswerWithoutCallingProviderAgainEvenWhenFactsAndMonthChange()
+    {
+        var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(new DateTimeOffset(2031, 5, 31, 23, 55, 0, TimeSpan.Zero));
+        var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
+        var store = new RecordingAutomaticStore(Open());
+        var ledger = new MemoryLedger();
+        // After the first ask, both the registration and mileage change (and the clock crosses into June).
+        var caseData = new RecordingCaseData(
+            Valued(caseId, "KY12CAB", 69000),
+            afterTheFirstRead: Valued(caseId, "KY12CAB", 69000),
+            afterTheSecondRead: Valued(caseId, "AB99XYZ", 74000));
+        var runner = Automatic(
+            provider,
+            caseData,
+            store,
+            schedule: new ThrowingSchedule(),
+            ledger: ledger,
+            clock: clock);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+        Assert.Single(ledger.Answered);
+        Assert.Empty(store.Recorded);
+
+        // Advance past midnight into June and past ClaimDuration: the retry records the first ask's
+        // already-paid May answer (tied to its fetch id) with zero second provider call.
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Recorded, second);
+        Assert.Equal(1, provider.Calls);
+        var recorded = Assert.Single(store.Recorded);
+        Assert.Equal(17717m, recorded.Card.RetailValue);
+        Assert.Equal(15600m, recorded.Card.TradeValue);
+        Assert.Equal(new DateOnly(2031, 5, 1), recorded.Card.GuideMonth);
+        Assert.NotNull(recorded.Card.PricedAtFetchId);
+    }
+
+    [Fact]
+    public async Task RestartAfterCommittedAnswerRecoversAndRecordsStoredAnswerWithZeroSecondProviderCall()
     {
         var caseId = Guid.NewGuid();
         var clock = new FixedAutomaticClock(Now);
         var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
         var store = new RecordingAutomaticStore(Open());
         var ledger = new MemoryLedger();
+        using var cts = new CancellationTokenSource();
         var runner = Automatic(
             provider,
             new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
             store,
-            schedule: new ThrowingSchedule(),
+            schedule: new CancellingSchedule(cts),
             ledger: ledger,
             clock: clock);
 
-        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
-        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
+        // Simulate host shutdown firing immediately after MarkAnsweredAsync committed.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), cts.Token));
         Assert.Equal(1, provider.Calls);
         Assert.Single(ledger.Answered);
         Assert.Empty(store.Recorded);
+        Assert.Equal(["begin"], store.Steps);
 
-        // On the retry pass, the committed Answered ledger row blocks any second provider call.
+        // After the 10-minute lease expires, recovery re-queues and the retry records the stored answer.
         clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
-        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
-        Assert.Equal(AutomaticRequestOutcome.NotNeeded, second);
+        Assert.Equal(1, await runner.RecoverStaleProcessingAsync(default));
+        var outcome = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
         Assert.Equal(1, provider.Calls);
+        Assert.Single(store.Recorded);
     }
 
     [Fact]
@@ -1390,14 +1443,18 @@ public sealed class FetchGuideValuationTests
         bool enabled = true,
         IScheduleGuideValuationReport? schedule = null,
         MemoryLedger? ledger = null,
-        TimeProvider? clock = null) =>
-        AutomaticRequestDoubles.Runner(
-            Fetch([provider], caseData, schedule ?? new RecordingSchedule(), new RecordingVins(), ledger, clock),
+        TimeProvider? clock = null)
+    {
+        var activeLedger = ledger ?? new MemoryLedger();
+        return AutomaticRequestDoubles.Runner(
+            Fetch([provider], caseData, schedule ?? new RecordingSchedule(), new RecordingVins(), activeLedger, clock),
             caseData,
             store,
             Now,
             enabled,
-            clock: clock);
+            clock: clock,
+            ledger: activeLedger);
+    }
 
     private static FetchGuideValuation Fetch(
         IEnumerable<IGuideValuationProvider> providers,
@@ -1552,7 +1609,7 @@ public sealed class FetchGuideValuationTests
             var index = _rows.FindIndex(row => Same(row.Key, key));
             if (index < 0)
             {
-                _rows.Add(new Row(Guid.NewGuid(), key, token, false, claimExpiresAtUtc, null, null, 0, null));
+                _rows.Add(new Row(Guid.NewGuid(), key, actor.SubjectId, token, false, claimExpiresAtUtc, null, null, null, 0, null));
                 return Task.FromResult<string?>(token);
             }
 
@@ -1569,7 +1626,7 @@ public sealed class FetchGuideValuationTests
                 return Task.FromResult<string?>(null);
             }
 
-            _rows[index] = row with { Token = token, Expires = claimExpiresAtUtc };
+            _rows[index] = row with { ActorSubjectId = actor.SubjectId, Token = token, Expires = claimExpiresAtUtc };
             return Task.FromResult<string?>(token);
         }
 
@@ -1596,6 +1653,7 @@ public sealed class FetchGuideValuationTests
                     Expires = nowUtc,
                     Retail = retailValue,
                     Trade = tradeValue,
+                    QuotedMonth = new DateOnly(quotedMonth.Year, quotedMonth.Month, 1),
                     AnsweredAt = nowUtc,
                     Order = ++_order,
                 };
@@ -1643,6 +1701,36 @@ public sealed class FetchGuideValuationTests
                             [.. _cards.Where(card => card.Value.Answer == row.Id).Select(card => card.Key)])),
                 ]);
 
+        public Task<GuideValuationAnswer?> FindLatestAnswerByActorAsync(
+            Guid caseId,
+            ValuationSource source,
+            ActionActor actor,
+            CancellationToken cancellationToken)
+        {
+            var row = _rows
+                .Where(item => item.Answered
+                    && item.Retail is not null
+                    && item.Trade is not null
+                    && item.Key.CaseId == caseId
+                    && item.Key.Source == source
+                    && string.Equals(item.ActorSubjectId, actor.SubjectId, StringComparison.Ordinal))
+                .OrderByDescending(item => item.Order)
+                .FirstOrDefault();
+            return Task.FromResult<GuideValuationAnswer?>(row is null
+                ? null
+                : new GuideValuationAnswer(
+                    row.Id,
+                    row.Key.Source,
+                    row.QuotedMonth ?? row.Key.GuideMonth,
+                    row.Key.Registration,
+                    row.Key.Mileage,
+                    row.Key.MileageUnit,
+                    row.Retail,
+                    row.Trade,
+                    row.AnsweredAt!.Value,
+                    [.. _cards.Where(card => card.Value.Answer == row.Id).Select(card => card.Key)]));
+        }
+
         private Row RowOf(GuideValuationFetchKey key) => _rows.Single(row => Same(row.Key, key));
 
         private static bool Same(GuideValuationFetchKey left, GuideValuationFetchKey right) =>
@@ -1651,13 +1739,24 @@ public sealed class FetchGuideValuationTests
         private sealed record Row(
             Guid Id,
             GuideValuationFetchKey Key,
+            string ActorSubjectId,
             string Token,
             bool Answered,
             DateTimeOffset Expires,
             decimal? Retail,
             decimal? Trade,
+            DateOnly? QuotedMonth,
             int Order,
             DateTimeOffset? AnsweredAt);
+    }
+
+    private sealed class CancellingSchedule(CancellationTokenSource cts) : IScheduleGuideValuationReport
+    {
+        public Task ScheduleAsync(FileGuideValuationReportRequest request, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            throw new OperationCanceledException("Host shutting down.", cts.Token);
+        }
     }
 
     private sealed class ThrowingSchedule : IScheduleGuideValuationReport

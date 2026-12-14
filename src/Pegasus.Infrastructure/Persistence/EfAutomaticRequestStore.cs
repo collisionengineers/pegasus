@@ -281,15 +281,18 @@ internal sealed class EfAutomaticRequestStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // 1. Any expired second-ask valuation, or any expired history check
-        // (never asked twice), settles atomically to Completed + Unavailable.
+        // 1. Settle directly to Completed + Unavailable (never ask again):
+        //    - any legacy row with no lease (written before leases existed, past staleBeforeUtc),
+        //    - any expired second-ask valuation (FailureCode == Unavailable), and
+        //    - any expired history check (asked once only).
         var ended = await context.ExternalWorkItems
             .Where(item => WorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Processing
-                && ((item.LeaseExpiresAtUtc != null && item.LeaseExpiresAtUtc <= nowUtc)
-                    || (item.LeaseExpiresAtUtc == null && item.DueAtUtc <= staleBeforeUtc))
-                && (!ValuationWorkKinds.Contains(item.Kind)
-                    || item.FailureCode == AskedAgainCode))
+                && ((item.LeaseExpiresAtUtc == null && item.DueAtUtc <= staleBeforeUtc)
+                    || (item.LeaseExpiresAtUtc != null
+                        && item.LeaseExpiresAtUtc <= nowUtc
+                        && (!ValuationWorkKinds.Contains(item.Kind)
+                            || item.FailureCode == AskedAgainCode))))
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
@@ -300,14 +303,14 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
                 cancellationToken);
 
-        // 2. Any expired first-ask valuation moves atomically back to Pending
-        // marked as asked before, due at askAgainDueAtUtc so the ten-minute
-        // fetch-ledger Asking claim has lapsed before the one retry runs.
+        // 2. Move any expired leased first-ask valuation atomically back to
+        //    Pending marked as asked before, due at askAgainDueAtUtc so the
+        //    ten-minute fetch-ledger Asking claim has lapsed before retry.
         var requeued = await context.ExternalWorkItems
             .Where(item => ValuationWorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Processing
-                && ((item.LeaseExpiresAtUtc != null && item.LeaseExpiresAtUtc <= nowUtc)
-                    || (item.LeaseExpiresAtUtc == null && item.DueAtUtc <= staleBeforeUtc))
+                && item.LeaseExpiresAtUtc != null
+                && item.LeaseExpiresAtUtc <= nowUtc
                 && (item.FailureCode == null || item.FailureCode != AskedAgainCode))
             .ExecuteUpdateAsync(
                 setters => setters
@@ -451,6 +454,7 @@ internal sealed class EfAutomaticRequestStore(
         string operationKey,
         ValuationDetails card,
         DateTimeOffset nowUtc,
+        AutomaticRequestClaim? claim,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
@@ -458,6 +462,19 @@ internal sealed class EfAutomaticRequestStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        if (claim is not null)
+        {
+            var ownsLease = await context.ExternalWorkItems.AsNoTracking().AnyAsync(
+                item => item.Id == claim.WorkItemId
+                    && item.State == ExternalWorkStatePersistence.Processing
+                    && item.WorkId == workId
+                    && item.LeaseToken == claim.LeaseToken,
+                cancellationToken);
+            if (!ownsLease)
+            {
+                return false;
+            }
+        }
         var workflow = await context.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
