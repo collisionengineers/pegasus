@@ -632,20 +632,25 @@ internal static class GlassProviderFixture
         mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, count > 0 ? TreeRows() : TreeNoRows + TreeMark));
     }
 
-    // Same shape as the light commercial tree read on 10 December.
-    // All identifiers and names are invented. One body still leaves
-    // too many rows, so the Engineer narrows again by Doors.
+    // Synthetic identifiers and names, with the counts from the 10 December
+    // commercial tree. The chosen vehicle is the last of the 249 matches.
     public const string VanMakeKey = "9314";
     public const string VanModelKey = "9472";
     public const string VanBodyKey = "00881014";
     public const string VanNatCode = "912345671";
     public const string VanTypeId = "typeId_20_9314_9472_912345671__2018_03";
-    public const string VanRows = """
-        [{"derivative":"Parcel Long 2.1 2018MY","importbegin":"201702","importend":"202007",
-          "bodytype":"00881014","body_type":"Long panel","transmission_type":"Manual gearbox",
-          "fuel_type":"Diesel","engine_size":"2091","engine_power":"110bhp / 82kw","doors":"4",
-          "natcode":"912345671","makeid":"9314","modelid":"9472","typeId":"typeId_20_9314_9472_912345671__2018_03"}]
-        """;
+
+    public static string VanRows() =>
+        "[" + string.Join(",", Enumerable.Range(1, 249).Select(index =>
+        {
+            var code = index == 249 ? VanNatCode : "922000" + index.ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+            return $$"""
+                {"derivative":"Parcel Long 2.0 2018MY","importbegin":"201702","importend":"202007",
+                 "bodytype":"00881014","body_type":"Long panel","transmission_type":"Manual gearbox",
+                 "fuel_type":"Diesel","engine_size":"1997","engine_power":"110bhp / 82kw","doors":"5",
+                 "natcode":"{{code}}","makeid":"9314","modelid":"9472","typeId":"typeId_20_9314_9472_{{code}}__2018_03"}
+                """;
+        })) + "]";
 
     public static void ScriptVanTree(ScriptedGlass mva)
     {
@@ -657,14 +662,16 @@ internal static class GlassProviderFixture
             "bodytype" => "{\"00881013\":\"Short panel\",\"00881014\":\"Long panel\"}",
             "doors" => "{\"2\":\"2\",\"3\":\"3\",\"4\":\"4\",\"5\":\"5\"}",
             "fuel" => "{\"00900012\":\"Diesel\"}",
-            "transmission" => "{\"00900015\":\"Manual gearbox\"}",
-            "engine_size" => "{\"\":\"0.0\",\"2.1\":\"2.1\"}",
+            "transmission" => "{\"00900015\":\"Manual gearbox\",\"00900016\":\"Automatic transmission\"}",
+            "engine_size" => "{\"\":\"0.0\",\"2.0\":\"2.0\",\"2.2\":\"2.2\"}",
             _ => "[]"
         }));
         mva.Respond(TreeCount, request => new(HttpStatusCode.OK,
             (QueryText(request.Query, "bodytype_id") != VanBodyKey ? "1128"
-            : QueryText(request.Query, "doors_id") != "4" ? "399" : "1") + TreeMark));
-        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, VanRows + TreeMark));
+            : QueryText(request.Query, "doors_id") != "5" ? "399"
+            : QueryText(request.Query, "transmission_id") != "00900015" ? "293"
+            : QueryText(request.Query, "engine_size") != "2.0" ? "251" : "249") + TreeMark));
+        mva.Set(TreeRowsRoute, new(HttpStatusCode.OK, VanRows() + TreeMark));
     }
 
     /// <summary>

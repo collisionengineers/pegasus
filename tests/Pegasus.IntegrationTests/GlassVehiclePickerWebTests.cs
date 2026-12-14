@@ -137,10 +137,16 @@ public sealed class GlassVehiclePickerWebTests
     {
         var (workspace, picker) = await WaitingOnThePickerAsync(van: van);
         await using var disposing = workspace;
-        var filters = van ? Van + "&body=" + GlassProviderFixture.VanBodyKey + "&doors=4" : Listed;
+        var filters = van
+            ? Van + "&body=" + GlassProviderFixture.VanBodyKey + "&doors=5&fuel=00900012&transmission=00900015&engine=2.0"
+            : Listed;
         var natCode = van ? GlassProviderFixture.VanNatCode : GlassProviderFixture.TreeNatCode;
         var html = await PageAsync(workspace, picker + filters + "&type=10");
         Assert.Contains(">" + label + "</option>", html, StringComparison.Ordinal);
+        if (van)
+        {
+            Assert.Contains("data-picker-count=\"249\"", html, StringComparison.Ordinal);
+        }
         Assert.Contains("data-picker-row=\"" + natCode + "\"", html, StringComparison.Ordinal);
         var form = FormFor(html, "Use");
         form["type"] = "10";

@@ -616,6 +616,8 @@ not know opens a vehicle picker in the Glass's window, so the estimate starts
 on the real car or van (operator, 10 and 14 December 2026). The Case's
 Vehicle type sets the search tree. Van uses Glass's light commercial tree
 (`20`). Car and a Case with no type recorded use the car tree (`10`).
+To change trees, correct Vehicle type on the Case and start the estimate
+again. The picker shows the Case's type as its only Vehicle type choice.
 Motorcycles and scooters still open on a blank vehicle. Their tree uses
 different filters and the estimator did not offer the company's operations
 on a motorcycle in the 10 December read. The earlier plate search can also
@@ -645,15 +647,17 @@ not search the plate.
   never preset. A filter the Case set is tagged Case.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
   Glass's counts and lists only with a make and a model, and lists every row
-  it has, so Pegasus asks for the count first and the rows only for 1 to 200
-  matches. A van model can have over a thousand matches. Choose Body type
-  and, if needed, narrow further by Doors, Fuel, Transmission or Engine.
+  it has, so Pegasus asks for the count first. For 1 to 200 matches it asks
+  for the rows. Above 200 it asks the Engineer to narrow the choices while
+  any of Body type, Doors, Fuel, Transmission or Engine is at Any and offers
+  more than one choice. Once each is set or has at most one option, Pegasus
+  lists every match, even above 200. This applies to cars and vans.
   With no plate year the picker says "Choose the plate year to list the
-  vehicles."; with a year but no plate month, "Choose the plate month to list the
-  vehicles."; with no match, "No vehicle matches these choices."; above 200,
-  or with Make or Model at Any, "More than 200 vehicles match. Narrow the
-  choices." Otherwise it counts
-  them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
+  vehicles." With a year but no plate month it says "Choose the plate month
+  to list the vehicles." With no match it says "No vehicle matches these
+  choices." When further narrowing is needed or Make or Model is at Any,
+  it says "More than 200 vehicles match. Narrow the choices." Otherwise it
+  counts them ("171 vehicles") and lists Derivative, On sale, Body type, Doors,
   Engine, Power, Transmission and Fuel, one choice each. A single row is not
   chosen for the Engineer. Without script, Apply sends the filters.
 - **Use this vehicle** makes a stock vehicle from the chosen row at the Case's

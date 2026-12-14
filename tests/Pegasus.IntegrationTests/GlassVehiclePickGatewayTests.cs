@@ -151,11 +151,25 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassTreeAnswer.TooMany, body.Answer);
         Assert.Equal(0, harness.Mva.Count(TreeRowsRoute));
 
-        var asked = body.Query with { VehicleType = "10", Doors = "4" };
+        var doors = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id,
+            body.Query with { Doors = "5" }, token);
+        Assert.NotNull(doors);
+        Assert.Equal(293L, doors.Count);
+        Assert.Equal(GlassTreeAnswer.TooMany, doors.Answer);
+        var manual = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id,
+            doors.Query with { Fuel = "00900012", Transmission = "00900015" }, token);
+        Assert.NotNull(manual);
+        Assert.Equal(251L, manual.Count);
+        Assert.Equal(GlassTreeAnswer.TooMany, manual.Answer);
+        Assert.Equal(0, harness.Mva.Count(TreeRowsRoute));
+
+        var asked = manual.Query with { VehicleType = "10", EngineSize = "2.0" };
         var narrow = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, asked, token);
         Assert.NotNull(narrow);
         Assert.Equal(GlassTreeAnswer.List, narrow.Answer);
-        Assert.Equal(VanNatCode, Assert.Single(narrow.Rows).NatCode);
+        Assert.Equal(249L, narrow.Count);
+        Assert.Equal(249, narrow.Rows.Count);
+        Assert.Equal(VanNatCode, narrow.Rows[^1].NatCode);
         Assert.Null(narrow.ChosenNatCode);
         var session = await harness.PickAsync(waiting, VanNatCode, asked);
 
@@ -167,10 +181,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(1, harness.Mva.Count($"{TreeValuation}{VanTypeId}/force/1/valdate/0/mileage/{MileageMiles}/"));
         Assert.Equal(new GlassVehicleChoice(Registration, VanNatCode, VanTypeId, asked with { VehicleType = "20" }),
             harness.Store.Choices[harness.CaseId].Choice);
-        // Launch, open, Body type, Doors and Use each refresh the seven
-        // options and count. Only Doors and Use may read rows.
-        Assert.Equal(5 * 7, harness.Mva.Count(TreeFill));
-        Assert.Equal(5, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
+        // Launch, open, four changes and Use each refresh the seven
+        // options and count. Only the final change and Use may read rows.
+        Assert.Equal(7 * 7, harness.Mva.Count(TreeFill));
+        Assert.Equal(7, harness.Mva.Requests.Count(request => request.Path == "/etg/search-tree"));
         Assert.Equal(2, harness.Mva.Count(TreeRowsRoute));
         Assert.All(harness.Mva.Requests.Where(request => request.Path.StartsWith("/etg/", StringComparison.Ordinal)),
             request =>
@@ -179,7 +193,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 if (request.Path.StartsWith("/etg/search-tree/tree_search_mileage/", StringComparison.Ordinal))
                 {
                     Assert.Equal(VanBodyKey, QueryText(request.Query, "bodytype_id"));
-                    Assert.Equal("4", QueryText(request.Query, "doors_id"));
+                    Assert.Equal("5", QueryText(request.Query, "doors_id"));
+                    Assert.Equal("00900012", QueryText(request.Query, "fuel_id"));
+                    Assert.Equal("00900015", QueryText(request.Query, "transmission_id"));
+                    Assert.Equal("2.0", QueryText(request.Query, "engine_size"));
                 }
             });
     }
@@ -320,8 +337,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// No count when nothing matches (Glass's answers its page-context object),
-    /// a list up to Pegasus's 200, and "narrow" above it with no rows asked for:
-    /// Glass's itself would list them all.
+    /// a list up to 200, and "narrow" above it while filters have choices left.
     /// </summary>
     [Theory]
     [MemberData(nameof(TreeCounts))]

@@ -44,12 +44,14 @@ public sealed class GlassTreeContractTests
     [Fact]
     public void ACommercialTreeListsItsOwnStockTypeAndTheSameEightColumns()
     {
-        using var answer = JsonDocument.Parse(GlassProviderFixture.VanRows);
-        var row = Assert.Single(GlassMvaClient.TreeRowsOf(answer.RootElement));
+        using var answer = JsonDocument.Parse(GlassProviderFixture.VanRows());
+        var rows = GlassMvaClient.TreeRowsOf(answer.RootElement);
 
+        Assert.Equal(249, rows.Count);
+        Assert.Equal(rows.Count, rows.Select(row => row.NatCode).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(new GlassTreeRow(
-            GlassProviderFixture.VanNatCode, GlassProviderFixture.VanTypeId, "Parcel Long 2.1 2018MY",
-            "201702", "202007", "Long panel", "4", "2091", "110bhp / 82kw", "Manual gearbox", "Diesel"), row);
+            GlassProviderFixture.VanNatCode, GlassProviderFixture.VanTypeId, "Parcel Long 2.0 2018MY",
+            "201702", "202007", "Long panel", "5", "1997", "110bhp / 82kw", "Manual gearbox", "Diesel"), rows[^1]);
     }
 
     [Fact]

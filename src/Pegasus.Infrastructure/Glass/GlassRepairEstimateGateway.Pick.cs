@@ -253,15 +253,19 @@ public sealed partial class GlassRepairEstimateGateway
             EngineSize = GlassVehiclePick.Offered(engines, query.EngineSize),
         };
 
-        // The count first: Glass's lists every row it has (557 for one model in
-        // the fifth read), so rows are asked for only up to Pegasus's limit.
+        // Use the same offered choices for the decision and the window.
+        var body = Filter(bodies, query.BodyType, caseBody);
+        var door = Filter(doors, query.Doors, null);
+        var fuel = Filter(fuels, query.Fuel, caseFuel);
+        var transmission = Filter(transmissions, query.Transmission, caseTransmission);
+        var engine = Filter(engines, query.EngineSize, null);
         long? count = null;
         IReadOnlyList<GlassTreeRow> rows = [];
         if (GlassVehiclePick.Countable(query))
         {
             count = await client.TreeCountAsync(query, cancellationToken);
         }
-        var answer = GlassVehiclePick.Answer(query, count);
+        var answer = GlassVehiclePick.Answer(query, count, [body, door, fuel, transmission, engine]);
         if (answer == GlassTreeAnswer.List)
         {
             rows = await client.TreeRowsAsync(query, provider.MileageMiles, cancellationToken);
@@ -285,11 +289,11 @@ public sealed partial class GlassRepairEstimateGateway
                 plate.Month is not null && plate.Month == query.PlateMonth ? plate.MonthSource : GlassPresetSource.None),
             Filter(makes, query.Make, caseMake),
             Filter(models, query.Model, caseModel),
-            Filter(bodies, query.BodyType, caseBody),
-            Filter(doors, query.Doors, null),
-            Filter(fuels, query.Fuel, caseFuel),
-            Filter(transmissions, query.Transmission, caseTransmission),
-            Filter(engines, query.EngineSize, null),
+            body,
+            door,
+            fuel,
+            transmission,
+            engine,
             answer,
             count,
             rows,

@@ -20,7 +20,7 @@ public enum GlassTreeAnswer
     /// <summary>No row fits the filters.</summary>
     None,
 
-    /// <summary>More rows fit than Glass's will list.</summary>
+    /// <summary>A make, model or further choice is needed to narrow the list.</summary>
     TooMany,
 
     /// <summary>No plate month is chosen, and Glass's tree needs one.</summary>
@@ -138,7 +138,7 @@ public sealed record GlassVehiclePickRequest(
 /// </summary>
 public static class GlassVehiclePick
 {
-    /// <summary>The most rows the picker lists. Pegasus's own limit: Glass's lists every row it has (fifth read).</summary>
+    /// <summary>Above this count, narrow the list while another choice is available.</summary>
     public const int TreeListLimit = 200;
 
     /// <summary>Glass's Passenger Car and Light Commercial Vehicle search trees.</summary>
@@ -329,16 +329,15 @@ public static class GlassVehiclePick
     }
 
     /// <summary>
-    /// What the picker shows for the count Glass's gave, or null when it gave
-    /// none: no month asks for one; no make or model chosen says to narrow the
-    /// choices ("Same line for both", operator, 10 December 2026), told apart
-    /// from no match by the filters, not by the count; no count or none says no
-    /// vehicle matches; and more than Pegasus lists (Glass's has no cap) says
-    /// to narrow the choices.
+    /// Make or model left at Any asks the Engineer to narrow the choices.
+    /// Once both are set, even a large result must be listed if Body type,
+    /// Doors, Fuel, Transmission and Engine offer no further choice.
     /// </summary>
-    public static GlassTreeAnswer Answer(GlassTreeQuery query, long? count)
+    public static GlassTreeAnswer Answer(
+        GlassTreeQuery query, long? count, IReadOnlyList<GlassTreeFilterView> filters)
     {
         ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(filters);
         // A missing year is asked for first ("A year line beside it",
         // operator, 10 December 2026), then a missing month.
         if (query.PlateYear is null)
@@ -357,7 +356,8 @@ public static class GlassVehiclePick
         return count switch
         {
             null or <= 0 => GlassTreeAnswer.None,
-            > TreeListLimit => GlassTreeAnswer.TooMany,
+            > TreeListLimit when filters.Any(filter => filter.Value is null && filter.Options.Count > 1)
+                => GlassTreeAnswer.TooMany,
             _ => GlassTreeAnswer.List,
         };
     }
