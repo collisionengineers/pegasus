@@ -460,7 +460,10 @@ never send. EVA submission is not part of it.
   `pegasus_report_list` marks such a generation `initial`.
 - `deleteCaseCorrespondence` is taken where the staff composers offer the
   tick (a report send, a reply or reply all to a message holding an open
-  query, the Triage outcome reply) and refused anywhere else.
+  query, the rejection reply to the instruction of a Case closed as Collision
+  Engineers rejected, and the Triage outcome reply) and refused anywhere else.
+  The caller leaves it off unless it sets it; no rejection new-message mode is
+  offered.
 - A reply may name the Draft ready Query response job it was composed on: a
   send the provider accepts completes it. A send that leaves the job as it
   was returns "The AI draft job was not completed by this send: {reason}.",

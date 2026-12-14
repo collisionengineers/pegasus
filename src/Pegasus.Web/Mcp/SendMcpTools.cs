@@ -232,7 +232,7 @@ internal sealed class SendMcpTools(
         [Description("Files to attach: Case document version ids (documentVersionId from pegasus_case_get), or for triage_reply the origin item's assetIds (pegasus_intake_get).")] Guid[]? attachments = null,
         [Description("reply and reply_all only: mark the replied message's open query done once the Sent item is observed, as the composer's Mark query done tick does.")] bool markQueryDone = false,
         [Description("reply and reply_all only: the Draft ready QueryResponse job (pegasus_ai_job_list) whose draft this reply was composed on; an accepted send completes it, as the staff composer's Send does. A job that is not that message's Draft ready reply is left as it is.")] Guid? aiJobId = null,
-        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it only when the message holds an open query on the Case; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
+        [Description("reply, reply_all and triage_reply only: true to move the Case's received e-mails to Deleted Items once the Sent item is observed, as the composer's Delete case correspondence tick does. A reply takes it when the message holds an open query on the Case or is the instruction of a Case closed as Collision Engineers rejected; triage_reply only for the outcome reply, not the chaser. The move is recoverable and leaves Pegasus's copies, links and history as they are.")] bool deleteCaseCorrespondence = false,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -286,20 +286,31 @@ internal sealed class SendMcpTools(
                         context.Actor, verb, caseId, expectedVersion, messageId, to, cc, fromMailbox, attachments, cancellationToken),
                 };
 
-                // The tick is taken where the composers offer it: a reply to a
-                // message that holds an open query on the Case, and the outcome reply.
+                // The query reply, rejection reply and Triage outcome reply
+                // take the same tick as their staff composers.
                 if (deleteCaseCorrespondence && command is not null)
                 {
                     if (command.Purpose == StaffMailPurpose.TriageChaser)
                     {
                         throw new McpException("deleteCaseCorrespondence applies to the Triage outcome reply, not the chaser.");
                     }
-                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence
-                        && !(message is { } replied
-                            && await CaseQueryRules.HoldsOpenQueryAsync(
-                                caseQueries, command.ContextId, replied, cancellationToken)))
+                    if (command.Purpose == StaffMailPurpose.GeneralCorrespondence)
                     {
-                        throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.");
+                        var holdsQuery = message is { } replied
+                            && await CaseQueryRules.HoldsOpenQueryAsync(
+                                caseQueries, command.ContextId, replied, cancellationToken);
+                        var isRejection = false;
+                        if (!holdsQuery && command.ComposeMode == StaffMailComposeMode.Reply)
+                        {
+                            var header = await getCaseHeader.ExecuteAsync(new(command.ContextId, context.Actor), cancellationToken);
+                            var instruction = await caseSendFrom.GetAsync(command.ContextId, cancellationToken);
+                            isRejection = header?.Workflow.Version == command.ExpectedContextVersion
+                                && CaseRejectionFacts.IsInstructionReply(header, command.ComposeMode, message, instruction);
+                        }
+                        if (!holdsQuery && !isRejection)
+                        {
+                            throw new McpException("deleteCaseCorrespondence applies to a reply to a message that holds an open query on the Case.");
+                        }
                     }
                 }
 

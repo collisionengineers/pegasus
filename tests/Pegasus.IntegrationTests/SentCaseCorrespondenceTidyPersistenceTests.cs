@@ -5,6 +5,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -482,6 +483,33 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
         Assert.Equal(operation.Version, row.Version);
         Assert.Empty(await context.CaseWorkflowEvents.AsNoTracking().ToArrayAsync());
         Assert.Equal(operation.Id, Assert.Single(await store.ListDueAsync(10, CancellationToken.None)).OperationId);
+    }
+
+    [Fact]
+    public async Task ATickedRejectionReplyIsDueOnlyOnceSentAndRecordsTheExistingNotesLabel()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var operation = Operation(estate, SentAtUtc, StaffMailPurpose.GeneralCorrespondence,
+            StaffMailComposeMode.Reply, StaffMailState.Submitted, contextId: estate.CaseId);
+        await AddAsync(database, operation);
+        var store = Store(database);
+        Assert.Empty(await store.ListDueAsync(10, CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            var row = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == operation.Id);
+            row.State = StaffMailState.Sent;
+            row.ObservedSentAtUtc = SentAtUtc;
+            await context.SaveChangesAsync();
+        }
+        var candidate = Assert.Single(await store.ListDueAsync(10, CancellationToken.None));
+        Assert.Equal(estate.CaseId, candidate.CaseId);
+        Assert.True(await store.RecordAsync(candidate.OperationId, candidate.OperationVersion,
+            new(1, 0, 0, 0), null, NowUtc, CancellationToken.None));
+        await using var read = await database.CreateContextAsync();
+        var entry = Assert.Single(await read.CaseWorkflowEvents.AsNoTracking().ToArrayAsync());
+        Assert.Equal("Case e-mails moved to Deleted Items", OperatorLabels.HistoryEvent(entry.EventType));
+        Assert.Empty(await store.ListDueAsync(10, CancellationToken.None));
     }
 
     [Fact]

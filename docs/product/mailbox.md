@@ -500,10 +500,12 @@ correspondence tidy's messages are; the Sent Items copy is left. Nothing else mo
 not for a send that is not a report, not for one never confirmed Sent, and
 not for a report sent without a retained instruction.
 
-**Delete case correspondence.** Send report, a reply that answers a query and
-a Triage Case's Reply with finding offer an optional **Delete case
-correspondence** tick, ticked on Send report and unticked on the other two,
-on every open and after a refused send's redisplay
+**Delete case correspondence.** Send report, the Case rejection reply to its
+instruction e-mail, a reply that answers a query and a Triage Case's Reply
+with finding offer an optional **Delete case correspondence** tick. It starts
+ticked on Send report and the rejection reply, unticked on the other two; a
+refused rejection reply keeps the staff member's choice. A rejection new
+message with no instruction e-mail has no tick
 ([reports-and-sending](reports-and-sending.md)). Once a ticked send's Sent
 item is confirmed, the Worker moves the Case's received e-mails, after the
 instruction tidy.

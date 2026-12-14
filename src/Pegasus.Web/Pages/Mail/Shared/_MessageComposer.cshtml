@@ -76,10 +76,10 @@
         @if (Model.OffersMarkQueryDone)
         {
             <label class="choice"><input type="checkbox" name="MarkQueryDone" value="true" checked="@Model.MarkQueryDone" data-mark-query-done /><span>@OperatorLabels.StaffMail.MarkQueryDone</span></label>
-            @* Offered exactly where Mark query done is. A plain input, not
-               bound to what was posted, so it is unticked on every open and after
-               a refused send. *@
-            <label class="choice"><input type="checkbox" name="DeleteCaseCorrespondence" value="true" data-delete-case-correspondence /><span>@OperatorLabels.StaffMail.DeleteCaseCorrespondence</span></label>
+        }
+        @if (Model.OffersMarkQueryDone || Model.IsRejectionInstructionReply)
+        {
+            <label class="choice"><input type="checkbox" name="DeleteCaseCorrespondence" value="true" checked="@(Model.IsRejectionInstructionReply && Model.DeleteCaseCorrespondence)" data-delete-case-correspondence /><span>@OperatorLabels.StaffMail.DeleteCaseCorrespondence</span></label>
         }
     </text>;
     var routeValues = new
@@ -111,6 +111,10 @@
         @* Opened from a Case page, the send returns there. *@
         hidden.Add(new("returnCase", returnCaseId.ToString("D")));
         hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
+    }
+    if (Model.IsRejectionInstructionReply)
+    {
+        hidden.Add(new("template", Model.Template));
     }
     hidden.Add(new(nameof(Model.CorrespondenceOperationKey), Model.CorrespondenceOperationKey));
     hidden.Add(new(nameof(Model.ExpectedCorrespondenceCaseVersion), Model.ExpectedCorrespondenceCaseVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)));

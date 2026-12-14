@@ -604,11 +604,15 @@ draft or staff note never does.
 
 ## Delete case correspondence
 
-Send report, a Reply or Reply all answering a query (where Mark query done
-is) and Reply with finding carry an optional **Delete case correspondence**
-tick, ticked on Send report and unticked on the others, on every open and
-after a refused send; any other send naming it is refused (Automation:
-`deleteCaseCorrespondence`, off unless the caller sets it).
+Send report, the Case rejection reply to the instruction e-mail, a Reply or
+Reply all answering a query (where Mark query done is), and Reply with finding
+carry an optional **Delete case correspondence** tick. It starts ticked on
+Send report and the rejection reply, and unticked on the query and Triage
+replies. A refused rejection reply keeps the staff member's choice; the other
+composers return to their usual default. A rejection sent as a new message
+because the Case has no instruction e-mail has no tick. Any other send naming
+it is refused (Automation: `deleteCaseCorrespondence`, off unless the caller
+sets it).
 
 - Once the Sent item is confirmed, the Worker's every-minute run moves the
   Case's received e-mails to Deleted Items, recoverably, changing nothing in

@@ -224,14 +224,16 @@ public sealed class MessageModel(
     public bool MarkQueryDone { get; set; }
 
     /// <summary>
-    /// The reply composer's Delete case correspondence tick, offered exactly
-    /// where Mark query done is: once the
-    /// Sent item is observed, the Worker moves the Case's received e-mails to
-    /// Deleted Items. Never set by a link and never drawn from what was
-    /// posted, so it is unticked on every open and after a refused send.
+    /// The reply composer's Delete case correspondence tick: query replies
+    /// start unticked; the verified rejection reply starts ticked and keeps
+    /// the posted choice when a send is refused. The Worker moves the Case's
+    /// received e-mails once the Sent item is observed.
     /// </summary>
     [BindProperty]
     public bool DeleteCaseCorrespondence { get; set; }
+
+    /// <summary>The verified rejection reply to this Case's instruction.</summary>
+    public bool IsRejectionInstructionReply { get; private set; }
 
     /// <summary>Whether this message holds an open query on its linked Case.</summary>
     public bool MessageHoldsOpenQuery { get; private set; }
@@ -1920,7 +1922,7 @@ public sealed class MessageModel(
                     CorrespondenceOperationKey!.Trim(),
                     MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
                     AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
-                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && OffersMarkQueryDone),
+                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply)),
                 cancellationToken);
             CorrespondenceOperation = operation;
             if (operation.State == StaffMailState.Sent)
@@ -2023,6 +2025,16 @@ public sealed class MessageModel(
                 actor, CorrespondenceCaseReference, cancellationToken);
             correspondenceCaseResolved = true;
             MessageHoldsOpenQuery = await MessageHoldsOpenQueryAsync(cancellationToken);
+        }
+        IsRejectionInstructionReply = CorrespondenceCase is { } rejectionCase
+            && mode == StaffMailComposeMode.Reply
+            && AiJobId is null
+            && string.Equals(Template, nameof(EmailTemplatePurpose.CaseRejection), StringComparison.Ordinal)
+            && CaseRejectionFacts.IsInstructionReply(rejectionCase, mode, Detail.Summary.Id,
+                await caseSendFrom.GetAsync(rejectionCase.Summary.CaseId, cancellationToken));
+        if (initializeForm && IsRejectionInstructionReply)
+        {
+            DeleteCaseCorrespondence = true;
         }
         if (CorrespondenceCase is not null)
         {
