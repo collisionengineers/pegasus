@@ -40,7 +40,7 @@ $wipeTables = @(
     'ApprovedInboxPoisonMessages', 'ApprovedSentPollOutcomes',
     'CaseAlertAcknowledgements', 'CaseAlerts', 'CaseAssessmentFields', 'CaseDataFields', 'CaseDataSnapshots', 'CaseDocuments',
     'CaseDueChasers', 'CaseDueWork', 'CaseEditLeaseOperations', 'CaseEstimateLines',
-    'CaseHistory', 'CaseIntakeLinks', 'CaseManualChases', 'CaseMatchIndex', 'CaseNotePins', 'CaseQueries',
+    'CaseHistory', 'CaseImageFilings', 'CaseIntakeLinks', 'CaseManualChases', 'CaseMatchIndex', 'CaseNotePins', 'CaseQueries',
     'CaseRepairSpecificationSnapshots', 'CaseRepairSpecifications',
     'CaseReportApprovals', 'CaseReportGenerations', 'CaseReportSentEvidence', 'CaseReportWordings',
     'CaseTasks', 'CaseValuations', 'CaseWorkflowEvents', 'CaseWorkflows', 'CaseWorks', 'Cases',

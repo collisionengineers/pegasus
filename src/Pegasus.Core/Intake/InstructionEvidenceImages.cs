@@ -19,6 +19,9 @@ namespace Pegasus.Core.Intake;
 /// </summary>
 public static class InstructionEvidenceImages
 {
+    public const string JpegMediaType = "image/jpeg";
+    public const string PngMediaType = "image/png";
+
     /// <summary>
     /// The shortest side, in pixels, below which an image is a logo, icon or
     /// signature graphic rather than a photograph (operator, 26 October
@@ -259,8 +262,8 @@ public static class InstructionEvidenceImages
     /// active markup and document graphics rather than a vehicle photograph.
     /// </summary>
     public static bool IsImage(string? mediaType) =>
-        string.Equals(mediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(mediaType, "image/png", StringComparison.OrdinalIgnoreCase);
+        string.Equals(mediaType, JpegMediaType, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(mediaType, PngMediaType, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record DownloadIntakeAssetQuery(

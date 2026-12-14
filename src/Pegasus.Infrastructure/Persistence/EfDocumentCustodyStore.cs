@@ -17,7 +17,7 @@ using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-internal sealed class EfDocumentCustodyStore(
+internal sealed partial class EfDocumentCustodyStore(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
     IDocumentContentStore contentStore,
     TimeProvider timeProvider,
