@@ -69,6 +69,7 @@ public sealed class InlineForwardedMailRouteTests
     [InlineData("*From:* desk@connexus.co.uk")]
     [InlineData("\u00a0From: desk@connexus.co.uk")]
     [InlineData("On 12 Dec 2026, Desk <desk@connexus.co.uk> wrote:")]
+    [InlineData("On Sat, 12 Dec 2026 at 10:04, Desk <desk@connexus.co.uk>\r\nwrote:")]
     [InlineData("> From: desk@connexus.co.uk\r\n> Sent: today\r\n> To: desk@example.com\r\n> Subject: Forward")]
     [InlineData("From: desk@connexus.co.uk\r\nDate: today\r\nTo: desk@example.com\r\nSubject: Forward")]
     public async Task UnreadHeaderInSeveralSenderThreadCannotEstablishRoute(string unread)
