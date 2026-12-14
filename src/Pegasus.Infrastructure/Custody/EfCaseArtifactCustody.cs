@@ -283,10 +283,12 @@ internal sealed partial class EfCaseArtifactCustody(
         var proof = request.ExpectedAssociationVersion is null
             ? null
             : await VerifyExistingCaseVersionAsync(caseId, request, staged.Content, cancellationToken);
+        using var recordTiming = DocumentReadTelemetry.StartReportPhase("report.custody.record");
         var recorded = await StoreConcurrencyRetry.ExecuteAsync(
             token => RecordPendingCaseVersionAsync(caseId, request, pendingContentStorageKey, proof, token),
             cancellationToken,
             StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+        recordTiming?.Stop();
         if (recorded.ImmediateResult is { } immediateResult)
         {
             return immediateResult;
@@ -474,6 +476,7 @@ internal sealed partial class EfCaseArtifactCustody(
                 "Confirmed artifact custody requires exact Box file and version identities.");
         }
         var capturedRoot = address.CaseRootRemoteId!;
+        using var confirmTiming = DocumentReadTelemetry.StartReportPhase("report.custody.confirm");
         var (result, confirmed) = await StoreConcurrencyRetry.ExecuteAsync(
             token => ConfirmCaseVersionAsync(
                 caseId,
@@ -487,6 +490,7 @@ internal sealed partial class EfCaseArtifactCustody(
                 token),
             cancellationToken,
             StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+        confirmTiming?.Stop();
         if (!confirmed)
         {
             return result;
@@ -846,7 +850,10 @@ internal sealed partial class EfCaseArtifactCustody(
         await using var confirmation = await db.Database.BeginSerializableAsync(cancellationToken);
         // The Case's workflow lock first, as the report freeze takes it: a
         // source confirmed here is in the frozen census or marks it stale.
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+        using (DocumentReadTelemetry.StartReportPhase("report.custody.lock"))
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+        }
         // Rechecked inside the serializable confirmation, so a Case that moved
         // while the bytes were being written is caught before the version is
         // confirmed against it.
@@ -935,6 +942,7 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             return;
         }
+        using var timing = DocumentReadTelemetry.StartReportPhase("report.custody.publish");
         if (filingBatch.Value is { } batch
             && await batch.TryStartAsync(async () =>
             {

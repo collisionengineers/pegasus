@@ -3121,10 +3121,26 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var bytes = "a report the caller filed and still holds"u8.ToArray();
         var request = ArtifactRequest(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), caseId, bytes);
 
-        var result = await custody.RetainAsync(request, default);
+        var channel = new ProductionCompositionTests.RecordingTelemetryChannel();
+        using var configuration = Microsoft.ApplicationInsights.Extensibility.TelemetryConfiguration.CreateDefault();
+        configuration.TelemetryChannel = channel;
+        using var bridge = new Pegasus.Web.DocumentReadTelemetryBridge(new Microsoft.ApplicationInsights.TelemetryClient(configuration));
+        using var scopeActivity = new System.Diagnostics.Activity("file.request")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        CaseArtifactCustodyResult result;
+        using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+        {
+            result = await custody.RetainAsync(request, default);
+        }
         var replay = await custody.RetainAsync(
             request with { Content = new MemoryStream(bytes, writable: false) }, default);
 
+        var timings = channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
+            .Where(item => item.Context.Operation.Id == scopeActivity.TraceId.ToHexString()).ToArray();
+        foreach (var name in new[] { "report.custody.record", "report.custody.confirm", "report.custody.lock", "report.custody.publish" })
+        {
+            Assert.Equal("AssessmentReport", Assert.Single(timings, item => item.Name == name).Properties["artifact.kind"]);
+        }
         Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
         Assert.Equal(result.VersionId, replay.VersionId);
         var published = Assert.Single(publisher.Published);

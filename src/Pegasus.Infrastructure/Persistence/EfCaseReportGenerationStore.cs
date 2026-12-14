@@ -86,9 +86,12 @@ public sealed class EfCaseReportGenerationStore(
         // Replay identity is resolved from the stored command before any
         // current report facts or dates are sampled. The transactional check
         // below closes the race with a concurrent first application.
-        if (await ResolveReplayAsync().ConfigureAwait(false) is { } resolvedReplay)
+        using (DocumentReadTelemetry.StartReportPhase("report.freeze.lookup"))
         {
-            return resolvedReplay;
+            if (await ResolveReplayAsync().ConfigureAwait(false) is { } resolvedReplay)
+            {
+                return resolvedReplay;
+            }
         }
 
         if (request.Kind == CaseReportArtifactKind.AssessmentReport
@@ -110,6 +113,7 @@ public sealed class EfCaseReportGenerationStore(
         {
             // The version is re-read and required under the lock below, so the
             // source's own closing re-read of it is skipped (#1952).
+            using var inputTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.inputs");
             inputs = await snapshotSource
                 .GetAsync(
                     request.CaseId,
@@ -125,12 +129,18 @@ public sealed class EfCaseReportGenerationStore(
         }
 
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (await ResolveReplayAsync().ConfigureAwait(false) is { } concurrentReplay)
+        using (DocumentReadTelemetry.StartReportPhase("report.freeze.lock"))
         {
-            return concurrentReplay;
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        using (DocumentReadTelemetry.StartReportPhase("report.freeze.replay"))
+        {
+            if (await ResolveReplayAsync().ConfigureAwait(false) is { } concurrentReplay)
+            {
+                return concurrentReplay;
+            }
         }
 
         var workflow = await context.CaseWorkflows
@@ -171,18 +181,21 @@ public sealed class EfCaseReportGenerationStore(
         // Case's workflow lock, which custody's confirmation also takes, so a
         // newly confirmed or removed source cannot slip between the outside
         // projection and the frozen snapshot.
-        var confirmed = await EfAssessmentReportProjectionSource.ConfirmedDocumentsAsync(
-            context, request.CaseId, cancellationToken);
-        var currentSources = EfAssessmentReportProjectionSource.ReportSources(confirmed);
-        var currentImages = EfAssessmentReportProjectionSource.ConfirmedImageSources(confirmed);
-        if (!currentSources.SequenceEqual(reportInputs.Projection.Sources)
-            || currentImages.Count != reportInputs.Readiness.ConfirmedImageSources.Count
-            || currentImages.Any(pair =>
-                !reportInputs.Readiness.ConfirmedImageSources.TryGetValue(pair.Key, out var captured)
-                || pair.Value != captured))
+        using (DocumentReadTelemetry.StartReportPhase("report.freeze.sources"))
         {
-            throw new InvalidOperationException(
-                "The source evidence changed while report inputs were being read; generate again.");
+            var confirmed = await EfAssessmentReportProjectionSource.ConfirmedDocumentsAsync(
+                context, request.CaseId, cancellationToken);
+            var currentSources = EfAssessmentReportProjectionSource.ReportSources(confirmed);
+            var currentImages = EfAssessmentReportProjectionSource.ConfirmedImageSources(confirmed);
+            if (!currentSources.SequenceEqual(reportInputs.Projection.Sources)
+                || currentImages.Count != reportInputs.Readiness.ConfirmedImageSources.Count
+                || currentImages.Any(pair =>
+                    !reportInputs.Readiness.ConfirmedImageSources.TryGetValue(pair.Key, out var captured)
+                    || pair.Value != captured))
+            {
+                throw new InvalidOperationException(
+                    "The source evidence changed while report inputs were being read; generate again.");
+            }
         }
 
         var readiness = CaseReportReadiness.Evaluate(reportInputs.Readiness);
@@ -240,12 +253,15 @@ public sealed class EfCaseReportGenerationStore(
             // report card names it.
             EngineerValueGuide = reportInputs.EngineerValueGuide,
         };
-        var profiles = await EfStaffAccountQueries.ListSignOffEngineersAsync(context, cancellationToken).ConfigureAwait(false);
-        if (!await SignatoryMatchesAsync(context, snapshot, CaseSignOffEngineerResolver.Resolve(
-                workflow.SignOffEngineerId, workflow.AssignedEngineerId, profiles), [], cancellationToken).ConfigureAwait(false))
+        using (DocumentReadTelemetry.StartReportPhase("report.freeze.signatory"))
         {
-            throw new InvalidOperationException(
-                "The sign-off Engineer changed while report inputs were being read; generate again.");
+            var profiles = await EfStaffAccountQueries.ListSignOffEngineersAsync(context, cancellationToken).ConfigureAwait(false);
+            if (!await SignatoryMatchesAsync(context, snapshot, CaseSignOffEngineerResolver.Resolve(
+                    workflow.SignOffEngineerId, workflow.AssignedEngineerId, profiles), [], cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException(
+                    "The sign-off Engineer changed while report inputs were being read; generate again.");
+            }
         }
         var snapshotHash = HashOf(MaterialOf(snapshot));
 
@@ -340,6 +356,7 @@ public sealed class EfCaseReportGenerationStore(
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
+        using var recordTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.record");
         var frozen = await RequireRecordAsync(context, request.CaseId, generation.Id, cancellationToken)
             .ConfigureAwait(false);
         return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
@@ -441,6 +458,7 @@ public sealed class EfCaseReportGenerationStore(
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        using var recordTiming = DocumentReadTelemetry.StartReportPhase("report.freeze.record");
         var frozen = await RequireRecordAsync(
             context, request.CaseId, generation.Id, cancellationToken).ConfigureAwait(false);
         return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
@@ -505,8 +523,11 @@ public sealed class EfCaseReportGenerationStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
-            .ConfigureAwait(false);
+        using (DocumentReadTelemetry.StartReportPhase("report.confirm.lock"))
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         if (await ConfirmArtifactAsync(context, request, cancellationToken).ConfigureAwait(false))
         {

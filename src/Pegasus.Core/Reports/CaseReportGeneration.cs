@@ -1005,7 +1005,7 @@ public sealed class GenerateCaseReport(
 {
     // Not async: the batch is an ambient scope the custody adapters read from
     // the calling flow, so it must be opened in the caller's own flow.
-    public IAsyncDisposable BeginBatch() => custody.BeginDocumentBatch();
+    public IAsyncDisposable BeginBatch() => DocumentReadTelemetry.TimeReportBatch(custody.BeginDocumentBatch());
 
     /// <summary>
     /// The generation a fee note is made for once a report request has run:
@@ -1091,6 +1091,7 @@ public sealed class GenerateCaseReport(
     private async Task<CaseReportGenerationResult> ExecuteArtifactAsync(
         GenerateCaseReportRequest request, CancellationToken cancellationToken)
     {
+        using var freezeTiming = DocumentReadTelemetry.StartReportPhase("report.freeze");
         var frozen = await store.FreezeAsync(
             new FreezeCaseReportGenerationRequest(
                 request.Actor,
@@ -1105,6 +1106,7 @@ public sealed class GenerateCaseReport(
                 request.TargetGenerationId,
                 request.Work),
             cancellationToken).ConfigureAwait(false);
+        freezeTiming?.Stop();
 
         switch (frozen.Outcome)
         {
@@ -1132,9 +1134,11 @@ public sealed class GenerateCaseReport(
         // file and before its outcome was written left none.
         if (artifact.Status != CaseReportArtifactStatus.Confirmed)
         {
+            using var lookupTiming = DocumentReadTelemetry.StartReportPhase("report.custody.lookup");
             var status = await custodyStatus
                 .FindByOperationKeyAsync(request.Actor, request.CaseId, artifact.OperationKey, cancellationToken)
                 .ConfigureAwait(false);
+            lookupTiming?.Stop();
             if (status is { Disposition: CaseArtifactCustodyDisposition.Confirmed })
             {
                 // Custody's record holds the name; the report's is frozen.
@@ -1231,10 +1235,12 @@ public sealed class GenerateCaseReport(
         CaseReportArtifactKind kind,
         CancellationToken cancellationToken)
     {
+        using var composeTiming = DocumentReadTelemetry.StartReportPhase("report.compose");
         var report = await contentSource
             .ComposeAsync(generation.Snapshot, request.Actor, cancellationToken)
             .ConfigureAwait(false);
         report.Validate();
+        composeTiming?.Stop();
 
         using var render = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         render.CancelAfter(AssessmentReportRenderPolicy.RenderTimeout);
@@ -1296,13 +1302,16 @@ public sealed class GenerateCaseReport(
             : $"case-report:{generation.WorkId:D}:{kind}";
     }
 
-    private Task<CaseReportGenerationRecord> ConfirmAsync(
+    private async Task<CaseReportGenerationRecord> ConfirmAsync(
         GenerateCaseReportRequest request,
         CaseReportGenerationRecord generation,
         CaseReportArtifactRecord artifact,
         CaseArtifactCustodyResult custodyResult,
         string? fileName,
-        CancellationToken cancellationToken) => store.ConfirmArtifactAsync(
+        CancellationToken cancellationToken)
+    {
+        using var timing = DocumentReadTelemetry.StartReportPhase("report.confirm");
+        return await store.ConfirmArtifactAsync(
             new ConfirmCaseReportArtifactRequest(
                 request.Actor,
                 request.CaseId,
@@ -1321,7 +1330,8 @@ public sealed class GenerateCaseReport(
                 custodyResult.BoxFileId,
                 custodyResult.BoxVersionId,
                 timeProvider.GetUtcNow()),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+    }
 
     private static CaseReportGenerationResult Result(CaseReportGenerationRecord generation) =>
         new(CaseReportGenerationOutcome.Generated, generation, []);
