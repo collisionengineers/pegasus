@@ -477,9 +477,10 @@ internal sealed partial class BoxContentClient(
     /// The children of a folder whose ancestry the caller has already proved,
     /// listed without walking it again. Follows Box's offset paging contract:
     /// advance by the requested page limit and stop once the next offset
-    /// reaches <c>total_count</c>; short or empty middle pages are normal.
-    /// When <c>total_count</c> is absent or invalid, falls back to stopping at
-    /// the first short page and marks the listing as not proven complete.
+    /// reaches <c>total_count</c> or exceeds Box's 9,999 offset maximum; short
+    /// or empty middle pages are normal. When <c>total_count</c> is absent or
+    /// invalid, or when more items remain beyond the maximum offset, stops
+    /// without throwing and marks the listing as not proven complete.
     /// </summary>
     private async Task<(IReadOnlyList<BoxItem> Children, bool ProvenComplete)> ReadChildrenAsync(
         string parentId,
@@ -487,6 +488,7 @@ internal sealed partial class BoxContentClient(
         CancellationToken cancellationToken)
     {
         const int pageLimit = 1000;
+        const long maxOffset = 9999;
         long offset = 0;
         var children = new List<BoxItem>();
         var provenComplete = true;
@@ -500,25 +502,32 @@ internal sealed partial class BoxContentClient(
             children.AddRange(entries
                 .Where(item => nameFilter is null || ReadString(item, "name") == nameFilter)
                 .Select(ParseItem));
+            // Box caps offset-based pagination at 9,999; offset stays within
+            // [0, maxOffset], so adding pageLimit cannot overflow.
+            var nextOffset = offset + pageLimit;
             if (document.RootElement.TryGetProperty("total_count", out var totalProperty)
                 && totalProperty.TryGetInt64(out var totalCount)
                 && totalCount >= 0)
             {
-                offset += pageLimit;
-                if (offset >= totalCount)
+                if (nextOffset >= totalCount)
                 {
+                    break;
+                }
+                if (nextOffset > maxOffset)
+                {
+                    provenComplete = false;
                     break;
                 }
             }
             else
             {
                 provenComplete = false;
-                if (entries.Length < pageLimit)
+                if (entries.Length < pageLimit || nextOffset > maxOffset)
                 {
                     break;
                 }
-                offset += pageLimit;
             }
+            offset = nextOffset;
         }
         return (children, provenComplete);
     }

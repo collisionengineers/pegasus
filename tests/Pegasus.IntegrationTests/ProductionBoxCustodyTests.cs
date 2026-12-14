@@ -19,6 +19,7 @@ namespace Pegasus.IntegrationTests;
 public sealed class ProductionBoxCustodyTests
 {
     private static readonly long[] ThreePageOffsets = [0L, 1000L, 2000L];
+    private static readonly long[] BoundedPageOffsets = [0L, 1000L, 2000L, 3000L, 4000L, 5000L, 6000L, 7000L, 8000L, 9000L];
 
     private const string BoxConfigJson = """
         {"boxAppSettings":{"clientID":"client-id","appAuth":{"publicKeyID":"key-id","privateKey":"private-key","passphrase":"passphrase"}},"enterpriseID":"enterprise-id"}
@@ -1877,6 +1878,78 @@ public sealed class ProductionBoxCustodyTests
         await custody.LocateImageCaseFilesAsync(source, destination, noCount, default);
         Assert.Contains(first.RemoteId, noCount.AtSource);
         Assert.Contains("missing", noCount.Unproved);
+    }
+
+    [Fact]
+    public async Task BoxListingStopsAtBoxsMaximumOffsetAndDoesNotReleaseWhenMoreRemains()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var client = CreateClient(box);
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), client);
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var first = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 1.jpg"), 1, "photo-1", default);
+        var last = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo 2.jpg"), 2, "photo-2", default);
+
+        var requestedOffsets = new List<long>();
+        box.OverrideFolderListing = (parent, offset) =>
+        {
+            if (parent != source.RemoteId)
+            {
+                return null;
+            }
+            requestedOffsets.Add(offset);
+            object[] entries = offset switch
+            {
+                0 =>
+                [
+                    new
+                    {
+                        id = first.RemoteId,
+                        name = "001 photo 1.jpg",
+                        type = "file",
+                        etag = "1",
+                        file_version = new { id = first.BoxVersionId },
+                        parent = new { id = source.RemoteId }
+                    }
+                ],
+                9000 =>
+                [
+                    new
+                    {
+                        id = last.RemoteId,
+                        name = "002 photo 2.jpg",
+                        type = "file",
+                        etag = "1",
+                        file_version = new { id = last.BoxVersionId },
+                        parent = new { id = source.RemoteId }
+                    }
+                ],
+                _ => []
+            };
+            return Json(JsonSerializer.Serialize(new { total_count = 50_000, entries }));
+        };
+
+        var listed = await client.ListChildrenAsync(source.RemoteId, default);
+        Assert.Equal(BoundedPageOffsets, requestedOffsets);
+        Assert.Contains(listed, item => item.Id == first.RemoteId);
+        Assert.Contains(listed, item => item.Id == last.RemoteId);
+
+        requestedOffsets.Clear();
+        var bounded = new ImageCaseFold(
+            new HashSet<string>(StringComparer.Ordinal) { first.RemoteId, last.RemoteId, "missing" },
+            new HashSet<string>(StringComparer.Ordinal));
+        bounded.Moving(first.RemoteId);
+        bounded.Moving(last.RemoteId);
+        bounded.Moving("missing");
+        await custody.LocateImageCaseFilesAsync(source, destination, bounded, default);
+        Assert.Equal(BoundedPageOffsets, requestedOffsets);
+        Assert.Contains(first.RemoteId, bounded.AtSource);
+        Assert.Contains(last.RemoteId, bounded.AtSource);
+        Assert.Contains("missing", bounded.Unproved);
     }
 
     [Theory]
