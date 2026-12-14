@@ -766,7 +766,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             "candidates-none",
             "GET /three-phase-vehicle/get-vehicles",
             (int)HttpStatusCode.OK,
-            "{\"success\":true,\"html\":\"<div class=\\\"three_phase_car_info car1\\\">N/C: 999999999</div>\"}",
+            "{\"success\":true,\"html\":\"<div id=\\\"three_phase_cars\\\"></div>\"}",
             null,
             GlassFailure.CandidatesNone,
             GlassRepairEstimateSessionState.Failed

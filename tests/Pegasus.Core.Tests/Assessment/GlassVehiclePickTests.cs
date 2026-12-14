@@ -121,6 +121,28 @@ public sealed class GlassVehiclePickTests
     public void TheCaseTypeSelectsTheTreeOrLeavesTheVehicleBlank(string? recorded, string? expected) =>
         Assert.Equal(expected, GlassVehiclePick.VehicleTypeFor(recorded));
 
+    [Theory]
+    [InlineData(null, "10")]
+    [InlineData("car", "10")]
+    [InlineData("van", "20")]
+    [InlineData(" Motorcycle ", "30")]
+    [InlineData("scooter", "30")]
+    [InlineData("trailer", null)]
+    public void ADisagreementWithTheSoleCandidateAlsoAllowsTheMotorcycleTree(string? recorded, string? expected) =>
+        Assert.Equal(expected, GlassVehiclePick.VehicleTypeFor(recorded, candidateMismatch: true));
+
+    [Fact]
+    public void AChoiceFromTheMotorcycleTreeIsKeptOnlyWhenThatTreeIsAvailable()
+    {
+        var choice = new GlassVehicleChoice("AB12CDE", "941110004", "typeId_30_8123_8234_941110004__2024_03",
+            Listed with { VehicleType = "30" });
+        var facts = Facts(kept: choice) with { VehicleType = "motorcycle" };
+
+        Assert.Null(GlassVehiclePick.KeptFor(facts));
+        Assert.Same(choice, GlassVehiclePick.KeptFor(facts, candidateMismatch: true));
+        Assert.Null(GlassVehiclePick.KeptFor(facts with { VehicleType = "van" }, candidateMismatch: true));
+    }
+
     [Fact]
     public void AKeptChoiceOnTheSamePlateBelongsToItsOwnTree()
     {

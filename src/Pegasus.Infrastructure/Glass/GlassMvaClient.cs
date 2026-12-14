@@ -43,6 +43,9 @@ internal sealed class GlassMvaStageException(
     /// a start: the vehicle may already hold an estimate.
     /// </summary>
     public bool ProfileLocked { get; init; }
+
+    /// <summary>The lookup and the sole candidate each gave a type number, and the two differ.</summary>
+    public bool SingleCandidateMismatch { get; init; }
 }
 
 /// <summary>
@@ -1189,33 +1192,45 @@ internal sealed partial class GlassMvaClient(
     }
 
     /// <summary>
-    /// Which candidate the lookup's type number names. The provider answers a
-    /// rendered list, each entry carrying its own type number; nothing is
-    /// guessed, so no candidate and more than one candidate are separate
-    /// refusals and neither continues.
+    /// The portal numbers its rendered entries. Only the number after N/C
+    /// identifies a candidate. A sole different number can lead to a staff
+    /// pick, but never supplies the ordinal for a valuation.
     /// </summary>
     private static int CandidateOrdinal(JsonElement candidates, string natCode)
     {
-        var html = Text(candidates, "html") ?? string.Empty;
+        var html = Matched(() => InertHtml().Replace(Text(candidates, "html") ?? string.Empty, string.Empty),
+            GlassFailure.CandidatesRequest);
         var blocks = Matched(() => CandidateBlock().Matches(html).ToArray(), GlassFailure.CandidatesRequest);
         var matched = 0;
         var ordinal = 0;
+        var singleMismatch = false;
         for (var index = 0; index < blocks.Length; index++)
         {
             var candidate = blocks[index];
-            var position = int.Parse(candidate.Groups[1].Value, CultureInfo.InvariantCulture);
             var end = index + 1 < blocks.Length ? blocks[index + 1].Index : html.Length;
-            if (html.AsSpan(candidate.Index, end - candidate.Index).Contains(natCode, StringComparison.Ordinal))
+            var number = Matched(() => CandidateNumber().Match(html, candidate.Index, end - candidate.Index),
+                GlassFailure.CandidatesRequest);
+            if (!number.Success || Matched(() => number.NextMatch().Success, GlassFailure.CandidatesRequest)
+                || !int.TryParse(candidate.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var position)
+                || position <= 0)
+            {
+                continue;
+            }
+            if (number.Groups[1].Value == natCode)
             {
                 matched++;
                 ordinal = position;
+            }
+            else if (blocks.Length == 1 && natCode.All(char.IsAsciiDigit))
+            {
+                singleMismatch = true;
             }
         }
 
         return matched switch
         {
             1 => ordinal,
-            0 => throw new GlassMvaStageException(GlassFailure.CandidatesNone),
+            0 => throw new GlassMvaStageException(GlassFailure.CandidatesNone) { SingleCandidateMismatch = singleMismatch },
             _ => throw new GlassMvaStageException(GlassFailure.CandidatesAmbiguous),
         };
     }
@@ -1517,6 +1532,9 @@ internal sealed partial class GlassMvaClient(
         RegexOptions.CultureInvariant,
         MatchTimeoutMilliseconds)]
     private static partial Regex CandidateBlock();
+
+    [GeneratedRegex(@"\bN/C:\s*([0-9]+)\s*(?=<|$)", RegexOptions.CultureInvariant, MatchTimeoutMilliseconds)]
+    private static partial Regex CandidateNumber();
 
     [GeneratedRegex(
         @"href=""([^""]{0,400}?/ndp_download/[^""]{0,200}?\.xml)""",

@@ -55,6 +55,18 @@ public sealed class GlassTreeContractTests
     }
 
     [Fact]
+    public void MotorcycleRowsCarryTheEngineInCcAndAnOpaqueTypeId()
+    {
+        using var answer = JsonDocument.Parse(GlassProviderFixture.MotorcycleRows());
+        var rows = GlassMvaClient.TreeRowsOf(answer.RootElement);
+
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(new GlassTreeRow(
+            GlassProviderFixture.MotorcycleNatCode, GlassProviderFixture.MotorcycleTypeId, "Fern 125cc Series 4",
+            "202303", "202511", "Scooter", "0", "125", "12bhp / 9kw", "Automatic stepless", "Petrol"), rows[3]);
+    }
+
+    [Fact]
     public void AFilterLeftAtAnyIsNotSent()
     {
         var sent = GlassMvaClient.TreeParameters(Everything with { BodyType = null, Doors = null, EngineSize = null })

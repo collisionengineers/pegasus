@@ -218,7 +218,10 @@ public sealed class GlassGuideValuationProviderTests
         var unavailable = await Assert.ThrowsAsync<GuideValuationProviderUnavailableException>(() =>
             harness.Provider.GetAsync(Request(), default));
 
-        Assert.IsType<GlassMvaStageException>(unavailable.InnerException);
+        var failure = Assert.IsType<GlassMvaStageException>(unavailable.InnerException);
+        Assert.Equal(code, failure.FailureCode);
+        Assert.Equal(code == GlassFailure.CandidatesNone, failure.SingleCandidateMismatch);
+        Assert.Equal(0, harness.Mva.Count(TreeFill));
         Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
         // A valuation never stands in a placeholder for a plate it cannot find.
         Assert.Equal(0, harness.Mva.Count("POST /index/unqualified-vehicle-insert"));
