@@ -130,6 +130,14 @@ $classifierAppResource = $classifierAppMatches[0].Value
 Assert-Text $mainBicep "param\s+classifierDryRun\s+string\s*=\s*'false'" 'Base provisioning must leave the classifier out of dry run by default.'
 Assert-Text $parameters '"classifierDryRun"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_CLASSIFIER_DRY_RUN=false\}"\s*\}' 'The azd parameter map must default PEGASUS_CLASSIFIER_DRY_RUN to false.'
 Assert-Text $classifierAppResource "name:\s*'CLASSIFIER_DRY_RUN',\s*value:\s*classifierDryRun" 'The classifier CLASSIFIER_DRY_RUN setting must take its value from the classifierDryRun parameter.'
+Assert-Text $mainBicep "param\s+whatsAppReaders\s+string\s*=\s*''" 'Base provisioning must leave WhatsApp readers empty by default.'
+Assert-Text $mainBicep "param\s+whatsAppOwnNumbers\s+string\s*=\s*''" 'Base provisioning must leave WhatsApp own numbers empty by default.'
+Assert-Text $parameters '"whatsAppReaders"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_WHATSAPP_READERS=\}"\s*\}' 'The azd parameter map must default PEGASUS_WHATSAPP_READERS to empty.'
+Assert-Text $parameters '"whatsAppOwnNumbers"\s*:\s*\{\s*"value"\s*:\s*"\$\{PEGASUS_WHATSAPP_OWN_NUMBERS=\}"\s*\}' 'The azd parameter map must default PEGASUS_WHATSAPP_OWN_NUMBERS to empty.'
+Assert-Text $platformBicep "WhatsApp__Readers__\$\{trim\(id\)\}__Token'[\s\S]*?@Microsoft\.KeyVault\(SecretUri=https://\$\{keyVaultName\}\.vault\.azure\.net/secrets/whatsapp-reader-\$\{replace\(trim\(id\), '_', '-'\)\}-token\)" 'WhatsApp reader tokens must come only from Key Vault references named for each reader id.'
+Assert-Text $webAppResource "empty\(trim\(whatsAppReaders\)\)\s*\?\s*\[\]\s*:\s*whatsAppReaderEnvironment" 'Web must render no WhatsApp reader settings when whatsAppReaders is empty.'
+Assert-Text $webAppResource "empty\(trim\(whatsAppOwnNumbers\)\)\s*\?\s*\[\]\s*:\s*\[\s*\{\s*name:\s*'WhatsApp__OwnNumbers'" 'Web must render WhatsApp__OwnNumbers only when non-empty.'
+Assert-Text $platformBicep "resource\s+workerApp[\s\S]*?name:\s*'WhatsApp__OwnNumbers',\s*value:\s*trim\(whatsAppOwnNumbers\)" 'Worker must receive WhatsApp__OwnNumbers from whatsAppOwnNumbers.'
 
 # Transport and credential security.
 Assert-Text $webAppResource "httpsOnly:\s*true" 'The Web App must be HTTPS only.'
@@ -281,6 +289,9 @@ Assert-ExactOrdinalCensus `
     -Failure 'The compiled template must contain the exact five-function fail-closed Worker setting expressions.'
 Assert-Text $compiledTemplateJson '"workerActivationApproved"\s*:\s*"\[equals\(parameters\(''workerActivation''\), ''approved-live-worker''\)\]"' 'The compiled template must enable the Worker only for the exact approved-live-worker input.'
 Assert-Text $compiledTemplateJson '"workerActivation"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*"disabled"' 'The compiled template must retain the fail-closed Worker activation default.'
+Assert-Text $compiledTemplateJson '"whatsAppReaders"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppReaders.'
+Assert-Text $compiledTemplateJson '"whatsAppOwnNumbers"\s*:\s*\{\s*"type"\s*:\s*"string"\s*,\s*"defaultValue"\s*:\s*""' 'The compiled template must retain the empty default for whatsAppOwnNumbers.'
+Assert-Text $compiledTemplateJson "if\(empty\(trim\(parameters\('whatsAppReaders'\)\)\), createArray\(\), variables\('whatsAppReaderEnvironment'\)\)" 'The compiled template must emit no WhatsApp reader settings when whatsAppReaders is empty.'
 
 $expectedRenderedValue = if ($WorkerActivation -eq 'approved-live-worker') {
     'false'

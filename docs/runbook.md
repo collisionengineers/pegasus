@@ -930,12 +930,127 @@ is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
 security event.
 
 **Production starts with automatic image intake off.** The order of the
-switch-over is: set each reader's token and restart the Web; untick
-**Automatic image intake** in the WhatsApp panel of Administration ›
-Configuration and save; only then point the readers at production. Chats and
-text flow from the first load; files come only for a chat switched on by
-itself and for a message linked to a Case, until the box is ticked
+switch-over is: store each reader's token in Key Vault and provision the Web
+App with `PEGASUS_WHATSAPP_READERS`; confirm **Automatic image intake** is
+unticked in the WhatsApp panel of Administration › Configuration; only then
+point the office PC readers at production. Chats and text flow from the first
+load; files come only for a chat switched on by itself and for a message
+linked to a Case, until the box is ticked
 ([WhatsApp](product/whatsapp.md#retention)). The test instance keeps it on.
+
+### Production switch-over
+
+Production declares WhatsApp through two optional `azd` inputs in
+`pegasus-prod` (`PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS`,
+both empty by default). When `PEGASUS_WHATSAPP_READERS` is empty, Bicep renders
+no `WhatsApp__Readers__*` settings on Web, release preflight requires no
+WhatsApp Key Vault secrets, and `/api/whatsapp` answers 404.
+
+Because Azure Key Vault secret names allow only `[0-9a-zA-Z-]` (no
+underscores), each reader id `<id>` maps to the Key Vault secret name
+`whatsapp-reader-<id-with-hyphens>-token` in `pegasusprodkv252ow37g` (for
+example `cealex_may25` → `whatsapp-reader-cealex-may25-token` and
+`ce_lisa_oct2025` → `whatsapp-reader-ce-lisa-oct2025-token`). Bicep projects
+each id to `WhatsApp__Readers__<id>__Token` as a Key Vault reference; exact-scope
+`Key Vault Secrets User` grants stay out of Bicep and are assigned per secret to
+`pegasus-prod-web-id-252ow37gij`.
+
+Ordered switch-over steps (on operator approval):
+
+1. **[Azure write]** Generate one distinct random bearer token (at least 32
+   bytes) per reader and store it enabled in `pegasusprodkv252ow37g` under
+   `whatsapp-reader-<id-with-hyphens>-token`. Record the secret version ids,
+   never the values.
+2. **[Azure write]** Grant `Key Vault Secrets User` to
+   `pegasus-prod-web-id-252ow37gij` at each secret's exact scope
+   (`<vaultId>/secrets/whatsapp-reader-<id-with-hyphens>-token`).
+3. **[Local azd config]** In the primary checkout, set the reader list (and own
+   numbers if configured):
+   `azd env set PEGASUS_WHATSAPP_READERS "cealex_may25,ce_lisa_oct2025" -e pegasus-prod`
+   (and optionally `azd env set PEGASUS_WHATSAPP_OWN_NUMBERS "<numbers>" -e pegasus-prod`).
+4. **[Read-only]** Run `pwsh ./scripts/Invoke-Release.ps1`. Confirm preflight
+   plans `-Provision`, validates each derived secret enabled with its
+   exact-scope grant on `pegasus-prod-web-id-252ow37gij`, and prints the
+   approval request.
+5. **[Azure write]** After operator approval, execute the release with
+   `-Provision`. Confirm `Invoke-ProductionSmoke.ps1` reads every
+   `WhatsApp__Readers__<id>__Token` reference back as `Resolved`.
+6. **[Production check]** Before touching any office PC:
+   - Open production **Administration › Configuration → WhatsApp** and confirm
+     **Automatic image intake** is unticked (if ticked, untick and save).
+   - Open **Administration › Health** and confirm each configured reader row
+     appears (*No recorded activity*).
+   - Call `GET https://pegasus-prod-web-252ow37gij.azurewebsites.net/api/whatsapp/state`
+     with each reader's bearer token and confirm `200` with an empty
+     `wantedChatIds` list.
+7. **[PC write]** Switch one office PC at a time (`CEALEX-MAY25`, then
+   `CE-LISA-OCT2025`) with the commands below. After each PC, read back
+   `sync.log`, production **Administration › Health** (row healthy, zero
+   decrypt failures), `/WhatsApp` chats populated, and **Image Intake** showing
+   no unwanted bursts.
+8. **[Docs]** Update [operations](operations.md) with the active production and
+   test-instance readers.
+
+#### Per-PC switch and rollback commands
+
+Each PC already holds its own DPAPI-protected `ear_keys.dpapi` for its signed-in
+Windows account; keep `ear_keys.dpapi` in place and do not re-run
+`capture-key`. The standard single-task path re-points `PegasusWhatsAppSync`
+after backing up the test-instance state into `backup-test`. (If a PC must keep
+a prepared disabled production task or run against both test and production at
+once, `WhatsAppSync.exe sync` accepts `--data-dir <dir>` with a copy of
+`ear_keys.dpapi` for the same Windows user, registered directly with
+`Register-ScheduledTask` rather than `Register-WhatsAppSyncTask.ps1`; running
+two readers doubles memory use to roughly 600 MiB.)
+
+Switch one PC to production (run as its signed-in Windows account; replace
+`<READER_TOKEN>` with that PC's production token, and omit the `Remove-Item`
+line only if starting from now without replaying the directory and last 14
+days):
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
+$bak = Join-Path $dir 'backup-test'
+Disable-ScheduledTask -TaskName PegasusWhatsAppSync
+Stop-ScheduledTask -TaskName PegasusWhatsAppSync
+Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $bak | Out-Null
+foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
+    if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) (Join-Path $bak $f) -Force }
+}
+Remove-Item (Join-Path $dir 'cursor.json.gz'), (Join-Path $dir 'pending-media.json') -Force -ErrorAction SilentlyContinue
+Set-Content -LiteralPath (Join-Path $dir 'bridge-token.txt') -Value '<READER_TOKEN>' -NoNewline -Encoding ascii
+& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/' -Start
+Enable-ScheduledTask -TaskName PegasusWhatsAppSync
+Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
+Test-Path (Join-Path $dir 'bridge-token.txt')
+Get-Content (Join-Path $dir 'sync.log') -Tail 25
+```
+
+Expect `bridge-token.txt` to read `False` within 60 seconds, the task `Running`,
+and `sync.log` reporting `200` against production.
+
+Roll one PC back to the test instance (`https://cemattypc-1.tail432b53.ts.net/`):
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Pegasus\WhatsApp"
+$bak = Join-Path $dir 'backup-test'
+Disable-ScheduledTask -TaskName PegasusWhatsAppSync
+Stop-ScheduledTask -TaskName PegasusWhatsAppSync
+Wait-Process -Name WhatsAppSync -Timeout 30 -ErrorAction SilentlyContinue
+foreach ($f in 'bridge-token.dpapi', 'cursor.json.gz', 'pending-media.json') {
+    if (Test-Path (Join-Path $bak $f)) { Copy-Item (Join-Path $bak $f) (Join-Path $dir $f) -Force }
+}
+& (Join-Path $dir 'app\Register-WhatsAppSyncTask.ps1') -Server 'https://cemattypc-1.tail432b53.ts.net/' -Start
+Enable-ScheduledTask -TaskName PegasusWhatsAppSync
+Get-ScheduledTask -TaskName PegasusWhatsAppSync | Select-Object TaskName, State, @{n='Args';e={$_.Actions.Arguments}}
+Get-Content (Join-Path $dir 'sync.log') -Tail 15
+```
+
+To switch production off again after rolling back the PCs, clear the input
+(`azd env set PEGASUS_WHATSAPP_READERS "" -e pegasus-prod`) and release with
+`-Provision`. The Web App drops `WhatsApp__Readers__*`, `/api/whatsapp` answers
+404 again, and rows already ingested remain stored.
 
 ### The reader on an office PC
 
@@ -1079,6 +1194,8 @@ running classifier to be `Resolved`.
 | `GLASS_REPAIR_PROFILE_ID` | The numeric repair-estimate profile new estimates start against; `4063` for the current account. No default. |
 | `EXPERIAN_BASE_URI`, `EXPERIAN_TOKEN_URI` | Experian's API root and OAuth2 token endpoint, HTTPS on an `experian.com` host, as Experian supplies them. No default. |
 | `PEGASUS_PHOTO_LINK_TEXT_FROM` | The SMS-enabled UK mobile number, in E.164, bought by hand on the `pegasus-prod-acs-` Communication Services resource; photo-link texts are sent from it. Empty (the default) leaves texting unavailable. |
+| `PEGASUS_WHATSAPP_READERS` | Comma-separated office PC WhatsApp reader ids (for example `cealex_may25,ce_lisa_oct2025`). Each id projects to `WhatsApp__Readers__<id>__Token` referencing Key Vault secret `whatsapp-reader-<id-with-hyphens>-token` on the Web App. Empty (the default) renders no reader settings, requires no Key Vault secrets and leaves WhatsApp off. |
+| `PEGASUS_WHATSAPP_OWN_NUMBERS` | Optional comma- or semicolon-separated Collision Engineers own phone numbers for WhatsApp, projected to `WhatsApp__OwnNumbers` on both Web and Worker. Default empty. |
 | `ANTHROPIC_API_KEY_SECRET_URI` | Versioned secret URI of the classifier's Anthropic key. The classifier identity reads it, and the Automation client secret, through grants at each secret's scope. No default. |
 
 Bicep gives the Web App the vault origin and the indexed certificate URI

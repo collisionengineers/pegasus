@@ -51,6 +51,10 @@ param glassRepairProfileId string
 param experianBaseUri string
 param experianTokenUri string
 param photoLinkTextFrom string = ''
+@description('Comma-separated WhatsApp reader ids (empty leaves WhatsApp off with zero settings rendered).')
+param whatsAppReaders string = ''
+@description('Optional comma- or semicolon-separated Collision Engineers own phone numbers for WhatsApp (Web and Worker).')
+param whatsAppOwnNumbers string = ''
 
 var suffix =take(uniqueString(subscription().subscriptionId, resourceGroup().id, 'prod'), 10)
 var prefix = 'pegasus-prod'
@@ -58,6 +62,14 @@ var telemetryDailyCapGb = json('0.5')
 var transportStorageName = 'pegtrans${suffix}'
 var custodyStorageName = 'pegcustody${suffix}'
 var keyVaultName = 'pegasusprodkv${take(suffix, 8)}'
+// Azure Key Vault secret names allow only [0-9a-zA-Z-] (no underscores), so
+// each reader id maps to whatsapp-reader-<id-with-hyphens>-token. Empty
+// whatsAppReaders renders nothing on Web.
+var rawWhatsAppReaderIds = split(trim(whatsAppReaders), ',')
+var whatsAppReaderEnvironment = [for id in rawWhatsAppReaderIds: {
+  name: 'WhatsApp__Readers__${trim(id)}__Token'
+  value: '@Microsoft.KeyVault(SecretUri=https://${keyVaultName}.vault.azure.net/secrets/whatsapp-reader-${replace(trim(id), '_', '-')}-token)'
+}]
 var documentIntelligenceName = '${prefix}-ocr-${suffix}'
 var communicationServicesName = '${prefix}-acs-${suffix}'
 var contributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')
@@ -534,7 +546,9 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'Experian__TokenUri', value: experianTokenUri }
       ], classifierActivation == 'approved' ? [
         { name: 'ClassifierSweep__ContainerUri', value: 'https://pegclass${suffix}.blob.core.windows.net/classifier-requests' }
-      ] : [], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
+      ] : [], empty(trim(whatsAppReaders)) ? [] : whatsAppReaderEnvironment, empty(trim(whatsAppOwnNumbers)) ? [] : [
+        { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }
+      ], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
     }
   }
   dependsOn: [webTelemetryPublisher, webIntakeQueueSender]
@@ -660,6 +674,7 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'Dvsa__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${dvsaClientSecretSecretUri})' }
         { name: 'Dvsa__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvsaApiKeySecretUri})' }
         { name: 'Dvsa__Scope', value: dvsaScope }
+        { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }
       ]
     }
   }
