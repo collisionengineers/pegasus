@@ -158,7 +158,15 @@ internal sealed class EfGuideValuationFetchLedger(
                 set => set
                     .SetProperty(item => item.ClaimToken, token)
                     .SetProperty(item => item.ClaimExpiresAtUtc, claimExpiresAtUtc)
-                    .SetProperty(item => item.ActorSubjectId, actor.SubjectId),
+                    // ActorSubjectId names who got the row's figures: keep the
+                    // previous actor while taking over an old Answered row, and
+                    // write the new actor only when the row is Asking or when
+                    // MarkAnsweredAsync commits new figures.
+                    .SetProperty(
+                        item => item.ActorSubjectId,
+                        item => item.State == GuideValuationFetchModelConfiguration.Asking
+                            ? actor.SubjectId
+                            : item.ActorSubjectId),
                 cancellationToken);
         return taken == 1 ? token : null;
     }
@@ -166,6 +174,7 @@ internal sealed class EfGuideValuationFetchLedger(
     public async Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,
@@ -174,6 +183,7 @@ internal sealed class EfGuideValuationFetchLedger(
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
+        ArgumentNullException.ThrowIfNull(actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         (key, var resolvedId) = await ResolveAsync(context, key, claimToken, cancellationToken);
         var marked = await Matching(context, key)
@@ -181,6 +191,7 @@ internal sealed class EfGuideValuationFetchLedger(
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(item => item.State, GuideValuationFetchModelConfiguration.Answered)
+                    .SetProperty(item => item.ActorSubjectId, actor.SubjectId)
                     .SetProperty(item => item.AnsweredAtUtc, nowUtc)
                     // An answered row holds no claim: it can be asked again.
                     .SetProperty(item => item.ClaimExpiresAtUtc, nowUtc)
@@ -263,7 +274,8 @@ internal sealed class EfGuideValuationFetchLedger(
                 && item.ActorSubjectId == actor.SubjectId
                 && item.State == GuideValuationFetchModelConfiguration.Answered
                 && item.RetailValue != null
-                && item.TradeValue != null)
+                && item.TradeValue != null
+                && !context.CaseValuations.Any(card => card.PricedAtFetchId == item.Id))
             .OrderByDescending(item => item.AnsweredAtUtc)
             .ThenByDescending(item => item.Id)
             .FirstOrDefaultAsync(cancellationToken);
@@ -272,10 +284,6 @@ internal sealed class EfGuideValuationFetchLedger(
             return null;
         }
 
-        var cardIds = await context.CaseValuations.AsNoTracking()
-            .Where(card => card.PricedAtFetchId == row.Id)
-            .Select(card => card.Id)
-            .ToListAsync(cancellationToken);
         return new GuideValuationAnswer(
             row.Id,
             Enum.Parse<ValuationSource>(row.Source),
@@ -286,7 +294,7 @@ internal sealed class EfGuideValuationFetchLedger(
             row.RetailValue,
             row.TradeValue,
             row.AnsweredAtUtc ?? DateTimeOffset.MinValue,
-            cardIds);
+            []);
     }
 
     /// <summary>

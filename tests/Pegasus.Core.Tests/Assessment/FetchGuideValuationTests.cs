@@ -1284,18 +1284,15 @@ public sealed class FetchGuideValuationTests
     }
 
     [Fact]
-    public async Task ACommittedAnswerWithFailedFollowUpRecordsTheStoredAnswerWithoutCallingProviderAgainEvenWhenFactsAndMonthChange()
+    public async Task ACommittedAnswerWithFailedFollowUpRecordsTheStoredAnswerWhenMileageAndMonthChange()
     {
         var caseId = Guid.NewGuid();
-        var clock = new FixedAutomaticClock(new DateTimeOffset(2031, 5, 31, 23, 55, 0, TimeSpan.Zero));
+        // 22:55 UTC on 31 May 2031 is 23:55 BST in London (May); ten minutes later is 00:05 on 1 June (June).
+        var clock = new FixedAutomaticClock(new DateTimeOffset(2031, 5, 31, 22, 55, 0, TimeSpan.Zero));
         var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
         var store = new RecordingAutomaticStore(Open());
         var ledger = new MemoryLedger();
-        // After the first ask, both the registration and mileage change (and the clock crosses into June).
-        var caseData = new RecordingCaseData(
-            Valued(caseId, "KY12CAB", 69000),
-            afterTheFirstRead: Valued(caseId, "KY12CAB", 69000),
-            afterTheSecondRead: Valued(caseId, "AB99XYZ", 74000));
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
         var runner = Automatic(
             provider,
             caseData,
@@ -1307,11 +1304,14 @@ public sealed class FetchGuideValuationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
         Assert.Equal(1, provider.Calls);
-        Assert.Single(ledger.Answered);
         Assert.Empty(store.Recorded);
+        var stored = Assert.Single(await ledger.AnswersAsync(caseId, default));
+        Assert.Equal("KY12CAB", stored.Registration);
+        Assert.Equal(69000, stored.Mileage);
+        Assert.Equal(new DateOnly(2031, 5, 1), stored.GuideMonth);
 
-        // Advance past midnight into June and past ClaimDuration: the retry records the first ask's
-        // already-paid May answer (tied to its fetch id) with zero second provider call.
+        // Change the mileage and cross midnight in London into June only after the first ask has thrown.
+        caseData.Current = Valued(caseId, "KY12CAB", 74000);
         clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
         var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
         Assert.Equal(AutomaticRequestOutcome.Recorded, second);
@@ -1320,7 +1320,46 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(17717m, recorded.Card.RetailValue);
         Assert.Equal(15600m, recorded.Card.TradeValue);
         Assert.Equal(new DateOnly(2031, 5, 1), recorded.Card.GuideMonth);
-        Assert.NotNull(recorded.Card.PricedAtFetchId);
+        Assert.Equal(stored.Id, recorded.Card.PricedAtFetchId);
+    }
+
+    [Fact]
+    public async Task ACommittedAnswerIsNotRecordedWhenRegistrationChangedBetweenAsks()
+    {
+        var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(new DateTimeOffset(2031, 5, 31, 22, 55, 0, TimeSpan.Zero));
+        var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
+        var store = new RecordingAutomaticStore(Open());
+        var ledger = new MemoryLedger();
+        var log = new RecordingAutomaticRequestLog();
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        var runner = Automatic(
+            provider,
+            caseData,
+            store,
+            schedule: new ThrowingSchedule(),
+            ledger: ledger,
+            clock: clock,
+            log: log);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+        Assert.Empty(store.Recorded);
+        var stored = Assert.Single(await ledger.AnswersAsync(caseId, default));
+        Assert.Equal("KY12CAB", stored.Registration);
+
+        // Correct the Case's registration after the first ask: the stored answer belongs to another vehicle,
+        // so the retry must not record it, must not ask again, and must end Unavailable with a log entry.
+        caseData.Current = Valued(caseId, "AB99XYZ", 69000);
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        Assert.Equal(1, provider.Calls);
+        Assert.Empty(store.Recorded);
+        Assert.Equal("complete:Unavailable", store.Steps[^1]);
+        var entry = Assert.Single(log.RegistrationChanges);
+        Assert.Equal((caseId, AutomaticRequestKind.GlassesValuation, "KY12CAB", (string?)"AB99XYZ"), entry);
     }
 
     [Fact]
@@ -1443,7 +1482,8 @@ public sealed class FetchGuideValuationTests
         bool enabled = true,
         IScheduleGuideValuationReport? schedule = null,
         MemoryLedger? ledger = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        IAutomaticRequestLog? log = null)
     {
         var activeLedger = ledger ?? new MemoryLedger();
         return AutomaticRequestDoubles.Runner(
@@ -1453,7 +1493,8 @@ public sealed class FetchGuideValuationTests
             Now,
             enabled,
             clock: clock,
-            ledger: activeLedger);
+            ledger: activeLedger,
+            log: log);
     }
 
     private static FetchGuideValuation Fetch(
@@ -1626,13 +1667,19 @@ public sealed class FetchGuideValuationTests
                 return Task.FromResult<string?>(null);
             }
 
-            _rows[index] = row with { ActorSubjectId = actor.SubjectId, Token = token, Expires = claimExpiresAtUtc };
+            _rows[index] = row with
+            {
+                ActorSubjectId = row.Answered ? row.ActorSubjectId : actor.SubjectId,
+                Token = token,
+                Expires = claimExpiresAtUtc,
+            };
             return Task.FromResult<string?>(token);
         }
 
         public Task<Guid?> MarkAnsweredAsync(
             GuideValuationFetchKey key,
             string claimToken,
+            ActionActor actor,
             decimal retailValue,
             decimal tradeValue,
             DateOnly quotedMonth,
@@ -1649,6 +1696,7 @@ public sealed class FetchGuideValuationTests
             {
                 var row = _rows[index] with
                 {
+                    ActorSubjectId = actor.SubjectId,
                     Answered = true,
                     Expires = nowUtc,
                     Retail = retailValue,
@@ -1713,7 +1761,8 @@ public sealed class FetchGuideValuationTests
                     && item.Trade is not null
                     && item.Key.CaseId == caseId
                     && item.Key.Source == source
-                    && string.Equals(item.ActorSubjectId, actor.SubjectId, StringComparison.Ordinal))
+                    && string.Equals(item.ActorSubjectId, actor.SubjectId, StringComparison.Ordinal)
+                    && _cards.Values.All(card => card.Answer != item.Id))
                 .OrderByDescending(item => item.Order)
                 .FirstOrDefault();
             return Task.FromResult<GuideValuationAnswer?>(row is null
@@ -1801,6 +1850,18 @@ public sealed class FetchGuideValuationTests
         }
     }
 
+    private sealed class RecordingAutomaticRequestLog : IAutomaticRequestLog
+    {
+        public List<(Guid CaseId, AutomaticRequestKind Kind, string StoredRegistration, string? CurrentRegistration)> RegistrationChanges { get; } = [];
+
+        public void StoredAnswerRegistrationChanged(
+            Guid caseId,
+            AutomaticRequestKind kind,
+            string storedRegistration,
+            string? currentRegistration) =>
+            RegistrationChanges.Add((caseId, kind, storedRegistration, currentRegistration));
+    }
+
     private sealed class RecordingCaseData(
         CaseDataProjection? data = null,
         CaseDataProjection? afterTheFirstRead = null,
@@ -1808,6 +1869,8 @@ public sealed class FetchGuideValuationTests
         int? failOnRead = null,
         Exception? readFailure = null) : ICaseDataQueries
     {
+        public CaseDataProjection? Current { get; set; } = data;
+
         public int Reads { get; private set; }
 
         public List<CaseWorkSelector> Selectors { get; } = [];
@@ -1824,7 +1887,7 @@ public sealed class FetchGuideValuationTests
             return Task.FromResult(
                 Reads > 2 && afterTheSecondRead is not null ? afterTheSecondRead
                 : Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead
-                : data);
+                : Current);
         }
 
         public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(

@@ -499,6 +499,23 @@ public static class AutomaticRequestPolicy
 /// whatever the last ask answers settles the request, and any later ask is
 /// staff-started.
 /// </summary>
+/// <summary>Structured log sink for automatic request decisions taken in Core.</summary>
+public interface IAutomaticRequestLog
+{
+    void StoredAnswerRegistrationChanged(
+        Guid caseId,
+        AutomaticRequestKind kind,
+        string storedRegistration,
+        string? currentRegistration);
+}
+
+/// <summary>
+/// Runs one automatic request: settles it unasked when its switch is off, its
+/// source is not connected, or the Case no longer needs it; defers while the
+/// Case is edited or still waiting for its facts; otherwise asks once (twice
+/// for Glass's when it could not answer, or once more on an unexpected
+/// valuation failure) and settles the request on what came back.
+/// </summary>
 public sealed class RunAutomaticRequest(
     IFetchGuideValuation fetch,
     IGuideValuationFetchLedger ledger,
@@ -507,7 +524,8 @@ public sealed class RunAutomaticRequest(
     ICaseDataQueries caseData,
     IAutomaticRequestStore store,
     IAutomaticRequestControl control,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IAutomaticRequestLog? log = null)
 {
     /// <summary>How many requests one pass reads.</summary>
     public const int BatchSize = 10;
@@ -524,6 +542,7 @@ public sealed class RunAutomaticRequest(
         control ?? throw new ArgumentNullException(nameof(control));
     private readonly TimeProvider _timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly IAutomaticRequestLog? _log = log;
 
     public Task<int> RecoverStaleProcessingAsync(CancellationToken cancellationToken)
     {
@@ -572,8 +591,8 @@ public sealed class RunAutomaticRequest(
 
         // If this is a retry/recovered valuation pass and the first ask already
         // committed a paid answer to the fetch ledger, reuse that stored answer
-        // directly (even if the month, registration or mileage changed since)
-        // rather than recomputing a key or asking the provider again.
+        // directly when the vehicle registration still matches (even if the
+        // month or mileage changed since) rather than asking the provider again.
         GuideValuationAnswer? storedAnswer = null;
         if (target.AskedBefore && source is { } retrySource)
         {
@@ -630,18 +649,39 @@ public sealed class RunAutomaticRequest(
                     cancellationToken);
             }
 
+            // Beginning pinned the work the request is for, which is not always the
+            // one readiness was read on: read its current facts now.
+            var begunData = await _caseData.GetAsync(
+                request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
+
             if (storedAnswer is { RetailValue: { } storedRetail, TradeValue: { } storedTrade })
             {
+                var currentRegistration = AcceptedRegistration(begunData);
+                var storedRegistration = GuideValuationFetchPolicy.NormalizeRegistration(storedAnswer.Registration);
+                if (!string.Equals(storedRegistration, currentRegistration, StringComparison.Ordinal))
+                {
+                    // The stored answer was asked for a different vehicle: do not
+                    // put it on the card and do not ask the provider again; staff
+                    // ask for the corrected vehicle as they do today.
+                    _log?.StoredAnswerRegistrationChanged(
+                        request.CaseId,
+                        request.Kind,
+                        storedRegistration,
+                        currentRegistration);
+                    return await CompleteBegunAsync(
+                        request,
+                        claim,
+                        AutomaticRequestOutcome.Unavailable,
+                        null,
+                        CancellationToken.None);
+                }
+
                 outcome = await RecordStoredAnswerAsync(
                     request, claim, valuationSource, storedAnswer.Id, storedRetail, storedTrade, storedAnswer.GuideMonth);
                 notValuedReason = null;
             }
             else
             {
-                // Beginning pinned the work the request is for, which is not always the
-                // one readiness was read on: its own facts decide whether it can be asked.
-                var begunData = await _caseData.GetAsync(
-                    request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
                 if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
                 {
                     // The request has no accepted facts on its pinned work, so settle
@@ -711,6 +751,15 @@ public sealed class RunAutomaticRequest(
     /// <summary>The selector of a work of the Case: the primary work's id is the Case's.</summary>
     private static CaseWorkSelector WorkSelectorOf(Guid caseId, Guid workId) =>
         workId == caseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current;
+
+    private static string? AcceptedRegistration(CaseDataProjection? data)
+    {
+        var field = data?.Vehicle.Registration;
+        var value = (field?.Confirmed ?? field?.Fact)?.Value;
+        return string.IsNullOrWhiteSpace(value)
+            ? null
+            : GuideValuationFetchPolicy.NormalizeRegistration(value);
+    }
 
     private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,

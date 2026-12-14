@@ -217,6 +217,7 @@ public interface IGuideValuationFetchLedger
     Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,
@@ -279,11 +280,14 @@ public static class GuideValuationFetchPolicy
             caseId,
             source,
             LedgerMonth(source, guideMonth, today),
-            string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
-                .ToUpperInvariant(),
+            NormalizeRegistration(registration),
             mileage,
             mileageUnit?.Trim() ?? string.Empty));
     }
+
+    internal static string NormalizeRegistration(string registration) =>
+        string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
+            .ToUpperInvariant();
 
     /// <summary>
     /// The month an ask is kept under: a later month is valued today and filled
@@ -482,7 +486,7 @@ public sealed class FetchGuideValuation(
 
         // The figures are the paid answer; whatever follows, the ask is used.
         var answerId = await _ledger.MarkAnsweredAsync(
-            key, claim, quote.RetailValue, quote.TradeValue, quote.GuideMonth,
+            key, claim, request.Actor, quote.RetailValue, quote.TradeValue, quote.GuideMonth,
             _timeProvider.GetUtcNow(), CancellationToken.None);
         quote = quote with { AnswerId = answerId };
 

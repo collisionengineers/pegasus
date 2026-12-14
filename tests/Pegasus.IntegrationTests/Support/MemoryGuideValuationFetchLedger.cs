@@ -37,6 +37,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
     public Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,

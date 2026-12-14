@@ -26,7 +26,8 @@ internal static class AutomaticRequestDoubles
         RunVehicleHistoryCheck? historyCheck = null,
         ScriptedCaseLeases? leases = null,
         TimeProvider? clock = null,
-        IGuideValuationFetchLedger? ledger = null) =>
+        IGuideValuationFetchLedger? ledger = null,
+        IAutomaticRequestLog? log = null) =>
         new(
             fetch,
             ledger ?? new EmptyGuideValuationFetchLedger(),
@@ -37,7 +38,8 @@ internal static class AutomaticRequestDoubles
             caseData,
             store,
             new FixedAutomaticSwitch(enabled),
-            clock ?? new FixedAutomaticClock(now));
+            clock ?? new FixedAutomaticClock(now),
+            log);
 
     public static AutomaticRequestTarget Open() =>
         new(IsOpen: true, HoldsAnswer: false, EditLeaseExpiresAtUtc: null, AcceptsAssessment: true);
@@ -340,6 +342,7 @@ internal sealed class EmptyGuideValuationFetchLedger : IGuideValuationFetchLedge
     public Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        ActionActor actor,
         decimal retailValue,
         decimal tradeValue,
         DateOnly quotedMonth,

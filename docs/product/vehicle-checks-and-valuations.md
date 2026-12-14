@@ -773,7 +773,11 @@ beside the automatic lookup: one per source per Case, ever.
   once more, then end", operator, 11 December 2026): if the first ask already
   committed its paid answer to the fetch ledger, the retry records that stored
   answer on the card under the facts it was asked with and makes no second call
-  (even if the month, registration or mileage changed in between); otherwise an
+  when the vehicle registration still matches (even if the month or mileage
+  changed in between); if the Case's registration changed since the first ask,
+  that stored answer is not put on the card, nobody is asked again, and the
+  request settles as unavailable so staff can ask for the corrected vehicle as
+  today; otherwise an
   in-process unexpected failure waits the ten-minute claim duration before
   asking again so any live asking claim has lapsed, and a second failure or
   restart settles it as unavailable with no third ask. Any legacy processing

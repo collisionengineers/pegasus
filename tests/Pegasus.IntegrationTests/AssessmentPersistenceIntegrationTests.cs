@@ -2141,7 +2141,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await ledger.ReleaseAsync(key, claim!, CancellationToken.None);
         var second = await ledger.TryClaimAsync(key, actor, now, expires, CancellationToken.None);
         Assert.NotNull(second);
-        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
+        await ledger.MarkAnsweredAsync(key, second, actor, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
         await ledger.ReleaseAsync(key, second, CancellationToken.None);
         Assert.Null(await ledger.TryClaimAsync(key, actor, now.AddHours(1), now.AddHours(2), CancellationToken.None));
 
@@ -2185,7 +2185,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             if (claim is not null)
             {
                 Assert.NotNull(
-                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
+                    await ledger.MarkAnsweredAsync(key, claim, actor, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
             }
 
             return claim;
@@ -2329,7 +2329,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         // The guide quoted a later month for Glass's; CAP quotes the month it was asked in.
         var quotedMonth = DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture);
         var answer = await ledger.MarkAnsweredAsync(
-            key, claim!, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
+            key, claim!, harness.EngineerActor, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
         Assert.NotNull(answer);
 
         // The card the save writes names the answer it was priced from, in the
@@ -2375,7 +2375,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var claim = await ledger.TryClaimAsync(
             key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
         var april = await ledger.MarkAnsweredAsync(
-            key, claim!, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
+            key, claim!, harness.EngineerActor, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
@@ -2424,7 +2424,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
             return claim is null
                 ? null
-                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
+                : await ledger.MarkAnsweredAsync(key, claim, actor, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
         }
 
         var answerA = await AskAsync(a, 17_000m, 0);
@@ -2680,7 +2680,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var month = new DateOnly(2031, 5, 1);
         var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
         var claim = await ledger.TryClaimAsync(key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
-        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
+        var answerId = await ledger.MarkAnsweredAsync(key, claim!, harness.EngineerActor, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
@@ -3408,7 +3408,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         // Late Attempt 1 cannot mark the ledger answered, cannot record a card, and cannot transition the row.
         Assert.Null(await ledger.MarkAnsweredAsync(
-            key, firstFetchToken!, 16_000m, 14_000m, month, retryDue, CancellationToken.None));
+            key, firstFetchToken!, actor, 16_000m, 14_000m, month, retryDue, CancellationToken.None));
         var staleCard = new ValuationDetails(
             ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 16_000m, 14_000m, month);
         Assert.False(await store.RecordAutomaticAsync(
@@ -3420,7 +3420,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         // Attempt 2 commits its answer, records the one card, and settles cleanly.
         var secondAnswerId = await ledger.MarkAnsweredAsync(
-            key, secondFetchToken!, 17_500m, 15_500m, month, retryDue, CancellationToken.None);
+            key, secondFetchToken!, actor, 17_500m, 15_500m, month, retryDue, CancellationToken.None);
         Assert.NotNull(secondAnswerId);
         var freshCard = new ValuationDetails(
             ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 45), null, 17_500m, 15_500m, month, secondAnswerId);
@@ -3450,11 +3450,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         var autoKey = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, may, "AB12CDE", 42_000, "miles");
         var autoToken = await ledger.TryClaimAsync(autoKey, autoActor, now, now.AddMinutes(10), CancellationToken.None);
-        var autoAnswerId = await ledger.MarkAnsweredAsync(autoKey, autoToken!, 17_000m, 15_000m, may, now, CancellationToken.None);
+        var autoAnswerId = await ledger.MarkAnsweredAsync(autoKey, autoToken!, autoActor, 17_000m, 15_000m, may, now, CancellationToken.None);
 
         var staffKey = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, june, "ZZ99YYY", 50_000, "miles");
         var staffToken = await ledger.TryClaimAsync(staffKey, harness.EngineerActor, now.AddMinutes(1), now.AddMinutes(11), CancellationToken.None);
-        Assert.NotNull(await ledger.MarkAnsweredAsync(staffKey, staffToken!, 19_000m, 17_000m, june, now.AddMinutes(1), CancellationToken.None));
+        Assert.NotNull(await ledger.MarkAnsweredAsync(staffKey, staffToken!, harness.EngineerActor, 19_000m, 17_000m, june, now.AddMinutes(1), CancellationToken.None));
 
         var found = await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None);
         Assert.NotNull(found);
@@ -3464,6 +3464,61 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.Equal(15_000m, found.TradeValue);
         Assert.Null(await ledger.FindLatestAnswerByActorAsync(
             caseId, ValuationSource.Brego, AutomaticRequestPolicy.Actor(AutomaticRequestKind.BregoValuation), CancellationToken.None));
+
+        // Once a CaseValuations card records that fetch answer, FindLatestAnswerByActorAsync skips it.
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var card = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 15_000m, may, autoAnswerId);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, caseId, autoActor, "find-by-actor-recorded-card", card, now.AddMinutes(2), null, CancellationToken.None));
+        Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TakeoverAndReleaseOfAnAnsweredRowDoesNotAttributeItsFiguresToTheAutomaticActor()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-takeover-release-case");
+        var caseId = accepted.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var autoActor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+        var now = harness.Clock.GetUtcNow();
+        var may = new DateOnly(2031, 5, 1);
+
+        // Staff asks at mileage A, then asks at mileage B and saves card B so row A can be taken over.
+        var keyA = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, may, "AB12CDE", 42_000, "miles");
+        var tokenA = await ledger.TryClaimAsync(keyA, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(await ledger.MarkAnsweredAsync(keyA, tokenA!, harness.EngineerActor, 17_000m, 15_000m, may, now, CancellationToken.None));
+
+        var keyB = keyA with { Mileage = 43_000 };
+        var tokenB = await ledger.TryClaimAsync(keyB, harness.EngineerActor, now.AddMinutes(1), now.AddMinutes(11), CancellationToken.None);
+        var answerB = await ledger.MarkAnsweredAsync(keyB, tokenB!, harness.EngineerActor, 16_500m, 14_500m, may, now.AddMinutes(1), CancellationToken.None);
+        Assert.NotNull(answerB);
+        var cardB = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 31), null, 16_500m, 14_500m, may, answerB);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, caseId, harness.EngineerActor, "takeover-release-card-b", cardB, now.AddMinutes(1), null, CancellationToken.None));
+
+        // Automatic actor takes over the old answered row A, then releases when the provider is down.
+        var takeoverAt = now.AddMinutes(2);
+        var takeoverToken = await ledger.TryClaimAsync(keyA, autoActor, takeoverAt, takeoverAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(takeoverToken);
+        await ledger.ReleaseAsync(keyA, takeoverToken!, CancellationToken.None);
+
+        // Row A's old staff figures must never be attributed to the automatic actor.
+        Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
+
+        // Once the automatic actor takes over and commits new figures, MarkAnsweredAsync attributes the row to it.
+        var answeredAt = now.AddMinutes(3);
+        var secondTakeover = await ledger.TryClaimAsync(keyA, autoActor, answeredAt, answeredAt.AddMinutes(10), CancellationToken.None);
+        Assert.NotNull(secondTakeover);
+        var autoAnswerId = await ledger.MarkAnsweredAsync(keyA, secondTakeover!, autoActor, 17_250m, 15_250m, may, answeredAt, CancellationToken.None);
+        Assert.NotNull(autoAnswerId);
+        var attributed = await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None);
+        Assert.NotNull(attributed);
+        Assert.Equal(autoAnswerId, attributed!.Id);
+        Assert.Equal(17_250m, attributed.RetailValue);
     }
 
     [Fact]
