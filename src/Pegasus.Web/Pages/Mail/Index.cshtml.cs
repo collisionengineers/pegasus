@@ -100,7 +100,7 @@ public sealed class IndexModel(
 
     public MailFolderScope Folder { get; private set; } = MailFolderScope.Inbox;
 
-    /// <summary>The Dismissed scope: dismissed messages appear there and nowhere else.</summary>
+    /// <summary>The Dismissed scope: dismissed messages appear there, for 30 days unless searched for, and in no other scope.</summary>
     public bool Dismissed { get; private set; }
 
     public bool OldestFirst { get; private set; }

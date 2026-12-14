@@ -30,7 +30,8 @@ public enum MailFolderScope
 /// <paramref name="MailboxId"/> is the default all-mailboxes view.
 /// <paramref name="UnreadOnly"/> is the Unread scope; <paramref name="OldestFirst"/>
 /// is the list's sort toggle (newest first by default). <paramref name="DismissedOnly"/>
-/// is the Dismissed scope: dismissed messages appear there and nowhere else.
+/// is the Dismissed scope: dismissed messages appear there, for 30 days from
+/// dismissal unless searched for, and in no other scope.
 /// <paramref name="NoCaseFound"/> is the No Case Found scope, received mail with
 /// no linked Case that is not decided to be a Pre-Pegasus case.
 /// <paramref name="PrincipalCode"/> narrows to one Principal, the route

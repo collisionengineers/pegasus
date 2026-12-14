@@ -463,7 +463,9 @@ that page, the dialog offers no Link, Change or Unlink for it.
 
 Dismiss hides a received message in Pegasus: it leaves the other Inbox scopes
 and appears under Dismissed for 30 days from dismissal. A search in Dismissed
-finds dismissed messages of any age. The message, evidence, associations and
+finds dismissed messages of any age; a mailbox or Principal filter is not a
+search and keeps the 30 days. The Automation's mail list follows the same 30
+days and reads an older message by its id. The message, evidence, associations and
 history stay retained, and a linked message remains on its Case. Restore brings
 it back; a later dismissal starts a new 30-day period. The period matches the
 bell notifications' retention.
