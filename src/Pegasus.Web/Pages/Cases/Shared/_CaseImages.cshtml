@@ -218,7 +218,7 @@
                data-thumb="@thumbnailHref"
                data-tag="@firstTag?.Name"
                data-evidence-occurrence="@occurrence.Id"
-               data-evidence-preparation-occurrence="@(mayCrop ? occurrence.Id.ToString() : null)">
+               @(mayCrop ? Html.Raw($"data-evidence-preparation-occurrence=\"{occurrence.Id:D}\"") : null)>
                 <img src="@thumbnailHref" alt="@version.FileName" loading="lazy" data-gallery-image />
                 @if (firstTag is not null)
                 {

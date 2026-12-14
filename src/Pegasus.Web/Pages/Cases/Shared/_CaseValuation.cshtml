@@ -293,13 +293,18 @@
                         <div class="notice notice--info valuation-card-note" data-valuation-needs-retail hidden>@ValuationLabels.UseNeedsRetail</div>
                     </div>
                 }
+                @* Razor writes a data- attribute even for a null value (#2479):
+                   an earlier AI research card (row > 0) stays a card of its own
+                   outside the Manual / AI switch, so omit data-valuation-research-side
+                   instead of passing null (which the switch's script would hide on both
+                   sides), and omit data-valuation-pending when no job is running. *@
                 <div class="valuation-card valuation-card--research @(selected ? "sel" : null) @(pending is null ? null : "is-pending")"
                      tabindex="@(usable ? "0" : null)"
-                     data-valuation-pending="@pending?.JobId"
+                     @(pending is not null ? Html.Raw($"data-valuation-pending=\"{pending.JobId:D}\"") : null)
                      data-valuation-card="@(valuation?.ValuationId.ToString("D") ?? researchSlug)"
                      data-valuation-source-card="@ValuationSource.AiMarketResearch"
                      data-retail="@Figure(retail)"
-                     data-valuation-research-side="@(row == 0 ? "ai" : null)">
+                     @(row == 0 ? Html.Raw("data-valuation-research-side=\"ai\"") : null)>
                     @if (asks)
                     {
                         @* The research form carries the month, the lease, the
