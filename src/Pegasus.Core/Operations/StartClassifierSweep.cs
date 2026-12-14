@@ -23,8 +23,15 @@ public sealed class StartClassifierSweep(IClassifierSweepStarter starter, IClass
     {
         ArgumentNullException.ThrowIfNull(actor);
         StaffAuthorization.Require(actor, StaffAccessRight.ManageStaffAccounts);
-        var result = await starter.StartAsync(actor.SubjectId, clock.GetUtcNow(), cancellationToken);
-        log.Requested(actor.SubjectId, result);
-        return result;
+        var result = ClassifierSweepStartResult.Failed;
+        try
+        {
+            result = await starter.StartAsync(actor.SubjectId, clock.GetUtcNow(), cancellationToken);
+            return result;
+        }
+        finally
+        {
+            log.Requested(actor.SubjectId, result);
+        }
     }
 }

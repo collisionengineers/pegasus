@@ -27,12 +27,25 @@ public sealed class ClassifierRunsTests
         Assert.Equal(ClassifierSweepStartResult.AlreadyRequested, starter.Result);
     }
 
+    [Fact]
+    public async Task ACanceledRequestStillLogsTheAttempt()
+    {
+        var starter = new SweepStarter { Cancel = true };
+        var useCase = new StartClassifierSweep(starter, starter, TimeProvider.System);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => useCase.ExecuteAsync(administrator, CancellationToken.None));
+        Assert.Equal(administrator.SubjectId, starter.Actor);
+        Assert.Equal(ClassifierSweepStartResult.Failed, starter.Result);
+    }
+
     private sealed class SweepStarter : IClassifierSweepStarter, IClassifierSweepLog
     {
         public bool IsConfigured => true;
+        public bool Cancel { get; init; }
         public string? Actor { get; private set; }
         public ClassifierSweepStartResult Result { get; private set; }
-        public Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken) => Task.FromResult(ClassifierSweepStartResult.AlreadyRequested);
+        public Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken) =>
+            Cancel ? throw new OperationCanceledException() : Task.FromResult(ClassifierSweepStartResult.AlreadyRequested);
         public void Requested(string actor, ClassifierSweepStartResult result) { Actor = actor; Result = result; }
     }
 

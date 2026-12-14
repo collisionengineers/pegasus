@@ -13,6 +13,6 @@ app.timer("classify", {
     await handleTick(new Date(), interval, marker, async () => {
       const summary = await runClassifier(log);
       context.log("run complete", summary);
-    }, log);
+    }, (message, properties) => context.error(message, properties ?? {}));
   },
 });
