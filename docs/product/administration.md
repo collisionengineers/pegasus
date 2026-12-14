@@ -431,6 +431,9 @@ run's show the subject and the sender. The page is "Mail classifier", with
 the sections "Health" and "Runs"; its other words are the classifier-runs
 labels in the code, which are the mail classifier's for a WhatsApp run too.
 
+- Administrators can request a whole mail classifier sweep on production;
+  the hosted test instance has no manual start control because its classifier
+  runs locally without reading the request container.
 - Production shows its own runs. The hosted test instance shows its own
   and, where given the read, production's (read when the page opens, never
   kept), each marked Live or Test, with an Environment filter. Without the
@@ -594,7 +597,9 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
   paired standalone Audit); each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit
-  work's row, so a total counts each Case once.
+  work's row, so a total counts each Case once. **Notes** counts the
+  entries on the [Case's Notes tab](case-workspace.md#notes), including
+  notes read through from Vehicle images and Unidentified.
 - **N/A** means the column does not apply; blank means nothing is recorded
   yet. **Original firm** and **Original outcome** are the reviewed report's
   (the third-party assessor and original outcome on a standalone Audit's

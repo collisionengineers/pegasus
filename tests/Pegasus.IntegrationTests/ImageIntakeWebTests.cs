@@ -424,6 +424,10 @@ public sealed class ImageIntakeWebTests
             var open = Assert.IsType<Pegasus.Core.Intake.Unidentified.UnidentifiedItem>(item);
             Assert.Equal(Pegasus.Core.Intake.Unidentified.UnidentifiedState.Open, open.State);
             unidentifiedId = open.Id;
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await scope.ServiceProvider.GetRequiredService<IIntakeRecordTimelineStore>().AddAsync(
+                new(IntakeRecord.Unidentified(open.Id), actor, "before-register", "Both photographs came from the garage."),
+                IntakeWebApplicationFactory.FixedUtcNow, CancellationToken.None);
         }
 
         var detailsBefore = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{unidentifiedId:D}");
@@ -481,6 +485,12 @@ public sealed class ImageIntakeWebTests
                 Pegasus.Core.Intake.Unidentified.UnidentifiedResolutionTargetKind.ImageIntake,
                 item.ResolutionTargetKind);
             Assert.Equal(recordId.ToString("N"), item.ResolutionTargetId);
+            var sourceNotes = await scope.ServiceProvider.GetRequiredService<IIntakeRecordTimelineStore>()
+                .ListNotesAsync(IntakeRecord.VehicleImages(recordId), 1, CancellationToken.None);
+            var note = Assert.Single(sourceNotes.Items);
+            Assert.Equal(unidentifiedId, note.UnidentifiedItemId);
+            Assert.Equal(item.Reference, note.UnidentifiedReference);
+            Assert.Equal("Both photographs came from the garage.", note.Reason);
         }
 
         var search = await IntakeWebDriver.GetHtmlAsync(client, "/Search?registration=AB12CDE&kind=images");

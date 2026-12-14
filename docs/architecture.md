@@ -28,7 +28,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 | --- | --- | --- | --- |
 | Web | `src/Pegasus.Web` | App Service Web App, Linux, .NET 10, one instance on a Basic B2 plan | Staff UI, Automation MCP and its OAuth server, Principal API, photo capture surface, Graph webhook, mail send, report rendering, guide valuations, Experian and Glass's work |
 | Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and three one-minute timers: pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, Sent-evidence polling |
-| Classifier agent | `src/pegasus-classifier-agent` | Functions Flex Consumption on its own plan, Node 22, one instance | Every 15 minutes classifies and links mail that is Unclassified or has no Case, by calling `/mcp` as the Automation client; a dry-run setting makes it change no mail (its run is still recorded) |
+| Classifier agent | `src/pegasus-classifier-agent` | Functions Flex Consumption on its own plan, Node 22, one timer function | Checks for requests every minute and sweeps every 15 minutes or on an Administrator request, classifying and linking mail that is Unclassified or has no Case by calling `/mcp` as the Automation client; a dry-run setting makes it change no mail (its run is still recorded) |
 
 ### Azure resources
 
@@ -57,6 +57,10 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   and release rehearsal run: a `DevelopmentOffline` run on one
   operator-owned Linux/WSL machine, reached over Tailscale, with opt-in live
   integrations ([skill](../.agents/skills/pegasus-test-instance/SKILL.md)).
+  Whenever the Web runs under the `DevelopmentOffline` profile it shows a
+  persistent top **TEST ENVIRONMENT** banner on staff and sign-in pages (above
+  the Case image viewer and full-screen expanded panels, hidden in print, and
+  omitted from the customer photo capture pages); `Production` renders none.
 - **Local development.** The same profile on Azurite and SQL Server
   (LocalDB on Windows, a container on Linux) ([runbook](runbook.md)).
 - **External services.** Microsoft Graph, Box, DVLA and DVSA, Glass's,
@@ -86,7 +90,7 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   Web's hosted provider and automatic-request work).
 - `src/Pegasus.Worker`: the Functions composition root and the five
   functions; a trigger calls a Core use case and holds no rule.
-- `src/pegasus-classifier-agent`: the timer entry, the agent run over
+- `src/pegasus-classifier-agent`: the timer entry and request-marker check, the agent run over
   Pegasus's MCP tools, its `reviewed` and `runs` stores, and a replay
   harness over a fixture.
 - `tests/`: `Pegasus.Core.Tests` (policy, no database),

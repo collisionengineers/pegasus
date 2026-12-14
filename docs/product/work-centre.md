@@ -22,7 +22,12 @@ Administration rail item is limited to Administrators.
 ## The shell
 
 Every signed-in staff page renders one shell: a rail, a utility bar and the
-page. A scheduled maintenance shutdown shows a dismissible warning with time
+page. When the application runs under the `DevelopmentOffline` runtime profile,
+a thin amber band reading **TEST ENVIRONMENT** stays pinned across the top of
+the shell, the sign-in and navless pages, and the pop-out Case images window —
+remaining visible above the Case image viewer and the full-screen expanded
+estimate, hidden in print, and absent from the customer photo capture pages;
+production renders nothing in its place. A scheduled maintenance shutdown shows a dismissible warning with time
 left. The next scheduled warning appears again; after the shutdown time the
 warning is absent. There is no working set of open records and no strip of record tabs;
 Search and the command palette are how staff get back to a record.
@@ -443,7 +448,8 @@ the open row.
   reopened to Not ready.
 - **Unassigned Images** has three toggle buttons. **Identified** (the default)
   lists the vehicle-images records still awaiting an instruction;
-  **Unidentified** (`&show=unidentified`) the open Unidentified items;
+  **Unidentified** (`&show=unidentified`) the open Unidentified items; its
+  button shows their count, including zero;
   **Closed items** (`&show=closed`) the closed ones, each reading "Closed ·
   reason". Its count is the identified records plus the open Unidentified
   items. Identified and Unidentified list newest first, and a link to an

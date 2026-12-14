@@ -38,16 +38,16 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var hasAfter = after is not null;
         var afterAt = after?.TimestampUtc ?? DateTimeOffset.MinValue;
         var afterId = after?.MessageId ?? Guid.Empty;
-        var rows = await NeverLinked(context)
+        return await NeverLinked(context)
             .Where(message => !hasAfter
                     || message.TimestampUtc > afterAt
                     || (message.TimestampUtc == afterAt && message.Id.CompareTo(afterId) > 0))
             .OrderBy(message => message.TimestampUtc)
             .ThenBy(message => message.Id)
             .Take(maximum)
-            .Select(message => new { message.TimestampUtc, message.Id })
-            .ToListAsync(cancellationToken);
-        return [.. rows.Select(row => new WhatsAppAssociationPosition(row.TimestampUtc, row.Id))];
+            .Select(message => new WhatsAppAssociationPosition(message.TimestampUtc, message.Id,
+                message.TriageDisposition != EfWhatsAppStore.UndecidedDisposition, message.ChatId))
+            .ToArrayAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<WhatsAppAssociationPosition>> ListRetainedSinceAsync(
@@ -62,14 +62,14 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             query = query.Where(message => message.RetainedAtUtc >= since);
         }
 
-        var rows = await query
+        return await query
             .OrderByDescending(message => message.RetainedAtUtc)
             .ThenByDescending(message => message.TimestampUtc)
             .ThenByDescending(message => message.Id)
             .Take(maximum)
-            .Select(message => new { message.TimestampUtc, message.Id })
-            .ToListAsync(cancellationToken);
-        return [.. rows.Select(row => new WhatsAppAssociationPosition(row.TimestampUtc, row.Id))];
+            .Select(message => new WhatsAppAssociationPosition(message.TimestampUtc, message.Id,
+                message.TriageDisposition != EfWhatsAppStore.UndecidedDisposition, message.ChatId))
+            .ToArrayAsync(cancellationToken);
     }
 
     public async Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(
@@ -123,7 +123,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             // A guarded staff/Automation command asks the same question while
             // holding this message. There was no preceding sweep page for it.
             var windows = await CompletedWindowsAsync(context,
-                context.Set<RetainedWhatsAppMessageEntity>().Where(row => row.Id == messageId), cancellationToken);
+                context.Set<RetainedWhatsAppMessageEntity>().Where(row => row.Id == messageId),
+                message.TimestampUtc, cancellationToken);
             var evidence = MergeEvidence(message.Id, message.ChatId, message.TimestampUtc,
                 message.IntakeReceiptId, windows);
             if (evidence is not null)
@@ -213,49 +214,88 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             []);
     }
 
-    private sealed record MergeWindow(Guid CaseId, IntakeChatWindow Chat, HashSet<Guid> Receipts);
+    internal sealed record MergeWindow(Guid CaseId, IntakeChatWindow Chat, HashSet<Guid> Receipts);
 
-    /// <summary>The merge owns the transaction and the destination Case lock.</summary>
-    internal static async Task LinkAtMergeAsync(
+    internal sealed record MergeCorrespondence(Guid[] MessageIds, MergeWindow Current, MergeWindow[] Earlier);
+
+    /// <summary>
+    /// Discover the burst, its neighbours and competing windows before the
+    /// merge takes any serializable locks. This read grants no right to link.
+    /// </summary>
+    internal static async Task<MergeCorrespondence?> ReadAtMergeAsync(
         PegasusDbContext context,
         Guid caseId,
         Guid[] receiptIds,
-        DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
         var tokens = await EfImageSourceResolution.MemberTokensAsync(context, receiptIds, cancellationToken);
         var chat = await EfImageSourceResolution.WindowAsync(context, tokens, cancellationToken);
         if (chat is null)
         {
-            return;
+            return null;
         }
 
         var messages = chat.Messages(context);
-        var ids = await messages.Select(message => message.Id).ToArrayAsync(cancellationToken);
-        // A message can arrive between two merges, before the sweep sees
-        // it. Give its own photograph priority and leave an unlinked
-        // neighbour shared by different destinations for staff, as the
-        // sweep does. The current merge is not saved yet.
-        var earlier = ids.All(chat.Members.Contains)
+        var page = await messages.Select(message => new { message.Id, message.TimestampUtc }).ToArrayAsync(cancellationToken);
+        if (page.Length == 0)
+        {
+            return null;
+        }
+        // A message can arrive between merges before the sweep sees it. An
+        // earlier photograph takes priority and shared chat waits for staff.
+        var earlier = page.All(row => chat.Members.Contains(row.Id))
             ? []
-            : await CompletedWindowsAsync(context, messages, cancellationToken);
-        await LinkWindowsAsync(context, ids,
-            [.. earlier, new(caseId, chat, receiptIds.ToHashSet())], nowUtc, cancellationToken);
+            : await CompletedWindowsAsync(context, messages, page.Min(row => row.TimestampUtc), cancellationToken);
+        return new(page.Select(row => row.Id).ToArray(), new(caseId, chat, receiptIds.ToHashSet()),
+            earlier.Where(window => window.Chat.ChatId == chat.ChatId).ToArray());
+    }
+
+    /// <summary>The merge owns the transaction, the receipt checks and the destination Case lock.</summary>
+    internal static async Task LinkAtMergeAsync(
+        PegasusDbContext context, MergeCorrespondence correspondence, Guid[] receiptIds,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        // A late registration may have changed the burst since the plain
+        // read. Retry the entire transition with a fresh context and window.
+        if (!correspondence.Current.Receipts.SetEquals(receiptIds))
+        {
+            throw new DbUpdateConcurrencyException("The registered image receipts changed before merge.");
+        }
+        await LinkWindowsAsync(context, correspondence.MessageIds,
+            [.. correspondence.Earlier, correspondence.Current], nowUtc, cancellationToken);
     }
 
     public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
-        IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(
-            token => LinkMergedCorrespondenceOnceAsync(messageIds, nowUtc, token), cancellationToken);
+            token => LinkMergedCorrespondenceOnceAsync(positions, nowUtc, token), cancellationToken);
 
     private async Task<WhatsAppMergePass> LinkMergedCorrespondenceOnceAsync(
-        IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
+        if (positions.Count == 0)
+        {
+            return new(new HashSet<Guid>(), 0);
+        }
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var messageIds = positions.Select(position => position.MessageId).ToArray();
         var windows = await CompletedWindowsAsync(context,
-            context.Set<RetainedWhatsAppMessageEntity>().Where(row => messageIds.Contains(row.Id)), cancellationToken);
-        var result = await LinkWindowsAsync(context, messageIds, windows, nowUtc, cancellationToken);
+            context.Set<RetainedWhatsAppMessageEntity>().Where(row => messageIds.Contains(row.Id)),
+            positions.Min(position => position.TimestampUtc), cancellationToken);
+        // Time alone can match a different chat. Take no message locks for
+        // unrelated rows and no write transaction for an empty intersection.
+        windows = windows.Where(window => positions.Any(position =>
+            Contains(window.Chat, position.ChatId, position.TimestampUtc))).ToArray();
+        var matching = positions.Where(position => windows.Any(window =>
+                Contains(window.Chat, position.ChatId, position.TimestampUtc)))
+            .Select(position => position.MessageId).ToArray();
+        if (matching.Length == 0)
+        {
+            return new(new HashSet<Guid>(), 0);
+        }
+
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var result = await LinkWindowsAsync(context, matching, windows, nowUtc, cancellationToken);
         if (result.Linked > 0)
         {
             await context.SaveChangesAsync(cancellationToken);
@@ -269,13 +309,18 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     // own sent time. These are only bounds. The record's registered members,
     // retained anchor and actual window below decide the match.
     private static async Task<MergeWindow[]> CompletedWindowsAsync(
-        PegasusDbContext context, IQueryable<RetainedWhatsAppMessageEntity> messages, CancellationToken cancellationToken)
+        PegasusDbContext context, IQueryable<RetainedWhatsAppMessageEntity> messages,
+        DateTimeOffset earliest, CancellationToken cancellationToken)
     {
+        // A record cannot predate its photographs. Seek from this point on
+        // (LifecycleState, CreatedAtUtc) for the page and the merge alike.
+        var createdFrom = earliest - ImageIntakeSource.CorrespondenceWindow;
         var minutes = ImageIntakeSource.CorrespondenceWindow.TotalMinutes;
         var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
         var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
-        var candidates = await context.ImageIntakes.AsNoTracking()
-            .Where(image => image.LifecycleState == merged && image.MergedIntoCaseId != null
+        var records = await context.ImageIntakes.AsNoTracking()
+            .Where(image => image.LifecycleState == merged && image.CreatedAtUtc >= createdFrom
+                && image.MergedIntoCaseId != null
                 && image.SourceChannel == whatsapp
                 && messages.Any(message =>
                     (image.OriginReceipt.ReceivedAtUtc >= message.TimestampUtc.AddMinutes(-minutes)
@@ -290,13 +335,13 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 image.Id, image.OriginReceiptId, image.SubmissionGroupId, CaseId = image.MergedIntoCaseId!.Value
             })
             .ToArrayAsync(cancellationToken);
-        if (candidates.Length == 0)
+        if (records.Length == 0)
         {
             return [];
         }
 
-        var linkable = await LinkableCaseIdsAsync(context, candidates.Select(item => item.CaseId).ToArray(), cancellationToken);
-        var records = candidates.Where(item => linkable.Contains(item.CaseId)).ToArray();
+        // Archived Cases still own their photographs and take part in
+        // overlaps. Only the actual write requires a linkable destination.
         var groupIds = records.Where(item => item.SubmissionGroupId.HasValue)
             .Select(item => item.SubmissionGroupId!.Value).Distinct().ToArray();
         var groups = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
@@ -319,6 +364,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .Select(item => new MergeWindow(item.CaseId, windows[item.Id], receipts[item.Id])).ToArray();
     }
 
+    private static bool Contains(IntakeChatWindow chat, Guid chatId, DateTimeOffset sent) =>
+        chat.ChatId == chatId && sent >= chat.From && sent <= chat.Through;
+
     private static WhatsAppAssociationEvidence? MergeEvidence(
         Guid messageId, Guid chatId, DateTimeOffset sent, Guid? receiptId, MergeWindow[] windows)
     {
@@ -327,7 +375,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         foreach (var window in windows)
         {
             var chat = window.Chat;
-            if (chat.ChatId != chatId || sent < chat.From || sent > chat.Through)
+            if (!Contains(chat, chatId, sent))
             {
                 continue;
             }
@@ -344,31 +392,32 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         PegasusDbContext context, IReadOnlyList<Guid> messageIds, MergeWindow[] windows,
         DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
-        if (windows.Length == 0)
-        {
-            // The ordinary evidence read checks the mark without locking a whole
-            // page that has no completed merge.
-            return new(new HashSet<Guid>(), 0);
-        }
-
+        var linkable = await LinkableCaseIdsAsync(context, windows.Select(window => window.CaseId).ToArray(), cancellationToken);
         // Read prior links only after taking the same message locks as manual
         // linking and marking. Even an ended link is final for the system.
-        var messages = await WhatsAppMessageEligibility.Locked(context, messageIds)
+        var candidates = messageIds.ToHashSet();
+        var defining = windows.SelectMany(window => window.Chat.DefiningMessages).ToHashSet();
+        var messages = await WhatsAppMessageEligibility.Locked(context, [.. candidates, .. defining])
             .Select(row => new
             {
                 row.Id, row.ChatId, row.TimestampUtc, row.IntakeReceiptId, row.RevokedAtUtc, row.TriageDisposition
             })
             .ToArrayAsync(cancellationToken);
+        // A revoke or retention pass may have removed the anchor or a
+        // boundary photograph since discovery. Recompute the window before
+        // writing any links. Extra locked keys never expand the sweep page.
+        if (!defining.IsSubsetOf(messages.Where(row => row.RevokedAtUtc == null).Select(row => row.Id)))
+        {
+            throw new DbUpdateConcurrencyException("The chat changed before its photographs were linked.");
+        }
+
         // Use the same single JSON parameter for the prior-link read.
         // A busy chat's full window can exceed SQL Server's parameter limit.
-        var handled = await (
-            from row in WhatsAppMessageEligibility.Locked(context, messageIds)
-            join link in context.Set<WhatsAppMessageCaseLinkEntity>() on row.Id equals link.MessageId
-            select row.Id).ToHashSetAsync(cancellationToken);
+        var handled = await WhatsAppMessageEligibility.PreviouslyLinkedAsync(context, messageIds, cancellationToken);
         var linked = 0;
         foreach (var message in messages)
         {
-            if (handled.Contains(message.Id) || message.RevokedAtUtc.HasValue)
+            if (!candidates.Contains(message.Id) || handled.Contains(message.Id) || message.RevokedAtUtc.HasValue)
             {
                 continue;
             }
@@ -382,7 +431,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 continue;
             }
             handled.Add(message.Id);
-            if (WhatsAppCaseAssociationPolicy.SelectTarget(evidence) is { } target)
+            if (WhatsAppCaseAssociationPolicy.SelectTarget(evidence) is { } target && linkable.Contains(target.CaseId))
             {
                 AddAutomaticLink(context, message.Id, target, nowUtc);
                 linked++;

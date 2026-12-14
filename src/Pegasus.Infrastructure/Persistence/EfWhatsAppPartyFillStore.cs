@@ -149,9 +149,15 @@ internal sealed class EfWhatsAppPartyFillStore(
             select new { contact.OrganizationId, CaptureId = (Guid?)null, FromCurrentRecord = false };
         var staff = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.StandingStaff);
         var forwarded = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.StandingForwarded);
+        var records = context.ImageIntakes.Where(record => record.MergedIntoCaseId == caseId);
+        if (mergingId is { } id)
+        {
+            // The current fold has not been saved yet. Seek its key separately
+            // from the records already folded onto this Case.
+            records = records.Concat(context.ImageIntakes.Where(record => record.Id == id));
+        }
         var links =
-            from record in context.ImageIntakes
-            where record.MergedIntoCaseId == caseId || record.Id == mergingId
+            from record in records
             join member in context.IntakeSubmissionGroupMembers on record.SubmissionGroupId equals (Guid?)member.GroupId
             join item in context.PhotoCaptureItems on (Guid?)member.StagedReceiptId equals item.StagedReceiptId
             join capture in context.PhotoCaptures on item.CaptureId equals capture.Id

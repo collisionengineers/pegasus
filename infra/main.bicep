@@ -133,6 +133,7 @@ module platform 'modules/platform.bicep' = if (activationAllowed) {
     alertEmailAddress: alertEmailAddress
     alertSecondEmailAddress: alertSecondEmailAddress
     webActivation: webActivation
+    classifierActivation: classifierActivation
     workerActivation: workerActivation
     graphChangeNotificationClientStateSecretUri: graphChangeNotificationClientStateSecretUri
     boxConfigJsonSecretUri: boxConfigJsonSecretUri
@@ -166,6 +167,7 @@ module classifier 'modules/classifier.bicep' = if (activationAllowed) {
     location: location
     tags: commonTags
     classifierActivation: classifierActivation
+    webIdentityPrincipalId: platform!.outputs.webIdentityPrincipalId
     classifierDryRun: classifierDryRun
     webPublicOrigin: platform!.outputs.webPublicOrigin
     applicationInsightsName: platform!.outputs.applicationInsightsName

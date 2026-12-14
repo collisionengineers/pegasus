@@ -30,9 +30,9 @@ public enum WhatsAppAssociationSignal
 }
 
 /// <summary>
-/// The Cases each signal offers for one message. Every set holds only Cases
-/// that can take a link (not archived); a signal with nothing to offer is
-/// empty and takes no part.
+/// Ordinary signals offer linkable Cases only. Completed merges retain
+/// their destinations for overlap checks even after a Case is archived.
+/// A signal with nothing to offer is empty and takes no part.
 /// </summary>
 public sealed record WhatsAppAssociationEvidence(
     Guid MessageId,
@@ -127,7 +127,8 @@ public static class WhatsAppCaseAssociationPolicy
 }
 
 /// <summary>Where the association sweep reads from next: the last message it read.</summary>
-public sealed record WhatsAppAssociationPosition(DateTimeOffset TimestampUtc, Guid MessageId);
+public sealed record WhatsAppAssociationPosition(
+    DateTimeOffset TimestampUtc, Guid MessageId, bool Marked = false, Guid ChatId = default);
 
 /// <summary>
 /// Where the Worker's association sweep resumes: <see cref="After"/> walks
@@ -188,16 +189,17 @@ public sealed class AssociateRetainedWhatsAppWithCase(
 
         async Task<int> LinkPageAsync(IEnumerable<WhatsAppAssociationPosition> positions)
         {
-            var ids = positions.Select(position => position.MessageId).Where(seen.Add).ToArray();
-            if (ids.Length == 0)
+            var batch = positions.Where(position => seen.Add(position.MessageId)).ToArray();
+            if (batch.Length == 0)
             {
                 return 0;
             }
-            var merged = await store.LinkMergedCorrespondenceAsync(ids, startedAt, cancellationToken);
+            var merged = await store.LinkMergedCorrespondenceAsync(batch, startedAt, cancellationToken);
             var added = merged.Linked;
-            foreach (var id in ids)
+            foreach (var position in batch)
             {
-                if (!merged.Handled.Contains(id) && await TryLinkAsync(id, cancellationToken))
+                if (!position.Marked && !merged.Handled.Contains(position.MessageId)
+                    && await TryLinkAsync(position.MessageId, cancellationToken))
                 {
                     added++;
                 }
@@ -365,7 +367,7 @@ public interface IWhatsAppCaseAssociationStore
 
     /// <summary>Apply completed merges to this page before trying ordinary signals on undecided messages.</summary>
     Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
-        IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+        IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     /// <summary>The ordinary signals for a remaining undecided message.</summary>
     Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken);

@@ -225,6 +225,8 @@ public sealed record CaseHistoryEntry(
     /// <summary>On a merged record's note, the record that still owns it.</summary>
     public Guid? ImageIntakeId { get; init; }
     public string? ImageIntakeReference { get; init; }
+    public Guid? UnidentifiedItemId { get; init; }
+    public string? UnidentifiedReference { get; init; }
 
     /// <summary>The member of staff did it through their connector.</summary>
     public bool ViaConnector { get; init; }

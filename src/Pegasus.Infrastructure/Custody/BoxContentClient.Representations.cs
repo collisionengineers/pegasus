@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Pegasus.Core.Documents;
 
 namespace Pegasus.Infrastructure.Custody;
 
@@ -34,7 +35,7 @@ internal sealed partial class BoxContentClient
     /// under the approved root. A representation describes the file's current
     /// version, so a stored version that is no longer current has none. A
     /// representation still being made after <paramref name="wait"/> is a
-    /// <see cref="TimeoutException"/>: Box goes on making it, and a later call
+    /// <see cref="PdfRenderingPendingException"/>: Box goes on making it, and a later call
     /// finds it.
     /// </remarks>
     public async Task<Uri?> FindOwnedVersionPdfAsync(
@@ -69,7 +70,7 @@ internal sealed partial class BoxContentClient
                 var delay = TimeSpan.FromMilliseconds(250 * (1 << Math.Min(poll, 2)));
                 if (Stopwatch.GetElapsedTime(started) + delay >= wait)
                 {
-                    throw new TimeoutException("Box is still making the PDF representation.");
+                    throw new PdfRenderingPendingException();
                 }
                 await Task.Delay(delay, cancellationToken);
                 // Asking for the representation's own record is also what
@@ -105,7 +106,7 @@ internal sealed partial class BoxContentClient
         using var response = await SendAsync(HttpMethod.Get, content, null, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Accepted)
         {
-            throw new TimeoutException("Box has not finished the PDF representation.");
+            throw new PdfRenderingPendingException();
         }
         if (!response.IsSuccessStatusCode)
         {

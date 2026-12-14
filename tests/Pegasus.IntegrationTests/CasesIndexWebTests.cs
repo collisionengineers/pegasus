@@ -49,7 +49,8 @@ public sealed class CasesIndexWebTests
                     $"<button[^>]*name=\"show\"[^>]*value=\"{value}\"[^>]*>(?<label>.*?)</button>",
                     RegexOptions.Singleline);
                 Assert.True(button.Success, $"Missing {label} show button.");
-                Assert.Equal(label, WebUtility.HtmlDecode(button.Groups["label"].Value));
+                Assert.Equal(value == "unidentified" ? "Unidentified<span class=\"n\">0</span>" : label,
+                    WebUtility.HtmlDecode(button.Groups["label"].Value));
                 Assert.Contains($"id=\"queue-{value}\"", button.Value, StringComparison.Ordinal);
                 Assert.Contains($"formaction=\"/Cases#queue-{value}\"", button.Value, StringComparison.Ordinal);
                 Assert.Contains($"aria-pressed=\"{(value == selectedValue ? "true" : "false")}\"",

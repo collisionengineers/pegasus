@@ -905,6 +905,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.CustodyState).HasMaxLength(40);
             entity.Property(item => item.CustodyRootRemoteId).HasMaxLength(200);
             entity.HasIndex(item => new { item.LifecycleState, item.CreatedAtUtc });
+            entity.HasIndex(item => item.MergedIntoCaseId)
+                .HasFilter("[MergedIntoCaseId] IS NOT NULL")
+                .IncludeProperties(item => new
+                {
+                    item.ImageIntakeReference, item.SubmissionGroupId, item.OriginReceiptId, item.SourceChannel, item.LifecycleState
+                });
             entity.HasIndex(item => item.OriginReceiptId).IsUnique();
             entity.HasIndex(item => new { item.SourceChannel, item.ExternalReceiptToken }).IsUnique();
             entity.HasIndex(item => item.ImageIntakeReference).IsUnique();

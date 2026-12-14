@@ -4,7 +4,9 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Documents;
+using Pegasus.Web.Pages.Cases.Documents;
 
 namespace Pegasus.IntegrationTests;
 
@@ -711,6 +713,31 @@ public sealed class CaseDocumentDownloadWebTests
         Assert.Null(response.Headers.ETag);
         Assert.Equal(1, ports.Renderings);
         Assert.Equal(0, ports.AuditedDownloads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingRenderingIsInformationalButOtherTimeoutsRemainWarnings(bool pending)
+    {
+        var ports = new DocumentPorts
+        {
+            PreviewMediaType = DocxMediaType,
+            PreviewFileName = WordFileName,
+            RenderFailure = pending ? new PdfRenderingPendingException() : new TimeoutException("Other timeout")
+        };
+        var logs = new DiagnosticLogCapture<DownloadModel>();
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = CreateFactory(baseFactory, ports).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => Substitute<ILogger<DownloadModel>>(services, logs)));
+        using var client = CreateClient(factory);
+        using var response = await client.GetAsync(WordViewRoute());
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(pending ? LogLevel.Information : LogLevel.Warning, entry.Level);
+        if (pending) Assert.Null(entry.Exception);
+        else Assert.IsType<TimeoutException>(entry.Exception);
     }
 
     /// <summary>

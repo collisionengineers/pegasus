@@ -23,6 +23,7 @@ param gitHubProblemReportTokenSecretUri string
 @description('The owner/name repository that receives problem reports as issues.')
 param gitHubProblemReportRepository string
 param boxHoldingFolderId string
+param classifierActivation string
 param automationMcpClientSecretUri string
 param automationMcpSigningCertificateSecretUris string
 param automationMcpEncryptionCertificateSecretUris string
@@ -531,7 +532,9 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         // the database's, not settings.
         { name: 'Experian__BaseUri', value: experianBaseUri }
         { name: 'Experian__TokenUri', value: experianTokenUri }
-      ], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
+      ], classifierActivation == 'approved' ? [
+        { name: 'ClassifierSweep__ContainerUri', value: 'https://pegclass${suffix}.blob.core.windows.net/classifier-requests' }
+      ] : [], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
     }
   }
   dependsOn: [webTelemetryPublisher, webIntakeQueueSender]
@@ -984,6 +987,7 @@ output webAppName string = webActivationApproved ? webApp!.name : ''
 output webAppHostName string = webActivationApproved ? webApp!.properties.defaultHostName : ''
 output webPublicOrigin string = webPublicOrigin
 output webPlanName string = webPlan.name
+output webIdentityPrincipalId string = webIdentity.properties.principalId
 output webIdentityName string = webIdentity.name
 output webIdentityClientId string = webIdentity.properties.clientId
 output workerAppName string = workerApp.name

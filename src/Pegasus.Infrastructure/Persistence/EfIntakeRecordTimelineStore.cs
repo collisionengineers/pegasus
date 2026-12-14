@@ -77,7 +77,24 @@ internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbCon
     public async Task<CaseTimelinePage> ListNotesAsync(IntakeRecord record, int page, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var notes = Notes(context, record);
+        // Operation replay above always probes the writer's own record.
+        // Only the read combines notes from the item's journey.
+        var notes = Notes(context, record).Select(note => new
+        {
+            note.Id, note.OccurredAtUtc, note.ActorSubjectId, note.ActorKind, note.Note, note.ViaConnector,
+            UnidentifiedItemId = (Guid?)null, UnidentifiedReference = (string?)null
+        });
+        if (record.ImageIntakeId is { } imageId)
+        {
+            notes = notes.Concat(
+                from source in OriginalItems(context, context.ImageIntakes.Where(image => image.Id == imageId))
+                join note in context.IntakeRecordNotes on (Guid?)source.ItemId equals note.UnidentifiedItemId
+                select new
+                {
+                    note.Id, note.OccurredAtUtc, note.ActorSubjectId, note.ActorKind, note.Note, note.ViaConnector,
+                    note.UnidentifiedItemId, UnidentifiedReference = (string?)source.Reference
+                });
+        }
         var total = await notes.CountAsync(cancellationToken);
         if (total == 0)
         {
@@ -94,10 +111,90 @@ internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbCon
                 AddCaseNote.EventType, note.ActorSubjectId, note.ActorKind, note.OccurredAtUtc, note.Note, 0, 0)
             {
                 EntryId = note.Id,
-                ViaConnector = note.ViaConnector
+                ViaConnector = note.ViaConnector,
+                UnidentifiedItemId = note.UnidentifiedItemId,
+                UnidentifiedReference = note.UnidentifiedReference
             })
             .ToArrayAsync(cancellationToken);
         return new(entries, total, page);
+    }
+
+    private sealed class OriginalItem
+    {
+        public Guid? CaseId { get; init; }
+        public Guid ItemId { get; init; }
+        public required string Reference { get; init; }
+    }
+
+    // Register images preserves the origin. A group can later resolve to
+    // the Case instead of the image record, so follow that stable key even
+    // when the current resolution has changed.
+    private static IQueryable<OriginalItem> OriginalItems(
+        PegasusDbContext context, IQueryable<ImageIntakeEntity> images)
+    {
+        // A group can adopt a registration originally made for its first
+        // receipt. Adoption preserves that receipt and its earlier notes.
+        var origins = images.Select(image => new
+            {
+                image.MergedIntoCaseId, OriginKind = nameof(UnidentifiedOriginKind.Receipt), OriginId = image.OriginReceiptId
+            })
+            .Concat(images.Where(image => image.SubmissionGroupId != null).Select(image => new
+            {
+                image.MergedIntoCaseId, OriginKind = nameof(UnidentifiedOriginKind.SubmissionGroup),
+                OriginId = image.SubmissionGroupId!.Value
+            }));
+        return from origin in origins
+               join item in context.UnidentifiedItems on new { origin.OriginKind, origin.OriginId }
+                   equals new { item.OriginKind, item.OriginId }
+               select new OriginalItem { CaseId = origin.MergedIntoCaseId, ItemId = item.Id, Reference = item.Reference };
+    }
+
+    internal sealed class CaseRecordNote
+    {
+        public Guid CaseId { get; init; }
+        public required IntakeRecordNoteEntity Note { get; init; }
+        public required string Reference { get; init; }
+    }
+
+    /// <summary>One source for the Case list figure and the Case's paged Notes.</summary>
+    internal static IQueryable<CaseRecordNote> OnCases(PegasusDbContext context, IQueryable<Guid> caseIds)
+    {
+        var merged = context.ImageIntakes.Where(image => image.MergedIntoCaseId != null
+            && caseIds.Contains(image.MergedIntoCaseId.Value));
+        var inherited = OriginalItems(context, merged)
+            .Select(item => new { CaseId = item.CaseId!.Value, item.ItemId, item.Reference });
+
+        // Start at the Case's current links so the direct path can seek by
+        // receipt and (OriginKind, OriginId). A group names one destination
+        // only once its members agree. Its several receipts still give one
+        // item, including when it can also be reached through a merge.
+        var receipts = CurrentIntakeAssociations.LinksTo(context, caseIds);
+        var origins = receipts.Select(link => new
+            {
+                link.CaseId, OriginKind = nameof(UnidentifiedOriginKind.Receipt), OriginId = link.IntakeReceiptId
+            })
+            .Concat(
+                from link in receipts
+                join work in context.IntakeWorkItems on (Guid?)link.IntakeReceiptId equals work.ProcessedReceiptId
+                join member in context.IntakeSubmissionGroupMembers on work.StagedReceiptId equals member.StagedReceiptId
+                select new { link.CaseId, OriginKind = nameof(UnidentifiedOriginKind.SubmissionGroup), OriginId = member.GroupId });
+        var direct =
+            from origin in origins
+            join item in context.UnidentifiedItems on new { origin.OriginKind, origin.OriginId }
+                equals new { item.OriginKind, item.OriginId }
+            where item.ResolutionTargetKind == nameof(UnidentifiedResolutionTargetKind.InstructionCase)
+                && item.ResolutionTargetId == origin.CaseId.ToString().Replace("-", string.Empty)
+            select new { origin.CaseId, ItemId = item.Id, item.Reference };
+
+        var images =
+            from image in merged
+            join note in context.IntakeRecordNotes on (Guid?)image.Id equals note.ImageIntakeId
+            select new CaseRecordNote { CaseId = image.MergedIntoCaseId!.Value, Note = note, Reference = image.ImageIntakeReference };
+        var items =
+            from source in inherited.Union(direct)
+            join note in context.IntakeRecordNotes on (Guid?)source.ItemId equals note.UnidentifiedItemId
+            select new CaseRecordNote { CaseId = source.CaseId, Note = note, Reference = source.Reference };
+        return images.Concat(items);
     }
 
     public async Task<IntakeRecordHistory> ListHistoryAsync(

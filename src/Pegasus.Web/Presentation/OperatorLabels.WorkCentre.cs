@@ -33,8 +33,7 @@ public static partial class OperatorLabels
         public const string NeedsAttention = "Needs attention";
         public const string Office = "Office";
         public const string Mine = "Mine";
-        /// <summary>Find within Needs attention (v30 WB): the field's label and its placeholder.</summary>
-        public const string FindInNeedsAttention = "Find in Needs attention";
+        /// <summary>The Work Centre filter's label and placeholder.</summary>
         public const string FindInWorkCentre = "Filter Work Centre items";
         public const string FindWorkCentrePlaceholder = "Filter by Case, VRM, claimant or action…";
         public const string FindPlaceholder = "Find in this work";
@@ -100,10 +99,6 @@ public static partial class OperatorLabels
         public const string ArrivalColumn = "Arrival";
         public const string JobColumn = "Job";
         public const string StateColumn = "State";
-        public const string InstructionColumn = "Instruction";
-        public const string RecordColumn = "Record";
-        public const string StartedColumn = "Started";
-        public const string NoteColumn = "Note";
 
         public static string Updated(DateTimeOffset value) => $"Updated {OfficeClock(value)}";
 

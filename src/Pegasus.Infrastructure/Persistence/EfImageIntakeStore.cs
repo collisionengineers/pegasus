@@ -1304,7 +1304,51 @@ public sealed class EfImageIntakeStore(
         return rows.Select(Map).ToArray();
     }
 
-    private async Task<ImageIntakeRecord> TransitionAsync(
+    private Task<ImageIntakeRecord> TransitionAsync(
+        Guid imageIntakeId,
+        long expectedVersion,
+        string operationKey,
+        ActionActor actor,
+        string reason,
+        string editLeaseToken,
+        string eventType,
+        ImageInitiatedCaseState targetState,
+        Guid? caseId,
+        long? expectedStaffOriginAssociationVersion,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => TransitionOnceAsync(imageIntakeId, expectedVersion, operationKey, actor, reason,
+                editLeaseToken, eventType, targetState, caseId, expectedStaffOriginAssociationVersion, token),
+            cancellationToken);
+
+    private async Task<EfWhatsAppCaseAssociationStore.MergeCorrespondence?> ReadCorrespondenceAsync(
+        Guid imageIntakeId, long expectedVersion, Guid caseId, CancellationToken cancellationToken)
+    {
+        // Autocommit READ COMMITTED on a separate context. No burst search
+        // or earlier-window range lock outlives this read.
+        await using var read = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var source = await read.ImageIntakes.AsNoTracking()
+            .Where(image => image.Id == imageIntakeId && image.SourceChannel == whatsapp
+                && image.LifecycleVersion == expectedVersion && image.MergedIntoCaseId == null)
+            .Select(image => new { image.OriginReceiptId, image.SubmissionGroupId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (source is null)
+        {
+            return null;
+        }
+        var receipts = await MergeReceiptsAsync(read, source.OriginReceiptId, source.SubmissionGroupId, cancellationToken);
+        return await EfWhatsAppCaseAssociationStore.ReadAtMergeAsync(read, caseId, receipts, cancellationToken);
+    }
+
+    private static async Task<Guid[]> MergeReceiptsAsync(
+        PegasusDbContext context, Guid originReceiptId, Guid? groupId, CancellationToken cancellationToken)
+    {
+        var images = await ListImagesAsync(context, originReceiptId, groupId, cancellationToken);
+        return images.Select(image => image.ReceiptId).Prepend(originReceiptId).Distinct().ToArray();
+    }
+
+    private async Task<ImageIntakeRecord> TransitionOnceAsync(
         Guid imageIntakeId,
         long expectedVersion,
         string operationKey,
@@ -1322,6 +1366,9 @@ public sealed class EfImageIntakeStore(
         var operation = operationKey.Trim();
         var fingerprint = TransitionFingerprint(imageIntakeId, eventType, actor, reason, caseId,
             expectedStaffOriginAssociationVersion);
+        var correspondence = caseId is { } destination
+            ? await ReadCorrespondenceAsync(imageIntakeId, expectedVersion, destination, cancellationToken)
+            : null;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // Serializable: an automatic merge is decided on the one eligible Case
         // among every Case with the registration, and on each member
@@ -1375,8 +1422,7 @@ public sealed class EfImageIntakeStore(
                 ?? throw new KeyNotFoundException($"Case '{targetCaseId}' does not exist.");
             caseAuthority.RequireMutable(anyLifecycleState: true);
 
-            var images = await ListImagesAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
-            memberIds = images.Select(image => image.ReceiptId).Prepend(entity.OriginReceiptId).Distinct().ToArray();
+            memberIds = await MergeReceiptsAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
             var associations = await context.IntakeManualAssociations.AsNoTracking()
                 .Where(item => memberIds.Contains(item.IntakeReceiptId)).ToArrayAsync(cancellationToken);
             // The recorded association owns the decision, not the actor running
@@ -1459,10 +1505,10 @@ public sealed class EfImageIntakeStore(
         var foldWaitsForAFolder = false;
         if (caseId is { } linkedCaseId)
         {
-            if (ParseChannel(entity.SourceChannel) == IntakeSourceChannel.WhatsApp)
+            if (correspondence is not null)
             {
                 await EfWhatsAppCaseAssociationStore.LinkAtMergeAsync(
-                    context, linkedCaseId, memberIds, now, cancellationToken);
+                    context, correspondence, memberIds, now, cancellationToken);
             }
 
             // Fold the image-case Box folder into the paired case through the
@@ -2165,15 +2211,12 @@ public sealed class EfImageIntakeStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Reversal can end a receipt link, but cannot undo the completed
+        // fold. A source reached both ways still appears once.
+        var receiptIds = CurrentIntakeAssociations.ReceiptIdsLinkedTo(context, caseId)
+            .Concat(context.ImageIntakes.Where(image => image.MergedIntoCaseId == caseId).Select(image => image.OriginReceiptId));
         var rows = await ProjectAsync(
-            context.ImageIntakes.AsNoTracking().Where(intake =>
-                context.IntakeManualAssociations.Any(association =>
-                    association.IntakeReceiptId == intake.OriginReceiptId
-                    && association.IsActive && association.CaseId == caseId)
-                || (!context.IntakeManualAssociations.Any(association =>
-                        association.IntakeReceiptId == intake.OriginReceiptId)
-                    && context.CaseIntakeLinks.Any(link =>
-                        link.IntakeReceiptId == intake.OriginReceiptId && link.CaseId == caseId))),
+            context.ImageIntakes.AsNoTracking().Where(intake => receiptIds.Contains(intake.OriginReceiptId)),
             context,
             cancellationToken,
             filesOfCase: caseId);

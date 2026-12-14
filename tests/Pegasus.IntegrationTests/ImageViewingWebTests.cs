@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -11,6 +12,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Pages.Intake;
 
 namespace Pegasus.IntegrationTests;
 
@@ -509,6 +511,40 @@ public sealed class ImageViewingWebTests
         Assert.Equal("application/octet-stream", linked.Content.Headers.ContentType?.MediaType);
         Assert.Equal("attachment", linked.Content.Headers.ContentDisposition?.DispositionType);
         Assert.Equal(WordContent, await linked.Content.ReadAsByteArrayAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WordAssetPendingLogsInformationAndOtherTimeoutsStayWarnings(bool pending)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        var logs = new DiagnosticLogCapture<AssetModel>();
+        using var factory = WithAsset(baseFactory,
+            new FixedAssetDownload("report.docx", IntakeUploadFilePolicy.DocxMediaType, WordContent))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IRenderDocumentAsPdf>();
+                services.AddSingleton<IRenderDocumentAsPdf>(new FailingPdfRenderer(pending));
+                services.RemoveAll<ILogger<AssetModel>>();
+                services.AddSingleton<ILogger<AssetModel>>(logs);
+            }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var response = await client.GetAsync($"/Received/{Guid.NewGuid():D}/Asset/{Guid.NewGuid():D}?handler=Pdf");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(pending ? LogLevel.Information : LogLevel.Warning, entry.Level);
+        if (pending) Assert.Null(entry.Exception);
+        else Assert.IsType<TimeoutException>(entry.Exception);
+    }
+
+    private sealed class FailingPdfRenderer(bool pending) : IRenderDocumentAsPdf
+    {
+        public Task<byte[]?> RenderAsync(ActionActor actor, CaseDocumentPreview preview, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<byte[]?> RenderIntakeAssetAsync(ActionActor actor, IntakeAssetPreview asset, CancellationToken cancellationToken) =>
+            Task.FromException<byte[]?>(pending ? new PdfRenderingPendingException() : new TimeoutException());
     }
 
     private static readonly byte[] SvgContent =
