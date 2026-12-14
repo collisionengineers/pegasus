@@ -49,7 +49,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("SAVE_RECOVERY_WAITS_MS = [250, 750, 1500]", script, StringComparison.Ordinal);
         Assert.Contains("controller.abort()", script, StringComparison.Ordinal);
         Assert.Contains("throw new Error('receipt pending');", recovery, StringComparison.Ordinal);
-        Assert.Contains("stopRecovery(pending, false, false)", script, StringComparison.Ordinal);
+        Assert.Contains("stopRecovery(pending, false)", script, StringComparison.Ordinal);
         Assert.DoesNotContain("pending.body,", recovery, StringComparison.Ordinal);
         Assert.Contains("response.status === 401 || response.status === 403 || response.status === 404", script, StringComparison.Ordinal);
     }
@@ -65,6 +65,30 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("preserveSections: !!(commitPending || commitTimer !== null || estimatePending)", script, StringComparison.Ordinal);
         Assert.Contains("refocus(focused);", script, StringComparison.Ordinal);
         Assert.Contains("incomingVersion < Number(record.getAttribute('data-case-version'))", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecoveryKeepsAcknowledgedAuthorityQueuedFieldsAndTheBlockedEstimateNotice()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var stop = FunctionBody(script, "function stopRecovery(pending, unavailable) {", "    ");
+        var timeout = FunctionBody(script, "function recoveryFetch(url, options, format) {", "    ");
+        var block = FunctionBody(script, "function showBlockedEstimate() {", "    ");
+        Assert.Contains("applyAcknowledgement(pending);", stop, StringComparison.Ordinal);
+        Assert.Contains("preserveRecoveryEdits = true;", stop, StringComparison.Ordinal);
+        Assert.Contains("if (pending.ack)", stop, StringComparison.Ordinal);
+        Assert.Contains("setCommitStatus('saved', clockNow());", stop, StringComparison.Ordinal);
+        Assert.Contains("return format === 'json' ? response.json() : response.text();", timeout, StringComparison.Ordinal);
+        Assert.Contains("}).finally(function () { window.clearTimeout(timeout); });", timeout, StringComparison.Ordinal);
+        Assert.Contains("data-estimate-unconfirmed", block, StringComparison.Ordinal);
+        Assert.Contains("abandonWaiters();", block, StringComparison.Ordinal);
+        Assert.Contains("commitPending = false;", block, StringComparison.Ordinal);
+        Assert.Contains("command.estimateMappingOwed = estimateMappingOwed(body, estimateGrid, command.estimateRows);", script, StringComparison.Ordinal);
+        Assert.Contains("if (selector === '#case-main') { blockedEstimate = false; }", script, StringComparison.Ordinal);
+        Assert.Contains("section.replaceWith.apply(section, incoming);\n            blockedEstimate = false;", script, StringComparison.Ordinal);
+        Assert.Contains("generation !== heartbeatGeneration || pendingSave", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("if (pendingSave || (commitTimer", script, StringComparison.Ordinal);
     }
 
     [Fact]
