@@ -58,6 +58,7 @@ public static class DocumentReadTelemetry
         "web.case.fragment.alerts",
         "web.case.fragment.alert-check",
         "web.case.fragment.estimate",
+        "web.case.fragment.original-report",
         "document.preview",
         "document.preparation.lookup",
         "document.thumbnail.open",

@@ -82,11 +82,13 @@ public sealed class ReadOriginalReportTests
     {
         var harness = new Harness();
 
-        var reading = await harness.Sut.ForDocumentAsync(
+        var read = await harness.Sut.ForDocumentAsync(
             Staff, harness.CaseId, harness.OccurrenceId, harness.VersionId, default);
 
-        Assert.NotNull(reading);
-        Assert.Equal("Connexus Vehicle Assessors", reading.Assessor);
+        Assert.Equal(OriginalReportReadState.Read, read.State);
+        Assert.NotNull(read.Reading);
+        Assert.Equal("Connexus Vehicle Assessors", read.Reading.Assessor);
+        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570"), read.Reading.Figures);
         Assert.Equal(Staff, Assert.Single(harness.Documents.Requests).Actor);
     }
 
@@ -97,7 +99,7 @@ public sealed class ReadOriginalReportTests
         // must still fail the hash check rather than be read as the report.
         var harness = new Harness(storedBytes: Encoding.UTF8.GetBytes("tampered"));
 
-        Assert.Null(await harness.Sut.ForDocumentAsync(
+        Assert.Equal(OriginalReportRead.FailedForNow, await harness.Sut.ForDocumentAsync(
             Staff, harness.CaseId, harness.OccurrenceId, harness.VersionId, default));
         Assert.Empty(harness.Reader.Sources);
     }
@@ -107,9 +109,43 @@ public sealed class ReadOriginalReportTests
     {
         var harness = new Harness();
 
-        Assert.Null(await harness.Sut.ForDocumentAsync(
+        Assert.Equal(OriginalReportRead.FailedForNow, await harness.Sut.ForDocumentAsync(
             Staff, harness.CaseId, harness.OccurrenceId, Guid.NewGuid(), default));
         Assert.Empty(harness.Documents.Requests);
+    }
+
+    [Fact]
+    public async Task AFileIsReadBeforeItIsFiledAsItIsAfterwards()
+    {
+        var harness = new Harness();
+
+        var read = await harness.Sut.ForContentAsync("report.pdf", "application/pdf", Bytes, default);
+
+        Assert.Equal(OriginalReportReadState.Read, read.State);
+        Assert.NotNull(read.Reading);
+        Assert.Equal(Hash, read.Reading.Sha256);
+        Assert.Equal("Connexus Vehicle Assessors", read.Reading.Assessor);
+        Assert.Contains(new OriginalReportFigure(OriginalReportFields.Reference, 0, "00077570"), read.Reading.Figures);
+    }
+
+    [Fact]
+    public async Task AReadingSaysHowItEnded()
+    {
+        var notAReport = new Harness(text: "Please find the repair invoice attached. Total due £420.00.");
+        var scan = new Harness(scannedPages: [1]);
+        var broken = new Harness(readerFailure: new IOException("The PDF could not be opened."));
+        var damaged = new Harness(unreadable: true);
+
+        Assert.Equal(new OriginalReportRead(OriginalReportReadState.NotRecognised), await ReadAsync(notAReport));
+        Assert.Equal(new OriginalReportRead(OriginalReportReadState.AwaitingOcr), await ReadAsync(scan));
+        Assert.Equal(OriginalReportRead.FailedForNow, await ReadAsync(broken));
+        Assert.Equal(new OriginalReportRead(OriginalReportReadState.Unreadable), await ReadAsync(damaged));
+        Assert.Equal(
+            new OriginalReportRead(OriginalReportReadState.Unreadable),
+            await new Harness().Sut.ForContentAsync("report.pdf", "application/pdf", ReadOnlyMemory<byte>.Empty, default));
+
+        static Task<OriginalReportRead> ReadAsync(Harness harness) => harness.Sut.ForDocumentAsync(
+            Staff, harness.CaseId, harness.OccurrenceId, harness.VersionId, default);
     }
 
     [Fact]
@@ -166,7 +202,7 @@ public sealed class ReadOriginalReportTests
         Assert.Equal("Connexus Vehicle Assessors", atAcceptance!.Assessor);
         Assert.Equal("2026-03-09", atAcceptance.ReportDate);
         Assert.Equal(OriginalReportRecognitionOutcome.Recognised, recognition.Outcome);
-        Assert.Equal("Connexus Vehicle Assessors", marked!.Assessor);
+        Assert.Equal("Connexus Vehicle Assessors", marked.Reading!.Assessor);
         // Every path asked for the OCR by the file's own hash, never by an intake asset.
         Assert.All(harness.Ocr.LookedUp, looked => Assert.Equal(Hash, looked));
         Assert.Equal(3, harness.Ocr.LookedUp.Count);
@@ -178,7 +214,9 @@ public sealed class ReadOriginalReportTests
         var harness = new Harness(scannedPages: [1, 2]);
 
         Assert.Null(await harness.Sut.ForIntakeAsync(harness.ReceiptId, harness.EvidenceId, default));
-        Assert.Null(await harness.Sut.ForDocumentAsync(Staff, harness.CaseId, harness.OccurrenceId, harness.VersionId, default));
+        Assert.Equal(
+            new OriginalReportRead(OriginalReportReadState.AwaitingOcr),
+            await harness.Sut.ForDocumentAsync(Staff, harness.CaseId, harness.OccurrenceId, harness.VersionId, default));
         // Not "not a report": a scan whose text has not arrived may still be one.
         Assert.Equal(
             OriginalReportRecognitionOutcome.Unavailable,
@@ -202,10 +240,11 @@ public sealed class ReadOriginalReportTests
             Exception? readerFailure = null,
             string? text = null,
             string storageKey = "report-key",
-            int[]? scannedPages = null)
+            int[]? scannedPages = null,
+            bool unreadable = false)
         {
             var assetId = Guid.NewGuid();
-            Reader = new(readerFailure, text ?? Report, scannedPages);
+            Reader = new(readerFailure, text ?? Report, scannedPages, unreadable);
             Documents = new(storedBytes ?? Bytes);
             Asset = new(
                 assetId, "attachment 2: report.pdf", "report.pdf", "application/pdf",
@@ -234,7 +273,8 @@ public sealed class ReadOriginalReportTests
         public ReadOriginalReport Sut { get; }
     }
 
-    private sealed class SourceReader(Exception? failure, string text, int[]? scannedPages) : IIntakeSourceReader
+    private sealed class SourceReader(Exception? failure, string text, int[]? scannedPages, bool unreadable)
+        : IIntakeSourceReader
     {
         public List<IntakeSource> Sources { get; } = [];
 
@@ -244,6 +284,12 @@ public sealed class ReadOriginalReportTests
             if (failure is not null)
             {
                 throw failure;
+            }
+
+            if (unreadable)
+            {
+                return Task.FromResult(new IntakeSourceReadResult(
+                    IntakeSourceReadStatus.TechnicalFailure, [], [], [], RequiresOcr: false));
             }
 
             if (scannedPages is { Length: > 0 })

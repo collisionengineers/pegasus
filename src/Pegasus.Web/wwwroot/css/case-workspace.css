@@ -847,6 +847,35 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 .figures dd.absent{font-weight:400;color:var(--muted)}
 /* f07 · the folded strip: cards keep their own height; Report not ready spans the strip. */
 @media (max-width:1440px){.case-record .workspace-aside{align-items:start}.case-record .workspace-aside>.report-not-ready{grid-column:1/-1}}
+/* The Original report box: the reports it can show, ruled off from the figures of the one shown. */
+.original-report-list{display:grid;gap:8px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.original-report-list .next-row{justify-content:flex-start;gap:8px;margin-top:0;overflow-wrap:anywhere}
+.original-report-list [aria-current]{font-weight:650}
+.original-report-list [aria-current]:focus{outline:2px solid var(--blue);outline-offset:2px}
+.original-report-list .status{margin-left:auto;flex:none}
+.original-report-more{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+.original-report-more .pin-more{margin-top:4px}
+.original-report-more.is-collapsed{padding-top:0}
+.original-report-more.is-collapsed>.figures,.original-report-more.is-collapsed .when-open,.original-report-more:not(.is-collapsed) .when-folded{display:none}
+/* The edit session: a value swaps for its control in the same row. */
+.original-report-box .figure-edit{display:none}
+/* The box itself is-editing: kept after editing ended, to copy what was typed. */
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure:not(.ro){align-items:center}
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure:not(.ro)>dd:not(.figure-edit){display:none}
+:is(.case-record.is-editing .original-report-box,.original-report-box.is-editing) .figure-edit{display:block;flex:none;font-weight:400}
+.original-report-box .figure-edit .fi{width:120px;height:24px;min-height:0;padding:0 5px;font-size:12.5px;border:1px solid var(--line-strong);border-radius:var(--radius);background:#fff}
+.original-report-box .figure-edit--unit{white-space:nowrap}
+.original-report-box .figure-edit--unit .fi{width:72px}
+.original-report-box .figure-edit--unit select.fi{width:96px}
+@media (max-width:1440px){
+  .case-record .workspace-aside>.original-report-box{grid-column:1/-1}
+  .original-report-box .figures{grid-template-columns:1fr 1fr;column-gap:32px}
+  .original-report-list{display:flex;flex-wrap:wrap;gap:6px 32px}
+}
+@media (max-width:760px){
+  .original-report-box .figures{grid-template-columns:1fr}
+  .original-report-list{display:grid}
+}
 /* f08 · aside card heads share the section head height. */
 .case-record .workspace-aside>.panel>.panel-head{min-height:51px}
 /* f25 · Get valuation: a small button centred at the card's foot. */

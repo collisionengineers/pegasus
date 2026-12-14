@@ -370,7 +370,10 @@ public sealed class CaseWorkspaceScriptContractTests
         var show = script[start..script.IndexOf("\n    }", start, StringComparison.Ordinal)];
         Assert.Contains("var section = sectionFor('estimate');", show, StringComparison.Ordinal);
         Assert.Contains("section.replaceWith.apply(section, incoming);", show, StringComparison.Ordinal);
-        Assert.Contains("window.history.replaceState(null, '', href);", show, StringComparison.Ordinal);
+        Assert.Contains(
+            "window.history.replaceState(null, '', chooseReport(new URL(href, window.location.href), chosenReport()));",
+            show,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("swap(", show, StringComparison.Ordinal);
         // The part is fetched from the fragment route with the lease header
         // (not by a full-page GET), and a choice that cannot be redrawn still
@@ -1176,6 +1179,140 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (!carrier.value && !emptied) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (assigned.indexOf(row) < 0) {", grid, StringComparison.Ordinal);
         Assert.Contains("if (identity) { identity.value = ''; }", grid, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Original report box changes report in place: what staff typed is
+    /// saved first, the fragment carries the lease, the address keeps the
+    /// choice, and every act answered in place repeats it. Create audit starts
+    /// on our own report.
+    /// </summary>
+    [Fact]
+    public void ChoosingAnOriginalReportSavesFirstAndTheAddressKeepsTheChoice()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var pick = FunctionBody(script, "    function pickReport(link) {", "    ");
+        Assert.Contains("afterCommit(function () {", pick, StringComparison.Ordinal);
+        Assert.Contains("if (!drawn) { pickReport(link); }", pick, StringComparison.Ordinal);
+        Assert.True(
+            pick.IndexOf("if (typedMeanwhile(true)) { return false; }", StringComparison.Ordinal)
+                < pick.IndexOf("window.location.assign(", StringComparison.Ordinal),
+            "A choice that loads the page saves what was typed meanwhile first.");
+
+        var show = FunctionBody(script, "    function showOriginalReport(key) {", "    ");
+        Assert.Contains("headers['X-Pegasus-Edit-Lease'] = lease;", show, StringComparison.Ordinal);
+        Assert.True(
+            show.IndexOf("if (typedMeanwhile()) { return false; }", StringComparison.Ordinal)
+                < show.IndexOf("box.replaceWith(next);", StringComparison.Ordinal),
+            "A value not yet saved must hold the box it was typed into.");
+        Assert.Contains("window.history.replaceState(", show, StringComparison.Ordinal);
+
+        Assert.Contains("headers['X-Pegasus-Original-Report'] = chosen;", script, StringComparison.Ordinal);
+        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) {", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A landed save makes what it sent each control's default whether or not
+    /// the control was changed since, so one changed back to its earlier value
+    /// is still to be sent; and the Inspection date's box, left alone, takes
+    /// the date a correction of the first original report's date gave the Case.
+    /// </summary>
+    [Fact]
+    public void ALandedSaveLeavesANewerEditUnsentAndTheInspectionDateFollows()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var mark = FunctionBody(script, "    function markSent(sent) {", "    ");
+        Assert.Contains("control.defaultChecked = state.checked;", mark, StringComparison.Ordinal);
+        Assert.Contains("option.defaultSelected = state.selected[index];", mark, StringComparison.Ordinal);
+        Assert.Contains("control.defaultValue = state.value;", mark, StringComparison.Ordinal);
+        Assert.DoesNotContain("control.value === state.value", mark, StringComparison.Ordinal);
+
+        var follow = FunctionBody(script, "    function followInspectionDate() {", "    ");
+        Assert.Contains("unsentControl(box)", follow, StringComparison.Ordinal);
+        Assert.Matches(@"markSent\(command\.sent\);\s+followInspectionDate\(\);", script);
+    }
+
+    /// <summary>
+    /// The Original report box stays as it is while it holds a value not yet
+    /// sent, with the aside drawn round it: an earlier save's answer may have
+    /// no row for that value. Once a colleague has taken the Case over it stays
+    /// to copy from, with nothing in it to edit.
+    /// </summary>
+    [Fact]
+    public void TheOriginalReportBoxStaysWhileItHoldsTyping()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("var root = cells.some(unsentTyping) ? current : next;", swap, StringComparison.Ordinal);
+        Assert.Contains("drawRound(box, current, next);", swap, StringComparison.Ordinal);
+        Assert.Contains("control.readOnly = true;", swap, StringComparison.Ordinal);
+        Assert.Contains(
+            "swapAside(current, next, incoming.getAttribute('data-case-editing') !== 'true');",
+            script,
+            StringComparison.Ordinal);
+        var round = FunctionBody(script, "    function drawRound(box, current, next) {", "    ");
+        Assert.Contains("if (card !== box) { card.remove(); }", round, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A number or a date only part typed has a blank value: it counts as
+    /// typing not yet sent, so it is never drawn away. A mileage's unit chosen
+    /// before its mileage is not, or a change of report would wait for it.
+    /// </summary>
+    [Fact]
+    public void APartTypedNumberIsTypingNotYetSent()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var unsent = FunctionBody(script, "    function unsentControl(control) {", "    ");
+        Assert.Contains("control.validity.badInput", unsent, StringComparison.Ordinal);
+        var meanwhile = FunctionBody(script, "    function typedMeanwhile(leaving) {", "    ");
+        Assert.Contains("cells.some(unsentTyping)", meanwhile, StringComparison.Ordinal);
+        Assert.Contains(
+            "function unsentTyping(control) { return !typedChoice(control) && unsentControl(control); }",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A mileage's unit chosen before its mileage keeps no figure back: the
+    /// box is drawn as the Case now stands, with the choice made again in it.
+    /// </summary>
+    [Fact]
+    public void AWaitingUnitIsCarriedIntoTheBoxDrawnAfresh()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("return awaitsTypedValue(control) && unsentControl(control);", swap, StringComparison.Ordinal);
+        Assert.Contains("control.value = was.value;", swap, StringComparison.Ordinal);
+        Assert.DoesNotContain("holdsUnsent(", swap, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The buttons of an aside drawn round the box are bound where they now
+    /// are, not in the answer they were taken from, or Assign Engineer under
+    /// Next action would do nothing.
+    /// </summary>
+    [Fact]
+    public void TheAsideIsBoundWhereItWasDrawn()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var swap = FunctionBody(script, "    function swapAside(current, next, editingEnded) {", "    ");
+        Assert.Contains("return root;", swap, StringComparison.Ordinal);
+        Assert.Equal(
+            3, script.Split("bindMounted(swapAside(current, next));", StringSplitOptions.None).Length);
+        Assert.DoesNotContain("swapAside(current, next); bindMounted(next);", script, StringComparison.Ordinal);
     }
 
     /// <summary>

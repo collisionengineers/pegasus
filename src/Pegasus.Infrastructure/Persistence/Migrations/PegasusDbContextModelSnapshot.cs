@@ -3716,6 +3716,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<int>("Ordinal")
                         .HasColumnType("int");
 
+                    b.Property<DateTimeOffset?>("OriginalReportMarkedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("OriginalReportReadState")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<bool>("PreparationFullPage")
                         .HasColumnType("bit");
 
@@ -3760,6 +3767,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DocumentId");
 
+                    b.HasIndex("OriginalReportReadState")
+                        .HasFilter("[SemanticRole] = N'AuditReport'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OriginalReportReadState"), new[] { "CaseId", "VersionId" });
+
                     b.HasIndex("VersionId");
 
                     b.HasIndex("CaseId", "DocumentId");
@@ -3777,6 +3789,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("DocumentOccurrences", null, t =>
                         {
                             t.HasCheckConstraint("CK_DocumentOccurrences_Crop", "([CropLeft] IS NULL AND [CropTop] IS NULL AND [CropWidth] IS NULL AND [CropHeight] IS NULL) OR ([CropLeft] BETWEEN 0 AND 1 AND [CropTop] BETWEEN 0 AND 1 AND [CropWidth] > 0 AND [CropWidth] <= 1 AND [CropHeight] > 0 AND [CropHeight] <= 1 AND [CropLeft] + [CropWidth] <= 1 AND [CropTop] + [CropHeight] <= 1)");
+
+                            t.HasCheckConstraint("CK_DocumentOccurrences_OriginalReportReadState", "[OriginalReportReadState] IS NULL OR [OriginalReportReadState] IN (N'Read', N'NotRecognised', N'AwaitingOcr', N'Unreadable')");
 
                             t.HasCheckConstraint("CK_DocumentOccurrences_Rotation", "[RotationDegrees] IN (0, 90, 180, 270)");
                         });
@@ -6624,6 +6638,49 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_Organizations_Role", "[Role] IN ('principal', 'claim_source', 'repairer')");
 
                             t.HasCheckConstraint("CK_Organizations_Version", "[Version] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.OriginalReportValueEntity", b =>
+                {
+                    b.Property<Guid>("OccurrenceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FieldPath")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Label")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RecordedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RecordedByKind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("OccurrenceId", "FieldPath", "Position");
+
+                    b.ToTable("OriginalReportValues", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OriginalReportValues_Position", "[Position] >= 0");
+
+                            t.HasCheckConstraint("CK_OriginalReportValues_RecordedByKind", "[RecordedByKind] IN (N'Staff', N'Automation')");
                         });
                 });
 
@@ -11452,6 +11509,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasOne("Pegasus.Infrastructure.Persistence.DocumentVersionEntity", null)
                         .WithMany()
                         .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.OriginalReportValueEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.DocumentOccurrenceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OccurrenceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

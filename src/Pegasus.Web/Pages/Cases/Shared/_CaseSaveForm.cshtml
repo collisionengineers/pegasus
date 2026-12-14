@@ -31,6 +31,9 @@
         <input type="hidden" name="section" value="@Model.Section" data-case-section-field />
         <input type="hidden" name="view" value="@Model.ViewRoute" />
         <input type="hidden" name="inspectionDeadline" value="@(Pegasus.Web.Pages.Cases.DetailsModel.Accepted(data!.Inspection.Deadline)?.Value.ToString("yyyy-MM-dd"))" />
+        @* Not posted: the date the Case holds, for the Inspection date's own
+           box, which a save of the first original report's date moves. *@
+        <input type="hidden" name="inspectionDateHeld" value="@(Pegasus.Web.Pages.Cases.DetailsModel.Accepted(data!.Inspection.InspectionDate)?.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))" disabled data-carry-forward data-inspection-date-held />
         <input type="hidden" name="pavCommentarySaved" value="@Model.PavCommentarySaved" form="case-edit-form" disabled data-carry-forward data-pav-commentary-state />
     </form>
 }

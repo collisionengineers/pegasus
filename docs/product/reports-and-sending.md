@@ -340,10 +340,10 @@ only reference and provenance differ ([cases](cases.md) owns references).
   below ([Recheck](#sending-a-report)), never sent without it.
 - On the Audit view the Send report dialog is headed with the Audit work's
   reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
-  standalone Audit), and an "Original report" card shows the primary
-  report's repair cost, salvage value on a total loss and Engineer's Value
-  with its frozen guide in brackets (an older generation shows its one
-  guide, or no brackets).
+  standalone Audit). The aside's
+  [Original report](case-workspace.md#original-report) box shows the primary
+  report's figures, the Engineer's Value with its frozen guide in brackets (an
+  older generation shows its one guide, or no brackets).
 - Each report counts once, at its earliest send. An e-mail uses its Outlook
   Sent time; a report-sent mark uses the time it was marked. The e-mail is
   credited to its sender and a report-sent mark to the Engineer frozen on the

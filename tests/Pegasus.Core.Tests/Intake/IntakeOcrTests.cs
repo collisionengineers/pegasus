@@ -998,7 +998,7 @@ public sealed class IntakeOcrTests
                     : []));
 
         public Task<OriginalReportRecorded?> RecordRecognisedAsync(
-            RecordRecognisedOriginalReport command, OriginalReportReading reading,
+            RecordRecognisedOriginalReport command, OriginalReportRead read,
             CancellationToken cancellationToken = default)
         {
             Recorded.Add(command);
@@ -1017,7 +1017,10 @@ public sealed class IntakeOcrTests
         public Task<OriginalReportReading?> ForIntakeAsync(Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<OriginalReportReading?> ForDocumentAsync(ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+        public Task<OriginalReportRead> ForDocumentAsync(ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportRead> ForContentAsync(string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>

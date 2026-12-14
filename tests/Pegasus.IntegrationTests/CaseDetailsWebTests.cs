@@ -118,7 +118,7 @@ public sealed class CaseDetailsWebTests
     }
 
     [Fact]
-    public async Task HiddenOriginalReportSectionFallsBackToOverview()
+    public async Task AnOldOriginalReportSectionLinkOpensTheOverview()
     {
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         var store = new RecordingCaseDetailsStore();

@@ -100,11 +100,7 @@ public sealed class EfCaseAssessmentStore(
 
         // The save writes the current work, resolved after the guards.
         var workId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
-        AssessmentPolicy.RequireOriginalReportScope(
-            request.Fields.Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
+        AssessmentPolicy.RefuseOriginalReportPaths(request.Fields.Keys);
         if (request.HistoryCheckPreviousTotalLoss is { } historyCheckPreviousTotalLoss)
         {
             var work = await context.CaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);
@@ -370,7 +366,7 @@ public sealed class EfCaseAssessmentStore(
         return now.Offset == TimeSpan.Zero ? now : now.ToUniversalTime();
     }
 
-    private static string RequestHash(SaveAssessmentRequest request)
+    internal static string RequestHash(SaveAssessmentRequest request)
     {
         var roles = request.Actor.Roles
             .OrderBy(role => role)

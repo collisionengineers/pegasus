@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -131,7 +132,7 @@ public sealed class CaseViewsWebTests
     }
 
     [Fact]
-    public async Task AStandaloneAuditHasOneViewAndKeepsItsOriginalReport()
+    public async Task AStandaloneAuditHasOneView()
     {
         var store = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.Audit };
         using var host = new ReadingHost(store);
@@ -139,7 +140,6 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
 
         Assert.DoesNotContain("data-case-views", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", html, StringComparison.Ordinal);
         Assert.Contains("data-section-edit=", html, StringComparison.Ordinal);
     }
 
@@ -1342,8 +1342,8 @@ public sealed class CaseViewsWebTests
 
     /// <summary>
     /// A standalone Audit Case's two views are both Audits, each named by its
-    /// reference; the third party's report stays with the primary view and the
-    /// second Audit's view reads the first Audit's figures in the aside.
+    /// reference; both draw the Original report box on the first Audit's
+    /// report.
     /// </summary>
     [Fact]
     public async Task AStandaloneAuditWithItsSecondAuditHasTwoAuditViews()
@@ -1363,8 +1363,7 @@ public sealed class CaseViewsWebTests
             ViewRow(card, "audit"),
             StringComparison.Ordinal);
         Assert.DoesNotContain($"{Frame.InspectionView} · ", card, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"section-original-report\"", current, StringComparison.Ordinal);
-        Assert.Contains("data-original-report>", current, StringComparison.Ordinal);
+        Assert.Contains("data-original-report-shown=\"ours\"", current, StringComparison.Ordinal);
 
         var primary = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=primary");
 
@@ -1372,8 +1371,10 @@ public sealed class CaseViewsWebTests
             $"<span aria-current=\"page\">{Frame.AuditView} · a.PCH3100042</span>",
             ViewRow(ViewsCard(primary), "primary"),
             StringComparison.Ordinal);
-        Assert.Contains("id=\"section-original-report\"", primary, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-original-report>", primary, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span aria-current=\"true\" tabindex=\"-1\">{Frame.AuditView} · a.PCH3100042</span>",
+            OriginalReportBox(primary),
+            StringComparison.Ordinal);
         Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
     }
 
@@ -1903,17 +1904,15 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// The Original report card (v48 items I–M; operator, 4 November 2026):
-    /// on the Audit view of an Inspection + Audit Case, after Figures, the
-    /// Inspection report as generated: its printed repair cost, its salvage
-    /// value as it was a Total loss, and its Engineer's Value with the guide
-    /// its basis card came from, money as Figures draws it. The guide is the
-    /// one the snapshot froze: a card re-applied since names
-    /// another guide, and the card still reads the frozen one and no
-    /// valuation. The Inspection view draws no card.
+    /// The Original report box's own-report figures, after Figures and the
+    /// same on both views: the Inspection report as generated, with its
+    /// salvage and settlement as it was a Total loss, and its Engineer's Value
+    /// with the guide its basis card came from. The guide is the one the
+    /// snapshot froze: a card re-applied since names another, and the box
+    /// still reads the frozen one and no valuation.
     /// </summary>
     [Fact]
-    public async Task TheAuditViewDrawsTheInspectionReportsFiguresAsTheOriginalReportCard()
+    public async Task BothViewsDrawOurOwnReportsFiguresInTheOriginalReportBox()
     {
         var store = AuditedCase();
         var reports = new ReportsPerWork(store.CaseId);
@@ -1947,27 +1946,49 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-original-report>", StringComparison.Ordinal);
-        Assert.True(cardAt > html.IndexOf("data-figures>", StringComparison.Ordinal), "Original report must follow Figures.");
-        var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", card, StringComparison.Ordinal);
-        var gross = string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}");
-        Assert.Contains($"<dt>{Frame.RepairCostIncVat}</dt><dd class=\"mono\" data-original-repair-cost>{gross}</dd>", card, StringComparison.Ordinal);
-        Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.SalvageValue}</dt><dd class=\"mono\" data-original-salvage-value>£1,250.00</dd>", card, StringComparison.Ordinal);
-        Assert.Contains($"<dt>{Frame.EngineersValue}</dt><dd class=\"mono\" data-original-engineers-value>£5,000.00 (Cazana)</dd>", card, StringComparison.Ordinal);
-        // The settlement the Total loss report printed: pre-accident value less salvage.
-        Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.RecommendedSettlement}</dt><dd class=\"mono\" data-original-settlement>£3,750.00</dd>", card, StringComparison.Ordinal);
         Assert.True(
-            card.IndexOf("data-original-engineers-value", StringComparison.Ordinal)
-                < card.IndexOf("data-original-settlement", StringComparison.Ordinal),
-            "Settlement follows the Engineer's Value.");
+            html.IndexOf("data-original-report-box", StringComparison.Ordinal)
+                > html.IndexOf("data-figures>", StringComparison.Ordinal),
+            "Original report must follow Figures.");
+        var box = OriginalReportBox(html);
+        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", box, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span aria-current=\"true\" tabindex=\"-1\">{Frame.InspectionView} · {Reference}</span>",
+            box,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}"),
+            OriginalReportFigure(box, OriginalReportFields.RepairCostIncVat));
+        Assert.Equal("Total loss", OriginalReportFigure(box, AssessmentVocabulary.OriginalReportOutcome));
+        Assert.Equal("S", OriginalReportFigure(box, OriginalReportFields.SalvageCategory));
+        Assert.Equal("£1,250.00", OriginalReportFigure(box, OriginalReportFields.SalvageValue));
+        Assert.Equal("£5,000.00 (Cazana)", OriginalReportFigure(box, OriginalReportFields.EngineersValue));
+        // The value less the salvage.
+        Assert.Equal("£3,750.00", OriginalReportFigure(box, "settlement"));
+        Assert.Null(OriginalReportFigure(box, AssessmentVocabulary.OriginalReportAssessor));
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.CardReads);
-        Assert.DoesNotContain("id=\"section-original-report\"", html, StringComparison.Ordinal);
 
-        var inspectionHtml = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection");
-        Assert.DoesNotContain("data-original-report", inspectionHtml, StringComparison.Ordinal);
+        var inspectionBox = OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}?view=inspection"));
+        Assert.Equal("£5,000.00 (Cazana)", OriginalReportFigure(inspectionBox, OriginalReportFields.EngineersValue));
     }
+
+    /// <summary>The Original report box's markup.</summary>
+    private static string OriginalReportBox(string html)
+    {
+        var start = html.IndexOf("data-original-report-box", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The Original report box is not rendered.");
+        return html[start..html.IndexOf("</section>", start, StringComparison.Ordinal)];
+    }
+
+    /// <summary>What a row of the box reads, or null when it has no such row.</summary>
+    private static string? OriginalReportFigure(string box, string key) =>
+        Regex.Match(
+            box,
+            $"data-original-report-field=\"{Regex.Escape(key)}\">.*?<dd[^>]*>([^<]*)</dd>",
+            RegexOptions.Singleline) is { Success: true } row
+                ? row.Groups[1].Value
+                : null;
 
     private static readonly ReportGuideSources CazanaOnly = new([Pegasus.Core.Assessment.ValuationSource.Cazana]);
 
@@ -2003,30 +2024,30 @@ public sealed class CaseViewsWebTests
         {
             Snapshot = snapshot with { Guides = CazanaOnly }
         };
-        Assert.Contains(
-            "data-original-engineers-value>£5,000.00 (Cazana)</dd>",
-            await host.ReadAsync($"/Cases/{store.CaseId:D}"),
-            StringComparison.Ordinal);
+        Assert.Equal(
+            "£5,000.00 (Cazana)",
+            OriginalReportFigure(
+                OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}")), OriginalReportFields.EngineersValue));
 
         reports.Inspection = inspection with
         {
             Snapshot = snapshot with { Guides = CazanaAndGlasses }
         };
-        Assert.Contains(
-            "data-original-engineers-value>£5,000.00</dd>",
-            await host.ReadAsync($"/Cases/{store.CaseId:D}"),
-            StringComparison.Ordinal);
+        Assert.Equal(
+            "£5,000.00",
+            OriginalReportFigure(
+                OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}")), OriginalReportFields.EngineersValue));
         Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
     }
 
     /// <summary>
-    /// The card's rows follow the report: a Repairable Inspection report has
-    /// no Salvage value row, and a typed Engineer's Value names no guide;
-    /// before any Inspection report exists the card draws the absent glyph.
-    /// A Case without its Audit has no card and reads no valuation.
+    /// The box's rows follow our report: a Repairable Inspection report has no
+    /// salvage or settlement row, and a typed Engineer's Value names no guide;
+    /// before any Inspection report exists the box draws the absent glyph.
+    /// A Case without its Audit or a marked report has no box.
     /// </summary>
     [Fact]
-    public async Task TheOriginalReportCardFollowsTheReportItReads()
+    public async Task TheOriginalReportBoxFollowsOurOwnReport()
     {
         var store = AuditedCase();
         var reports = new ReportsPerWork(store.CaseId);
@@ -2043,24 +2064,18 @@ public sealed class CaseViewsWebTests
         }))
         {
             var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-            var cardAt = html.IndexOf("data-original-report>", StringComparison.Ordinal);
-            Assert.True(cardAt >= 0, "The Audit view draws the Original report card.");
-            var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-            Assert.DoesNotContain("data-original-salvage-value", card, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-settlement", card, StringComparison.Ordinal);
-            Assert.Contains("data-original-engineers-value>£4,200.00</dd>", card, StringComparison.Ordinal);
+            var box = OriginalReportBox(html);
+            Assert.Null(OriginalReportFigure(box, OriginalReportFields.SalvageValue));
+            Assert.Null(OriginalReportFigure(box, "settlement"));
+            Assert.Equal("£4,200.00", OriginalReportFigure(box, OriginalReportFields.EngineersValue));
             // A typed value names no calculation row, so it names no guide.
             Assert.DoesNotContain(CaseWorkSelector.Primary, valuations.AppliedReads);
 
             reports.Inspection = null;
-            var without = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-            var absentAt = without.IndexOf("data-original-report>", StringComparison.Ordinal);
-            Assert.True(absentAt >= 0, "The card is drawn before an Inspection report exists.");
-            var absent = without[absentAt..without.IndexOf("</section>", absentAt, StringComparison.Ordinal)];
-            Assert.Contains("<dd class=\"mono absent\" data-original-repair-cost>—</dd>", absent, StringComparison.Ordinal);
-            Assert.Contains("<dd class=\"mono absent\" data-original-engineers-value>—</dd>", absent, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-salvage-value", absent, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-original-settlement", absent, StringComparison.Ordinal);
+            var absent = OriginalReportBox(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
+            Assert.Equal("—", OriginalReportFigure(absent, OriginalReportFields.RepairCostIncVat));
+            Assert.Equal("—", OriginalReportFigure(absent, OriginalReportFields.EngineersValue));
+            Assert.Null(OriginalReportFigure(absent, OriginalReportFields.SalvageValue));
         }
 
         var single = new RecordingCaseDetailsStore { SummaryCaseType = CaseType.InspectionAndAudit };
@@ -2070,14 +2085,14 @@ public sealed class CaseViewsWebTests
             Substitute<Pegasus.Core.Assessment.IListAppliedValuations>(services, singleValuations);
             Substitute<Pegasus.Core.Assessment.IListCaseValuations>(services, singleValuations);
         });
-        Assert.DoesNotContain("data-original-report", await singleHost.ReadAsync($"/Cases/{single.CaseId:D}"), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-original-report-box", await singleHost.ReadAsync($"/Cases/{single.CaseId:D}"), StringComparison.Ordinal);
         Assert.Empty(singleValuations.AppliedReads);
         Assert.Empty(singleValuations.CardReads);
     }
 
     /// <summary>
     /// The primary work's one applied valuation and the guide card it was
-    /// calculated from, answering only the reads the card makes.
+    /// calculated from, answering only the reads the box makes.
     /// </summary>
     private sealed class ValuationLists(Guid caseId, Guid appliedId, Guid guideId, Pegasus.Core.Assessment.ValuationSource source)
         : Pegasus.Core.Assessment.IListAppliedValuations, Pegasus.Core.Assessment.IListCaseValuations

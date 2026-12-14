@@ -808,79 +808,111 @@ public sealed class CreateAuditPersistenceTests
     }
 
     /// <summary>
-    /// After a standalone Audit is paired, third-party <c>original_report.*</c>
-    /// edits are refused on the current (Audit) work in both the direct
-    /// assessment store and workspace save, while primary-scoped saves succeed.
+    /// The original report's details are saved with their report: neither the
+    /// assessment save nor the Case save writes one among the Case's own
+    /// fields, on any work.
     /// </summary>
-    [Fact]
-    public async Task PairedStandaloneAuditRefusesOriginalReportWritesOnAuditWorkAndAllowsPrimary()
+    [Theory]
+    [InlineData(CaseWorkSelector.Primary)]
+    [InlineData(CaseWorkSelector.Current)]
+    public async Task AnOriginalReportsDetailIsRefusedAmongTheCasesFields(CaseWorkSelector work)
     {
         await using var harness = await Harness.CreateAsync();
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31011-p");
-        var created = await harness.CreateAudit.ExecuteAsync(
-            await harness.RequestAsync("pair-scope-guard"), default);
+        await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("pair-detail-refused"), default);
+        const string expected =
+            "The field 'original_report.outcome' belongs to a marked original report; save it with that report.";
 
-        var assessmentStore = harness.Services.GetRequiredService<ICaseAssessmentStore>();
-        var (v1, t1) = await harness.ClaimAsync("assessment-scope-refused");
-        var assessmentRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => assessmentStore.SaveAsync(
-            new SaveAssessmentRequest(
-                harness.CaseId,
-                v1,
-                harness.Actor,
-                "assessment-scope-refused",
-                "Try writing original report to Audit work",
-                t1,
-                new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" }),
-            default));
-        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, assessmentRefused.Message);
+        var assessment = await AssessmentSaveAsync(harness, "detail-assessment", (AssessmentVocabulary.OriginalReportOutcome, "total_loss"));
+        var assessmentRefused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Services.GetRequiredService<ICaseAssessmentStore>().SaveAsync(assessment, default));
+        Assert.Equal(expected, assessmentRefused.Message);
 
-        var workspaceStore = harness.Services.GetRequiredService<ICaseWorkspaceStore>();
-        var (v2, t2) = await harness.ClaimAsync("workspace-current-scope-refused");
-        var workspaceRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => workspaceStore.SaveAsync(
-            new SaveCaseWorkspaceRequest(
-                harness.CaseId,
-                v2,
-                harness.Actor,
-                "workspace-current-scope-refused",
-                "Try writing original report to current work",
-                t2)
-            {
-                Work = CaseWorkSelector.Current,
-                Report = new(
-                    new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" },
-                    harness.EngineerId,
-                    null)
-            },
-            default));
-        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, workspaceRefused.Message);
-
-        var (v3, t3) = await harness.ClaimAsync("workspace-primary-scope-ok");
-        await workspaceStore.SaveAsync(
-            new SaveCaseWorkspaceRequest(
-                harness.CaseId,
-                v3,
-                harness.Actor,
-                "workspace-primary-scope-ok",
-                "Record original report outcome on primary work",
-                t3)
-            {
-                Work = CaseWorkSelector.Primary,
-                Report = new(
-                    new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" },
-                    harness.EngineerId,
-                    null)
-            },
-            default);
+        var workspace = await WorkspaceSaveAsync(
+            harness, "detail-workspace", work, (AssessmentVocabulary.OriginalReportOutcome, "total_loss"));
+        var workspaceRefused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Services.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(workspace, default));
+        Assert.Equal(expected, workspaceRefused.Message);
 
         await using var context = await harness.ContextAsync();
-        Assert.Equal(
-            "total_loss",
-            await context.CaseAssessmentFields
-                .Where(item => item.WorkId == harness.CaseId && item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)
-                .Select(item => item.Value)
-                .SingleAsync());
         Assert.False(await context.CaseAssessmentFields.AnyAsync(
-            item => item.WorkId == created.AuditWorkId && item.FieldPath == AssessmentVocabulary.OriginalReportOutcome));
+            item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome));
+    }
+
+    /// <summary>
+    /// A save recorded when the original report's details were the Case's own
+    /// fields still replays under its key, and the key with another value is
+    /// still a conflict.
+    /// </summary>
+    [Fact]
+    public async Task ARecordedOriginalReportSaveStillReplays()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31011-p");
+
+        var assessmentStore = harness.Services.GetRequiredService<ICaseAssessmentStore>();
+        var assessment = await AssessmentSaveAsync(harness, "recorded-assessment", (AssessmentVocabulary.AgreedFee, "120.00"));
+        await assessmentStore.SaveAsync(assessment, default);
+        var recorded = assessment with
+        {
+            Fields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = "Laird Assessors" }
+        };
+        await RecordAsAsync(
+            harness, "recorded-assessment", EfCaseAssessmentStore.RequestHash(AssessmentPolicy.ValidateAndNormalize(recorded)));
+        Assert.Equal(harness.CaseId, (await assessmentStore.SaveAsync(recorded, default)).CaseId);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => assessmentStore.SaveAsync(
+            recorded with
+            {
+                Fields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = "Another Assessor" }
+            },
+            default));
+
+        var workspaceStore = harness.Services.GetRequiredService<ICaseWorkspaceStore>();
+        var workspace = await WorkspaceSaveAsync(
+            harness, "recorded-workspace", CaseWorkSelector.Primary, (AssessmentVocabulary.AgreedFee, "130.00"));
+        await workspaceStore.SaveAsync(workspace, default);
+        var recordedSave = WithReportField(workspace, "Laird Assessors");
+        await RecordAsAsync(
+            harness, "recorded-workspace", EfCaseWorkspaceStore.RequestHash(CaseWorkspacePolicy.ValidateAndNormalize(recordedSave)));
+        Assert.True((await workspaceStore.SaveAsync(recordedSave, default)).WasReplay);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            workspaceStore.SaveAsync(WithReportField(workspace, "Another Assessor"), default));
+
+        static SaveCaseWorkspaceRequest WithReportField(SaveCaseWorkspaceRequest request, string assessor) => request with
+        {
+            Report = request.Report! with
+            {
+                AssessmentFields = new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportAssessor] = assessor }
+            }
+        };
+    }
+
+    private static async Task<SaveAssessmentRequest> AssessmentSaveAsync(
+        Harness harness, string operationKey, (string Path, string Value) field)
+    {
+        var (version, token) = await harness.ClaimAsync(operationKey);
+        return new(
+            harness.CaseId, version, harness.Actor, operationKey, "Record one value.", token,
+            new Dictionary<string, string?> { [field.Path] = field.Value });
+    }
+
+    private static async Task<SaveCaseWorkspaceRequest> WorkspaceSaveAsync(
+        Harness harness, string operationKey, CaseWorkSelector work, (string Path, string Value) field)
+    {
+        var (version, token) = await harness.ClaimAsync(operationKey);
+        return new(harness.CaseId, version, harness.Actor, operationKey, "Record one value.", token)
+        {
+            Work = work,
+            Report = new(new Dictionary<string, string?> { [field.Path] = field.Value }, harness.EngineerId, null)
+        };
+    }
+
+    /// <summary>Gives the save recorded under the key the request it was recorded for.</summary>
+    private static async Task RecordAsAsync(Harness harness, string operationKey, string requestHash)
+    {
+        await using var context = await harness.ContextAsync();
+        (await context.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == operationKey)).RequestHash = requestHash;
+        await context.SaveChangesAsync();
     }
 
     /// <summary>
@@ -983,7 +1015,9 @@ public sealed class CreateAuditPersistenceTests
                 leaseToken,
                 occurrenceId,
                 versionId),
-            new OriginalReportReading(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles"),
+            new OriginalReportRead(
+                OriginalReportReadState.Read,
+                new(sha, "Connexus Assessors", "2031-05-03", "unroadworthy", "total_loss", false, 51234, "miles")),
             default);
 
         await using var verification = await harness.ContextAsync();
@@ -1016,6 +1050,125 @@ public sealed class CreateAuditPersistenceTests
                 .Where(item => item.Id == auditGenerationId)
                 .Select(item => item.State)
                 .SingleAsync());
+    }
+
+    /// <summary>
+    /// When the next marked report becomes the first of a standalone Audit
+    /// that has its later Audit, its date moves the primary work's Inspection
+    /// date and stales the primary report only.
+    /// </summary>
+    [Fact]
+    public async Task TheNextReportsDateMovesOnlyThePrimaryWork()
+    {
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31012-p");
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("pair-before-next-report"), default);
+        var now = DateTimeOffset.UtcNow;
+        var sha = new string('a', 64);
+        var reports = new[]
+        {
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-03"),
+            (OccurrenceId: Guid.NewGuid(), VersionId: Guid.NewGuid(), Date: "2031-05-09")
+        };
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < reports.Length; index++)
+            {
+                var documentId = Guid.NewGuid();
+                context.AddRange(
+                    new CaseDocumentEntity
+                    {
+                        Id = documentId,
+                        CaseId = harness.CaseId,
+                        Ordinal = 10 + index,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}"
+                    },
+                    new DocumentVersionEntity
+                    {
+                        Id = reports[index].VersionId,
+                        DocumentId = documentId,
+                        Version = 1,
+                        FileName = $"report-{index + 1}.pdf",
+                        MediaType = "application/pdf",
+                        ContentLength = 1234,
+                        Sha256 = sha,
+                        CustodyStatus = DocumentCustodyStatus.Confirmed,
+                        CreatedAtUtc = now,
+                        CreatedBy = "staff",
+                        IsCurrent = true
+                    },
+                    new DocumentOccurrenceEntity
+                    {
+                        Id = reports[index].OccurrenceId,
+                        CaseId = harness.CaseId,
+                        DocumentId = documentId,
+                        VersionId = reports[index].VersionId,
+                        Ordinal = 10 + index,
+                        SemanticRole = DocumentSemanticRole.Instruction,
+                        Source = DocumentSource.StaffUpload,
+                        SourceOccurrenceIdentity = $"next-report-{documentId:N}",
+                        RecordedAtUtc = now,
+                        OperationKey = $"next-report-op-{documentId:N}"
+                    });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var markStore = harness.Services.GetRequiredService<IMarkAsOriginalReportStore>();
+        foreach (var (occurrenceId, versionId, date) in reports)
+        {
+            var operationKey = $"next-report-mark-{date}";
+            var (version, token) = await harness.ClaimAsync(operationKey);
+            await markStore.MarkAsOriginalReportAsync(
+                new(harness.CaseId, version, harness.Actor, operationKey, token, occurrenceId, versionId),
+                new(OriginalReportReadState.Read,
+                    new(sha, "Connexus Assessors", date, "unroadworthy", "total_loss", false, 51234, "miles")),
+                default);
+        }
+
+        Guid[] generations = [Guid.NewGuid(), Guid.NewGuid()];
+        Guid[] works = [harness.CaseId, created.AuditWorkId];
+        await using (var context = await harness.ContextAsync())
+        {
+            for (var index = 0; index < works.Length; index++)
+            {
+                context.Add(new CaseReportGenerationEntity
+                {
+                    Id = generations[index],
+                    CaseId = harness.CaseId,
+                    WorkId = works[index],
+                    CaseVersion = 5 + index,
+                    SnapshotHash = new string((char)('1' + index), 64),
+                    SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"next-report-{index}"),
+                    TemplateVersion = "v1",
+                    RendererVersion = "v1",
+                    State = nameof(CaseReportGenerationState.Confirmed),
+                    GeneratedAtUtc = now.AddHours(-1),
+                    Version = 1
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+
+        var (caseVersion, leaseToken) = await harness.ClaimAsync("next-report-away");
+        await harness.Services.GetRequiredService<ISetDocumentTypeStore>().SetDocumentTypeAsync(
+            new(harness.CaseId, reports[0].OccurrenceId, reports[0].VersionId, DocumentSemanticRole.Other, harness.Actor,
+                "Not an original report.", "next-report-away", caseVersion, leaseToken),
+            read: null,
+            default);
+
+        await using var verification = await harness.ContextAsync();
+        Assert.Equal("2031-05-09", await verification.CaseDataFields
+            .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.InspectionDate)
+            .Select(item => item.Value).SingleAsync());
+        Assert.False(await verification.CaseDataFields.AnyAsync(
+            item => item.WorkId == created.AuditWorkId && item.FieldName == CaseDataFieldNames.InspectionDate));
+        var states = await verification.Set<CaseReportGenerationEntity>()
+            .Where(item => generations.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => item.State);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale), states[generations[0]]);
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed), states[generations[1]]);
     }
 
     /// <summary>

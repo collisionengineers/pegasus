@@ -527,6 +527,166 @@ public sealed partial class ThirdPartyReportExtractionTests
         }
     }
 
+    /// <summary>
+    /// The figures beside the four details, each in its field's own form, so
+    /// the box shows what the report printed and nothing it did not.
+    /// </summary>
+    [Fact]
+    public void MontgomerysPrintedFiguresAreRead()
+    {
+        var figures = Figures(MontgomeryCosts);
+
+        Assert.Equal("19277.42", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("16064.52", figures[OriginalReportFields.RepairCostExVat]);
+        Assert.Equal("3212.90", figures[OriginalReportFields.Vat]);
+        Assert.Equal("26.2", figures[OriginalReportFields.LabourHours]);
+        Assert.Equal("90.00", figures[OriginalReportFields.LabourRate]);
+        Assert.Equal("1582.20", figures[OriginalReportFields.Labour]);
+        Assert.Equal("12987.21", figures[OriginalReportFields.Parts]);
+        Assert.Equal("1228.11", figures[OriginalReportFields.PaintAndMaterials]);
+        Assert.Equal("267.00", figures[OriginalReportFields.Specialist]);
+        // Its "Valuation" is £18,880; the final "VEHICLE VALUE" is the one taken.
+        Assert.Equal("30000.00", figures[OriginalReportFields.EngineersValue]);
+        Assert.Equal("115977", figures[OriginalReportFields.Mileage]);
+        Assert.Equal("miles", figures[OriginalReportFields.MileageUnit]);
+        Assert.Equal("Glasses", figures[OriginalReportFields.Guide]);
+        Assert.Equal("14223.00", figures[OriginalReportFields.Trade]);
+        Assert.Equal("18880.00", figures[OriginalReportFields.Retail]);
+        Assert.Equal("DA/425", figures[OriginalReportFields.Reference]);
+        Assert.DoesNotContain(OriginalReportFields.Mid, figures.Keys);
+        Assert.DoesNotContain(OriginalReportFields.SalvageCategory, figures.Keys);
+    }
+
+    [Fact]
+    public void LairdsTotalLossReportGivesItsSalvageFigures()
+    {
+        var figures = Figures(LairdTotalLoss);
+
+        Assert.Equal("S", figures[OriginalReportFields.SalvageCategory]);
+        Assert.Equal("990.30", figures[OriginalReportFields.SalvageValue]);
+        Assert.Equal("26-1941005/2595303", figures[OriginalReportFields.Reference]);
+    }
+
+    /// <summary>
+    /// The narrative prints the repairer's first figures and the agreed ones:
+    /// the agreed ones are the report's. It prints no final value, so its
+    /// pre-accident value is taken.
+    /// </summary>
+    [Fact]
+    public void TheAgreedCostsAreTakenOverTheFirstEstimate()
+    {
+        var figures = Figures(ConnexusHeader + "\n\n" + ConnexusCosts);
+
+        Assert.Equal("6143.90", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("3351.95", figures[OriginalReportFields.Labour]);
+        Assert.Equal("859.05", figures[OriginalReportFields.PaintAndMaterials]);
+        Assert.Equal("192.95", figures[OriginalReportFields.Specialist]);
+        Assert.Equal("9267.00", figures[OriginalReportFields.EngineersValue]);
+    }
+
+    /// <summary>A supplement's costs and a contract repair's sum are not the report's repair cost.</summary>
+    [Fact]
+    public void ASupplementOrAContractRepairGivesNoRepairCost()
+    {
+        foreach (var text in new[] { LairdSupplement, SPrintContractRepairWithoutTotals })
+        {
+            var figures = Figures(text);
+
+            Assert.DoesNotContain(OriginalReportFields.RepairCostIncVat, figures.Keys);
+            Assert.DoesNotContain(OriginalReportFields.RepairCostExVat, figures.Keys);
+        }
+    }
+
+    /// <summary>
+    /// A contract repair's sum has a figure of its own. The costs sPrint prints
+    /// as £0.00 beside it are not the report's costs and are left out; its
+    /// labour rate, its vehicle value and its outcome stay as printed.
+    /// </summary>
+    [Fact]
+    public void AContractRepairsSumStandsInPlaceOfItsZeroCosts()
+    {
+        foreach (var text in new[] { SPrintTotals, SPrintContractRepairWithoutTotals })
+        {
+            var figures = Figures(text);
+
+            Assert.Equal("8250.00", figures[OriginalReportFields.ContractRepair]);
+            Assert.Equal("85.00", figures[OriginalReportFields.LabourRate]);
+            Assert.All(
+                new[]
+                {
+                    OriginalReportFields.RepairCostIncVat,
+                    OriginalReportFields.RepairCostExVat,
+                    OriginalReportFields.Labour,
+                    OriginalReportFields.Parts,
+                    OriginalReportFields.PaintAndMaterials,
+                    OriginalReportFields.Specialist,
+                    OriginalReportFields.Vat
+                },
+                path => Assert.DoesNotContain(path, figures.Keys));
+            Assert.Null(ReadingOf(text).Outcome);
+        }
+    }
+
+    /// <summary>Costs printed as £0.00 with no contract repair sum are shown as printed.</summary>
+    [Theory]
+    [InlineData("Contract Repair          £       8250.00", "")]
+    [InlineData("8250.00", "0.00")]
+    public void ZeroCostsWithNoContractRepairStayAsPrinted(string printed, string instead)
+    {
+        var figures = Figures(SPrintTotals.Replace(printed, instead, StringComparison.Ordinal));
+
+        Assert.DoesNotContain(OriginalReportFields.ContractRepair, figures.Keys);
+        Assert.Equal("0.00", figures[OriginalReportFields.RepairCostIncVat]);
+        Assert.Equal("0.00", figures[OriginalReportFields.Parts]);
+    }
+
+    /// <summary>sPrint prints one number of days, so no longest duration is given.</summary>
+    [Fact]
+    public void ARepairDurationPrintedAsOneNumberGivesNoLongest()
+    {
+        var figures = Figures(SPrintTotals);
+
+        Assert.Equal("10", figures[OriginalReportFields.MinimumRepairDays]);
+        Assert.DoesNotContain(OriginalReportFields.MaximumRepairDays, figures.Keys);
+    }
+
+    [Fact]
+    public void EachPrintedAdjustmentIsKeptInOrderWithItsLabel()
+    {
+        var adjustments = ReadingOf(MontgomeryTwoEqualAdjustments).Figures
+            .Where(figure => figure.Path == OriginalReportFields.ValuationAdjustment)
+            .ToArray();
+
+        Assert.Collection(
+            adjustments,
+            first => Assert.Equal((0, "5560.00", "Urban edition adjustment"), (first.Position, first.Value, first.Label)),
+            second => Assert.Equal((1, "5560.00", "Condition adjustment"), (second.Position, second.Value, second.Label)));
+    }
+
+    /// <summary>The four details are the reading's own, so no figure repeats one.</summary>
+    [Fact]
+    public void NoFigureRepeatsADetail()
+    {
+        foreach (var text in new[] { ConnexusHeader, MontgomeryCosts, LairdTotalLoss, SPrintTotals })
+        {
+            Assert.DoesNotContain(
+                ReadingOf(text).Figures,
+                figure => AssessmentVocabulary.Definitions.ContainsKey(figure.Path));
+        }
+    }
+
+    private static Dictionary<string, string> Figures(string text) =>
+        ReadingOf(text).Figures
+            .Where(figure => figure.Path != OriginalReportFields.ValuationAdjustment)
+            .ToDictionary(figure => figure.Path, figure => figure.Value);
+
+    private static OriginalReportReading ReadingOf(string text)
+    {
+        var result = Read(text);
+        Assert.NotNull(result.Candidate);
+        return OriginalReportPrefillPolicy.Read(result, new string('a', 64));
+    }
+
     private static OriginalReportReading Cells(string text)
     {
         var result = Read(text);

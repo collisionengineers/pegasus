@@ -191,12 +191,30 @@ public sealed class ReportRequirementOwnershipTests
     }
 
     [Fact]
+    public void AutomationSavesEveryOriginalReportValueStaffEditInTheBox()
+    {
+        Assert.Equal(
+            OriginalReportFields.Definitions.Keys.Where(path => path != OriginalReportFields.ValuationAdjustment).Order(),
+            CaseWorkspaceLabels.OriginalReportBox.Fields.Keys.Order());
+        Assert.All(
+            AssessmentVocabulary.Definitions.Keys.Where(AssessmentVocabulary.IsOriginalReportPath),
+            path =>
+            {
+                Assert.False(CaseWorkspaceLabels.Editors.HasStaffEditor(path));
+                Assert.True(OriginalReportFields.Definitions[path].IsEditable);
+                Assert.Throws<InvalidOperationException>(() => AssessmentPolicy.RefuseOriginalReportPaths([path]));
+            });
+    }
+
+    [Fact]
     public void TheAutomationWriteSurfaceIsTheStaffEditorSurface()
     {
         var failures = new List<string>();
         foreach (var path in AssessmentVocabulary.Definitions.Keys)
         {
-            if (AssessmentVocabulary.LookupDerivedPaths.Contains(path))
+            // An original report's details are saved with their report, by both.
+            if (AssessmentVocabulary.LookupDerivedPaths.Contains(path)
+                || AssessmentVocabulary.IsOriginalReportPath(path))
             {
                 continue;
             }

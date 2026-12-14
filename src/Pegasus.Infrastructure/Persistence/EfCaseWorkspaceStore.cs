@@ -163,11 +163,13 @@ public sealed class EfCaseWorkspaceStore(
         // state is the Audit's (operator, 2 October 2026).
         var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
         var workId = request.Work == CaseWorkSelector.Primary ? request.CaseId : currentWorkId;
-        AssessmentPolicy.RequireOriginalReportScope(
-            CaseWorkspacePolicy.AssessmentFields(request).Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
-            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
+        AssessmentPolicy.RefuseOriginalReportPaths(CaseWorkspacePolicy.AssessmentFields(request).Keys);
+        // A marked report's values are the report's own, whichever work the
+        // save writes.
+        var originalReport = request.OriginalReport is { } submittedOriginal
+            ? await OriginalReportValueStore.ForSaveAsync(
+                context, workflow.Case, submittedOriginal.OccurrenceId, cancellationToken)
+            : null;
         var movesCase = currentWorkId == request.CaseId;
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
@@ -295,6 +297,32 @@ public sealed class EfCaseWorkspaceStore(
                         now));
             }
         }
+        // An Audit's Inspection date follows its first report's date when
+        // staff correct it, never over a date staff set, this save's included.
+        if (originalReport is { HoldsDetails: true }
+            && request.OriginalReport?.Values
+                .GetValueOrDefault(AssessmentVocabulary.OriginalReportDate) is { } correctedDate
+            && await OriginalReportValueStore.FillInspectionDateFromAsync(
+                context, workflow.Case, originalReport.OccurrenceId, correctedDate, cancellationToken) is { } dated)
+        {
+            if (workId == request.CaseId)
+            {
+                data = data with
+                {
+                    InspectionDate = DateOnly.ParseExact(dated.After, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+                };
+            }
+            else
+            {
+                await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                    context,
+                    request.CaseId,
+                    request.CaseId,
+                    CaseReportStaleReasons.AssessmentFactsChanged,
+                    now,
+                    cancellationToken);
+            }
+        }
         var afterReportData = EffectiveReportData(snapshot.Fields) with
         {
             ReceivedDate = data.ReceivedDate
@@ -355,6 +383,26 @@ public sealed class EfCaseWorkspaceStore(
             fieldsToWrite,
             request.Actor,
             now);
+        if (originalReport is not null)
+        {
+            var (reportBefore, reportAfter) = await OriginalReportValueStore.SaveAsync(
+                context,
+                request.CaseId,
+                originalReport,
+                request.OriginalReport!.Values,
+                workId == request.CaseId ? assessmentFields : null,
+                request.Actor,
+                now,
+                cancellationToken);
+            foreach (var (path, value) in reportBefore)
+            {
+                beforeFields[path] = value;
+            }
+            foreach (var (path, value) in reportAfter)
+            {
+                afterFields[path] = value;
+            }
+        }
         var afterAssessment = merged.ToDictionary(
             item => item.Key,
             item => (string?)item.Value,
@@ -569,7 +617,8 @@ public sealed class EfCaseWorkspaceStore(
                     : new { estimate.Id, estimate.Version, estimate.Name },
                 ImagePreparation = preparedImages,
                 Valuations = guideEntries?.Recorded,
-                AppliedValuation = adopted
+                AppliedValuation = adopted,
+                OriginalReport = originalReport?.OccurrenceId
             },
             JsonOptions);
         var changed = CaseWorkspaceChangeSummary.Parts(
@@ -1022,7 +1071,7 @@ public sealed class EfCaseWorkspaceStore(
         snapshot.Work.Case.InstructionComplete,
         snapshot.Work.Case.ImagesComplete);
 
-    private static string RequestHash(SaveCaseWorkspaceRequest request)
+    internal static string RequestHash(SaveCaseWorkspaceRequest request)
     {
         var material = JsonSerializer.Serialize(
             new
@@ -1073,6 +1122,12 @@ public sealed class EfCaseWorkspaceStore(
         if (request.MileageSourceId is { } sourceId)
         {
             material += $"|mileageSourceId:{sourceId:D}";
+        }
+
+        // So are the report a save names and its changed values, in one order.
+        if (request.OriginalReport is { } originalReport)
+        {
+            material += $"|originalReport:{JsonSerializer.Serialize(originalReport, JsonOptions)}";
         }
 
         return CaseOperationReplay.Hash(material);

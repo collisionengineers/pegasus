@@ -618,16 +618,15 @@ internal static partial class CaseWebTestSupport
     }
 
     /// <summary>
-    /// The ten Case sections in the order D30 fixes, from the frame's one
+    /// The Case sections in the order D30 fixes, from the frame's one
     /// section list.
     /// </summary>
 
     internal static string[] CaseSectionKeys =>
         [.. Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.Sections
-            .Select(section => section.Key)
-            .Where(key => key != "original-report")];
+            .Select(section => section.Key)];
 
-    /// <summary>The section links an Inspection Case shows: no Original report, and Damage and Valuation read inside Vehicle (v28 P26).</summary>
+    /// <summary>The section links an Inspection Case shows: Damage and Valuation read inside Vehicle (v28 P26).</summary>
     internal static string[] CaseSectionLinkKeys =>
         [.. CaseSectionKeys.Where(key => key is not ("damage" or "valuation"))];
 

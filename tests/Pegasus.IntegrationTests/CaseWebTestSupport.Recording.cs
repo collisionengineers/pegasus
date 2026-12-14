@@ -271,7 +271,7 @@ internal static partial class CaseWebTestSupport
 
         Task<OriginalReportRecorded> IMarkAsOriginalReportStore.MarkAsOriginalReportAsync(
             MarkAsOriginalReportCommand command,
-            OriginalReportReading? reading,
+            OriginalReportRead read,
             CancellationToken cancellationToken)
         {
             ThrowNextFailure();

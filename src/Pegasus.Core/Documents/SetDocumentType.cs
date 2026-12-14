@@ -33,12 +33,12 @@ public interface ISetDocumentTypeStore
     /// <summary>
     /// Sets the type under the Case's guards in one transaction and records it
     /// on the Case's timeline. A change to Audit report records the original
-    /// report as Mark as original report does, filling the Original report
-    /// cells from <paramref name="reading"/>; any other change ignores it.
+    /// report as Mark as original report does, recording the
+    /// report's values from <paramref name="read"/>; any other change gives null.
     /// </summary>
     Task SetDocumentTypeAsync(
         SetDocumentTypeCommand command,
-        OriginalReportReading? reading,
+        OriginalReportRead? read,
         CancellationToken cancellationToken = default);
 }
 
@@ -61,7 +61,7 @@ public sealed class SetDocumentType(ISetDocumentTypeStore store, IReadOriginalRe
         CancellationToken cancellationToken = default)
     {
         DocumentTypePolicy.Validate(command);
-        var reading = command.NewRole == DocumentSemanticRole.AuditReport
+        var read = command.NewRole == DocumentSemanticRole.AuditReport
             ? await _originalReport.ForDocumentAsync(
                 command.Actor,
                 command.CaseId,
@@ -69,7 +69,7 @@ public sealed class SetDocumentType(ISetDocumentTypeStore store, IReadOriginalRe
                 command.VersionId,
                 cancellationToken)
             : null;
-        await _store.SetDocumentTypeAsync(command, reading, cancellationToken);
+        await _store.SetDocumentTypeAsync(command, read, cancellationToken);
     }
 }
 

@@ -165,7 +165,7 @@ public sealed class DocumentTypePolicyTests
     public async Task OnlyAChangeToAuditReportReadsTheDocumentFirst()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new SetDocumentType(store, reader);
         var toEstimate = Request();
         var toAuditReport = Request() with { NewRole = DocumentSemanticRole.AuditReport };
@@ -175,8 +175,8 @@ public sealed class DocumentTypePolicyTests
 
         Assert.Collection(
             store.Calls,
-            call => Assert.Equal((toEstimate, (OriginalReportReading?)null), call),
-            call => Assert.Equal((toAuditReport, (OriginalReportReading?)Reading), call));
+            call => Assert.Equal((toEstimate, (OriginalReportRead?)null), call),
+            call => Assert.Equal((toAuditReport, (OriginalReportRead?)Read), call));
         Assert.Equal(
             (toAuditReport.Actor, toAuditReport.CaseId, toAuditReport.OccurrenceId, toAuditReport.VersionId),
             Assert.Single(reader.Reads));
@@ -186,7 +186,7 @@ public sealed class DocumentTypePolicyTests
     public async Task ARefusedRequestReadsAndRecordsNothing()
     {
         var store = new RecordingStore();
-        var reader = new RecordingReader(Reading);
+        var reader = new RecordingReader(Read);
         var sut = new SetDocumentType(store, reader);
 
         await Assert.ThrowsAsync<ArgumentException>(() => sut.ExecuteAsync(
@@ -196,8 +196,9 @@ public sealed class DocumentTypePolicyTests
         Assert.Empty(reader.Reads);
     }
 
-    private static readonly OriginalReportReading Reading =
-        new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false);
+    private static readonly OriginalReportRead Read =
+        new(OriginalReportReadState.Read,
+            new(new string('a', 64), "Laird Assessors", "2026-09-01", "roadworthy", "repairable", false));
 
     private static SetDocumentTypeCommand Request() => new(
         Guid.NewGuid(),
@@ -225,7 +226,7 @@ public sealed class DocumentTypePolicyTests
                 IsLogicallyRemoved: false, RemovalReason: null));
     }
 
-    private sealed class RecordingReader(OriginalReportReading? reading) : IReadOriginalReport
+    private sealed class RecordingReader(OriginalReportRead read) : IReadOriginalReport
     {
         public List<(ActionActor, Guid, Guid, Guid)> Reads { get; } = [];
 
@@ -233,12 +234,16 @@ public sealed class DocumentTypePolicyTests
             Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken)
         {
             Reads.Add((actor, caseId, occurrenceId, versionId));
-            return Task.FromResult(reading);
+            return Task.FromResult(read);
         }
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
             Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
@@ -247,14 +252,14 @@ public sealed class DocumentTypePolicyTests
 
     private sealed class RecordingStore : ISetDocumentTypeStore
     {
-        public List<(SetDocumentTypeCommand, OriginalReportReading?)> Calls { get; } = [];
+        public List<(SetDocumentTypeCommand, OriginalReportRead?)> Calls { get; } = [];
 
         public Task SetDocumentTypeAsync(
             SetDocumentTypeCommand command,
-            OriginalReportReading? reading,
+            OriginalReportRead? read,
             CancellationToken cancellationToken = default)
         {
-            Calls.Add((command, reading));
+            Calls.Add((command, read));
             return Task.CompletedTask;
         }
     }

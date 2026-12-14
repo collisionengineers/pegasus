@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -274,7 +275,7 @@ public sealed class EfCaseAcceptanceStore(
                     ? read
                     : null;
             await OriginalReportPrefillWriter.ApplyAsync(
-                context, caseId, reportReading, standaloneAuditAssessment, acceptedAtUtc, cancellationToken);
+                context, caseId, reportReading, standaloneAuditAssessment, kept: null, acceptedAtUtc, cancellationToken);
         }
         else if (declaredAuditVerdict is not null)
         {
@@ -282,7 +283,7 @@ public sealed class EfCaseAcceptanceStore(
             // alone fills Repairable status. A report filed later reconciles
             // by OriginalReportPrefillPolicy.Writes like any other.
             await OriginalReportPrefillWriter.ApplyAsync(
-                context, caseId, null, declaredAuditVerdict, acceptedAtUtc, cancellationToken);
+                context, caseId, null, declaredAuditVerdict, kept: null, acceptedAtUtc, cancellationToken);
         }
         // The instruction's text is read once for both contact types, which
         // are linked to the Principal the Case is made for.
@@ -327,12 +328,14 @@ public sealed class EfCaseAcceptanceStore(
         WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration, mileageReadings);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
-        // Audit's Inspection date.
-        if (standaloneAuditEvidence is not null)
+        // Audit's Inspection date, as they are when a report is marked.
+        if (standaloneAuditEvidence is not null
+            && OriginalReportPolicy.GivesMileageAndInspectionDate(
+                request.CaseType, PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow)))
         {
             OriginalReportPrefillWriter.FillInspectionDate(
                 dataSnapshot,
-                reportReading,
+                OriginalReportPrefillPolicy.InspectionDate(reportReading),
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
             if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))

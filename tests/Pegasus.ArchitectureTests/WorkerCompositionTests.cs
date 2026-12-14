@@ -95,6 +95,11 @@ public sealed class WorkerCompositionTests
             Assert.Equal(
                 "Pegasus.Infrastructure.Custody.EfEstimateRecognitionCandidates",
                 provider.GetRequiredService<Pegasus.Core.Assessment.IEstimateRecognitionCandidates>().GetType().FullName);
+            // The sweep reads the figures of each marked original report nobody has read.
+            Assert.NotNull(scopedServices.GetRequiredService<Pegasus.Core.Assessment.ReadMarkedOriginalReports>());
+            Assert.Equal(
+                "Pegasus.Infrastructure.Custody.EfUnreadOriginalReports",
+                provider.GetRequiredService<Pegasus.Core.Assessment.IUnreadOriginalReports>().GetType().FullName);
 
             WorkerFunctionSet.AssertEveryFunctionActivates(scopedServices);
         }

@@ -80,16 +80,6 @@ public sealed partial class DetailsModel
         + (Assessment?.Field(AssessmentVocabulary.ReportValuationCommentaryText)?.Value ?? string.Empty);
 
     /// <summary>
-    /// The section of this Case a report blocker links to: the one that clears
-    /// it when this Case shows it (Original report is a standalone Audit's
-    /// only); null otherwise.
-    /// </summary>
-    public string? BlockerSectionKey(AssessmentReadinessItem item) =>
-        CaseWorkspaceLabels.Report.BlockerSection(item) is { } key && (key != "original-report" || IsAuditCase)
-            ? key
-            : null;
-
-    /// <summary>
     /// The control a repairer VAT blocker opens edit mode on (issue 898):
     /// the Repair Spec section is claimed on the Current spec and the control
     /// that clears the blocker takes focus. Null when the blocker names no
@@ -126,8 +116,12 @@ public sealed partial class DetailsModel
             return OperatorLabels.CaseWorkspace.AbsentValue;
         }
 
-        var definition = AssessmentVocabulary.Definitions.GetValueOrDefault(path);
-        return definition?.Type switch
+        return DisplayAssessmentValue(AssessmentVocabulary.Definitions.GetValueOrDefault(path), raw);
+    }
+
+    /// <summary>A recorded value as its definition's type reads.</summary>
+    public static string DisplayAssessmentValue(AssessmentFieldDefinition? definition, string raw) =>
+        definition?.Type switch
         {
             AssessmentFieldType.Money => decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var money)
                 ? FormatPounds(money)
@@ -139,7 +133,6 @@ public sealed partial class DetailsModel
             AssessmentFieldType.Enumerated => CodeWords(raw),
             _ => raw
         };
-    }
 
     /// <summary>A vocabulary code as words: "total_loss" reads "Total loss"; "N/A" stays.</summary>
     public static string CodeWords(string code)
@@ -272,60 +265,12 @@ public sealed partial class DetailsModel
     /// </summary>
     public bool ReportDeliveryRead { get; private set; }
 
-    /// <summary>
-    /// The Original report card's figures (v48 items I–L; operator,
-    /// 4 November 2026): the primary work's report as generated (the
-    /// Inspection report, or a standalone Audit Case's first Audit), read from
-    /// its newest generation's frozen snapshot on the created Audit's view;
-    /// null where the card is not drawn or that report does not exist yet.
-    /// </summary>
-    public OriginalReportFigures? OriginalReport { get; private set; }
-
-    /// <summary>Whether the aside draws the Original report card: the Audit view once the Audit exists.</summary>
-    public bool DrawsOriginalReport => !IsPrimaryView
-        && Works is { HasAudit: true }
-        // A Garage authorisation and invoice Audit has no original report.
-        && CurrentSummary?.AuditWorkflow != AuditWorkflowKind.GarageAuthorisationAndInvoice;
-
     private void ApplyReportDeliverySubject()
     {
         ReportDeliveryRead = true;
         ReportDeliverySubject = CanSendReport && DeliveryRecipientSuggestions is { } facts
             ? CaseReportDeliveryPolicy.DerivedSubject(ReportSenders.ReplyTo, facts)
             : string.Empty;
-    }
-
-    /// <summary>
-    /// The card's figures from the Inspection report's snapshot, with the guide
-    /// the Engineer's Value came from, as the snapshot froze it. A typed value
-    /// names no calculation row and gets no guide. A snapshot frozen before the
-    /// guide was kept names it only when it was taken from a single guide;
-    /// otherwise the brackets are left off. No read beyond the generation the
-    /// page already holds.
-    /// </summary>
-    private OriginalReportFigures? ReadOriginalReport()
-    {
-        if (!DrawsOriginalReport || OtherReportGeneration is not { } inspection)
-        {
-            return null;
-        }
-        var snapshot = inspection.Snapshot;
-        var source = snapshot.AppliedValuationId is null
-            ? null
-            : snapshot.EngineerValueGuide
-                ?? (snapshot.Guides.ValuationGuides.Count == 1 ? snapshot.Guides.ValuationGuides[0] : null);
-        var guide = source is { } named ? CaseWorkspaceLabels.Valuation.SourceLabel(named) : null;
-        var totalLoss = snapshot.Report.Outcome == AssessmentReportOutcome.TotalLoss;
-        return new(
-            snapshot.Costs.Printed.Gross,
-            totalLoss ? snapshot.Report.SalvageValue : null,
-            snapshot.EngineerValue,
-            guide,
-            // The settlement the Total loss report printed: pre-accident value
-            // less salvage.
-            totalLoss && snapshot.Report.SalvageValue is not null
-                ? snapshot.Report.Presentation().RecommendedSettlement
-                : null);
     }
 
     /// <summary>
@@ -1227,16 +1172,3 @@ public sealed partial class DetailsModel
     /// <summary>The prefix of a Case file row's name field in the Send report dialog.</summary>
     public const string CaseFileNameField = "caseFileName-";
 }
-
-/// <summary>
-/// The Original report card (v48): the Inspection report's printed repair
-/// cost, its salvage value when that report was a Total loss, the
-/// Engineer's Value it printed with the guide its basis card came from, and
-/// the settlement a Total loss report printed.
-/// </summary>
-public sealed record OriginalReportFigures(
-    decimal RepairCostIncVat,
-    decimal? SalvageValue,
-    decimal EngineerValue,
-    string? Guide,
-    decimal? Settlement);

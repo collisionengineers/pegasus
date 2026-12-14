@@ -131,31 +131,26 @@ public static class AssessmentPolicy
         ValuationCommentaryFillPolicy.RecorderId,
     };
 
-    public static void RequireOriginalReportScope(
-        IEnumerable<string> paths,
-        CaseType caseType,
-        AuditWorkflowKind auditWorkflow,
-        CaseWorkKind workKind)
+    /// <summary>
+    /// Why a save of the Case's own assessment fields never writes
+    /// <paramref name="path"/>, one of the original report's details: it is
+    /// the marked report's, saved with it
+    /// (<see cref="CaseWorkspaceOriginalReport"/>).
+    /// </summary>
+    public static string OriginalReportRefusal(string path) =>
+        $"The field '{path}' belongs to a marked original report; save it with that report.";
+
+    /// <summary>
+    /// Refuses a save that names an original report's detail among the Case's
+    /// assessment fields. Asked after the replay check, so a save recorded
+    /// when they were the Case's still replays.
+    /// </summary>
+    public static void RefuseOriginalReportPaths(IEnumerable<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (!paths.Any(AssessmentVocabulary.IsOriginalReportPath))
+        if (paths.FirstOrDefault(AssessmentVocabulary.IsOriginalReportPath) is { } path)
         {
-            return;
-        }
-        if (caseType != CaseType.Audit)
-        {
-            throw new InvalidOperationException("Original report fields can be saved only on an Audit Case.");
-        }
-        // A Garage authorisation and invoice Audit has no original report.
-        if (auditWorkflow != AuditWorkflowKind.OriginalEngineerReport)
-        {
-            throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.NoOriginalReport);
-        }
-        // Once a standalone Audit Case has a second Audit work, third-party
-        // original-report facts stay exclusively on its first Audit (primary work).
-        if (workKind != CaseWorkKind.Primary)
-        {
-            throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly);
+            throw new InvalidOperationException(OriginalReportRefusal(path));
         }
     }
 
@@ -554,8 +549,14 @@ public static class AssessmentPolicy
     public static string? NormalizeDerivedField(string path, string? rawValue) =>
         NormalizeValue(AssessmentVocabulary.Definitions[path], rawValue);
 
-    private static string? NormalizeValue(AssessmentFieldDefinition definition, string? rawValue)
+    /// <summary>
+    /// Canonicalizes one value against a definition the caller holds: the
+    /// vocabulary's, or one of a marked original report's
+    /// (<see cref="OriginalReportFields"/>). Blank is null.
+    /// </summary>
+    public static string? NormalizeValue(AssessmentFieldDefinition definition, string? rawValue)
     {
+        ArgumentNullException.ThrowIfNull(definition);
         if (string.IsNullOrWhiteSpace(rawValue))
         {
             return null;
@@ -613,6 +614,7 @@ public static class AssessmentPolicy
                 return integer.ToString(CultureInfo.InvariantCulture);
 
             case AssessmentFieldType.Money:
+            case AssessmentFieldType.Number:
                 if (!decimal.TryParse(
                         value,
                         NumberStyles.AllowDecimalPoint,
@@ -631,7 +633,8 @@ public static class AssessmentPolicy
                         $"The value for '{definition.Path}' must be greater than zero.",
                         nameof(rawValue));
                 }
-                return money.ToString("0.00", CultureInfo.InvariantCulture);
+                return money.ToString(
+                    definition.Type == AssessmentFieldType.Money ? "0.00" : "0.##", CultureInfo.InvariantCulture);
 
             case AssessmentFieldType.Flag:
                 return value.ToLowerInvariant() switch

@@ -76,6 +76,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/InspectionAddressResolutionStore.cs", 2, "Reads a recorded settler back by kind."),
         ("Pegasus.Infrastructure/Persistence/NewCaseAssessmentDefaults.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/OriginalReportPrefillWriter.cs", 1, "Names a system fill's recorder."),
+        ("Pegasus.Infrastructure/Persistence/OriginalReportValueStore.cs", 2, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/TriageFindingFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/VehicleCaptureFillWriter.cs", 3, "Names a system fill's recorder."),
         ("Pegasus.Infrastructure/Persistence/V1FoundationEntities.cs", 1, "The stored name of the Automation owner kind on a Glass's session.")

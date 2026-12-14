@@ -1,0 +1,95 @@
+using Pegasus.Core.Assessment;
+using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+
+namespace Pegasus.Core.Tests.Documents;
+
+public sealed class AddCaseDocumentTests
+{
+    private static readonly OriginalReportRead Read = new(OriginalReportReadState.NotRecognised);
+
+    [Fact]
+    public async Task OnlyAnAuditReportIsReadBeforeItIsFiled()
+    {
+        var store = new RecordingStore();
+        var reader = new RecordingReader();
+        var sut = new AddCaseDocument(store, reader);
+
+        await sut.ExecuteAsync(Command(DocumentSemanticRole.ExternalEstimate));
+        await sut.ExecuteAsync(Command(DocumentSemanticRole.AuditReport));
+
+        Assert.Equal(("report.pdf", "application/pdf", 3), Assert.Single(reader.Reads));
+        Assert.Collection(
+            store.Reads,
+            read => Assert.Null(read),
+            read => Assert.Equal(Read, read));
+    }
+
+    [Fact]
+    public async Task PerformCaseworkIsRequiredBeforeTheFileIsRead()
+    {
+        var store = new RecordingStore();
+        var reader = new RecordingReader();
+        var sut = new AddCaseDocument(store, reader);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => sut.ExecuteAsync(
+            Command(DocumentSemanticRole.AuditReport) with { Actor = ActionActor.Principal(Guid.NewGuid()) }));
+
+        Assert.Empty(reader.Reads);
+        Assert.Empty(store.Reads);
+    }
+
+    private static AddCaseDocumentCommand Command(DocumentSemanticRole role) => new(
+        Guid.NewGuid(),
+        "report.pdf",
+        "application/pdf",
+        "PDF"u8.ToArray(),
+        role,
+        DocumentSource.StaffUpload,
+        "added-report",
+        ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+        "add-report",
+        4,
+        "lease-token");
+
+    private sealed class RecordingStore : IAddCaseDocumentStore
+    {
+        public List<OriginalReportRead?> Reads { get; } = [];
+
+        public Task<AddCaseDocumentResult?> FindReplayAsync(
+            AddCaseDocumentCommand command, CancellationToken cancellationToken) =>
+            Task.FromResult<AddCaseDocumentResult?>(null);
+
+        public Task<AddCaseDocumentResult> AddAsync(
+            AddCaseDocumentCommand command, OriginalReportRead? read, CancellationToken cancellationToken = default)
+        {
+            Reads.Add(read);
+            return Task.FromResult<AddCaseDocumentResult>(null!);
+        }
+    }
+
+    private sealed class RecordingReader : IReadOriginalReport
+    {
+        public List<(string FileName, string MediaType, int Length)> Reads { get; } = [];
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+        {
+            Reads.Add((fileName, mediaType, content.Length));
+            return Task.FromResult(Read);
+        }
+
+        public Task<OriginalReportRead> ForDocumentAsync(
+            ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportReading?> ForIntakeAsync(
+            Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(
+            Guid receiptId, IntakeAssetRecord asset, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+}

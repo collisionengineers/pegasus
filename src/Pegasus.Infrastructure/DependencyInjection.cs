@@ -675,6 +675,8 @@ public static class DependencyInjection
         services.AddScoped<IListCaseEstimates, ListCaseEstimates>();
         services.AddScoped<IListCaseEstimatesByCursor, ListCaseEstimatesByCursor>();
         services.AddScoped<EfCaseAssetPreparationStore>();
+        services.AddScoped<IMarkedOriginalReportQueries>(provider => new EfMarkedOriginalReportQueries(
+            provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()));
         services.AddScoped<ICaseAssetPreparationQueries>(provider =>
             provider.GetRequiredService<EfCaseAssetPreparationStore>());
         // The tag vocabulary is a read of the database alone, so the Case
@@ -855,8 +857,9 @@ public static class DependencyInjection
                 provider.GetRequiredService<EfCaseExportStore>());
 
             services.AddScoped<EfDocumentCustodyStore>();
-            services.AddScoped<IAddCaseDocument>(provider =>
+            services.AddScoped<IAddCaseDocumentStore>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
+            services.AddScoped<IAddCaseDocument, AddCaseDocument>();
             services.AddScoped<ReadWhatsAppMedia>();
             services.AddScoped<FileWhatsAppMediaToCase>();
             services.AddScoped<LinkWhatsAppMessagesAndFileReadyMedia>();
@@ -901,6 +904,13 @@ public static class DependencyInjection
                     provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
                     provider.GetRequiredService<TimeProvider>()));
             services.AddScoped<RecogniseFiledEstimates>();
+            // The Worker reads the figures of each marked original report
+            // nobody has read. One list per process, for its deferrals too.
+            services.AddSingleton<IUnreadOriginalReports>(provider =>
+                new EfUnreadOriginalReports(
+                    provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                    provider.GetRequiredService<TimeProvider>()));
+            services.AddScoped<ReadMarkedOriginalReports>();
             services.AddScoped<ILogicallyRemoveDocument>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IMarkAsOriginalReportStore>(provider =>

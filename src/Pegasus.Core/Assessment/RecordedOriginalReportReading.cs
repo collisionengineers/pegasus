@@ -18,6 +18,30 @@ public sealed class RecordedOriginalReportReading(
     IIntakeOcrOperationStore ocrOperations)
 {
     /// <summary>
+    /// The reading a new standalone Audit starts with, whether intake's
+    /// acceptance or Correct principal creates it: the one intake recorded of
+    /// the same report, and only when none was recorded the report itself,
+    /// read once (operator, 11 October 2026). Null where neither is composed.
+    /// </summary>
+    public static async Task<OriginalReportReading?> ForNewCaseAsync(
+        RecordedOriginalReportReading? recordedReading,
+        IReadOriginalReport? originalReport,
+        Guid receiptId,
+        Guid standaloneAuditEvidenceId,
+        CancellationToken cancellationToken)
+    {
+        if (recordedReading is not null
+            && await recordedReading.FindAsync(receiptId, standaloneAuditEvidenceId, cancellationToken) is { } recorded)
+        {
+            return recorded;
+        }
+
+        return originalReport is null
+            ? null
+            : await originalReport.ForIntakeAsync(receiptId, standaloneAuditEvidenceId, cancellationToken);
+    }
+
+    /// <summary>
     /// The recorded reading of the receipt's original report, or null when none
     /// was recorded for the same report content: a scanned report is read from
     /// its later OCR recording when the first one had no text to read.

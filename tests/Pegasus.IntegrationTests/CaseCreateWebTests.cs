@@ -1353,7 +1353,7 @@ public sealed partial class CaseCreateWebTests
     /// A standalone Audit takes its Principal's Audit workflow when it is
     /// created and keeps it when the Principal's setting changes later.
     /// On the Garage authorisation and
-    /// invoice workflow it has no original report, so none is missing.
+    /// invoice workflow it waits for no original report, so none is missing.
     /// </summary>
     [Fact]
     public async Task AStandaloneAuditTakesItsPrincipalsAuditWorkflowAndKeepsIt()

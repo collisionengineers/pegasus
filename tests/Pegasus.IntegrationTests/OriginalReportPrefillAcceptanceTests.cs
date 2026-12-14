@@ -259,6 +259,53 @@ public sealed class OriginalReportPrefillAcceptanceTests
     }
 
     /// <summary>
+    /// An Audit that follows Garage authorisation and invoice is created with
+    /// its report's four details, but the report gives it neither a mileage
+    /// nor an Inspection date, as marking one does not.
+    /// </summary>
+    [Fact]
+    public async Task AGarageAuditTakesNoMileageOrInspectionDateFromItsOriginalReport()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
+        await using (var principals = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            (await principals.Principals.SingleAsync(item => item.Code == "PREFILL")).AuditWorkflow =
+                PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode;
+            await principals.SaveChangesAsync();
+        }
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
+
+        var caseId = await AcceptCompleteAuditAsync(
+            factory,
+            receipt,
+            evidenceId,
+            new(SeededReportHash, "Connexus Vehicle Assessors", "2026-03-09", "roadworthy", null, false, 28136, "miles"));
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal(
+            PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode,
+            await context.Cases.Where(item => item.Id == caseId).Select(item => item.AuditWorkflow).SingleAsync());
+        Assert.False(await context.CaseDataFields.AnyAsync(item => item.WorkId == caseId
+            && (item.FieldName == CaseDataFieldNames.VehicleMileage
+                || item.PolicyKey == OriginalReportPrefillPolicy.InspectionDatePolicyKey)));
+        Assert.False(await context.WorkMileageCandidates.AnyAsync(
+            item => item.WorkId == caseId && item.PolicyKey == OriginalReportPrefillPolicy.MileagePolicyKey));
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                [AssessmentVocabulary.OriginalReportAssessor] = "Connexus Vehicle Assessors",
+                [AssessmentVocabulary.OriginalReportDate] = "2026-03-09",
+                [AssessmentVocabulary.OriginalReportRoadworthiness] = "roadworthy",
+                [AssessmentVocabulary.OriginalReportOutcome] = "repairable"
+            },
+            await context.CaseAssessmentFields
+                .Where(item => item.WorkId == caseId && item.FieldPath.StartsWith("original_report."))
+                .ToDictionaryAsync(item => item.FieldPath, item => item.Value));
+    }
+
+    /// <summary>
     /// An instruction that gives no date has the day received stand in for it
     /// (QDOS); a standalone Audit takes no Inspection date from that.
     /// </summary>
@@ -282,6 +329,68 @@ public sealed class OriginalReportPrefillAcceptanceTests
         await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
         Assert.False(await context.CaseDataFields.AnyAsync(
             item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.InspectionDate));
+    }
+
+    /// <summary>
+    /// Correct principal reads the replacement's own original report: what
+    /// staff corrected on the original Case stays with that Case.
+    /// </summary>
+    [Fact]
+    public async Task AReplacementReadsItsOwnOriginalReport()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "CORRECT");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
+        var reading = new OriginalReportReading(
+            SeededReportHash, "Montgomery Assessors", "2026-08-14", "unroadworthy", null, false);
+        var caseId = await AcceptCompleteAuditAsync(factory, receipt, evidenceId, reading);
+        await using (var correction = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var assessor = await correction.CaseAssessmentFields.SingleAsync(
+                item => item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.OriginalReportAssessor);
+            assessor.Value = "Corrected Assessors";
+            assessor.RecordedByKind = nameof(ActorKind.Staff);
+            assessor.RecordedBy = Guid.NewGuid().ToString("D");
+            await correction.SaveChangesAsync();
+        }
+
+        Guid replacementId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+            var workflow = await services.GetRequiredService<ICaseWorkflowStore>().GetAsync(caseId, CancellationToken.None);
+            var lease = await services.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(caseId, workflow!.Version, actor, "claim-replacement"), CancellationToken.None);
+            var replaced = await ActivatorUtilities
+                .CreateInstance<CreateLinkedReplacement>(services, new FixedReader(reading))
+                .ExecuteAsync(
+                    new(caseId, workflow.Version, actor, "replace-audit", "Wrong Principal.", lease.Token, "CORRECT"),
+                    CancellationToken.None);
+            replacementId = replaced.Identity.CaseId;
+        }
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        var cells = await context.CaseAssessmentFields
+            .Where(item => item.FieldPath.StartsWith("original_report."))
+            .ToListAsync();
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                [AssessmentVocabulary.OriginalReportAssessor] = "Montgomery Assessors",
+                [AssessmentVocabulary.OriginalReportDate] = "2026-08-14",
+                [AssessmentVocabulary.OriginalReportRoadworthiness] = "unroadworthy",
+                [AssessmentVocabulary.OriginalReportOutcome] = "repairable"
+            },
+            cells.Where(item => item.WorkId == replacementId).ToDictionary(item => item.FieldPath, item => item.Value));
+        Assert.All(
+            cells.Where(item => item.WorkId == replacementId),
+            cell => Assert.Equal(OriginalReportPrefillPolicy.RecorderId, cell.RecordedBy));
+        Assert.Equal(
+            "Corrected Assessors",
+            cells.Single(item => item.WorkId == caseId && item.FieldPath == AssessmentVocabulary.OriginalReportAssessor).Value);
     }
 
     /// <summary>
@@ -357,8 +466,12 @@ public sealed class OriginalReportPrefillAcceptanceTests
             Guid receiptId, Guid standaloneAuditEvidenceId, CancellationToken cancellationToken) =>
             Task.FromResult<OriginalReportReading?>(reading);
 
-        public Task<OriginalReportReading?> ForDocumentAsync(
+        public Task<OriginalReportRead> ForDocumentAsync(
             ActionActor actor, Guid caseId, Guid occurrenceId, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<OriginalReportRead> ForContentAsync(
+            string fileName, string mediaType, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<OriginalReportRecognition> RecogniseFiledAssetAsync(

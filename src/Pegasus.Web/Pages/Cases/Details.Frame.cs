@@ -320,29 +320,16 @@ public sealed partial class DetailsModel
         }
     }
 
-    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
-    /// <summary>
-    /// A standalone Audit of an original engineer's report carries the
-    /// Original report section (v28 P51); a Garage authorisation and invoice
-    /// Audit has no original report. Once the Case has its second Audit the
-    /// third party's report stays with the primary view; the created Audit's
-    /// view reads the first Audit's figures in the aside instead.
-    /// </summary>
-    public bool IsAuditCase => Case?.Summary is
-    {
-        CaseType: CaseType.Audit,
-        AuditWorkflow: AuditWorkflowKind.OriginalEngineerReport
-    } && (Works?.HasAudit != true || IsPrimaryView);
-
     /// <summary>Damage and Valuation read inside Vehicle (v28 P26): their hosts stay, their links go, the Vehicle link speaks for them.</summary>
     public static bool IsNestedSection(string key) => key is "damage" or "valuation";
 
-    /// <summary>Whether the section row shows this key on this Case.</summary>
-    public bool SectionIsShown(string key) => !IsNestedSection(key) && (key != "original-report" || IsAuditCase);
+    /// <summary>Whether the section row shows this key.</summary>
+    public static bool SectionIsShown(string key) => !IsNestedSection(key);
 
     /// <summary>The link the section row marks current: a nested section is its parent's.</summary>
     public string SectionLinkKey => IsNestedSection(Section) ? "vehicle" : Section;
 
+    /// <summary>The Case type chip; absent for a plain Inspection.</summary>
     public string? CaseTypeChip => Case?.Summary.CaseType switch
     {
         CaseType.Audit => "Audit",
@@ -425,7 +412,7 @@ public sealed partial class DetailsModel
         {
             return CaseNextAction.OfPastWork(
                 ReportNotReadyBlockers,
-                BlockerSectionKey,
+                CaseWorkspaceLabels.Report.BlockerSection,
                 CurrentReportGeneration,
                 Works?.Primary.ReportSentEvidence,
                 // A partial answer reads no send history; the work's active
@@ -439,7 +426,7 @@ public sealed partial class DetailsModel
             Works,
             requirements is [var first, ..] ? first.Title : null,
             ReportDraftNotReady ? ReportDraftReasons : [],
-            BlockerSectionKey,
+            CaseWorkspaceLabels.Report.BlockerSection,
             CurrentReportGeneration,
             ReportSendHistory.Accepted || Works?.Current.DeclaredReportSent is not null,
             OpenTasks.Count > 0,

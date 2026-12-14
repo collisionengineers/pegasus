@@ -154,6 +154,16 @@ public static class AssessmentReportOutcomes
         "contract_repair" => AssessmentReportOutcome.ContractRepair,
         _ => throw new InvalidOperationException($"Unrecognized assessment outcome '{value}'."),
     };
+
+    /// <summary>The code <see cref="Parse"/> reads as <paramref name="outcome"/>.</summary>
+    public static string Code(AssessmentReportOutcome outcome) => outcome switch
+    {
+        AssessmentReportOutcome.TotalLoss => "total_loss",
+        AssessmentReportOutcome.Repairable => "repairable",
+        AssessmentReportOutcome.CashInLieu => "cash_in_lieu",
+        AssessmentReportOutcome.ContractRepair => "contract_repair",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null),
+    };
 }
 
 /// <summary>

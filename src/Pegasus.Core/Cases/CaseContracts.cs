@@ -281,20 +281,31 @@ public interface ILinkedCaseReplacementStore
 {
     /// <summary>
     /// The original's open tasks are cancelled with the correction's reason in the same commit
-    /// that closes it as Created in error (operator, 16 October 2026).
+    /// that closes it as Created in error (operator, 16 October 2026). A standalone Audit's
+    /// replacement starts with what <paramref name="originalReport"/> read of its own report,
+    /// never with the original Case's values.
     /// </summary>
     Task<CaseAcceptanceOutcome> CreateAsync(
         CreateLinkedReplacementRequest request,
+        OriginalReportReading? originalReport,
         CancellationToken cancellationToken);
 
-    /// <summary>
-    /// <see cref="IntakeSourceChannel.PrincipalApi"/> when the Case's origin intake receipt came
-    /// through the Principal API, else null. Correct principal reads it to refuse such a Case.
-    /// </summary>
-    Task<IntakeSourceChannel?> GetOriginChannelAsync(
+    /// <summary>What the Case came in with, or null when there is no such Case.</summary>
+    Task<LinkedReplacementOrigin?> GetOriginAsync(
         Guid caseId,
         CancellationToken cancellationToken);
 }
+
+/// <summary>What a Case Correct principal replaces came in with, and its replacement keeps.</summary>
+/// <param name="Channel">
+/// <see cref="IntakeSourceChannel.PrincipalApi"/> when the intake receipt came through the
+/// Principal API, else null. Correct principal reads it to refuse such a Case.
+/// </param>
+/// <param name="StandaloneAuditEvidenceId">The original report intake identified, on a standalone Audit that came with one.</param>
+public sealed record LinkedReplacementOrigin(
+    IntakeSourceChannel? Channel,
+    Guid? ReceiptId,
+    Guid? StandaloneAuditEvidenceId);
 
 
 /// <summary>

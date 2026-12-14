@@ -154,8 +154,9 @@ Correspondence, Engineer report, Original report, CE estimate, External
 estimate, Repair invoice, Valuation Evidence, Other. There are no
 staff-added custom types.
 
-- **Original report**: the report an Audit of an original engineer's report
-  audits ([Original report](#original-report)). It is stored, and named to
+- **Original report**: another firm's report on the vehicle, on any Case;
+  on an Audit of an original engineer's report, the report it audits
+  ([Original report](#original-report)). It is stored, and named to
   the Automation, as `AuditReport`; Collision Engineers' own Audit report is
   a report Pegasus produces, not this type.
 
@@ -185,7 +186,7 @@ staff-added custom types.
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
 | A guide valuation report or market research | Valuation Evidence |
-| `pegasus_document_add` | The type it names; it takes every type, and Image needs JPEG or PNG bytes |
+| `pegasus_document_add` | The type it names; it takes every type, and Image needs JPEG or PNG bytes. Original report is marked and read as it is filed, on an open Case |
 
 What a new Case's mailed attachment prints is read from the text intake kept
 for it, never from its file name:
@@ -271,12 +272,26 @@ complete moves.
 
 ## Original report
 
-An Audit of an original engineer's report needs that report filed as the
-Case's Original report document.
+Any open Case, of any type, may have original reports marked, as many as it
+was sent: any document but an image. An Audit of an original engineer's
+report needs at least one, the report it audits. What each prints is kept
+with it and shown in the [Original report](case-workspace.md#original-report)
+box.
 
-- Staff set it with Mark as original report. The document is read first; a
-  document that cannot be read is still marked and its cells stay hand
-  entered.
+- Staff set it with Mark as original report, or Change type to Original
+  report. The document is read first; a document that cannot be read is still
+  marked and its values are typed. On a closed Case it is refused with "An
+  original report can be recorded only for an open case."
+- The Worker reads the figures of every marked report nobody has read: one
+  filed as the original report at intake, one whose reading failed for now,
+  and a scan once its OCR completes. It fills only values nobody typed or
+  cleared, and changes no Case field, version or state. When a standalone
+  Audit's first report could not be read as it was marked, staff type its
+  assessor, date, outcome and roadworthiness.
+- A new version of a marked report is a report of its own: it starts unread
+  and takes none of the earlier version's values.
+- Only an Audit has its report recognised by Pegasus. On every other Case
+  staff or the Automation Actor mark it.
 - The Worker recognises it among files filed on an open Audit whose original
   report is missing, the files its instruction e-mail filed when the Case was
   created included: exactly one file matching a known report signature is
@@ -312,11 +327,10 @@ Case's Original report document.
   message created: with no recognised report among the message's files, the
   one file other than the instruction (the QDOS `AUDIT REPORT NOTIFICATION`
   or PCH's Connexus Audit Report request) that states an outcome is recorded
-  as the Original report, and its outcome fills the Original report outcome.
+  as the Original report, and its outcome fills that report's outcome.
   Two such files, or none, leave it for staff.
-- The reading fills the Original report cells
-  ([case-workspace](case-workspace.md)). A mileage the report states is a
-  document figure sourced to the report, placed by the
+- On an Audit of an original engineer's report, a mileage its first report
+  states is a document figure sourced to the report, placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
   would.
 - A total-loss title is the report's own verdict: the Connexus and Exclusive
@@ -330,7 +344,9 @@ Case's Original report document.
   title or the SALVAGE paragraph prints is kept on the reading's record of the
   report; a vehicle history that records or quotes an earlier category is not
   the report's.
-- A Garage authorisation and invoice Audit has no original report.
+- A Garage authorisation & invoice Audit waits for no original report. One
+  marked on it fills its box, and changes neither its Inspection date nor its
+  mileage.
 
 ## Custody in Box
 

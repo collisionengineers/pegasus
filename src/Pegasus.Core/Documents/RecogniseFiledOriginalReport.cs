@@ -71,7 +71,7 @@ public sealed class RecogniseFiledOriginalReport(
 
         var filed = found.Filed;
 
-        var recognised = new List<(FiledOriginalReportCandidate Filed, OriginalReportReading Reading)>();
+        var recognised = new List<(FiledOriginalReportCandidate Filed, OriginalReportRead Read)>();
         var stated = new List<(FiledOriginalReportCandidate Filed, AuditAssessment Outcome)>();
         foreach (var candidate in filed)
         {
@@ -90,7 +90,7 @@ public sealed class RecogniseFiledOriginalReport(
             if (recognition is { Outcome: OriginalReportRecognitionOutcome.Recognised, Reading: { } reading })
             {
                 // Every file is read: each of two or more reports is Other.
-                recognised.Add((candidate, reading));
+                recognised.Add((candidate, new OriginalReportRead(OriginalReportReadState.Read, reading)));
             }
             else if (recognition.StatedOutcome is { } outcome)
             {
@@ -130,7 +130,7 @@ public sealed class RecogniseFiledOriginalReport(
             return Result(OriginalReportRecognitionResult.SeveralRecognised);
         }
 
-        var (report, reportReading) = recognised[0];
+        var (report, reportRead) = recognised[0];
         OriginalReportRecorded? recorded;
         try
         {
@@ -142,7 +142,7 @@ public sealed class RecogniseFiledOriginalReport(
                     report.DocumentVersionId,
                     SystemWorkerActor,
                     OriginalReportRecognitionOperationKey.For(receipt.Id)),
-                reportReading,
+                reportRead,
                 cancellationToken);
         }
         catch (IntakeDependencyUnavailableException) when (deferrals is not null)
@@ -166,7 +166,7 @@ public sealed class RecogniseFiledOriginalReport(
     /// verdict intake reads off a readable message is not lost to a scan
     /// (decided 11 December 2026). Null when that is not exactly one file.
     /// </summary>
-    private static (FiledOriginalReportCandidate Filed, OriginalReportReading Reading)? IntakesOutcomeStatingOriginal(
+    private static (FiledOriginalReportCandidate Filed, OriginalReportRead Read)? IntakesOutcomeStatingOriginal(
         Guid caseId,
         IntakeReceipt receipt,
         Dictionary<Guid, IntakeAssetRecord> assets,
@@ -188,13 +188,13 @@ public sealed class RecogniseFiledOriginalReport(
             return null;
         }
 
-        return (filed, new OriginalReportReading(
+        return (filed, new OriginalReportRead(OriginalReportReadState.NotRecognised, new(
             assets[filed.IntakeAssetId].ContentHash.ToLowerInvariant(),
             Assessor: null,
             ReportDate: null,
             Roadworthiness: null,
             Outcome: AuditAssessmentCode.ToCode(outcome),
-            OutcomeUnreadable: false));
+            OutcomeUnreadable: false)));
     }
 
     private static OriginalReportRecognitionResult Result(OriginalReportRecognitionResult result)

@@ -629,6 +629,41 @@ public sealed class CaseWorkspaceTests
         null,
         null);
 
+    [Fact]
+    public void AnOriginalReportsChangedValuesAreOneRequestWhateverTheirOrder()
+    {
+        var occurrenceId = Guid.NewGuid();
+        var request = CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
+        {
+            OriginalReport = new(occurrenceId, new Dictionary<string, string?>
+            {
+                [OriginalReportFields.RepairCostIncVat] = "120",
+                [AssessmentVocabulary.OriginalReportAssessor] = " "
+            })
+        }));
+
+        Assert.NotNull(request.OriginalReport);
+        Assert.Equal(occurrenceId, request.OriginalReport.OccurrenceId);
+        Assert.Collection(
+            request.OriginalReport.Values,
+            value => Assert.Equal((AssessmentVocabulary.OriginalReportAssessor, (string?)null), (value.Key, value.Value)),
+            value => Assert.Equal((OriginalReportFields.RepairCostIncVat, "120.00"), (value.Key, value.Value)));
+    }
+
+    [Theory]
+    [InlineData(OriginalReportFields.MinimumRepairDays, "4")]
+    [InlineData(OriginalReportFields.Guide, "Glass's")]
+    [InlineData(OriginalReportFields.ValuationAdjustment, "100")]
+    [InlineData(AssessmentVocabulary.ValueEngineer, "100")]
+    [InlineData(OriginalReportFields.RepairCostIncVat, "-1")]
+    public void AnOriginalReportIsNotSavedWithAValueNobodyMayType(string path, string value)
+    {
+        Assert.ThrowsAny<ArgumentException>(() => CaseWorkspacePolicy.ValidateAndNormalize(Request(request => request with
+        {
+            OriginalReport = new(Guid.NewGuid(), new Dictionary<string, string?> { [path] = value })
+        })));
+    }
+
     private static SaveCaseWorkspaceRequest Request(
         Func<SaveCaseWorkspaceRequest, SaveCaseWorkspaceRequest>? configure = null,
         ActionActor? actor = null)

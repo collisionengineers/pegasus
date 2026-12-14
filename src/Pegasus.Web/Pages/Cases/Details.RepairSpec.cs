@@ -798,14 +798,14 @@ public sealed partial class DetailsModel
             ? firstReads.Start(token => validateCaseRenderLease!.ExecuteAsync(new(id, actor, renderLeaseToken!), token))
             : null;
         await firstReads.WhenAllAsync();
-        estimateFrame = await frameRead;
-        if (estimateFrame is null)
+        narrowFrame = await frameRead;
+        if (narrowFrame is null)
         {
             return FragmentNotFound();
         }
         var workspace = await workspaceRead;
         estimateData = workspace?.Data;
-        ApplyAssessmentAccess(actor, estimateFrame.Workflow);
+        ApplyAssessmentAccess(actor, narrowFrame.Workflow);
         if (leaseRead is not null && await leaseRead)
         {
             AdoptRenderLease(renderLeaseToken!);

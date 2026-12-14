@@ -851,8 +851,10 @@ internal static class ThirdPartySourceCandidates
             page?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
             rawValue ?? string.Empty,
             disposition.ToString(),
-            // Zero for every printed value: one row per (field, role, page,
-            // value), so the printed values need nothing to tell them apart.
+            // Zero for a printed value: one row per (field, role, page, value),
+            // so the printed values need nothing to tell them apart. Only a
+            // valuation adjustment may print the same amount again, and each
+            // repeat counts up from the first.
             // A finding passes its position in the raised order, because two
             // findings can legitimately state the same sentence about the same
             // page (C05-R-12). That position is part of the key, so adding a

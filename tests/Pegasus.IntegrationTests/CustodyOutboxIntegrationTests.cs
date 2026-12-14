@@ -1859,8 +1859,8 @@ public sealed class CustodyOutboxIntegrationTests
             lease.Version,
             lease.Token);
 
-        var added = await store.ExecuteAsync(command, CancellationToken.None);
-        var replay = await store.ExecuteAsync(command, CancellationToken.None);
+        var added = await store.AddAsync(command, read: null, CancellationToken.None);
+        var replay = await store.AddAsync(command, read: null, CancellationToken.None);
 
         Assert.False(added.IsReplay);
         Assert.True(replay.IsReplay);
