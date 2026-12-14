@@ -97,7 +97,7 @@ public sealed class CreateAuditMigrationTests
         profile.RequireIncidentDate, profile.RequireInspectionAddress, profile.RequireImages
     ];
 
-    private static Task SessionAsync(
+    private static Task<int> SessionAsync(
         PegasusDbContext context, Guid caseId, string operation, DateTimeOffset started, Guid? source = null)
     {
         var build = source.HasValue ? JsonSerializer.Serialize(new { sourceSpecificationId = source, acts = Array.Empty<object>() }) : null;
