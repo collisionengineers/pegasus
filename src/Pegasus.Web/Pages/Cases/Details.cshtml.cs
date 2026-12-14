@@ -1630,7 +1630,7 @@ public sealed partial class DetailsModel(
         string? bankError = null;
         string? savedEstimate = null;
         CaseDataProjection? savedData = null;
-        CaseSessionLease? savedLease = null;
+        var operationConflict = false;
         var result = await ExecuteCaseCommandAsync(
             id,
             editLeaseToken,
@@ -1934,7 +1934,6 @@ public sealed partial class DetailsModel(
                 }, cancellationToken);
                 RecordEditorCommit("case-edit-form", operationKey, expectedVersion, workspaceSave.Version);
                 savedData = workspaceSave.Data;
-                savedLease = workspaceSave.SessionLease;
                 if (workspaceSave.SessionLease is { } keptLease)
                 {
                     ContinueSession(keptLease.Token);
@@ -1975,7 +1974,11 @@ public sealed partial class DetailsModel(
             // A refusal names its own reason (a field's value, a spec line, a
             // valuation figure); a lost lease or a changed Case keeps the
             // shared one.
-            refusal: SaveRefusalMessage);
+            refusal: exception =>
+            {
+                operationConflict = exception is CaseOperationConflictException;
+                return SaveRefusalMessage(exception);
+            });
 
         if (bankError is not null)
         {
@@ -1987,14 +1990,23 @@ public sealed partial class DetailsModel(
             Say(StatusTempDataKey, bankStatus);
         }
 
-        if (AnswersInPlace && heldEditorCommit is not null
+        if (AnswersInPlace && operationConflict)
+        {
+            Response.Headers["X-Pegasus-Save-Conflict"] = "true";
+        }
+        if (AnswersInPlace && heldEditorCommit is not null && result is RedirectToPageResult
             && Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
         {
+            // A normal answer is the same small partial as before. Only a
+            // failed redraw or an ended session needs a separate receipt.
+            var rendered = await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken);
+            if (rendered is PartialViewResult) return rendered;
+            var token = PeekGuid(LeaseCaseIdKey) == id ? PeekLeaseToken() : null;
             return new JsonResult(new
             {
                 editor = "case-edit-form", operationKey, expectedVersion,
-                version = heldEditorCommitVersion, leaseToken = savedLease?.Token,
-                nextOperationKey = NewOperationKey(), editing = savedLease is not null,
+                version = heldEditorCommitVersion, leaseToken = token,
+                nextOperationKey = NewOperationKey(), editing = token is not null,
                 estimateLineIdentities = savedEstimateLineIdentities,
                 writtenEstimateId = savedEstimateId, bankError, bankStatus
             });
@@ -2015,8 +2027,8 @@ public sealed partial class DetailsModel(
         // The save's Set-Cookie may have been lost with its answer. Discard
         // the spent browser token; the ordinary page read resumes only the
         // same actor's current lease, or leaves the Case in read mode.
-        if (version is not null) ClearLeaseState();
-        return new JsonResult(new { operationKey, version });
+        if (version is not null && PeekGuid(LeaseCaseIdKey) == id) ClearLeaseState();
+        return new JsonResult(new { operationKey, version, nextOperationKey = NewOperationKey() });
     }
 
     private bool Posted(string field) => Request.HasFormContentType && Request.Form.ContainsKey(field);

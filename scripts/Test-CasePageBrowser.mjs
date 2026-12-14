@@ -295,6 +295,7 @@ function fixture() {
             + '<a class="estimate-tab" role="tab" id="spec-e1" href="/case?section=estimate&estimate=E1" aria-selected="true" data-estimate-tab="E1">Repairer</a>'
             + '<a class="estimate-tab" role="tab" id="spec-e2" href="/case?section=estimate&estimate=E2" aria-selected="false" data-estimate-tab="E2">Engineer</a></div>'
             + '<div class="stack" data-estimate-form data-line-removed-label="Line removed" data-lines-removed-label="lines removed">'
+            + (params.get('lost-estimate') === '1' ? '<input name="estimateName" value="Engineer" form="case-edit-form">' : '')
             + '<input type="hidden" name="estimateId" value="E1" form="case-edit-form">'
             + '<template data-estimate-line-template>' + lineRow(null, 0) + '</template>'
             + '<table><tbody data-estimate-grid-body>' + state.lines.map(lineRow).join('') + '</tbody></table>'
@@ -436,8 +437,17 @@ function fixture() {
             key = 'chase'; entry.chase = options.body.get('recipient'); text = page();
         } else if (url.indexOf('handler=ReleaseLease') >= 0) {
             key = 'release'; editing = false; text = page();
+        } else if (url.indexOf('handler=SaveReceipt') >= 0) {
+            key = 'receipt'; entry.receipt = true;
+            text = JSON.stringify({ operationKey: options.body.get('operationKey'),
+                version: window.receiptVersion || null, nextOperationKey: 'fresh-after-miss' });
+            if (failing.receipt) { status = 503; text = ''; }
         } else if (url.indexOf('handler=Save') >= 0) {
-            key = 'save'; entry.save = true;
+            key = 'save'; entry.save = true; entry.estimatePosted = options.body.has('estimateName');
+            if (window.saveNeverArrived) {
+                window.saveNeverArrived = false; entry.notSent = true;
+                return Promise.reject(new Error('offline'));
+            }
             if (options.body.has('vehicleMileage')) {
                 entry.mileage = { typed: options.body.get('mileageTyped'), source: options.body.get('mileageSourceId'),
                     value: options.body.get('vehicleMileage'), unit: options.body.get('vehicleMileageUnit') };
@@ -533,6 +543,11 @@ function fixture() {
                     state.cazana = { retail: posted.get('guideEntries[1].RetailValue'), trade: posted.get('guideEntries[1].TradeValue') };
                 }
                 text = answer(commit, null, rotation !== null, writtenEstimate);
+                if (window.loseSaveAnswer) {
+                    window.loseSaveAnswer = false; window.receiptVersion = commit.version;
+                    entry.answerLost = true;
+                    return Promise.reject(new Error('offline'));
+                }
             }
             answered = location.origin + '/case?handler=Save';
         } else if (url.indexOf('handler=SetImageInReport') >= 0) {
@@ -1965,6 +1980,45 @@ try {
         assert.deepEqual(seen.removed, { lines: ['Wing', 'Door'], toast: 'Line removed', button: 'Undo' });
         assert.deepEqual(seen.undone, { lines: ['Bumper', 'Wing', 'Door'], toasts: 0 });
         return seen;
+    });
+
+    await scenario('Cause E: a save that never arrived is not resent and the page remains usable', async () => {
+        await open('editing=1');
+        await evaluate("window.saveNeverArrived = true; var box = document.querySelector('#reference'); box.value = 'kept'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('#case-edit-form [name=operationKey]').value === 'fresh-after-miss'");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'kept');
+        assert.equal(await evaluate("document.querySelector('#case-edit-form [name=operationKey]').value"), 'fresh-after-miss');
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'next'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+    });
+
+    await scenario('Cause E: a lost answer is checked without applying its save twice', async () => {
+        await open('editing=1');
+        await evaluate("window.loseSaveAnswer = true; var box = document.querySelector('#reference'); box.value = 'landed'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.some(function (entry) { return entry.receipt; }) && at().version === '2'");
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save; }).length"), 1);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'landed');
+    });
+
+    await scenario('Cause E: receipt failures stop after bounded retries', async () => {
+        await open('editing=1');
+        await evaluate("failing.receipt = true; window.saveNeverArrived = true; var box = document.querySelector('#reference'); box.value = 'kept'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.receipt; }).length === 4 && document.querySelector('[data-inplace-error]')");
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'later'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'later');
+    });
+
+    await scenario('Cause E: later estimate edits stay while other sections save', async () => {
+        await open('editing=1&lost-estimate=1&section=estimate');
+        await evaluate("window.loseSaveAnswer = true; var box = document.querySelector('#reference'); box.value = 'first'; box.dispatchEvent(new Event('change', { bubbles: true })); press('[data-estimate-grid-body] tr[data-estimate-line] button[name=removeLine]');");
+        await waitFor("trace.some(function (entry) { return entry.receipt; }) && document.querySelector('[data-inplace-error]')");
+        var kept = await evaluate('lines()');
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'second'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.some(function (entry) { return entry.save && !entry.estimatePosted; })");
+        assert.deepEqual(await evaluate('lines()'), kept);
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.save && !entry.estimatePosted; }).every(function (entry) { return entry.postedLines.length === 0; })"), true);
     });
 
     await scenario('No browser runtime exception', async () => { assert.deepEqual(errors, []); });

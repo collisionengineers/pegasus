@@ -18,11 +18,48 @@ public sealed class CaseWorkspaceScriptContractTests
             RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
         Assert.Contains("if (submitting || pendingSave) { return; }", script, StringComparison.Ordinal);
         Assert.Contains("receiptUrl.searchParams.set('handler', 'SaveReceipt');", script, StringComparison.Ordinal);
-        Assert.Contains("answer.operationKey !== pending.command.operationKey || !Number.isInteger(answer.version)", script, StringComparison.Ordinal);
+        Assert.Contains("answer.operationKey !== pending.command.operationKey", script, StringComparison.Ordinal);
+        Assert.Contains("!Number.isInteger(answer.version)", script, StringComparison.Ordinal);
         Assert.Contains("markSent(pending.command.sent);", script, StringComparison.Ordinal);
         Assert.Contains("if (pending.preparation) { address.searchParams.set('section', 'files'); }", script, StringComparison.Ordinal);
         Assert.Contains("pending.ack.recovered && pending.estimate", script, StringComparison.Ordinal);
         Assert.Contains("pending.ack.estimateLineIdentities", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LostSaveRecoveryIsBoundedAndDoesNotResendTheWrite()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var recovery = FunctionBody(script, "function reconcileSave(pending) {", "    ");
+        Assert.Contains("SAVE_RECOVERY_WAITS_MS = [250, 750, 1500]", script, StringComparison.Ordinal);
+        Assert.Contains("controller.abort()", script, StringComparison.Ordinal);
+        Assert.Contains("throw new Error('receipt pending');", recovery, StringComparison.Ordinal);
+        Assert.Contains("stopRecovery(pending, false, false)", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("pending.body,", recovery, StringComparison.Ordinal);
+        Assert.Contains("response.status === 401 || response.status === 403 || response.status === 404", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LostEstimateSaveBlocksOnlyTheEstimateAndPreservesQueuedFields()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("var estimatePending = pending.ack.recovered && pending.estimate;", script, StringComparison.Ordinal);
+        Assert.Contains("blockedEstimate = true", script, StringComparison.Ordinal);
+        Assert.Contains("control.form === form && control.name) { body.delete(control.name);", script, StringComparison.Ordinal);
+        Assert.Contains("preserveSections: !!(commitPending || commitTimer !== null || estimatePending)", script, StringComparison.Ordinal);
+        Assert.Contains("refocus(focused);", script, StringComparison.Ordinal);
+        Assert.Contains("incomingVersion < Number(record.getAttribute('data-case-version'))", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnAcknowledgedSaveUsesTheExistingPartialAndAConflictIsNotProbed()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("!saveConflict && !confirmsSave(html, command)", script, StringComparison.Ordinal);
+        Assert.Contains("X-Pegasus-Save-Conflict", script, StringComparison.Ordinal);
     }
 
     [Fact]
