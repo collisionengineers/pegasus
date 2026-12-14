@@ -935,6 +935,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         // conditionally, alongside the eligible profiles, in one statement.
         Assert.Equal(0, counter.CountMentioning("[SignOffSignature]", without: "[SignOffPrintedName]"));
         Assert.Equal(1, counter.CountContaining("[SignOffPrintedName]", "[SignOffSignature]", "CASE", "WHEN"));
+        Assert.True(counter.CountContaining("[SignOffPrintedName]") <= 1, counter.Describe());
         Assert.True(
             counter.CountContaining("[DocumentOccurrences]", "[CaseDocuments]", "[GeneratedCaseArtifacts]") <= 2,
             counter.Describe());

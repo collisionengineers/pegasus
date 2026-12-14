@@ -323,11 +323,14 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
-- For generated files Azure quarantine borrows custody's exclusive staging
-  file during upload. It checks the length and hashes the file independently.
-  Custody compares the result with the expected SHA-256 and verifies the
-  durable copy before recording the pending version. A batch waits for
-  outstanding cache copies to finish and release their staging files.
+- For retentions recorded with the `Generated` source (reports, fee notes,
+  estimate and valuation documents, Glass's estimate files, and incoming
+  holding retentions that use the request's default source) Azure quarantine
+  borrows custody's exclusive staging file during upload. It checks the length
+  and hashes the file independently. Custody compares the result with the
+  expected SHA-256 and verifies the durable copy before recording the pending
+  version. A batch waits for outstanding cache copies to finish and release
+  their staging files.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent
   in Box's answer; chunked uploads send two parts at a time and abort on a
