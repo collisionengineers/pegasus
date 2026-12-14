@@ -443,7 +443,7 @@ function fixture() {
                 version: window.receiptVersion || null, nextOperationKey: 'fresh-after-miss' });
             if (failing.receipt) { status = 503; text = ''; }
         } else if (url.indexOf('handler=Save') >= 0) {
-            key = 'save'; entry.save = true; entry.estimatePosted = options.body.has('estimateName');
+            key = 'save'; entry.save = true; entry.operationKey = options.body.get('operationKey'); entry.estimatePosted = options.body.has('estimateName');
             if (window.saveNeverArrived) {
                 window.saveNeverArrived = false; entry.notSent = true;
                 return Promise.reject(new Error('offline'));
@@ -1991,6 +1991,8 @@ try {
         assert.equal(await evaluate("document.querySelector('#case-edit-form [name=operationKey]').value"), 'fresh-after-miss');
         await evaluate("var box = document.querySelector('#reference'); box.value = 'next'; box.dispatchEvent(new Event('change', { bubbles: true }));");
         await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2");
+        var keys = await evaluate("trace.filter(function (entry) { return entry.save; }).map(function (entry) { return entry.operationKey; })");
+        assert.notEqual(keys[0], keys[1]);
     });
 
     await scenario('Cause E: a lost answer is checked without applying its save twice', async () => {

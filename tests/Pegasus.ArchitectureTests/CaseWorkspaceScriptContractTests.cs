@@ -27,6 +27,20 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     [Fact]
+    public void EveryCaseSaveAndLeavingBeaconGetANewKeyForTheirBody()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var submit = FunctionBody(script, "function submitInPlace(form, submitter) {", "    ");
+        Assert.True(submit.IndexOf("var body = new FormData(form", StringComparison.Ordinal)
+            < submit.IndexOf("var saveKey = freshSaveKey();", StringComparison.Ordinal));
+        Assert.True(submit.IndexOf("body.set('operationKey', saveKey);", StringComparison.Ordinal)
+            < submit.IndexOf("operationKey: body.get('operationKey')", StringComparison.Ordinal));
+        Assert.Contains("body.set('operationKey', beaconKey);", script, StringComparison.Ordinal);
+        Assert.Contains("window.crypto.getRandomValues(bytes);", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LostSaveRecoveryIsBoundedAndDoesNotResendTheWrite()
     {
         var script = File.ReadAllText(Path.Combine(
@@ -512,7 +526,7 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("var wordingSent = withoutUnchangedWording(form, body);", submit, StringComparison.Ordinal);
         Assert.Contains("wording: wordingSent", submit, StringComparison.Ordinal);
         Assert.Matches(
-            @"var body = new FormData\(form\);\r?\n\s*withoutUnchangedWording\(form, body\);\r?\n\s*navigator\.sendBeacon\(form\.getAttribute\('action'\) \|\| window\.location\.href, body\);",
+            @"var body = new FormData\(form\);[\s\S]*?body\.set\('operationKey', beaconKey\);\s*omitBlockedEstimate\(form, body\);\s*withoutUnchangedWording\(form, body\);\s*navigator\.sendBeacon\(form\.getAttribute\('action'\) \|\| window\.location\.href, body\);",
             script);
 
         Assert.Contains("command.wording.panel.pegasusWording.landed(command.wording.state);", script, StringComparison.Ordinal);

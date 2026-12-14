@@ -726,15 +726,33 @@
         var host = compositeOf(event.target);
         if (host && !(event.relatedTarget && host.contains(event.relatedTarget))) { commitNow(); }
     });
+    // A Case save key belongs to exactly this one body. No recovery path
+    // resends a save; even a later change or a leaving beacon gets a new key.
+    function freshSaveKey() {
+        if (!window.crypto || !window.crypto.getRandomValues) { return null; }
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        return Array.prototype.map.call(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+    }
+    function omitBlockedEstimate(form, body) {
+        if (!blockedEstimate || form.getAttribute('id') !== 'case-edit-form') { return; }
+        document.querySelectorAll('#section-estimate input, #section-estimate select, #section-estimate textarea').forEach(function (control) {
+            if (control.form === form && control.name) { body.delete(control.name); }
+        });
+    }
+
     // Closing the tab with a change not yet sent, or sent but not confirmed:
     // the change goes by beacon, and the lease lapses by server time.
-    // A beacon behind a commit that did land carries the same
-    // operation key, so the server answers it as a replay.
+    // The beacon takes its own key and the same lease guard as a save.
     window.addEventListener('pagehide', function () {
         if (pendingSave || (commitTimer === null && !commitPending && !commitInFlight)) { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
+            var beaconKey = freshSaveKey();
+            if (!beaconKey) { return; }
+            body.set('operationKey', beaconKey);
+            omitBlockedEstimate(form, body);
             withoutUnchangedWording(form, body);
             navigator.sendBeacon(form.getAttribute('action') || window.location.href, body);
         }
@@ -2029,10 +2047,9 @@
         var key = form && form.elements.namedItem('operationKey');
         if (key) {
             if (pending.nextOperationKey) { key.value = pending.nextOperationKey; }
-            else if (window.crypto && window.crypto.getRandomValues) {
-                var bytes = new Uint8Array(16);
-                window.crypto.getRandomValues(bytes);
-                key.value = Array.prototype.map.call(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+            else {
+                var replacement = freshSaveKey();
+                if (replacement) { key.value = replacement; }
             }
         }
         var message = unavailable ? 'The action is unavailable or no longer permitted.'
@@ -2197,11 +2214,21 @@
         var editHost = editKey ? sectionFor(editKey) : null;
         var preferred = editHost ? { key: editKey, top: editHost.getBoundingClientRect().top } : null;
         var body = new FormData(form, submitter && submitter.name ? submitter : undefined);
-        if (blockedEstimate && form.getAttribute('id') === 'case-edit-form') {
-            document.querySelectorAll('#section-estimate input, #section-estimate select, #section-estimate textarea').forEach(function (control) {
-                if (control.form === form && control.name) { body.delete(control.name); }
-            });
+        if (form.getAttribute('id') === 'case-edit-form' && record.getAttribute('data-case-editing') === 'true') {
+            var saveKey = freshSaveKey();
+            if (!saveKey) {
+                submitting = false;
+                holder(form, submitter).removeAttribute('data-inplace-submitting');
+                abandonWaiters();
+                setCommitStatus('refused', 'The server could not confirm the action.');
+                showActionError('The server could not confirm the action.');
+                return Promise.resolve();
+            }
+            body.set('operationKey', saveKey);
+            var keyInput = form.elements.namedItem('operationKey');
+            if (keyInput) { keyInput.value = saveKey; }
         }
+        omitBlockedEstimate(form, body);
         var wordingSent = withoutUnchangedWording(form, body);
         var isImport = form.hasAttribute('data-estimate-import-form');
         var command = editorLabels[form.getAttribute('id')] || isImport ? {
