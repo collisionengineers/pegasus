@@ -108,22 +108,22 @@ public sealed class WorkCentreActivityPersistenceTests
             // report e-mail not yet seen in Sent Items is not a send, a
             // reply on a Case is not a report, and an initial report's send,
             // seen in Sent Items today, is counted nowhere.
-            var inspectionAndAudit = Case(Guid.NewGuid(), principal, 6, WeekStart.AddDays(-3));
-            inspectionAndAudit.AuditReference = "a." + inspectionAndAudit.Reference;
+            var pairedInspection = Case(Guid.NewGuid(), principal, 6, WeekStart.AddDays(-3));
+            pairedInspection.AuditReference = "a." + pairedInspection.Reference;
             var auditWork = new CaseWorkEntity
             {
                 Id = Guid.NewGuid(),
-                CaseId = inspectionAndAudit.Id,
+                CaseId = pairedInspection.Id,
                 Kind = CaseWorkKinds.Audit,
                 CreatedAtUtc = WeekStart.AddDays(-1)
             };
-            context.AddRange(inspectionAndAudit, auditWork);
+            context.AddRange(pairedInspection, auditWork);
             var todayReport = Generation(today.Id, today.Id, DayStart.AddHours(3));
             var todayTooReport = Generation(todayToo.Id, todayToo.Id, DayStart.AddHours(6));
             var thisWeekReport = Generation(thisWeek.Id, thisWeek.Id, WeekStart.AddHours(19));
             var lastWeekReport = Generation(lastWeek.Id, lastWeek.Id, WeekStart.AddDays(-1).AddHours(-1));
-            var inspectionReport = Generation(inspectionAndAudit.Id, inspectionAndAudit.Id, WeekStart.AddDays(-2));
-            var auditReport = Generation(inspectionAndAudit.Id, auditWork.Id, DayStart.AddHours(5));
+            var inspectionReport = Generation(pairedInspection.Id, pairedInspection.Id, WeekStart.AddDays(-2));
+            var auditReport = Generation(pairedInspection.Id, auditWork.Id, DayStart.AddHours(5));
             var todayTooInitialReport = Generation(todayToo.Id, todayToo.Id, DayStart.AddHours(5));
             todayTooInitialReport.IsInitial = true;
             context.AddRange(

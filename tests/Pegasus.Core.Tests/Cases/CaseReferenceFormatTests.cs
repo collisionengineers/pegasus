@@ -66,9 +66,9 @@ public sealed class CaseReferenceFormatTests
     [Fact]
     public void ReportReferenceResolvesEachWorkForInspectionAndStandaloneAudit()
     {
-        var inspectionAndAudit = new CaseIdentity(Guid.NewGuid(), "QDOS", 2026, 1, "QDOS26001");
-        Assert.Equal("QDOS26001", CaseReferenceFormat.ReportReference(inspectionAndAudit, CaseWorkKind.Primary));
-        Assert.Equal("a.QDOS26001", CaseReferenceFormat.ReportReference(inspectionAndAudit, CaseWorkKind.Audit));
+        var inspection = new CaseIdentity(Guid.NewGuid(), "QDOS", 2026, 1, "QDOS26001");
+        Assert.Equal("QDOS26001", CaseReferenceFormat.ReportReference(inspection, CaseWorkKind.Primary));
+        Assert.Equal("a.QDOS26001", CaseReferenceFormat.ReportReference(inspection, CaseWorkKind.Audit));
 
         var standaloneUnpaired = new CaseIdentity(Guid.NewGuid(), "PCH", 2026, 12, "a.PCH26012-p");
         Assert.Equal("a.PCH26012-p", CaseReferenceFormat.ReportReference(standaloneUnpaired, CaseWorkKind.Primary));

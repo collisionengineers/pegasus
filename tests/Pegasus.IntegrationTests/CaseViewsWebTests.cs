@@ -868,14 +868,10 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Once the Inspection report is stored and until it is sent, the Next
-    /// action of an Inspection Case that has no Audit yet is Create
-    /// audit with the Actions menu's own control (operator, 2 and 12 October
-    /// 2026), and Send report beside it for a Case that needs no Audit
-    /// (operator, 5 November 2026); without an Engineer the Case is handed on
-    /// first (#1213). Any other Case sends its stored report. Once the report
-    /// is sent and the Case has no open query, neither has a step (operator,
-    /// 11 October and 5 November 2026).
+    /// After the Inspection report is stored, the Principal's profile
+    /// determines whether Create audit is suggested beside Send report.
+    /// An unassigned Case must first be handed on. An accepted send
+    /// leaves neither action as the next step.
     /// </summary>
     [Theory]
     [InlineData(CaseType.Inspection, true, true, CreateAuditPrompt.Always)]
@@ -1491,13 +1487,10 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// A PCH total-loss standalone Audit takes the exact Create audit Next
-    /// action step with Send report beside it once its first report is stored
-    /// and unsent (operator, 7 December 2026), just like Inspection
-    /// (QDOS or PCH), and Claim Source rules do not withhold it. A non-total-loss
-    /// or non-PCH standalone Audit sends its report alone. Once a send is
-    /// accepted (whether Sent evidence is linked or only a Submitted send
-    /// record exists), Next action leaves Create audit behind.
+    /// An unpaired PCH standalone Audit in the original engineer report
+    /// workflow uses the same Total loss test as an Inspection with that
+    /// prompt. A Claim Source can withhold the Audit. Once a send is
+    /// accepted, Next action leaves Create audit behind.
     /// </summary>
     [Theory]
     [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, false, true)]

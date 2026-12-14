@@ -553,20 +553,20 @@ public sealed class EngineerActivityReportPersistenceTests
         var estate = await SeedEstateAsync(database);
         var inspection = await estate.SeedCaseAsync(engineer, null, 1, "inspection");
         var audit = await estate.SeedCaseAsync(engineer, null, 2, "audit");
-        var inspectionAndAudit = await estate.SeedCaseAsync(engineer, null, 3, "inspection");
+        var otherInspection = await estate.SeedCaseAsync(engineer, null, 3, "inspection");
         var inspectionGeneration = Guid.NewGuid();
         var auditGeneration = Guid.NewGuid();
-        var inspectionAndAuditGeneration = Guid.NewGuid();
+        var otherInspectionGeneration = Guid.NewGuid();
         await using (var context = await database.CreateContextAsync())
         {
             context.AddRange(
                 Generation(inspectionGeneration, inspection, From.AddDays(1)),
                 Generation(auditGeneration, audit, From.AddDays(2)),
-                Generation(inspectionAndAuditGeneration, inspectionAndAudit, From.AddDays(3)));
+                Generation(otherInspectionGeneration, otherInspection, From.AddDays(3)));
             context.Set<StaffMailSendOperationEntity>().AddRange(
                 SentOperation(engineer, From.AddDays(2), inspectionGeneration),
                 SentOperation(engineer, From.AddDays(4), auditGeneration),
-                SentOperation(engineer, From.AddDays(3), inspectionAndAuditGeneration));
+                SentOperation(engineer, From.AddDays(3), otherInspectionGeneration));
             context.IntakeReceipts.AddRange(
                 Query(From.AddDays(1), "cancellation", inspection, active: true),
                 Query(From.AddDays(2), "cancellation", inspection, active: true),

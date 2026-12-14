@@ -898,11 +898,11 @@ public sealed class CreateAuditPersistenceTests
         }
 
         var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
-        var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
-        Assert.NotNull(inspectionAndAuditFrame);
-        Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
-        Assert.Equal("repairable", inspectionAndAuditFrame.PrimaryAssessmentOutcome);
-        Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
+        var inspectionFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(inspectionFrame);
+        Assert.Null(inspectionFrame.PrimaryOriginalReportOutcome);
+        Assert.Equal("repairable", inspectionFrame.PrimaryAssessmentOutcome);
+        Assert.False(AuditPolicy.TakesAuditStep(inspectionFrame));
 
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");
 

@@ -34,16 +34,16 @@ public sealed class CaseListPersistenceTests
         var engineer = Guid.NewGuid();
         var signatory = Guid.NewGuid();
         var sender = Guid.NewGuid();
-        Guid inspection, audit, inspectionAndAudit, auditWork, triage, outside;
+        Guid inspection, audit, pairedInspection, auditWork, triage, outside;
         await using (var context = await database.CreateContextAsync())
         {
             var principal = await SeededPrincipals.QdosAsync(context);
             inspection = AddCase(context, principal, 1, "inspection", Received.AddDays(-30), engineer);
             audit = AddCase(context, principal, 2, "audit", Received);
-            inspectionAndAudit = AddCase(context, principal, 3, "inspection", Received, auditReference: true);
+            pairedInspection = AddCase(context, principal, 3, "inspection", Received, auditReference: true);
             triage = AddCase(context, principal, 4, "triage", Received);
             outside = AddCase(context, principal, 5, "inspection", Received.AddDays(-60));
-            auditWork = AddAuditWork(context, inspectionAndAudit, Received.AddDays(2));
+            auditWork = AddAuditWork(context, pairedInspection, Received.AddDays(2));
 
             // The origin receipt is the received date, not the Case's creation.
             context.CaseDataSnapshots.Add(CaseData(inspection, "AB12 CDE"));
@@ -51,12 +51,12 @@ public sealed class CaseListPersistenceTests
                 Field(inspection, AssessmentVocabulary.Outcome, "repairable"),
                 Field(audit, AssessmentVocabulary.OriginalReportAssessor, "Smith Assessors"),
                 Field(audit, AssessmentVocabulary.Outcome, "total_loss"),
-                Field(inspectionAndAudit, AssessmentVocabulary.Outcome, "repairable"),
+                Field(pairedInspection, AssessmentVocabulary.Outcome, "repairable"),
                 Field(auditWork, AssessmentVocabulary.Outcome, "repairable"));
 
             var first = Report(context, inspection, inspection, Received.AddDays(1), $"{{\"agreedFee\":180.00,\"costs\":{{\"totals\":{{\"printed\":{{\"gross\":900.10}}}}}},\"signatoryStaffId\":\"{signatory:D}\"}}");
             Report(context, inspection, inspection, Received.AddDays(3), "{\"agreedFee\":250.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":1234.56}}}}");
-            var auditReport = Report(context, inspectionAndAudit, auditWork, Received.AddDays(4), "{\"agreedFee\":95.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}");
+            var auditReport = Report(context, pairedInspection, auditWork, Received.AddDays(4), "{\"agreedFee\":95.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}");
             // An initial report's send is no report sent: no first send, no fee.
             var initialReport = Report(context, audit, audit, Received.AddDays(1), "{\"agreedFee\":60.00,\"costs\":{\"totals\":{\"printed\":{\"gross\":0}}}}", initial: true);
             context.Set<StaffMailSendOperationEntity>().AddRange(
@@ -124,7 +124,7 @@ public sealed class CaseListPersistenceTests
         Assert.Null(auditRecord.Primary.FirstSentAtUtc);
         Assert.Equal(0, auditRecord.Primary.Resends);
 
-        var bothRecord = all.Single(record => record.CaseId == inspectionAndAudit);
+        var bothRecord = all.Single(record => record.CaseId == pairedInspection);
         Assert.Equal("a.QDOS31003", bothRecord.AuditReference);
         Assert.NotNull(bothRecord.AuditWork);
         Assert.Equal(95.00m, bothRecord.AuditWork!.SentReportAgreedFee);
@@ -139,7 +139,7 @@ public sealed class CaseListPersistenceTests
         var june = await queries.GetAsync(
             Everything with { ReceivedFrom = new DateOnly(2031, 6, 1), ReceivedTo = new DateOnly(2031, 6, 10) },
             CancellationToken.None);
-        Assert.Equal(new[] { inspection, audit, inspectionAndAudit }.Order(), june.Select(record => record.CaseId).Order());
+        Assert.Equal(new[] { inspection, audit, pairedInspection }.Order(), june.Select(record => record.CaseId).Order());
         Assert.DoesNotContain(june, record => record.CaseId == outside);
         Assert.Equal(3, june.Count);
     }
