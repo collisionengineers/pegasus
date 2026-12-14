@@ -14,6 +14,11 @@ public static partial class OperatorLabels
     /// </summary>
     public static class ClassifierRuns
     {
+        public const string StartSweep = "Start sweep";
+        public const string SweepRequested = "Classifier sweep requested.";
+        public const string SweepCompleted = "Classifier sweep completed.";
+        public const string SweepBusy = "A classifier sweep is already running.";
+        public const string SweepFailed = "The classifier sweep could not be started.";
         public const string Health = "Health";
         public const string Runs = "Runs";
         public const string EnvironmentHeading = "Environment";

@@ -39,6 +39,18 @@ public sealed partial class ClassifierRunsWebTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("Engineer")]
+    [InlineData("User")]
+    public async Task StartingASweepIsForbiddenToAnyoneButAnAdministrator(string role)
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        client.DefaultRequestHeaders.Add("X-Test-Roles", role);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent([]));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
     public async Task AFreshInstallSaysNoRunIsRecordedAndWhyTheLiveRunsAreMissing()
     {
@@ -50,6 +62,7 @@ public sealed partial class ClassifierRunsWebTests
         Assert.Contains("data-classifier-empty", html, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.ClassifierRuns.None, html, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.ClassifierRuns.LiveOff, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.ClassifierRuns.StartSweep, html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-classifier-health", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-classifier-runs", html, StringComparison.Ordinal);
     }

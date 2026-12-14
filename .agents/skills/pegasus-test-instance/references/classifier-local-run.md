@@ -143,7 +143,8 @@ scopes; the connector then acts as them. A run started before the line went in n
   what it did with each e-mail. A sweep that found Pegasus unavailable
   records nothing. With no storage account the agent writes no `runs`
   table here; the live runs beside the instance's own are read from
-  production's (section 2 of the skill).
+  production's (section 2 of the skill). The manual start control is absent
+  here: this local timer has no HTTP listener. Production has the control.
 - The Web log shows the token request and the MCP calls on the public origin.
 - `CLASSIFIER_MAX_BUDGET_USD` bounds one sweep's Anthropic spend; the key is
   the operator's and the spend is theirs.

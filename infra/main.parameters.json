@@ -56,6 +56,9 @@
     "boxHoldingFolderId": {
       "value": "${BOX_HOLDING_FOLDER_ID}"
     },
+    "classifierManualTriggerSecretUri": {
+      "value": "${CLASSIFIER_MANUAL_TRIGGER_SECRET_URI}"
+    },
     "automationMcpClientSecretUri": {
       "value": "${AUTOMATION_MCP_CLIENT_SECRET_URI}"
     },

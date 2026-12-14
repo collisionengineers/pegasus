@@ -21,6 +21,14 @@
 <div class="admin-layout">
     <partial name="Shared/_AdminNav" />
     <div class="stack">
+        @if (TempData["ClassifierSweepStatus"] is string sweepStatus)
+        {
+            <div class="notice @(TempData["ClassifierSweepFailure"] is true ? "notice--warning" : "notice--success")" role="status"><span>@sweepStatus</span></div>
+        }
+        @if (Model.CanStartSweep)
+        {
+            <form method="post" asp-page-handler="StartSweep"><button class="btn" type="submit">@OperatorLabels.ClassifierRuns.StartSweep</button></form>
+        }
         @if (Model.DetailMessage is { } detailMessage)
         {
             <div class="notice notice--warning" role="status"><span>@detailMessage</span></div>

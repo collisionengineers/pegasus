@@ -20,6 +20,7 @@ namespace Pegasus.Web.Pages.Administration;
 [Authorize(Policy = StaffRoleNames.Administrator)]
 public sealed class ClassifierModel(
     ListClassifierRuns listRuns,
+    StartClassifierSweep startSweep,
     TimeProvider timeProvider,
     IConfiguration configuration) : AdministrationPageModel
 {
@@ -37,6 +38,25 @@ public sealed class ClassifierModel(
     [BindProperty(SupportsGet = true)] public Guid? Run { get; set; }
     [BindProperty(SupportsGet = true)] public ClassifierRunEnvironment? RunEnvironment { get; set; }
     [BindProperty(SupportsGet = true)] public DateOnly? Day { get; set; }
+
+    public bool CanStartSweep => LocalEnvironment == ClassifierRunEnvironment.Live && startSweep.IsConfigured;
+
+    public async Task<IActionResult> OnPostStartSweepAsync(CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        StaffAuthorization.Require(actor, StaffAccessRight.ManageStaffAccounts);
+        if (LocalEnvironment != ClassifierRunEnvironment.Live) return Forbid();
+        var result = await startSweep.ExecuteAsync(actor, cancellationToken);
+        TempData["ClassifierSweepStatus"] = result switch
+        {
+            ClassifierSweepStartResult.Requested => OperatorLabels.ClassifierRuns.SweepRequested,
+            ClassifierSweepStartResult.Completed => OperatorLabels.ClassifierRuns.SweepCompleted,
+            ClassifierSweepStartResult.Busy => OperatorLabels.ClassifierRuns.SweepBusy,
+            _ => OperatorLabels.ClassifierRuns.SweepFailed
+        };
+        TempData["ClassifierSweepFailure"] = result is ClassifierSweepStartResult.Busy or ClassifierSweepStartResult.Failed;
+        return RedirectToPage();
+    }
 
     public ClassifierRunsView? Listing { get; private set; }
     public ClassifierRunDetail? Detail { get; private set; }

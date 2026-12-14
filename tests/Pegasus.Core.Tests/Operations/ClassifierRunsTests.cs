@@ -13,6 +13,29 @@ namespace Pegasus.Core.Tests.Operations;
 /// </summary>
 public sealed class ClassifierRunsTests
 {
+    [Fact]
+    public async Task OnlyAnAdministratorCanStartASweepAndTheAttemptNamesTheActor()
+    {
+        var starter = new SweepStarter();
+        var useCase = new StartClassifierSweep(starter);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => useCase.ExecuteAsync(staff, CancellationToken.None));
+        Assert.Null(starter.Actor);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        Assert.Equal(ClassifierSweepStartResult.Busy, await useCase.ExecuteAsync(administrator, CancellationToken.None));
+        Assert.Equal(administrator.SubjectId, starter.Actor);
+        Assert.Equal(ClassifierSweepStartResult.Busy, starter.Result);
+    }
+
+    private sealed class SweepStarter : IClassifierSweepStarter
+    {
+        public bool IsConfigured => true;
+        public string? Actor { get; private set; }
+        public ClassifierSweepStartResult Result { get; private set; }
+        public Task<ClassifierSweepStartResult> StartAsync(CancellationToken cancellationToken) => Task.FromResult(ClassifierSweepStartResult.Busy);
+        public void RecordAttempt(string actor, ClassifierSweepStartResult result) { Actor = actor; Result = result; }
+    }
+
     private static readonly DateTimeOffset Now = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
     private static readonly ClassifierRunFacts Facts = new(false, "claude-sonnet-5-5", 20, 10, 2m, "1.0.0");
 

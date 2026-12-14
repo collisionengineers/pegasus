@@ -19,6 +19,7 @@ param classifierDryRun string = 'false'
 param webPublicOrigin string
 param applicationInsightsName string
 param automationMcpClientSecretUri string
+param classifierManualTriggerSecretUri string
 param anthropicApiKeySecretUri string
 
 // The same suffix platform.bicep derives in this resource group.
@@ -68,6 +69,12 @@ resource classifierBlobService 'Microsoft.Storage/storageAccounts/blobServices@2
 resource classifierPackageContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: classifierBlobService
   name: 'app-package'
+  properties: { publicAccess: 'None' }
+}
+
+resource classifierLockContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: classifierBlobService
+  name: 'classifier-lock'
   properties: { publicAccess: 'None' }
 }
 
@@ -164,6 +171,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'PEGASUS_MCP_URL', value: '${webPublicOrigin}mcp' }
         { name: 'PEGASUS_TOKEN_URL', value: '${webPublicOrigin}connect/token' }
         { name: 'PEGASUS_CLIENT_ID', value: 'pegasus-automation' }
+        { name: 'CLASSIFIER_MANUAL_TRIGGER_SECRET', value: '@Microsoft.KeyVault(SecretUri=${classifierManualTriggerSecretUri})' }
         { name: 'PEGASUS_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'ANTHROPIC_API_KEY', value: '@Microsoft.KeyVault(SecretUri=${anthropicApiKeySecretUri})' }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
@@ -174,6 +182,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
   }
   dependsOn: [
     classifierStorageBlobOwner
+    classifierLockContainer
     classifierStorageTableContributor
     classifierTelemetryPublisher
     reviewedTable

@@ -71,6 +71,8 @@ param gitHubProblemReportRepository string
 param boxHoldingFolderId string
 @description('Versioned Key Vault secret URI containing the Automation MCP OAuth client secret.')
 param automationMcpClientSecretUri string
+@description('Versioned Key Vault secret URI for manual classifier starts.')
+param classifierManualTriggerSecretUri string
 @description('Comma-separated versioned Key Vault secret URIs for current and retained OAuth signing certificates (passwordless PFX).')
 @minLength(1)
 param automationMcpSigningCertificateSecretUris string
@@ -140,6 +142,7 @@ module platform 'modules/platform.bicep' = if (activationAllowed) {
     boxClientSecretSecretUri: boxClientSecretSecretUri
     gitHubProblemReportTokenSecretUri: gitHubProblemReportTokenSecretUri
     gitHubProblemReportRepository: gitHubProblemReportRepository
+    classifierManualTriggerSecretUri: classifierManualTriggerSecretUri
     automationMcpClientSecretUri: automationMcpClientSecretUri
     automationMcpSigningCertificateSecretUris: automationMcpSigningCertificateSecretUris
     automationMcpEncryptionCertificateSecretUris: automationMcpEncryptionCertificateSecretUris
@@ -169,6 +172,7 @@ module classifier 'modules/classifier.bicep' = if (activationAllowed) {
     classifierDryRun: classifierDryRun
     webPublicOrigin: platform!.outputs.webPublicOrigin
     applicationInsightsName: platform!.outputs.applicationInsightsName
+    classifierManualTriggerSecretUri: classifierManualTriggerSecretUri
     automationMcpClientSecretUri: automationMcpClientSecretUri
     anthropicApiKeySecretUri: anthropicApiKeySecretUri
   }

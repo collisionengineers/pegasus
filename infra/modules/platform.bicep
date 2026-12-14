@@ -24,6 +24,7 @@ param gitHubProblemReportTokenSecretUri string
 param gitHubProblemReportRepository string
 param boxHoldingFolderId string
 param automationMcpClientSecretUri string
+param classifierManualTriggerSecretUri string
 param automationMcpSigningCertificateSecretUris string
 param automationMcpEncryptionCertificateSecretUris string
 var automationMcpSigningCertificateEnvironment = [for (uri, index) in split(automationMcpSigningCertificateSecretUris, ','): {
@@ -516,6 +517,8 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'TextMessages__From', value: photoLinkTextFrom }
         { name: 'AutomationMcp__ClientId', value: 'pegasus-automation' }
         { name: 'AutomationMcp__KeyVaultUri', value: keyVault.properties.vaultUri }
+        { name: 'ClassifierSweep__Endpoint', value: 'https://${prefix}-classifier-${suffix}.azurewebsites.net/api/manual-classify' }
+        { name: 'ClassifierSweep__Secret', value: '@Microsoft.KeyVault(SecretUri=${classifierManualTriggerSecretUri})' }
         { name: 'AutomationMcp__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'AutomationMcp__PublicOrigin', value: webPublicOrigin }
         { name: 'AutomationMcp__RedirectUris', value: automationMcpRedirectUris }
