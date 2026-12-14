@@ -443,6 +443,9 @@ public sealed record GlassRepairEstimateSession(
     string? ProviderVehicleId, string? ProviderEstimateId, string? FailureCode,
     DateTimeOffset? CallbackConsumedAtUtc = null)
 {
+    /// <summary>The work selected at launch, even if the Case changes work before the return.</summary>
+    public Guid WorkId { get; init; } = CaseId;
+
     /// <summary>
     /// The rebuild of a repair spec made outside Pegasus that this session
     /// runs or ran, or null for an ordinary launch: the plan, each act's

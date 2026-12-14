@@ -357,6 +357,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
         {
             Id = session.Id,
             CaseId = session.CaseId,
+            WorkId = session.WorkId,
             UserId = session.PegasusUserId,
             OwnerKind = OwnerOf(session.OwnerKind),
             CredentialGeneration = session.CredentialGeneration,
@@ -688,6 +689,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
             entity.LastError,
             entity.CallbackConsumedAtUtc)
         {
+            WorkId = entity.WorkId,
             Build = ReadBuild(entity.BuildJson),
             GaveUpWaitingForGlass = ReadGaveUpWaiting(entity.ResultArtifactsJson),
             OwnerKind = string.Equals(entity.OwnerKind, GlassSessionOwner.Automation, StringComparison.Ordinal)

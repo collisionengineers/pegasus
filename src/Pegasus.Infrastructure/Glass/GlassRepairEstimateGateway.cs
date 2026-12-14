@@ -318,6 +318,7 @@ public sealed partial class GlassRepairEstimateGateway(
             ProviderEstimateId: link?.EstimateId,
             FailureCode: null)
         {
+            WorkId = facts.WorkId,
             Build = build,
         };
 
@@ -1096,6 +1097,7 @@ public sealed partial class GlassRepairEstimateGateway(
             ProviderEstimateId: null,
             FailureCode: null)
         {
+            WorkId = facts.WorkId,
             OwnerKind = ActorKind.Automation,
         };
 

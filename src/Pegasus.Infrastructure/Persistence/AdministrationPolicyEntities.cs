@@ -1,4 +1,5 @@
 using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -42,6 +43,7 @@ internal sealed class WorkflowProfileEntity
     public bool RequireIncidentDate { get; set; }
     public bool RequireInspectionAddress { get; set; }
     public bool RequireImages { get; set; }
+    public string CreateAuditPrompt { get; set; } = CreateAuditPrompts.Never;
 }
 
 internal sealed class ApprovedMailboxEntity

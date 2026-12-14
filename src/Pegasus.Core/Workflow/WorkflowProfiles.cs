@@ -2,8 +2,39 @@ using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Workflow;
 
+/// <summary>When to offer Create audit beside Send on an Inspection's first report.</summary>
+public enum CreateAuditPrompt
+{
+    Never,
+    Always,
+    OnTotalLoss
+}
+
+public static class CreateAuditPrompts
+{
+    public const string Never = "never";
+    public const string Always = "always";
+    public const string OnTotalLoss = "on_total_loss";
+
+    public static string ToCode(CreateAuditPrompt prompt) => prompt switch
+    {
+        CreateAuditPrompt.Never => Never,
+        CreateAuditPrompt.Always => Always,
+        CreateAuditPrompt.OnTotalLoss => OnTotalLoss,
+        _ => throw new ArgumentOutOfRangeException(nameof(prompt))
+    };
+
+    public static CreateAuditPrompt Parse(string code) => code switch
+    {
+        Never => CreateAuditPrompt.Never,
+        Always => CreateAuditPrompt.Always,
+        OnTotalLoss => CreateAuditPrompt.OnTotalLoss,
+        _ => throw new InvalidDataException($"Unknown Create audit prompt '{code}'.")
+    };
+}
+
 /// <summary>
-/// What a Principal's Cases need to reach Review: a name and nine switches.
+/// The Case requirements before Review and the separate Create audit prompt.
 /// Every Principal uses one profile, and one profile may serve several.
 /// </summary>
 public sealed record WorkflowProfile(

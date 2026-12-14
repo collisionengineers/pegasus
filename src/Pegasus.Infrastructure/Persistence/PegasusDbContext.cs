@@ -657,11 +657,11 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             {
                 table.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
                 table.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
-                // An Inspection + Audit Case's Audit report reference is a. + its Case/PO;
+                // An Audit made on any Inspection takes a. + its Case/PO;
                 // a standalone Audit Case's second Audit replaces the leading a. with ap.
                 table.HasCheckConstraint(
                     "CK_Cases_AuditReference",
-                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
+                    "[AuditReference] IS NULL OR ([Type] IN (N'inspection', N'inspection_and_audit') AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
                 // A Triage Case has no Case workflow, so no initial workflow state.
                 table.HasCheckConstraint(
                     "CK_Cases_InitialState",

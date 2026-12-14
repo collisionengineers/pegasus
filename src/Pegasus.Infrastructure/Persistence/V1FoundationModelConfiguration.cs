@@ -108,6 +108,7 @@ internal static class V1FoundationModelConfiguration
         builder.Entity<GlassRepairEstimateSessionEntity>(e =>
         {
             e.ToTable("GlassRepairEstimateSessions"); e.HasKey(x => x.Id); e.HasIndex(x => x.OperationKey).IsUnique();
+            e.HasOne<CaseWorkEntity>().WithMany().HasForeignKey(x => x.WorkId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => x.ActiveAccountKey).IsUnique().HasFilter("[ActiveAccountKey] IS NOT NULL");
             e.HasIndex(x => x.CallbackDigest);
             // A stored session may name no member of staff (UserId empty), so
