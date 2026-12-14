@@ -699,6 +699,9 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
 
     private sealed class EmptyCaseFilingReplayStore : ICaseFilingReplayStore
     {
+        public Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
         public int MaximumItems { get; private set; }
 
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(

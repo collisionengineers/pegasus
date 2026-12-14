@@ -13,7 +13,35 @@ public sealed record CaseCustodyRoot(
     string Reference);
 
 /// <summary>The exact stored file identities to move and to leave in the source folder.</summary>
-public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<string> Keep);
+public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<string> Keep)
+{
+    private readonly HashSet<string> atSource = new(StringComparer.Ordinal);
+    private readonly HashSet<string> atDestination = new(StringComparer.Ordinal);
+    public IReadOnlySet<string> AtSource => atSource;
+    public IReadOnlySet<string> AtDestination => atDestination;
+
+    // A retry can start after any move, including a move made before
+    // reservations existed. The file identity decides where it is now.
+    public void Observe(IEnumerable<string> source, IEnumerable<string> destination)
+    {
+        atSource.Clear();
+        atDestination.Clear();
+        atSource.UnionWith(source);
+        atDestination.UnionWith(destination.Where(id => Move.Contains(id) || Keep.Contains(id)));
+        if (atSource.Overlaps(atDestination)
+            || atSource.Any(id => !Move.Contains(id) && !Keep.Contains(id))
+            || atSource.Count + atDestination.Count != Move.Count + Keep.Count)
+        {
+            atSource.Clear();
+            atDestination.Clear();
+            throw new InvalidDataException("The image fold could not account for its retained files.");
+        }
+    }
+
+    // Losing the response to a move proves neither location.
+    public void Moving(string id) => atSource.Remove(id);
+    public void Moved(string id) => atDestination.Add(id);
+}
 
 public sealed record IntakeSourceCustodyReference(
     Guid IntakeReceiptId,

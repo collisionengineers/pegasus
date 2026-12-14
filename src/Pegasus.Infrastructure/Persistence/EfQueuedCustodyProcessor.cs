@@ -1583,21 +1583,25 @@ internal sealed partial class EfQueuedCustodyProcessor(
             payload.CaseCustodyRootRemoteId,
             cancellationToken);
         var (files, waiting) = await ReserveFoldAsync(payload, cancellationToken);
-        await caseCustody.MergeImageCaseContentsAsync(
-            imageRoot,
-            caseRoot,
-            $"{payload.OperationKey}:fold",
-            files,
-            leaseGuard,
-            cancellationToken);
-        await leaseGuard.RequireCurrentAsync(cancellationToken);
         if (waiting)
         {
             await DeferForFolderAsync(workId, leaseToken, null, cancellationToken);
             return;
         }
-        await CompleteImageMergeAsync(
-            workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken, files);
+        try
+        {
+            await caseCustody.MergeImageCaseContentsAsync(
+                imageRoot, caseRoot, $"{payload.OperationKey}:fold", files, leaseGuard, cancellationToken);
+            await leaseGuard.RequireCurrentAsync(cancellationToken);
+            await CompleteImageMergeAsync(
+                workId, leaseToken, payload.CaseId, payload.ImageReference, folded: true, cancellationToken, files);
+        }
+        catch
+        {
+            await StoreConcurrencyRetry.ExecuteAsync(
+                token => RecordPartialFoldAsync(workId, leaseToken, payload, files, token), CancellationToken.None);
+            throw;
+        }
     }
 
     /// <summary>
@@ -1814,6 +1818,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         var work = await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken);
         if (work is null)
         {
@@ -1831,7 +1836,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
             // A record a photo link's batch made completes the Case's images
             // only if its capture has not: the capture is read under
             // its lock, taken after the Case's, before the Case is read.
-            capture = await LockRecordCaptureAsync(context, intake.SubmissionGroupId, caseId, cancellationToken);
+            capture = await LockRecordCaptureAsync(context, intake.SubmissionGroupId, cancellationToken);
             // A Triage Case has no workflow: its Triage is the authority, and
             // the fold leaves its version alone. A staff link reaches a Case in
             // any lifecycle state (operator, 24 September 2026), so the fold
@@ -1857,9 +1862,13 @@ internal sealed partial class EfQueuedCustodyProcessor(
                     .SingleAsync(cancellationToken);
             if (!string.IsNullOrWhiteSpace(caseRoot))
             {
-                moved = await context.IntakeAssets
-                    .Where(value => value.BoxParentFolderId == imageRoot)
-                    .ToListAsync(cancellationToken);
+                moved = await FoldAssets(context, caseId, work.OperationKey, imageRoot).ToListAsync(cancellationToken);
+                // A pre-deployment move can now be a skip. Preserve the
+                // actual parent but create no second Case occurrence.
+                foreach (var asset in moved.Where(asset => asset.BoxFileId is { } id && files.AtDestination.Contains(id)))
+                {
+                    asset.BoxParentFolderId = caseRoot;
+                }
                 moved.RemoveAll(asset => asset.BoxFileId is { } id && files.Keep.Contains(id));
                 if (moved.Count != files.Move.Count || moved.Any(asset =>
                     asset.BoxFileId is null || !files.Move.Contains(asset.BoxFileId)))
@@ -1953,7 +1962,6 @@ internal sealed partial class EfQueuedCustodyProcessor(
     private static async Task<PhotoCaptureEntity?> LockRecordCaptureAsync(
         PegasusDbContext context,
         Guid? submissionGroupId,
-        Guid caseId,
         CancellationToken cancellationToken)
     {
         if (submissionGroupId is not { } groupId)
@@ -1970,7 +1978,6 @@ internal sealed partial class EfQueuedCustodyProcessor(
             return null;
         }
 
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [PhotoCaptures] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {id}",
             cancellationToken);

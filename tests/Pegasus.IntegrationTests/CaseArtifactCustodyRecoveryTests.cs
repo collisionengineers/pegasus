@@ -35,7 +35,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task MovingPendingMailReleasesItsHashAndDependentSkipsIncludingPreReservationVersions(bool tracked)
+    public async Task MovingPendingMailFilesTheOldestLinkedDuplicateEvenAfterItsPlanCompleted(bool tracked)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
@@ -48,7 +48,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using var db = await database.CreateContextAsync();
         var owner = new CaseImageCandidate(request.OperationKey, DocumentSemanticRole.Image,
             "image/jpeg", request.Sha256, asset);
-        var repeat = new CaseImageCandidate("second", DocumentSemanticRole.Image, "image/jpeg", request.Sha256);
+
         var versionId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
         await using (var transaction = await db.Database.BeginReadCommittedAsync(CancellationToken.None))
@@ -79,24 +79,56 @@ public sealed class CaseArtifactCustodyRecoveryTests
                     RecordedAtUtc = now
                 });
             await db.SaveChangesAsync();
-            var held = await EfDocumentCustodyStore.ReserveCaseImagesAsync(
-                db, caseId, [repeat], now, CancellationToken.None);
-            Assert.False(held[repeat.OperationKey].OwnsHash);
-            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, now, CancellationToken.None);
-            Assert.Null(held[repeat.OperationKey].ReleasedAtUtc);
+            await transaction.CommitAsync();
+        }
+
+        // A real preparation records each second arrival and closes its plan.
+        // Neither is offered to the normal receipt sweep again.
+        var factory = InterceptedFactory(database);
+        var plans = new EfIntakeMutationStore(factory);
+        var bytes = "picture"u8.ToArray();
+        async Task<Guid> ArriveAsync()
+        {
+            var next = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, bytes);
+            await using var stream = next.Content;
+            var nextId = next.IntakeReceiptId!.Value;
+            var file = Guid.ParseExact(next.OccurrenceIdentity, "N");
+            await db.IntakeAssets.Where(row => row.Id == file).ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.MediaType, "image/jpeg").SetProperty(row => row.FileName, "photo.jpg"));
+            await db.IntakeReceipts.Where(row => row.Id == nextId).ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.SourceChannel, "mailbox"));
+            var preparation = await plans.PrepareAsync(new(nextId, caseId, [file], true), default);
+            Assert.Equal(file, Assert.Single(preparation.SkippedAssetIds!));
+            Assert.True(await db.IntakeMutationHistory.AnyAsync(row => row.IntakeReceiptId == nextId
+                && row.EventType == EfCaseFilingReplayStore.PromotionCompletedEventType));
+            return file;
+        }
+        var first = await ArriveAsync();
+        var second = await ArriveAsync();
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
+        {
             var association = await db.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receipt);
-            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, now, CancellationToken.None,
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, DateTimeOffset.UtcNow, default,
                 withdrawing: true);
             association.CaseId = elsewhere;
             association.Version++;
             await db.SaveChangesAsync();
-            Assert.NotNull(held[repeat.OperationKey].ReleasedAtUtc);
             await transaction.CommitAsync();
         }
-        await using var next = await db.Database.BeginReadCommittedAsync(CancellationToken.None);
-        var retry = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId, [repeat], now, CancellationToken.None);
-        Assert.True(retry[repeat.OperationKey].OwnsHash);
-        await next.CommitAsync();
+        var decisionsAfter = await db.Set<CaseImageFilingEntity>().AsNoTracking().ToListAsync();
+        var replacement = Assert.Single(decisionsAfter, row => row.OwnsHash);
+        Assert.Equal(first, replacement.IntakeAssetId);
+        Assert.NotNull(replacement.VersionId);
+        Assert.Null(decisionsAfter.Single(row => row.IntakeAssetId == second).ReleasedAtUtc);
+        var store = new IdentifiedContentStore();
+        var sweep = new ReconcilePendingArtifactCustody(factory, store, new CountingArtifactStore(bytes), PastInlineFilingGrace());
+        Assert.Equal(1, (await sweep.ExecuteAsync(10, default)).Confirmed);
+        Assert.Equal(0, (await sweep.ExecuteAsync(10, default)).Confirmed);
+        Assert.Equal(1, store.WriteCount);
+        Assert.Equal(replacement.VersionId, await db.Set<DocumentVersionEntity>().AsNoTracking()
+            .Where(row => row.CustodyStatus == DocumentCustodyStatus.Confirmed).Select(row => row.Id).SingleAsync());
+        Assert.True(await db.CaseWorkflowEvents.AnyAsync(row => row.CaseId == caseId
+            && row.EventType == EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind));
     }
 
     [Theory]

@@ -20,6 +20,57 @@ namespace Pegasus.IntegrationTests;
 public sealed class CaseFilingReplayListingTests
 {
     [Fact]
+    public async Task ClosedAutomaticWindowReleasesOnlyUnboundClaimsAndOnlyForExpiredPipelineLinks()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddHours(-2);
+        foreach (var (actor, linked) in new[]
+        {
+            (ActorKind.SystemWorker, cutoff), (ActorKind.SystemWorker, now), (ActorKind.Staff, cutoff)
+        })
+        {
+            var target = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+            var receipt = await harness.AddReceiptAsync(target, actor, linked);
+            await using var db = await harness.Database.CreateContextAsync();
+            var asset = await db.IntakeAssets.SingleAsync(file => file.IntakeReceiptId == receipt.ReceiptId);
+            var key = AutomaticCaseEvidencePromotionOperationKey.For(target, receipt.ReceiptId, asset.Id);
+            await using var transaction = await db.Database.BeginReadCommittedAsync(default);
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, target,
+                [new(key, DocumentSemanticRole.Image, asset.MediaType, asset.ContentHash, asset.Id)], linked, default);
+            await transaction.CommitAsync();
+        }
+        await harness.Store.ReleaseExpiredImagesAsync(cutoff, now, 20, default);
+        await using var verify = await harness.Database.CreateContextAsync();
+        Assert.Equal(2, await verify.Set<CaseImageFilingEntity>().CountAsync(row => row.OwnsHash));
+        var released = await verify.Set<CaseImageFilingEntity>().SingleAsync(row => row.ReleasedAtUtc != null);
+        Assert.Equal(cutoff, released.RecordedAtUtc);
+        Assert.Equal(now, released.ReleasedAtUtc);
+    }
+
+    [Fact]
+    public async Task TechnicalResultsFollowTheCurrentCaseWhenAnUploadMoves()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var first = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var second = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var receipt = await harness.AddReceiptAsync(first, ActorKind.Staff, DateTimeOffset.UtcNow);
+        await using var db = await harness.Database.CreateContextAsync();
+        var asset = await db.IntakeAssets.SingleAsync(row => row.IntakeReceiptId == receipt.ReceiptId);
+        db.Add(new CaseImageFilingEntity
+        {
+            Id = Guid.NewGuid(), CaseId = first, Sha256 = asset.ContentHash, RecordedAtUtc = DateTimeOffset.UtcNow,
+            IntakeAssetId = asset.Id, OperationKey = AutomaticCaseEvidencePromotionOperationKey.For(first, receipt.ReceiptId, asset.Id)
+        });
+        await db.SaveChangesAsync();
+        var review = new EfUploadImageReview(harness.Factory, null!, null!);
+        Assert.Equal(asset.FileName, Assert.Single(await review.FilesAlreadyHeldAsync([receipt.ReceiptId], null, default)));
+        await db.IntakeManualAssociations.Where(link => link.IntakeReceiptId == receipt.ReceiptId)
+            .ExecuteUpdateAsync(set => set.SetProperty(link => link.CaseId, second));
+        Assert.Empty(await review.FilesAlreadyHeldAsync([receipt.ReceiptId], null, default));
+    }
+
+    [Fact]
     public async Task ActiveCurrentWorkMarkBlocksAutomaticFilingButAllowsStaffAndMergeFiling()
     {
         await using var harness = await Harness.CreateAsync();

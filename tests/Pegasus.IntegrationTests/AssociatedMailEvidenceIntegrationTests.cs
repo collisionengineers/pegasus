@@ -2017,6 +2017,49 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task FailedMailPendingPhotographsResumeUnderANewLinkToTheSameCase(bool beforeReservations)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (receiptId, _) = await SeedTerminalMailAsync(factory);
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        await LinkAsync(factory.Services, receiptId, caseId);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var box = new CaseFolderBox();
+        await ReplayWithBox(services, box).ExecuteAsync(50);
+        await using var db = await factory.Database.CreateContextAsync();
+        var photos = db.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId
+            && item.SemanticRole == DocumentSemanticRole.Image);
+        var ids = await photos.Select(item => item.VersionId).ToArrayAsync();
+        Assert.Equal(4, ids.Length);
+        Assert.Equal(4, await db.Set<DocumentVersionEntity>().CountAsync(item => ids.Contains(item.Id)
+            && item.CustodyStatus == DocumentCustodyStatus.Pending));
+        if (beforeReservations)
+        {
+            // Simulate the database immediately after the additive migration.
+            await db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId).ExecuteDeleteAsync();
+        }
+        await UnlinkAsync(factory.Services, receiptId, caseId);
+        await LinkAsync(factory.Services, receiptId, caseId);
+        await ReplayWithBox(services, box).ExecuteAsync(50);
+        Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync(row => row.CaseId == caseId
+            && row.ReleasedAtUtc == null && !row.OwnsHash));
+        await db.Cases.Where(row => row.Id == caseId).ExecuteUpdateAsync(set =>
+            set.SetProperty(row => row.CustodyRootRemoteId, "case-root"));
+        await AgePastInlineFilingGraceAsync(db);
+        var reconcile = new ReconcilePendingArtifactCustody(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), BoxStore(box),
+            services.GetRequiredService<IIntakeArtifactStore>(), services.GetRequiredService<TimeProvider>());
+        Assert.Equal(6, (await reconcile.ExecuteAsync(50, default)).Confirmed);
+        Assert.Equal(1, (await ReplayWithBox(services, box).ExecuteAsync(50)).Filed);
+        Assert.Equal(4, await photos.CountAsync(item => ids.Contains(item.VersionId)));
+        await AssertSingleOccurrenceSetAsync(factory, caseId);
+        Assert.Equal(6, box.FileCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task PendingFirstLinkReturnsToTheSameCaseWithoutASecondOccurrence(bool boxAcceptedFirstUpload)
     {
         using var factory = new IntakeWebApplicationFactory();

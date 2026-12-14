@@ -52,8 +52,9 @@ public sealed class EfFilePhotoCaptureOriginal(
         }
 
         CaseArtifactCustodyResult result;
-        await using (var content = await openContentAsync(cancellationToken))
+        try
         {
+            await using var content = await openContentAsync(cancellationToken);
             var name = PhotoCaptureStory.OriginalFileName(image.FileName, mediaType);
             // A compressed duplicate created no tile. Its different original
             // is still an arrival and must never replace the older owner's file.
@@ -67,7 +68,10 @@ public sealed class EfFilePhotoCaptureOriginal(
                     contentLength, sha256, content, DocumentSemanticRole.Image, DocumentSource.Intake,
                     DuplicateArrival: arrival), cancellationToken);
         }
-
+        catch (CaseImagePendingException)
+        {
+            return false;
+        }
         return result.Disposition is CaseArtifactCustodyDisposition.Confirmed or CaseArtifactCustodyDisposition.Pending
             or CaseArtifactCustodyDisposition.AlreadyHeld;
     }

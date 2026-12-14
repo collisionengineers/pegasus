@@ -31,14 +31,34 @@ internal sealed class EfUploadImageReview(
             return [];
         }
         await using var context = await factory.CreateDbContextAsync(cancellationToken);
-        return await (
+        var omitted = context.Set<CaseImageFilingEntity>().Where(row =>
+            !row.OwnsHash && row.ReleasedAtUtc == null && row.OverriddenAtUtc == null
+            && (caseId == null || row.CaseId == caseId));
+        var linked =
             from file in context.IntakeAssets
-            join decision in context.Set<CaseImageFilingEntity>() on file.Id equals decision.IntakeAssetId
+            join decision in omitted on file.Id equals decision.IntakeAssetId
             where receiptIds.Contains(file.IntakeReceiptId)
-                && (caseId == null || decision.CaseId == caseId)
-                && !decision.OwnsHash && decision.ReleasedAtUtc == null
-            orderby file.FileName, file.Id
-            select file.FileName).ToArrayAsync(cancellationToken);
+                && (caseId != null || context.IntakeManualAssociations.Any(link =>
+                    link.IntakeReceiptId == file.IntakeReceiptId && link.CaseId == decision.CaseId && link.IsActive)
+                    || context.CaseIntakeLinks.Any(link =>
+                        link.IntakeReceiptId == file.IntakeReceiptId && link.CaseId == decision.CaseId)
+                    || context.ImageIntakes.Any(image => image.MergedIntoCaseId == decision.CaseId
+                        && (image.OriginReceiptId == file.IntakeReceiptId
+                            || context.IntakeSubmissionGroupMembers.Any(member => member.GroupId == image.SubmissionGroupId
+                                && context.IntakeWorkItems.Any(work => work.StagedReceiptId == member.StagedReceiptId
+                                    && work.ProcessedReceiptId == file.IntakeReceiptId)))))
+            select new { file.FileName, decision.Id };
+        var discarded =
+            from work in context.IntakeWorkItems
+            join stage in context.IntakeStagedReceipts on work.StagedReceiptId equals stage.Id
+            join decision in omitted on stage.Id equals decision.StagedReceiptId
+            where work.ProcessedReceiptId.HasValue && receiptIds.Contains(work.ProcessedReceiptId.Value)
+                && decision.IntakeAssetId == null && decision.OperationKey.StartsWith("discard:")
+                && context.IntakeSubmissionGroupMembers.Any(member => member.StagedReceiptId == stage.Id
+                    && member.Group.DiscardedAtUtc != null && member.Group.DiscardOperationKey!.StartsWith("upload-superseded:"))
+            select new { FileName = stage.SourceFileName, decision.Id };
+        return await linked.Concat(discarded).OrderBy(row => row.FileName).ThenBy(row => row.Id)
+            .Select(row => row.FileName).ToArrayAsync(cancellationToken);
     }
 
     public async Task OverrideAsync(UploadImageOverride command, Guid caseId, long expectedVersion,
@@ -115,18 +135,30 @@ internal sealed class EfUploadImageReview(
                 member.StagedReceiptId == stage.Id && member.Group.ExpectedMemberCount > 1));
 
         var automated = EfIntakeMutationStore.AutomatedLinks(db);
-        return from stage in stages
-               from asset in db.IntakeAssets.Where(file => stage.WorkItem != null
-                   && file.IntakeReceiptId == stage.WorkItem.ProcessedReceiptId).DefaultIfEmpty()
-               from filing in db.Set<CaseImageFilingEntity>().Where(row =>
-                   row.IntakeAssetId != null && row.IntakeAssetId == asset.Id
-                   || row.IntakeAssetId == null && row.StagedReceiptId == stage.Id
-                       && (asset == null || asset.Kind == "source"))
+        // Separate equality joins let each branch use its filtered index.
+        // A staged choice ceases to be stage-only when preparation binds it.
+        var filings = db.Set<CaseImageFilingEntity>().Where(row => !row.OwnsHash && row.ReleasedAtUtc == null);
+        var processed =
+            from stage in stages
+            join asset in db.IntakeAssets on stage.WorkItem!.ProcessedReceiptId equals asset.IntakeReceiptId
+            join filing in filings on asset.Id equals filing.IntakeAssetId
+            where filing.IntakeAssetId != null
+            select new { stage, asset = (IntakeAssetEntity?)asset, filing };
+        var staged =
+            from stage in stages
+            join filing in filings on stage.Id equals filing.StagedReceiptId
+            from asset in db.IntakeAssets.Where(file => stage.WorkItem != null
+                && file.IntakeReceiptId == stage.WorkItem.ProcessedReceiptId && file.Kind == "source").DefaultIfEmpty()
+            where filing.StagedReceiptId != null && filing.IntakeAssetId == null
+            select new { stage, asset = (IntakeAssetEntity?)asset, filing };
+        return from match in processed.Concat(staged)
+               let stage = match.stage
+               let asset = match.asset
+               let filing = match.filing
                join destination in db.Cases on filing.CaseId equals destination.Id
                from workflow in db.CaseWorkflows.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
                from triage in db.Triage.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
-               where !filing.OwnsHash && filing.ReleasedAtUtc == null
-                   && (workflow != null && workflow.ArchivedAtUtc == null || triage != null)
+               where (workflow != null && workflow.ArchivedAtUtc == null || triage != null)
                    && (filing.OperationKey.StartsWith("discard:")
                        && db.IntakeSubmissionGroupMembers.Any(member => member.StagedReceiptId == stage.Id
                            && member.Group.DiscardedAtUtc != null

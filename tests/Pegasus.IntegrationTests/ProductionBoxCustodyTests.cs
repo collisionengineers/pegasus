@@ -1741,6 +1741,51 @@ public sealed class ProductionBoxCustodyTests
         Assert.Equal(third, box.IdAt("QDOS31001/003 photo 3.jpg"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FoldResumesWhenAnAlreadyMovedFileIsNowASkip(bool beforeDeployment)
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("resumed image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        for (var ordinal = 1; ordinal <= 2; ordinal++)
+        {
+            await custody.RetainImageCaseAssetAsync(
+                source, ImagePhoto(bytes, $"photo {ordinal}.jpg"), ordinal, $"retain-{ordinal}", default);
+        }
+        box.SeedBinding(source.RemoteId);
+        var first = box.IdAt("AB12CDE-01/001 photo 1.jpg");
+        var second = box.IdAt("AB12CDE-01/002 photo 2.jpg");
+        var original = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { first, second },
+            new HashSet<string>(StringComparer.Ordinal));
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        box.MakeFileMetadataOutside("AB12CDE-01/002 photo 2.jpg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => beforeDeployment
+            ? custody.MergeImageCaseContentsAsync(source, destination, "fold", default)
+            : custody.MergeImageCaseContentsAsync(source, destination, "fold", original, lease, default));
+        Assert.Equal(first, box.IdAt("QDOS31001/001 photo 1.jpg"));
+        if (!beforeDeployment)
+        {
+            Assert.Contains(first, original.AtDestination);
+        }
+        box.RestoreFileMetadata("AB12CDE-01/002 photo 2.jpg");
+        var retry = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { second },
+            new HashSet<string>(StringComparer.Ordinal) { first });
+        await custody.MergeImageCaseContentsAsync(source, destination, "fold", retry, lease, default);
+        Assert.False(box.PathExists("AB12CDE-01"));
+        Assert.Equal(second, box.IdAt("QDOS31001/002 photo 2.jpg"));
+        var mutations = box.MutationCount;
+        await custody.MergeImageCaseContentsAsync(source, destination, "fold", retry, lease, default);
+        Assert.Equal(mutations, box.MutationCount);
+        Assert.Contains(first, retry.AtDestination);
+        Assert.Contains(second, retry.AtDestination);
+    }
+
     [Fact]
     public async Task MergeFoldsImageFilesIntoTheCaseEvidenceAndRemovesTheEmptiedFolder()
     {

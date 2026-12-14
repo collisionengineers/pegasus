@@ -65,6 +65,7 @@ internal sealed class EfPrincipalSubmissionStore(
             join destination in context.Cases on decision.CaseId equals destination.Id
             where file.IntakeReceiptId == receiptId && destination.PrincipalId == principalId
                 && destination.Reference == caseReference && !decision.OwnsHash && decision.ReleasedAtUtc == null
+                && decision.OverriddenAtUtc == null
             orderby file.FileName, file.Id
             select file.FileName).ToArrayAsync(cancellationToken);
     }

@@ -164,14 +164,16 @@ internal sealed class EfIntakeMutationStore(
             candidates.Add(new(AutomaticCaseEvidencePromotionOperationKey.For(request.CaseId, receipt.Id, id),
                 DocumentSemanticRole.Image, asset.MediaType, asset.ContentHash, id));
         }
-        if (replay is not null && candidates.Count != 0)
+        var recordedImage = false;
+        if (candidates.Count != 0)
         {
-            // Resume a pre-reservation plan's actual occurrences as replays.
+            // Even a new association plan can resume this very occurrence.
+            // A pending version from before reservations has no prior filing.
             var keys = candidates.Select(item => item.OperationKey).ToArray();
             var recorded = await context.Set<DocumentOccurrenceEntity>()
                 .Where(row => row.CaseId == request.CaseId && keys.Contains(row.OperationKey))
                 .Select(row => row.OperationKey).ToArrayAsync(cancellationToken);
-            candidates.RemoveAll(item => recorded.Contains(item.OperationKey));
+            recordedImage = candidates.RemoveAll(item => recorded.Contains(item.OperationKey)) > 0;
         }
         var fresh = await EfDocumentCustodyStore.ReserveCaseImagesAsync(
             context, request.CaseId, candidates, now, cancellationToken);
@@ -186,7 +188,7 @@ internal sealed class EfIntakeMutationStore(
             .ToDictionary(item => item.Key, item => item.Value.Id);
         var plan = new AutomaticCaseEvidencePromotionPlan(
             [.. assetIds.Except(skipped)], request.HasSelectedPhotographs
-                && (waiting.Length != 0 || reservations.Count != 0 || (replay is not null && skipped.Length == 0)),
+                && (waiting.Length != 0 || reservations.Count != 0 || recordedImage),
             request.DefersCaseImageCompletion, reservations, skipped, waiting.Length != 0);
         if (skipped.Length != 0)
         {

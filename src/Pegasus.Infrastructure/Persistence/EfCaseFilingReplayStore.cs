@@ -28,6 +28,51 @@ internal sealed class EfCaseFilingReplayStore(
     /// <summary>The system work whose association files as a member of staff's does.</summary>
     private const string ReachActorId = Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.ReachActorId;
 
+    // A delayed sweep may miss the last retry entirely. Look only at
+    // unbound receipt claims whose original processing has ended. Staff
+    // and reach links have no cutoff. Recheck under the destination lock.
+    public async Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var claims = context.Set<CaseImageFilingEntity>().Where(row => row.OwnsHash && row.VersionId == null
+            && (row.OperationKey.StartsWith("case-intake:") || row.OperationKey.StartsWith("upload:")));
+        var processingEnded = context.IntakeWorkItems.Where(work => work.State == "completed"
+            && work.ProcessedReceiptId != null);
+        var prepared =
+            from claim in claims
+            join asset in context.IntakeAssets on claim.IntakeAssetId equals asset.Id
+            join work in processingEnded on asset.IntakeReceiptId equals work.ProcessedReceiptId
+            select new { claim.CaseId, work.ProcessedReceiptId };
+        var staged =
+            from claim in claims
+            join work in processingEnded on claim.StagedReceiptId equals work.StagedReceiptId
+            where claim.IntakeAssetId == null
+            select new { claim.CaseId, work.ProcessedReceiptId };
+        var expired =
+            from claim in prepared.Concat(staged)
+            join link in context.IntakeManualAssociations on claim.ProcessedReceiptId equals link.IntakeReceiptId
+            where claim.CaseId == link.CaseId && link.IsActive && link.ActorKind == SystemWorkerKind
+                && link.ActorSubjectId != ReachActorId && link.LinkedAtUtc <= cutoff
+            select new { link.CaseId, link.IntakeReceiptId, link.Version };
+        var page = await expired.Distinct().OrderBy(row => row.CaseId).ThenBy(row => row.IntakeReceiptId)
+            .Take(maximumItems).ToArrayAsync(cancellationToken);
+        foreach (var item in page)
+        {
+            await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, item.CaseId, cancellationToken);
+            if (await expired.AnyAsync(row => row.CaseId == item.CaseId
+                && row.IntakeReceiptId == item.IntakeReceiptId && row.Version == item.Version, cancellationToken))
+            {
+                await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                    context, item.CaseId, item.IntakeReceiptId, now, cancellationToken);
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            context.ChangeTracker.Clear();
+        }
+    }
+
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,
         DateTimeOffset systemAssociationCutoff,

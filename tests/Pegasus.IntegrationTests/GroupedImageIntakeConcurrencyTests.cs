@@ -528,11 +528,19 @@ public sealed class GroupedImageIntakeConcurrencyTests
             await OverrideAsync(groupId, caseId, choice.CaseVersion - 1);
             await using var check = await (await factory.DatabaseAsync).CreateContextAsync();
             var decisions = check.Set<CaseImageFilingEntity>().AsNoTracking().Where(item => item.CaseId == caseId);
+            var result = review.ServiceProvider.GetRequiredService<IUploadImageReview>();
+            var memberIds = await check.IntakeWorkItems.Where(work => work.ProcessedReceiptId != null
+                && check.IntakeSubmissionGroupMembers.Any(member => member.GroupId == groupId
+                    && member.StagedReceiptId == work.StagedReceiptId))
+                .Select(work => work.ProcessedReceiptId!.Value).ToArrayAsync();
+            Assert.Equal(["photo-1.png", "photo-2.png"],
+                await result.FilesAlreadyHeldAsync(memberIds, null, default));
             Assert.False(await decisions.AnyAsync(item => item.OverriddenAtUtc != null));
             await OverrideAsync(groupId, caseId, choice.CaseVersion);
             await OverrideAsync(groupId, caseId, choice.CaseVersion);
             var overridden = await decisions.SingleAsync(item => item.OverriddenAtUtc != null);
             Assert.Equal(choice.FilingId, overridden.Id);
+            Assert.Equal(pictures[1].FileName, Assert.Single(await result.FilesAlreadyHeldAsync(memberIds, null, default)));
             Assert.False(overridden.OwnsHash);
             Assert.NotNull(overridden.VersionId);
             Assert.Equal(staff.SubjectId, overridden.OverriddenBy);

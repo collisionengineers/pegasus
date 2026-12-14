@@ -437,6 +437,9 @@ public sealed class ReplayCaseFilingsTests
 
     private sealed class FakeReplayStore(List<string> events) : ICaseFilingReplayStore
     {
+        public Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
         public List<CaseFilingReplayCandidate> Candidates { get; } = [];
         public List<ListedPage> Pages { get; } = [];
         public List<CaseFilingReplayRecord> Records { get; } = [];

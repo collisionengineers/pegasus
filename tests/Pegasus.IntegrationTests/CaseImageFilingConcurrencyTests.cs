@@ -36,12 +36,12 @@ public sealed partial class DocumentCustodyDurabilityTests
             winner, caseId, [Candidate(first)], now, CancellationToken.None))[first];
         Assert.True(owner.OwnsHash);
 
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<CaseImageFilingEntity> ContendAsync()
         {
             await using var other = await database.CreateContextAsync();
             await using var attempt = await other.Database.BeginReadCommittedAsync(CancellationToken.None);
-            started.TrySetResult();
+            started.TrySetResult(((SqlConnection)other.Database.GetDbConnection()).ServerProcessId);
             var rows = await EfDocumentCustodyStore.ReserveCaseImagesAsync(other, caseId,
                 [Candidate(second) with { Sha256 = new string('A', 64) }], now, CancellationToken.None);
             await attempt.CommitAsync();
@@ -49,8 +49,19 @@ public sealed partial class DocumentCustodyDurabilityTests
         }
 
         var contender = ContendAsync();
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.False(contender.IsCompleted);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        await using (var observer = await database.CreateContextAsync())
+        {
+            var waiting = await started.Task.WaitAsync(timeout.Token);
+            var holding = ((SqlConnection)winner.Database.GetDbConnection()).ServerProcessId;
+            while (!await observer.Database.SqlQuery<int>($"""
+                SELECT 1 AS [Value] FROM sys.dm_exec_requests
+                WHERE session_id = {waiting} AND blocking_session_id = {holding}
+                """).AnyAsync(timeout.Token))
+            {
+                await Task.Delay(25, timeout.Token);
+            }
+        }
         if (split)
         {
             await claim.CommitAsync();
@@ -81,6 +92,48 @@ public sealed partial class DocumentCustodyDurabilityTests
         await using var check = await database.CreateContextAsync();
         Assert.Single(await check.Set<DocumentVersionEntity>().ToListAsync());
         Assert.Single(await check.Set<CaseImageFilingEntity>().Where(row => row.OwnsHash).ToListAsync());
+    }
+
+    [Fact]
+    public async Task AnInteractiveClaimWaitEndsWithARetryableRefusalAndHonoursCancellation()
+    {
+        var calls = 0;
+        Task<int> Busy(CancellationToken token)
+        {
+            calls++;
+            throw new CaseImagePendingException();
+        }
+        var refused = await Assert.ThrowsAsync<CaseImagePendingException>(() =>
+            EfDocumentCustodyStore.AwaitImageClaimAsync(Busy, default).WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.Equal(4, calls);
+        Assert.Contains("retryable", refused.Message, StringComparison.Ordinal);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            EfDocumentCustodyStore.AwaitImageClaimAsync(Busy, cancelled.Token));
+    }
+
+    [Fact]
+    public async Task FailedCustodyFreesItsBoundClaimForTheNextArrival()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var db = await database.CreateContextAsync();
+        await using var transaction = await db.Database.BeginReadCommittedAsync(default);
+        var now = DateTimeOffset.UtcNow;
+        var first = (await EfDocumentCustodyStore.ReserveCaseImagesAsync(
+            db, caseId, [Candidate("first")], now, default))["first"];
+        first.VersionId = Guid.NewGuid();
+        await StageImageAsync(db, caseId, Guid.NewGuid(), first.VersionId.Value, Guid.NewGuid());
+        await db.SaveChangesAsync();
+        await db.Set<DocumentVersionEntity>().Where(row => row.Id == first.VersionId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.CustodyStatus, DocumentCustodyStatus.Failed));
+        var next = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId, [Candidate("second")], now, default);
+        Assert.True(next["second"].OwnsHash);
+        await db.Entry(first).ReloadAsync();
+        Assert.False(first.OwnsHash);
+        Assert.NotNull(first.ReleasedAtUtc);
+        await transaction.CommitAsync();
     }
 
     [Fact]

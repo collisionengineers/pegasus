@@ -335,12 +335,18 @@ Where a change belongs:
   [Upload override](product/intake.md#duplicate-pictures-on-upload)
   records who chose it and when, outside the owner filter.
 - **Decision.** A writer binds its reservation to the version in the same
-  save. A competing reservation without a version delays only that picture.
-  Other files proceed. Terminal failure releases unbound claims. Withdrawing
-  a receipt also releases its pending claim on that Case in the same
-  transaction. Release frees the operation key and reopens dependent skips
-  with no confirmed copy. **Why.** A retry can finish interrupted work
-  without losing a picture or reviving a withdrawn filing.
+  save. When another filing has reserved the picture but has no version,
+  an interactive writer waits up to three seconds between attempts in
+  total. Queued work retries. A folder move waits before moving any file.
+  The move request identifies each Box file. After a partial move, the
+  worker binds files proved on the Case and keeps unresolved requests
+  until a retry proves their location. A retry checks both folders by id.
+  Terminal failure releases unused claims, as does expiry of the automatic
+  filing window. When staff withdraw a pending receipt, the oldest linked
+  arrival skipped for its picture takes the claim in the same transaction.
+  Its retained bytes enter pending custody even if its plan already
+  completed. Automatic discard stays terminal. **Why.** A retry can finish
+  interrupted work without losing a picture or reviving a withdrawn filing.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent
   in Box's answer; chunked uploads send two parts at a time and abort on a

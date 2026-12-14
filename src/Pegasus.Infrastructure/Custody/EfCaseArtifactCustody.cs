@@ -661,46 +661,11 @@ internal sealed partial class EfCaseArtifactCustody(
                 }
             }
         }
-        var document = existing is null ? new CaseDocumentEntity
-        {
-            Id = Guid.NewGuid(),
-            CaseId = caseId,
-            Ordinal = await EfDocumentCustodyStore.NextDocumentOrdinalAsync(db, caseId, cancellationToken),
-            SourceOccurrenceIdentity = request.OccurrenceIdentity,
-            CustodyFolder = CaseCustodyFolders.ToCode(request.Folder),
-            SeriesIdentity = string.IsNullOrWhiteSpace(request.SeriesIdentity)
-                ? null
-                : request.SeriesIdentity.Trim()
-        } : await db.Set<CaseDocumentEntity>().SingleAsync(
-            value => value.Id == existing.Version.DocumentId, cancellationToken);
-        var version = existing?.Version ?? new DocumentVersionEntity
-        {
-            Id = Guid.NewGuid(),
-            DocumentId = document.Id,
-            Version = 1,
-            FileName = SafeName(request.FileName),
-            MediaType = request.MediaType.Trim(),
-            ContentLength = request.ContentLength,
-            Sha256 = NormalizeHash(request.Sha256),
-            PendingContentStorageKey = pendingContentStorageKey,
-            CustodyStatus = DocumentCustodyStatus.Pending,
-            CreatedAtUtc = timeProvider.GetUtcNow(),
-            CreatedBy = $"{request.Actor.Kind}:{request.Actor.SubjectId}",
-            IsCurrent = true
-        };
-        var occurrence = existing?.Occurrence ?? new DocumentOccurrenceEntity
-        {
-            Id = Guid.NewGuid(),
-            CaseId = caseId,
-            DocumentId = document.Id,
-            VersionId = version.Id,
-            Ordinal = document.Ordinal,
-            SemanticRole = request.SemanticRole,
-            Source = request.Source,
-            SourceOccurrenceIdentity = request.OccurrenceIdentity,
-            RecordedAtUtc = version.CreatedAtUtc,
-            OperationKey = request.OperationKey
-        };
+        var (document, version, occurrence) = existing is null
+            ? NewPending(caseId, request, pendingContentStorageKey,
+                await EfDocumentCustodyStore.NextDocumentOrdinalAsync(db, caseId, cancellationToken), timeProvider.GetUtcNow())
+            : (await db.Set<CaseDocumentEntity>().SingleAsync(
+                value => value.Id == existing.Version.DocumentId, cancellationToken), existing.Version, existing.Occurrence);
         if (existing is null)
         {
             if (reservation is not null)
@@ -732,6 +697,84 @@ internal sealed partial class EfCaseArtifactCustody(
         var seriesBoxFileId = await SeriesBoxFileIdAsync(db, document, version, cancellationToken);
         await CommitAsync(initialWriteTransaction, cancellationToken);
         return new(caseEntity, document, version, occurrence, null, seriesBoxFileId);
+    }
+
+    // Reopen a completed skip directly in the same pending-custody queue
+    // used by inline filing. Load all preparation and capture data once.
+    internal static async Task QueueReopenedImagesAsync(PegasusDbContext db, Guid caseId,
+        List<(CaseImageFilingEntity Filing, IntakeAssetEntity Asset)> arrivals, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (arrivals.Count == 0)
+        {
+            return;
+        }
+        var ordinal = await EfDocumentCustodyStore.NextDocumentOrdinalAsync(db, caseId, cancellationToken);
+        var (preparations, tags, captures) = await EfPreCaseImagePreparationStore.LoadForAssetsAsync(
+            db, arrivals.Select(item => item.Asset.Id).ToArray(), cancellationToken);
+        foreach (var (filing, asset) in arrivals)
+        {
+            if (!string.Equals(filing.Sha256, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IntakeOperationConflictException();
+            }
+            var key = AutomaticCaseEvidencePromotionOperationKey.For(caseId, asset.IntakeReceiptId, asset.Id);
+            var request = new CaseArtifactCustodyRequest(ActionActor.SystemWorker("intake-processing"),
+                caseId, asset.IntakeReceiptId, asset.Id.ToString("N"), key, asset.FileName,
+                asset.MediaType, asset.ContentLength, asset.ContentHash, Stream.Null,
+                DocumentSemanticRole.Image, DocumentSource.Intake);
+            var (document, version, occurrence) = NewPending(caseId, request, asset.StorageKey, ordinal++, now);
+            filing.VersionId = version.Id;
+            db.AddRange(document, version, occurrence);
+            EfPreCaseImagePreparationStore.ApplyToOccurrence(db, occurrence,
+                preparations.GetValueOrDefault(asset.Id), [.. tags[asset.Id]], captures.GetValueOrDefault(asset.Id));
+        }
+    }
+
+    private static (CaseDocumentEntity Document, DocumentVersionEntity Version, DocumentOccurrenceEntity Occurrence)
+        NewPending(Guid caseId, CaseArtifactCustodyRequest request, string pendingContentStorageKey,
+            int ordinal, DateTimeOffset now)
+    {
+        var document = new CaseDocumentEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = caseId,
+            Ordinal = ordinal,
+            SourceOccurrenceIdentity = request.OccurrenceIdentity,
+            CustodyFolder = CaseCustodyFolders.ToCode(request.Folder),
+            SeriesIdentity = string.IsNullOrWhiteSpace(request.SeriesIdentity)
+                ? null
+                : request.SeriesIdentity.Trim()
+        };
+        var version = new DocumentVersionEntity
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = document.Id,
+            Version = 1,
+            FileName = SafeName(request.FileName),
+            MediaType = request.MediaType.Trim(),
+            ContentLength = request.ContentLength,
+            Sha256 = NormalizeHash(request.Sha256),
+            PendingContentStorageKey = pendingContentStorageKey,
+            CustodyStatus = DocumentCustodyStatus.Pending,
+            CreatedAtUtc = now,
+            CreatedBy = $"{request.Actor.Kind}:{request.Actor.SubjectId}",
+            IsCurrent = true
+        };
+        var occurrence = new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = caseId,
+            DocumentId = document.Id,
+            VersionId = version.Id,
+            Ordinal = document.Ordinal,
+            SemanticRole = request.SemanticRole,
+            Source = request.Source,
+            SourceOccurrenceIdentity = request.OccurrenceIdentity,
+            RecordedAtUtc = version.CreatedAtUtc,
+            OperationKey = request.OperationKey
+        };
+        return (document, version, occurrence);
     }
 
     /// <summary>
@@ -2117,6 +2160,12 @@ public sealed partial class ReconcilePendingArtifactCustody
                             candidate.Occurrence.SourceOccurrenceIdentity,
                             write.RemoteId, write.BoxVersionId,
                             candidate.Case.CustodyRootRemoteId!, cancellationToken);
+                        if (completedPromotion.ReopenedImage && filed is { SemanticRole: DocumentSemanticRole.Image })
+                        {
+                            await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(update,
+                                candidate.Case.Id, ActionActor.SystemWorker("intake-processing"),
+                                filed.OperationKey, confirmedAt, cancellationToken);
+                        }
                         if (completedPromotion.PlanAssociationVersion is null)
                         {
                             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
@@ -2409,8 +2458,13 @@ public sealed partial class ReconcilePendingArtifactCustody
         {
             return new(receiptId, 0, false, 0, null);
         }
+        var reopened = plan.AfterJson is { } json
+            && JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(json) is
+                { DefersCaseImageCompletion: false, SkippedAssetIds: { } skips }
+            && AutomaticCaseEvidencePromotionOperationKey.Filing(operationKey) is { } file
+            && skips.Contains(file.AssetId);
         return new(receiptId, target.Version, true, target.AssociationVersion,
-            plan.OperationKey == currentPlanKey ? target.AssociationVersion : null);
+            plan.OperationKey == currentPlanKey ? target.AssociationVersion : null, reopened);
     }
 
     private sealed record AutomaticPromotionTarget(
@@ -2418,7 +2472,8 @@ public sealed partial class ReconcilePendingArtifactCustody
         long ExpectedCaseVersion,
         bool IsCurrent,
         long AssociationVersion,
-        long? PlanAssociationVersion);
+        long? PlanAssociationVersion,
+        bool ReopenedImage = false);
 
     /// <summary>
     /// Records one attempt. A record that cannot be written costs that item its

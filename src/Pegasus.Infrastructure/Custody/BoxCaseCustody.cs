@@ -2663,10 +2663,7 @@ internal sealed partial class BoxCaseCustody(
             {
                 var destinationFiles = await client.ListChildrenAsync(
                     (await ProveRootAsync(caseRoot, cancellationToken)).Id, cancellationToken);
-                if (files.Keep.Count != 0 || !files.Move.IsSubsetOf(destinationFiles.Select(file => file.Id)))
-                {
-                    throw new InvalidDataException("The image fold could not account for its retained files.");
-                }
+                files.Observe([], destinationFiles.Where(file => file.Type == "file").Select(file => file.Id));
             }
             return;
         }
@@ -2689,17 +2686,8 @@ internal sealed partial class BoxCaseCustody(
 
         var children = await client.ListChildrenAsync(imageRoot.RemoteId, cancellationToken);
         var destinationFilesNow = await client.ListChildrenAsync(destination, cancellationToken);
-        if (files is not null)
-        {
-            var present = children.Where(child => child.Name != CaseBindingFileName)
-                .Select(child => child.Id).ToHashSet(StringComparer.Ordinal);
-            if (!files.Keep.IsSubsetOf(present)
-                || !files.Move.IsSubsetOf(present.Concat(destinationFilesNow.Select(child => child.Id)))
-                || present.Any(id => !files.Keep.Contains(id) && !files.Move.Contains(id)))
-            {
-                throw new InvalidDataException("The image fold could not account for its retained files.");
-            }
-        }
+        files?.Observe(children.Where(child => child.Name != CaseBindingFileName).Select(child => child.Id),
+            destinationFilesNow.Where(child => child.Type == "file").Select(child => child.Id));
         var destinationNames = new HashSet<string>(
             destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
@@ -2731,7 +2719,9 @@ internal sealed partial class BoxCaseCustody(
                     destinationNames.Add(targetName);
                 }
                 await RequireLeaseAsync(leaseGuard, cancellationToken);
+                files?.Moving(child.Id);
                 await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                files?.Moved(child.Id);
             }
         }
         catch (Exception exception) when (BoxContentClient.IsFenceFailure(exception))
@@ -2744,7 +2734,7 @@ internal sealed partial class BoxCaseCustody(
             throw;
         }
 
-        if (files?.Keep.Count > 0)
+        if (files?.AtSource.Count > 0)
         {
             return;
         }

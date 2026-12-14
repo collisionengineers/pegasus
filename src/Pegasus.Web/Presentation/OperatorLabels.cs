@@ -900,6 +900,7 @@ public static partial class OperatorLabels
     /// </remarks>
     public static string HistoryEvent(string? eventType) => eventType switch
     {
+        Pegasus.Core.Documents.CaseImageFiling.DuplicateEvent => DuplicateImageHistory,
         "operator_note" => "Note",
         Pegasus.Core.Cases.SetCaseUrgency.MarkedEventType => Pegasus.Core.Cases.SetCaseUrgency.MarkedHistory,
         Pegasus.Core.Cases.SetCaseUrgency.ClearedEventType => Pegasus.Core.Cases.SetCaseUrgency.ClearedHistory,

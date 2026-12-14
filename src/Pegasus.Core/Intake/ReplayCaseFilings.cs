@@ -60,6 +60,9 @@ public sealed record CaseFilingReplayRecord(
 /// <summary>The store <see cref="ReplayCaseFilings"/> pages and records through.</summary>
 public interface ICaseFilingReplayStore
 {
+    Task ReleaseExpiredImagesAsync(DateTimeOffset cutoff, DateTimeOffset now, int maximumItems,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// One page, in one statement, of up to <paramref name="maximumItems"/>
     /// receipts strictly after <paramref name="after"/> in
@@ -338,6 +341,7 @@ public sealed class ReplayCaseFilings(
         var due = new List<CaseFilingReplayCandidate>();
         var systemAssociationCutoff = await IntakeEscapeWindow.LatestClosedStartAsync(
             storeClock, cancellationToken);
+        await store.ReleaseExpiredImagesAsync(systemAssociationCutoff, nowUtc, maximumItems, cancellationToken);
         CaseFilingReplayCursor? cursor = null;
         while (true)
         {

@@ -13,6 +13,7 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -113,13 +114,20 @@ internal sealed partial class EfDocumentCustodyStore(
         return new(ToOccurrence(replay.Occurrence), ToVersion(replay.Version), true);
     }
 
-    public Task<AddCaseDocumentResult> ExecuteAsync(
+    public async Task<AddCaseDocumentResult> ExecuteAsync(
         AddCaseDocumentCommand command,
         CancellationToken cancellationToken = default)
     {
         ValidateAddCommand(command);
         var normalized = command with { OperationKey = command.OperationKey.Trim() };
-        return AwaitImageClaimAsync(token => AddOnceAsync(normalized, token), cancellationToken);
+        try
+        {
+            return await AwaitImageClaimAsync(token => AddOnceAsync(normalized, token), cancellationToken);
+        }
+        catch (CaseImagePendingException) when (command.FromWhatsApp)
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+        }
     }
 
     private async Task<AddCaseDocumentResult> AddOnceAsync(
@@ -794,7 +802,12 @@ internal sealed partial class EfDocumentCustodyStore(
         }
     }
 
-    async Task ILogicallyRemoveDocument.ExecuteAsync(
+    Task ILogicallyRemoveDocument.ExecuteAsync(
+        LogicallyRemoveDocumentCommand command,
+        CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(token => RemoveOnceAsync(command, token), cancellationToken);
+
+    private async Task RemoveOnceAsync(
         LogicallyRemoveDocumentCommand command,
         CancellationToken cancellationToken)
     {
@@ -804,6 +817,7 @@ internal sealed partial class EfDocumentCustodyStore(
 
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
         var occurrence = await context.Set<DocumentOccurrenceEntity>()
             .SingleOrDefaultAsync(
                 value => value.CaseId == command.CaseId && value.Id == command.OccurrenceId,

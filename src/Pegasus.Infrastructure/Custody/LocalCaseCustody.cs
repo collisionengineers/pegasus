@@ -181,27 +181,29 @@ internal sealed class LocalCaseCustody(
         ArgumentNullException.ThrowIfNull(caseRoot);
         ValidateOperationKey(operationKey);
         var imageDirectory = Resolve(imageRoot.RemoteId);
+        var imagesDirectory = Path.Combine(imageDirectory, "images");
+        var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
+        if (Directory.Exists(imageDirectory))
+        {
+            await ValidateRootAsync(imageRoot, cancellationToken);
+        }
+        await ValidateRootAsync(caseRoot, cancellationToken);
+        if (files is not null)
+        {
+            var present = Directory.Exists(imagesDirectory)
+                ? Directory.EnumerateDirectories(imagesDirectory)
+                    .Select(entry => $"{imageRoot.RemoteId}/images/{Path.GetFileName(entry)}").ToHashSet(StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            files.Observe(present, files.Move.Concat(files.Keep).Where(id => !present.Contains(id)
+                && (Directory.Exists(Path.Combine(destination, Path.GetFileName(id)))
+                    || Directory.Exists(Path.Combine(destination, $"{imageRoot.Reference} {Path.GetFileName(id)}")))));
+        }
         if (!Directory.Exists(imageDirectory))
         {
-            if (files?.Keep.Count > 0)
-            {
-                throw new InvalidDataException("The source of the retained images is unavailable.");
-            }
-            // A previous fold already emptied and removed the image-case
-            // location but could not persist its completion; replay-safe.
             return;
-        }
-        await ValidateRootAsync(imageRoot, cancellationToken);
-        await ValidateRootAsync(caseRoot, cancellationToken);
-
-        var imagesDirectory = Path.Combine(imageDirectory, "images");
-        if (files is not null && files.Keep.Any(id => !Directory.Exists(Resolve(id))))
-        {
-            throw new InvalidDataException("A retained image is missing from the source folder.");
         }
         if (Directory.Exists(imagesDirectory))
         {
-            var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
             Directory.CreateDirectory(destination);
             foreach (var entry in Directory.EnumerateDirectories(imagesDirectory))
             {
@@ -224,9 +226,11 @@ internal sealed class LocalCaseCustody(
                 {
                     target = Path.Combine(destination, $"{imageRoot.Reference} {name}");
                 }
+                files?.Moving(id);
                 Directory.Move(entry, target);
+                files?.Moved(id);
             }
-            if (files?.Keep.Count > 0)
+            if (files?.AtSource.Count > 0)
             {
                 return;
             }

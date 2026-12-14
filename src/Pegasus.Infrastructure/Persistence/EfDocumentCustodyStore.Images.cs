@@ -5,11 +5,13 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Infrastructure.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed class CaseImagePendingException()
-    : InvalidOperationException("Another filing of the Case image is awaiting custody.");
+    : InvalidOperationException("image_filing_pending (retryable)");
 
 internal sealed record CaseImageBatch(
     Dictionary<string, CaseImageFilingEntity> Rows, HashSet<string> Waiting)
@@ -25,21 +27,19 @@ internal sealed partial class EfDocumentCustodyStore
 {
     // Interactive filings and phone originals have no queue. Let the
     // versionless claimant finish without holding any lock, rechecking the
-    // entire command (including authority) until the caller cancels.
+    // entire command (including authority) for at most three seconds of waiting.
     internal static async Task<T> AwaitImageClaimAsync<T>(Func<CancellationToken, Task<T>> attempt,
         CancellationToken cancellationToken)
     {
-        var delay = TimeSpan.FromMilliseconds(500);
-        while (true)
+        for (var retry = 1; ; retry++)
         {
             try
             {
                 return await attempt(cancellationToken);
             }
-            catch (CaseImagePendingException)
+            catch (CaseImagePendingException) when (retry <= 3)
             {
-                await Task.Delay(delay, cancellationToken);
-                delay = delay * 2 < ImageCustodyRetryPolicy.FolderWait ? delay * 2 : ImageCustodyRetryPolicy.FolderWait;
+                await Task.Delay(TimeSpan.FromMilliseconds(500 * retry), cancellationToken);
             }
         }
     }
@@ -130,7 +130,7 @@ internal sealed partial class EfDocumentCustodyStore
                     && version.CustodyStatus == DocumentCustodyStatus.Pending
                 select version.Sha256).ToArrayAsync(cancellationToken));
         }
-        await ReleaseAsync(context, caseId, abandoned, hashes, now, cancellationToken);
+        await ReleaseAsync(context, caseId, abandoned, hashes, now, cancellationToken, receiptId);
     }
 
     internal static async Task ReleaseFailedWorkAsync(PegasusDbContext context, ExternalWorkItemEntity work,
@@ -148,28 +148,93 @@ internal sealed partial class EfDocumentCustodyStore
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         var abandoned = await context.Set<CaseImageFilingEntity>()
             .Where(row => row.CaseId == caseId && row.OwnsHash && row.VersionId == null
-                && row.OperationKey.StartsWith(prefix)).ToArrayAsync(cancellationToken);
+                && row.OperationKey.StartsWith(prefix)
+                && (work.Kind != ExternalWorkKinds.MergeImageCaseCustody || row.RequestFingerprint == null))
+            .ToArrayAsync(cancellationToken);
         await ReleaseAsync(context, caseId, abandoned,
             abandoned.Select(row => row.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase), now, cancellationToken);
     }
 
     internal static async Task ReleaseAsync(PegasusDbContext context, Guid caseId,
-        CaseImageFilingEntity[] abandoned, HashSet<string> hashes, DateTimeOffset now, CancellationToken cancellationToken)
+        CaseImageFilingEntity[] abandoned, HashSet<string> hashes, DateTimeOffset now, CancellationToken cancellationToken,
+        Guid? departingReceipt = null)
     {
         if (hashes.Count == 0)
         {
             return;
         }
-        // Reopen dependent decisions too. Keep intentional copies and skips
-        // proved independently by a confirmed document.
+        // Another arrival might already own a withdrawn legacy version's
+        // bytes (the mail was linked back and withdrawn again).
+        var leaving = abandoned.Select(row => row.Id).ToArray();
         var skips = await context.Set<CaseImageFilingEntity>().Where(row =>
             row.CaseId == caseId && !row.OwnsHash && row.ReleasedAtUtc == null && row.OverriddenAtUtc == null
-            && hashes.Contains(row.Sha256) && !context.Set<CaseDocumentEntity>().Any(document =>
+            && !row.OperationKey.StartsWith("discard:")
+            && hashes.Contains(row.Sha256)
+            && !context.Set<CaseImageFilingEntity>().Any(owner => owner.CaseId == caseId
+                && owner.Sha256 == row.Sha256 && owner.OwnsHash && !leaving.Contains(owner.Id))
+            && !context.Set<CaseDocumentEntity>().Any(document =>
                 document.CaseId == caseId && context.Set<DocumentVersionEntity>().Any(version =>
                     version.DocumentId == document.Id && version.Sha256 == row.Sha256
-                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed)))
+                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    && (version.IsCurrent || version.IsLogicallyRemoved
+                        || context.Set<DocumentOccurrenceEntity>().Any(photo => photo.CaseId == caseId
+                            && photo.DocumentId == document.Id && photo.SemanticRole == DocumentSemanticRole.Image)))))
             .ToArrayAsync(cancellationToken);
-        foreach (var filing in abandoned.Concat(skips))
+        var replacements = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (skips.Length > 0)
+        {
+            // A plan can already be complete when its only photograph was
+            // passed over. Hand its retained original to pending custody in
+            // this transaction. The original plan and History stay immutable.
+            var ids = skips.Where(row => row.IntakeAssetId.HasValue &&
+                    (row.OperationKey.StartsWith("case-intake:", StringComparison.Ordinal)
+                        || row.OperationKey.StartsWith("upload:", StringComparison.Ordinal)))
+                .Select(row => row.IntakeAssetId!.Value).ToArray();
+            var assets = await (
+                from asset in context.IntakeAssets
+                join link in context.IntakeManualAssociations on asset.IntakeReceiptId equals link.IntakeReceiptId
+                where ids.Contains(asset.Id) && link.IsActive && link.CaseId == caseId
+                    && asset.IntakeReceiptId != departingReceipt
+                select new
+                {
+                    Asset = asset,
+                    Planned = context.IntakeMutationHistory.Any(history =>
+                        history.IntakeReceiptId == asset.IntakeReceiptId && history.CaseId == caseId
+                        && history.EventType == EfCaseFilingReplayStore.PromotionStartedEventType)
+                }).ToDictionaryAsync(item => item.Asset.Id, cancellationToken);
+            var successors = skips.Where(row => row.IntakeAssetId is { } id && assets.ContainsKey(id))
+                .OrderBy(row => row.RecordedAtUtc).ThenBy(row => row.Id)
+                .DistinctBy(row => row.Sha256, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (successors.Length != 0)
+            {
+                // SQL Server enforces the filtered unique index per statement.
+                // Remove the old owner before assigning its successor.
+                foreach (var row in abandoned)
+                {
+                    Release(row);
+                }
+                await context.SaveChangesAsync(cancellationToken);
+                var pending = new List<(CaseImageFilingEntity Filing, IntakeAssetEntity Asset)>();
+                foreach (var successor in successors)
+                {
+                    replacements.Add(successor.Sha256);
+                    successor.OwnsHash = true;
+                    var arrival = assets[successor.IntakeAssetId!.Value];
+                    if (arrival.Planned)
+                    {
+                        pending.Add((successor, arrival.Asset));
+                    }
+                    // A link without a plan is still in its original queue.
+                }
+                await EfCaseArtifactCustody.QueueReopenedImagesAsync(context, caseId, pending, now, cancellationToken);
+            }
+        }
+        foreach (var filing in abandoned.Concat(skips.Where(row => !replacements.Contains(row.Sha256))))
+        {
+            Release(filing);
+        }
+
+        void Release(CaseImageFilingEntity filing)
         {
             filing.OwnsHash = false;
             filing.ReleasedAtUtc = now;
@@ -240,6 +305,15 @@ internal sealed partial class EfDocumentCustodyStore
                         WHERE a.CaseId = @caseId AND a.IsActive = 1 AND a.IntakeReceiptId =
                             TRY_CONVERT(uniqueidentifier, STUFF(STUFF(STUFF(STUFF(
                                 SUBSTRING(o.OperationKey, 46, 32), 21, 0, '-'), 17, 0, '-'), 13, 0, '-'), 9, 0, '-'))))));
+
+        -- Failed custody is no proof of a copy. Free the unique key before
+        -- choosing a successor, including for operations from an older build.
+        UPDATE filing SET OwnsHash = 0, ReleasedAtUtc = @now,
+            OperationKey = CONCAT(N'released:', REPLACE(CONVERT(nvarchar(36), filing.Id), '-', ''))
+        FROM dbo.CaseImageFilings AS filing
+        JOIN dbo.DocumentVersions AS version ON version.Id = filing.VersionId
+        WHERE filing.CaseId = @caseId AND filing.OwnsHash = 1 AND version.CustodyStatus = N'Failed'
+          AND filing.Sha256 IN (SELECT Sha256 FROM @incoming);
 
         WITH fresh AS (
             SELECT i.*, ROW_NUMBER() OVER (PARTITION BY i.Sha256 ORDER BY i.Ordinal) AS sequenceNumber
