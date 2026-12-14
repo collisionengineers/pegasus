@@ -1452,6 +1452,8 @@ public sealed class ProcessIntakeTests
             ],
             content:
             [
+                new(IntakeEvidenceSource.EmailBody, "message, message body", "FYI",
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.CurrentBody)),
                 new(IntakeEvidenceSource.EmailBody, "message, quoted history", body,
                     IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
             ]) with { Assets = SixPhotographs() };

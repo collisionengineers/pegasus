@@ -591,6 +591,34 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.SuggestionStore.Records);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmailOfPhotographsWithAnInstructionInItsBodyRegistersNothing(bool instructionInBody)
+    {
+        var harness = new Harness(
+            sourceChannel: IntakeSourceChannel.Mailbox,
+            retainedAssets:
+            [
+                Asset("vehicle-images.eml", "message/rfc822", IntakeAssetKind.Source, IntakeAssetDisposition.Source),
+                Asset("vehicle.jpg", "image/jpeg", IntakeAssetKind.Attachment,
+                    IntakeAssetDisposition.Attachment, width: 800, height: 600)
+            ],
+            classification: MailClassificationResult.Unclassified([], "No category matched.", "test", 1),
+            evidence: instructionInBody
+                ?
+                [
+                    new(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
+                        IntakeEvidenceFinding.Information, IntakeEvidenceSignals.InstructionInBody, "test")
+                ]
+                : null);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        await harness.ApplyAsync();
+
+        Assert.Equal(instructionInBody ? 0 : 1, harness.Register.Requests.Count);
+    }
+
     /// <summary>An e-mail whose only evidence is one photograph attached to it.</summary>
     private static Harness PhotosOnlyMail(MailClassificationResult classification) => new(
         sourceChannel: IntakeSourceChannel.Mailbox,

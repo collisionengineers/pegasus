@@ -77,8 +77,8 @@ no instruction draft or extracted instruction fields, no instruction in its
 e-mail body and no recognised non-image document. It may be an image, a PDF
 of photographs or an e-mail carrying photographs.
 
-- An e-mail that matches no accepted mail route has nothing read from it. When
-  a Principal's instruction profile recognises its body, forwarded and quoted
+- A received e-mail that matches no accepted mail route has nothing read from
+  it. When a Principal's instruction profile recognises its body, forwarded and quoted
   text included, the e-mail is not image-only material: it registers no Image
   intake or Unidentified item and waits in No Case Found. The recognition sets
   no Principal, reads no field and routes nothing. A body with only covering

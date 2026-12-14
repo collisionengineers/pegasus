@@ -171,6 +171,7 @@ public sealed class InstructionExtractionPolicySelector(
     IEnumerable<IInstructionExtractionPolicy> policies)
 {
     private static readonly char[] LineBreaks = ['\n', '\f'];
+    private static readonly string[] BodyPartSuffixes = [", message body", ", quoted history"];
 
     private readonly IEnumerable<IInstructionExtractionPolicy> policies =
         policies ?? throw new ArgumentNullException(nameof(policies));
@@ -247,6 +248,11 @@ public sealed class InstructionExtractionPolicySelector(
     public bool RecognisesInstructionInBody(IntakeSourceReadResult readResult)
     {
         ArgumentNullException.ThrowIfNull(readResult);
+        if (readResult.Status != IntakeSourceReadStatus.Readable)
+        {
+            return false;
+        }
+
         return readResult.Content
             .Where(fragment => fragment.Source == IntakeEvidenceSource.EmailBody)
             .GroupBy(fragment => MessageIdentity(fragment.SourceLabel), StringComparer.Ordinal)
@@ -265,8 +271,9 @@ public sealed class InstructionExtractionPolicySelector(
     // "<message>, quoted history".
     private static string MessageIdentity(string sourceLabel)
     {
-        var end = sourceLabel.LastIndexOf(", ", StringComparison.Ordinal);
-        return end < 0 ? sourceLabel : sourceLabel[..end];
+        var suffix = BodyPartSuffixes.FirstOrDefault(
+            part => sourceLabel.EndsWith(part, StringComparison.Ordinal));
+        return suffix is null ? sourceLabel : sourceLabel[..^suffix.Length];
     }
 
     private static bool MatchesAlternative(
