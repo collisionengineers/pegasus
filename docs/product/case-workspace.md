@@ -235,8 +235,10 @@ report's own, a Held Case included; otherwise the first that applies:
   checks the save's operation key up to four times. It never resends that
   save. After confirmation it reads the Case once to catch up. If the check
   was inconclusive or the read failed, the next change needs a fresh Case
-  read before it can save. If someone took over, editing ends and the
-  values stay on screen to copy.
+  read before it can save. The heartbeat continues after those checks end.
+  If the heartbeat or edit watch reports a lease change, the page reads the
+  Case once. If someone took over, editing ends and the values stay on
+  screen to copy.
 - If the answer to a changed Repair Spec is lost, the page cannot match
   the posted rows to saved lines. It marks the estimate unconfirmed and
   leaves it out of later saves, including on tab close. Other sections can

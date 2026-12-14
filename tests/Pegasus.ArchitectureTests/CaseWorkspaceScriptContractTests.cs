@@ -72,7 +72,7 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     [Fact]
-    public void GivingUpRetainsTheAcknowledgementAndDoesNotReadAgainUntilASend()
+    public void GivingUpRetainsTheAcknowledgementAndWaitsForASendOrLeaseNews()
     {
         var script = WorkspaceScript();
         var stop = FunctionBody(script, "function giveUpSave(pending, beforeSend) {", "    ");
@@ -81,25 +81,29 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("if (pending.ack && !saveState.deferred)", stop, StringComparison.Ordinal);
         Assert.Contains("setCommitStatus('saved', clockNow());", stop, StringComparison.Ordinal);
         Assert.Contains("if (beforeSend) { commitPending = false; }", stop, StringComparison.Ordinal);
+        Assert.Contains("var actionWaiting = commitWaiters.length > 0;", stop, StringComparison.Ordinal);
+        Assert.Contains("if (!actionWaiting) { return; }", stop, StringComparison.Ordinal);
+        Assert.Contains("showActionError('The server could not confirm the action.');", stop, StringComparison.Ordinal);
         Assert.Contains("abandonWaiters();", stop, StringComparison.Ordinal);
         Assert.DoesNotContain("settleQueue()", stop, StringComparison.Ordinal);
         Assert.DoesNotContain("catchUpWanted = true", stop, StringComparison.Ordinal);
-        Assert.Contains("if (commitPending) { resumeSave(); }", script, StringComparison.Ordinal);
+        Assert.Contains("if (commitPending || catchUpWanted) { resumeSave(); }", script, StringComparison.Ordinal);
         Assert.Contains("recoverSave(saveState, true)", script, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void DeniedReadsStopAndReadOnlyCasesAbandonTheQueue()
+    public void DeniedReadsAndLostLeasesAbandonWaitersButDoneKeepsThem()
     {
         var script = WorkspaceScript();
-        var end = FunctionBody(script, "function endSaveSession(phase) {", "    ");
+        var end = FunctionBody(script, "function endSaveSession(phase, lostLease) {", "    ");
         Assert.Contains("response.status === 401 || response.status === 403 || response.status === 404", script, StringComparison.Ordinal);
         Assert.Contains("if (error.unavailable) { endSaveSession('stopped'); }", script, StringComparison.Ordinal);
-        Assert.Contains("endSaveSession('read');", script, StringComparison.Ordinal);
+        Assert.Contains("endSaveSession('read', lostLease);", script, StringComparison.Ordinal);
         Assert.Contains("saveState = { phase: phase };", end, StringComparison.Ordinal);
         Assert.Contains("clearCommitTimer();", end, StringComparison.Ordinal);
         Assert.Contains("commitPending = false;", end, StringComparison.Ordinal);
-        Assert.Contains("abandonWaiters();", end, StringComparison.Ordinal);
+        Assert.Contains("if (phase === 'stopped' || lostLease) { abandonWaiters(); }", end, StringComparison.Ordinal);
+        Assert.Contains("var lostLease = editingEnded && record.getAttribute('data-case-editing') === 'true';", script, StringComparison.Ordinal);
         Assert.Contains("catchUpWanted = false;", end, StringComparison.Ordinal);
         Assert.DoesNotContain("requestCatchUp", end, StringComparison.Ordinal);
         Assert.DoesNotContain("throw new Error('editing ended')", script, StringComparison.Ordinal);
@@ -115,7 +119,12 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("return await read(response);", fetch, StringComparison.Ordinal);
         Assert.Contains("finally {", fetch, StringComparison.Ordinal);
         Assert.Contains("window.clearTimeout(timeout);", fetch, StringComparison.Ordinal);
-        Assert.Contains("boundedFetch(action, request, SAVE_POST_TIMEOUT_MS, readAnswer)", script, StringComparison.Ordinal);
+        Assert.Contains("boundedFetch(action, request, CASE_REQUEST_TIMEOUT_MS, readAnswer)", script, StringComparison.Ordinal);
+        Assert.Contains("CASE_REQUEST_TIMEOUT_MS = 30000", script, StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS = 3000", script, StringComparison.Ordinal);
+        Assert.Contains("CASE_REQUEST_TIMEOUT_MS", FunctionBody(script, "function catchUp(options) {", "    "), StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS", FunctionBody(script, "async function readSavePage(pending) {", "    "), StringComparison.Ordinal);
+        Assert.Contains("SAVE_RECOVERY_TIMEOUT_MS", FunctionBody(script, "async function readReceipt(pending) {", "    "), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -380,6 +389,10 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("redirect: 'manual'", beat, StringComparison.Ordinal);
         Assert.Contains("response.status === 403 || response.status === 404", beat, StringComparison.Ordinal);
         Assert.Equal(2, beat.Split("requestCatchUp();", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("'gave-up'", beat, StringComparison.Ordinal);
+        var request = FunctionBody(script, "function requestCatchUp() {", "    ");
+        Assert.Contains("if (!queueBusy() || saveState.phase === 'gave-up') { settleQueue(); }", request, StringComparison.Ordinal);
+        Assert.Contains("if (commitPending || catchUpWanted) { resumeSave(); }", script, StringComparison.Ordinal);
         Assert.DoesNotContain("document.hidden", beat, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-renew", script, StringComparison.Ordinal);
         Assert.DoesNotContain("is-expiring", script, StringComparison.Ordinal);

@@ -63,6 +63,17 @@ function fixture() {
     <script>
     var params = new URLSearchParams(location.search);
     var editing = params.get('editing') === '1';
+    var leaseFixture = params.get('heartbeat') === '1';
+    if (leaseFixture) {
+        // Stay on the fixture server. A visible tab asks for a beat immediately.
+        window.beacons = [];
+        Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: function (url, body) {
+            beacons.push({ url: url, lease: body.get('editLeaseToken'), reference: body.get('reference') });
+            return true;
+        } });
+        document.write('<a id="leave-case" href="/list">Cases</a>');
+    }
+    function beatNow() { document.dispatchEvent(new Event('visibilitychange')); }
     var addressed = (params.get('section') || '').toLowerCase();
     var shortOnes = (params.get('short') || '').split(',');
     // ?check=1 draws Generate report, both Send report openers and the dialogs they use. The alerts the
@@ -368,6 +379,10 @@ function fixture() {
             + '<div data-case-ribbon-actions><span data-lease-line hidden data-lease-saving-text="Saving" data-lease-saved-text="Saved"></span>'
             + (editing ? '<form method="post" action="/case?handler=ReleaseLease" id="case-finish-editing-form" data-case-done-form hidden></form>'
                 + '<button type="submit" form="case-finish-editing-form" data-case-done>Done</button>' : '<form method="post" action="/case?handler=BeginEdit"><button type="submit" data-case-edit> Edit </button></form>')
+            + (editing && leaseFixture ? '<form method="post" action="/case?handler=HeartbeatLease" data-case-heartbeat data-heartbeat-seconds="60" hidden>'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"></form>'
+                + '<form method="post" action="/case?handler=ReleaseLeaseBeacon" data-case-release-beacon data-case-id="case" hidden>'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"></form>' : '')
             + '<details class="menu" data-menu data-case-actions><summary>Actions</summary><div class="menu-body">'
             + '<form method="post" action="/case?handler=Hold"><button type="submit" data-hold>Place on Hold</button></form>'
             + (urgency && urgencyAvailable ? urgencyForm() : '')
@@ -435,6 +450,11 @@ function fixture() {
             answered = location.origin + '/case?handler=PinCaseNote';
         } else if (url.indexOf('handler=RecordManualChase') >= 0) {
             key = 'chase'; entry.chase = options.body.get('recipient'); text = page();
+        } else if (url.indexOf('handler=HeartbeatLease') >= 0) {
+            key = 'heartbeat'; entry.beatLease = options.body.get('editLeaseToken');
+            status = editing && entry.beatLease === state.lease ? 200 : 409;
+            entry.beatStatus = status;
+            text = JSON.stringify({ version: state.version });
         } else if (url.indexOf('handler=ReleaseLease') >= 0) {
             key = 'release'; editing = false; text = page();
         } else if (url.indexOf('handler=BeginEdit') >= 0) {
@@ -2020,6 +2040,69 @@ try {
     const saveTrace = () => evaluate("trace.filter(function (entry) { return entry.save || entry.receipt || entry.page; }).map(function (entry) { return entry.save ? 'save' : entry.receipt ? 'receipt' : 'page'; })");
     const saveIdle = () => waitFor("!document.querySelector('[data-inplace-submitting]') && at().status !== 'Saving'");
 
+    await scenario('A link away while Done is posting follows Done once it lands', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("holding.release = true; press('[data-case-done]'); press('#leave-case');");
+        assert.equal(await evaluate("(held.release || []).length"), 1);
+        assert.equal(await evaluate("location.pathname"), '/case');
+        await evaluate("release('release')");
+        await waitFor("location.pathname === '/list' && window.fixtureReady === true");
+    });
+
+    await scenario('Cause B: the heartbeat renews the acknowledged lease after the redraw fails', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; holding.save = true; edit('landed'); beatNow();");
+        assert.equal(await evaluate("trace.some(function (e) { return e.beatStatus; })"), false);
+        await evaluate("release('save')");
+        await saveIdle();
+        await evaluate("beatNow()");
+        assert.deepEqual(await evaluate("trace.filter(function (e) { return e.beatStatus; }).map(function (e) { return [e.beatLease, e.beatStatus]; })"), [['lease-2', 200]]);
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        assert.match(await evaluate('at().status'), /^Saved/);
+    });
+
+    await scenario('Cause C: a takeover found by the heartbeat after giving up needs one read and ends editing', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; window.failPageReads = 1; edit('landed')");
+        await saveIdle();
+        await evaluate("editing = false; holding.page = true; beatNow()");
+        await waitFor("(held.page || []).length === 1");
+        assert.equal(await evaluate("trace.filter(function (e) { return e.beatStatus === 409; }).length"), 1);
+        await evaluate("edit('keep to copy'); press('[data-case-done]'); release('page')");
+        await waitFor("document.querySelector('[data-case-record]').getAttribute('data-case-editing') === 'false'");
+        assert.equal(await evaluate('at().status'), null);
+        assert.equal(await evaluate("document.querySelector('#reference').value"), 'keep to copy');
+        await evaluate("beatNow(); edit('no lease')");
+        assert.equal(await evaluate("trace.filter(function (e) { return e.beatStatus || e.url && e.url.includes('handler=ReleaseLease'); }).length"), 1);
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+    });
+
+    await scenario('A slow ordinary redraw still draws Settlement beyond the recovery deadline', async () => {
+        await open('editing=1');
+        await evaluate("mark('#section-settlement'); holding.page = true; edit('landed')");
+        await waitFor("(held.page || []).length === 1");
+        await delay(3200);
+        await evaluate("release('page')");
+        await waitFor("drawn('#section-settlement')");
+        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        assert.match(await evaluate('at().status'), /^Saved/);
+    });
+
+    await scenario('Leaving after a failed read releases the lease unless the tab-close save needs it', async () => {
+        for (const queued of [false, true]) {
+            await open('editing=1&heartbeat=1');
+            await evaluate("window.separateAck = true; failing.page = true; edit('first')");
+            await saveIdle();
+            await evaluate(queued ? "edit('queued')" : "press('[data-case-done]')");
+            await waitFor("trace.filter(function (e) { return e.page; }).length === 2 && at().status !== 'Saving'");
+            // Allow the document handler to run, then keep this page to inspect both beacons.
+            await evaluate("window.addEventListener('click', function (event) { event.preventDefault(); }, { once: true });"
+                + " press('#leave-case'); window.dispatchEvent(new Event('pagehide'));");
+            assert.deepEqual(await evaluate("beacons.map(function (e) { return [new URL(e.url, location.href).searchParams.get('handler'), e.lease, e.reference]; })"),
+                queued ? [['Save', 'lease-2', 'queued']] : [['ReleaseLeaseBeacon', 'lease-2', null]]);
+        }
+    });
+
     await scenario('An ordinary acknowledgement redraws once and a second cell is never a refusal', async () => {
         await open('editing=1');
         await evaluate("holding.save = true; edit('first'); edit('second'); release('save'); holding.save = true;");
@@ -2061,6 +2144,23 @@ try {
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'save', 'page']);
         assert.equal(await evaluate("trace.filter(function (e) { return e.save; })[1].saveLease"), 'lease-2');
         assert.equal(await evaluate("document.querySelector('[data-bank-notice]').textContent"), 'A field could not be saved.');
+    });
+
+    await scenario('Cause B: a failed read before Done or an action reports the press and keeps the earlier save confirmed', async () => {
+        for (const selector of ['[data-case-done]', '[data-hold]']) {
+            await open('editing=1');
+            await evaluate("window.separateAck = true; failing.page = true; edit('landed')");
+            await saveIdle();
+            const saved = await evaluate('at().status');
+            assert.match(saved, /^Saved/);
+            assert.equal(await evaluate("!!document.querySelector('[data-inplace-error]')"), false);
+            await evaluate(`press('${selector}')`);
+            await waitFor("document.querySelector('[data-case-notices] [data-inplace-error]')");
+            assert.equal(await evaluate("document.querySelector('[data-inplace-error]').textContent"), 'The server could not confirm the action.');
+            assert.equal(await evaluate('at().status'), saved);
+            assert.equal(await evaluate("trace.some(function (e) { return e.url && /handler=(ReleaseLease|Hold)/.test(e.url); })"), false);
+            assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
+        }
     });
 
     await scenario('Cause B: a failed read before sending keeps the edit without looping', async () => {

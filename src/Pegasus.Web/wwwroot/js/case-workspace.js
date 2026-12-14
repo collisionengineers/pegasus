@@ -36,17 +36,20 @@
     var COMMIT_IDLE_MS = 1000;
     var commitTimer = null;
     var commitPending = false;
-    // The Case save queue has one state. Only saving and recovering own
-    // a request. The estimate block is independent of the queue.
-    // idle       -> saving on a new body and key
-    // saving     -> idle on a normal answer, recovering on a missing answer or redraw
-    // recovering -> idle after the receipt and one Case read, gave-up if inconclusive
-    // gave-up    -> recovering for one fresh read before the next send
-    // stopped    -> signed out or denied. No later read or send from this page
-    // read       -> editing ended. Drop pending work until Edit draws a new session
+    // Only saving and recovering own a save request. The estimate block
+    // is independent. Ordinary links wait behind a post, including Done.
+    // State       Exit                                Heartbeat    Link press
+    // idle        new body and key -> saving          renew        follow or wait for edits
+    // saving      answer -> idle, lost -> recovering  wait         wait for the answer
+    // recovering  read -> idle, unclear -> gave-up    wait         wait or drop on failure
+    // gave-up     next send or lease news -> one read renew        read once, leave on next press if it fails
+    // stopped     signed out or denied                off          leave
+    // read        Edit starts a new session           off          follow after any post
+    // A read showing a lost lease enters read mode and drops queued
+    // presses. Done enters read mode and lets those presses through.
     var saveState = { phase: record.getAttribute('data-case-editing') === 'true' ? 'idle' : 'read' };
     var blockedEstimate = false;
-    var SAVE_POST_TIMEOUT_MS = 30000;
+    var CASE_REQUEST_TIMEOUT_MS = 30000;
     var acknowledgedEstimate = null;
     var SAVE_RECOVERY_WAITS_MS = [250, 750, 1500];
     var SAVE_RECOVERY_TIMEOUT_MS = 3000;
@@ -600,13 +603,13 @@
     function clearCommitTimer() {
         if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; }
     }
-    function endSaveSession(phase) {
+    function endSaveSession(phase, lostLease) {
         saveState = { phase: phase };
         clearCommitTimer();
         commitPending = false;
         catchUpWanted = false;
         redrawWanted = false;
-        abandonWaiters();
+        if (phase === 'stopped' || lostLease) { abandonWaiters(); }
         stopHeartbeat();
         if (phase === 'read') {
             blockedEstimate = false;
@@ -667,9 +670,9 @@
     function settleQueue() {
         if (submitting || saving() || saveState.phase === 'stopped') { return; }
         if (saveState.phase === 'gave-up') {
-            // Only a queued send can start another read. Reaching the bound
-            // by itself must not immediately start another round.
-            if (commitPending) { resumeSave(); }
+            // A queued send or fresh news from the heartbeat or edit watch
+            // needs one read. Reaching the bound alone never starts one.
+            if (commitPending || catchUpWanted) { resumeSave(); }
             return;
         }
         if (commitPending) { commitPending = false; commitNow(); return; }
@@ -847,9 +850,11 @@
     // Closing the tab with a change not yet sent, or sent but not confirmed:
     // the change goes by beacon, and the lease lapses by server time.
     // The beacon takes its own key and the same lease guard as a save.
+    function needsLeavingSave() {
+        return commitTimer !== null || commitPending || saveState.deferred || saveState.phase === 'saving';
+    }
     window.addEventListener('pagehide', function () {
-        if (saveState.phase === 'stopped' || saveState.phase === 'read') { return; }
-        if (commitTimer === null && !commitPending && !saveState.deferred && saveState.phase !== 'saving') { return; }
+        if (saveState.phase === 'stopped' || saveState.phase === 'read' || !needsLeavingSave()) { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
@@ -925,8 +930,7 @@
         // Editing never expires while the page is open: a beat keeps the
         // lease, and picks up one that lapsed while nobody claimed it.
         function beat() {
-            if (!heartbeat || generation !== heartbeatGeneration || saving() || saveState.phase === 'stopped'
-                || saveState.phase === 'gave-up') {
+            if (!heartbeat || generation !== heartbeatGeneration || saving() || saveState.phase === 'stopped') {
                 return;
             }
             boundedFetch(form.getAttribute('action') || window.location.href, {
@@ -934,7 +938,7 @@
                 body: new FormData(form),
                 credentials: 'same-origin',
                 redirect: 'manual'
-            }, SAVE_POST_TIMEOUT_MS, function (response) {
+            }, CASE_REQUEST_TIMEOUT_MS, function (response) {
                 if (generation !== heartbeatGeneration || saving()) {
                     return;
                 }
@@ -949,7 +953,7 @@
                 // is drawn as the page catches up.
                 if (response.ok) {
                     return response.json().then(function (answer) {
-                        if (generation === heartbeatGeneration && answer
+                        if (generation === heartbeatGeneration && !saving() && answer
                             && Number(answer.version) > Number(record.getAttribute('data-case-version'))) {
                             requestCatchUp();
                         }
@@ -1532,9 +1536,9 @@
         });
     }
     function requestCatchUp() {
-        if (saveState.phase === 'stopped' || saveState.phase === 'gave-up') { return; }
+        if (saveState.phase === 'stopped') { return; }
         catchUpWanted = true;
-        if (!queueBusy()) { settleQueue(); }
+        if (!queueBusy() || saveState.phase === 'gave-up') { settleQueue(); }
     }
     // The control the operator is in keeps its place and what they have
     // typed into it. A control with no id (a decision's radio, the salvage
@@ -1671,7 +1675,7 @@
         current.searchParams.delete('dialog');
         boundedFetch(current.toString(), {
             credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' }
-        }, SAVE_RECOVERY_TIMEOUT_MS, function (response) {
+        }, CASE_REQUEST_TIMEOUT_MS, function (response) {
             requireRecoveryResponse(response, current.toString());
             return response.text();
         }).then(function (html) {
@@ -1864,6 +1868,7 @@
         var catchingUp = !!(options && options.catchUp);
         var afterSave = catchingUp && !!options.afterSave;
         var editingEnded = catchingUp && incoming.getAttribute('data-case-editing') !== 'true';
+        var lostLease = editingEnded && record.getAttribute('data-case-editing') === 'true';
         var keepSections = commitLanded || commitRefused || catchingUp;
         // A redraw the operator did not ask for keeps what they have open.
         var held = keepSections ? openWork() : null;
@@ -2066,7 +2071,7 @@
             // the Case, and the ribbon's authority, catch up next.
             catchUpWanted = true;
         } else if (incoming.getAttribute('data-case-editing') !== 'true') {
-            endSaveSession('read');
+            endSaveSession('read', lostLease);
         }
         bindHeartbeat();
         bindEditWatch();
@@ -2324,6 +2329,7 @@
         if (pending.ack) { setCommitStatus('saved', clockNow()); }
     }
     function giveUpSave(pending, beforeSend) {
+        var actionWaiting = commitWaiters.length > 0;
         abandonWaiters();
         catchUpWanted = false;
         redrawWanted = false;
@@ -2340,11 +2346,14 @@
         var key = caseForm() && caseForm().elements.namedItem('operationKey');
         if (key && pending.nextOperationKey) { key.value = pending.nextOperationKey; }
         if (pending.ack && !saveState.deferred) {
-            setCommitStatus('saved', clockNow());
+            // The save landed. Only a press abandoned by this read needs
+            // a notice. A background redraw has no action to report.
+            if (!beforeSend) { setCommitStatus('saved', clockNow()); }
+            if (!actionWaiting) { return; }
         } else {
             setCommitStatus('refused', 'The server could not confirm the action.');
-            showActionError('The server could not confirm the action.');
         }
+        showActionError('The server could not confirm the action.');
     }
     async function recoverSave(pending, beforeSend) {
         pending.phase = 'recovering';
@@ -2530,7 +2539,7 @@
             return isCommit && (response.headers.get('Content-Type') || '').includes('application/json')
                 ? response.json() : response.text();
         }
-        var answer = isCommit ? boundedFetch(action, request, SAVE_POST_TIMEOUT_MS, readAnswer)
+        var answer = isCommit ? boundedFetch(action, request, CASE_REQUEST_TIMEOUT_MS, readAnswer)
             : fetch(action, request).then(readAnswer);
         return answer.then(function (html) {
             if (isCommit && html && typeof html === 'object') {
@@ -3278,7 +3287,11 @@
             return;
         }
         // A failed pre-send read must not strand a plain link forever.
-        if (saveState.phase === 'gave-up' && saveState.readFailed) { return; }
+        if (saveState.phase === 'gave-up' && saveState.readFailed) {
+            // A queued tab-close save still needs the lease.
+            if (!needsLeavingSave()) { releaseOnLeaving(link); }
+            return;
+        }
         if (!queueBusy()) {
             releaseOnLeaving(link);
             return;
