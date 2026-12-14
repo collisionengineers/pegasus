@@ -720,20 +720,9 @@ public static partial class OperatorLabels
     {
         ImageInitiatedCaseState.AwaitingInstruction => "Awaiting definitive instruction",
         ImageInitiatedCaseState.MergedIntoInstructionCase => "Merged into Instruction-initiated Case",
-        ImageInitiatedCaseState.StaffClosed => "Staff-closed",
+        ImageInitiatedCaseState.StaffClosed => "Closed",
         _ => Humanise(state.ToString())
     };
-
-    /// <summary>
-    /// The same state label where it continues a sentence ("None — awaiting
-    /// definitive instruction"). Only the first character drops case, so
-    /// "Instruction-initiated Case" survives intact.
-    /// </summary>
-    public static string ImageIntakeLifecycleStateContinuation(ImageInitiatedCaseState state)
-    {
-        var label = ImageIntakeLifecycleState(state);
-        return string.Concat(char.ToLowerInvariant(label[0]).ToString(), label.AsSpan(1));
-    }
 
     /// <summary>
     /// Why an Image-initiated Case is not linked automatically. The wording
@@ -923,6 +912,7 @@ public static partial class OperatorLabels
         "intake_receipt_reevaluated" => "E-mail reprocessed",
         "image_intake_registered" => "Vehicle images registered",
         "image_intake_registration_reasserted" => "Vehicle images re-registered",
+        "image_intake_registration_corrected" => "Registration corrected",
         "merged_into_instruction_case" => "Merged into Instruction-initiated Case",
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",

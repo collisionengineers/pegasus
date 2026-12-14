@@ -2,8 +2,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Authentication;
 
 namespace Pegasus.IntegrationTests;
 
@@ -62,6 +66,99 @@ public sealed class CaseNotePersistenceTests
             .AsNoTracking()
             .Where(item => item.CaseId == caseId)
             .ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task MergedNotesKeepTheirAuthorTimeAndIdentityAndPageWithCaseNotesWithoutCopies()
+    {
+        var (factory, services, detail) = await ImageIntakePersistenceTests.RegisteredRecordAsync("note-merge");
+        using var host = factory;
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var token = CancellationToken.None;
+        var record = IntakeRecord.VehicleImages(detail.Record.Id);
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var caseNotes = services.GetRequiredService<ICaseQueryStore>();
+        var instruction = await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(actor, "case-for-note", "QDOS", CaseType.Inspection,
+                new(VehicleRegistration: "XY34ZZZ", ClaimantName: "Note Claimant", ClaimNumber: "NOTE-31")), token);
+        var caseId = instruction.CaseId;
+        await notes.AddAsync(new(record, actor, "on-images", "Photographs supplied by the garage."), FixedUtcNow, token);
+        var first = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
+        var sourceItem = await services.GetRequiredService<IUnidentifiedStore>()
+            .GetByOriginAsync(UnidentifiedOrigin.Receipt(detail.Record.Origin.ReceiptId), token);
+        Assert.NotNull(sourceItem);
+        var origin = IntakeRecord.Unidentified(sourceItem.Id);
+        var previousWriter = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await notes.AddAsync(new(origin, previousWriter, "on-images", "The garage supplied the claim number."),
+            FixedUtcNow.AddSeconds(-10), token);
+        var original = Assert.Single((await notes.ListNotesAsync(origin, 1, token)).Items);
+        var through = await notes.ListNotesAsync(record, 1, token);
+        Assert.Equal([first.EntryId, original.EntryId], through.Items.Select(item => item.EntryId));
+        Assert.Equal(sourceItem.Reference, through.Items[1].UnidentifiedReference);
+        await services.GetRequiredService<ICaseNoteStore>().AddAsync(
+            new(caseId, actor, "on-case", "The claimant called."), FixedUtcNow.AddMinutes(1), token);
+        var before = await caseNotes.ListTimelineAsync(caseId, 1, 1, token);
+        Assert.Equal("The claimant called.", Assert.Single(before.Notes.Items).Reason);
+
+        // The Case note and inherited note push two rows onto the next page.
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        context.IntakeRecordNotes.AddRange(Enumerable.Range(1, CaseTimelinePage.Size - 1).Select(index =>
+            new IntakeRecordNoteEntity
+            {
+                Id = Guid.NewGuid(), ImageIntakeId = detail.Record.Id, Note = $"Earlier {index}",
+                ActorKind = first.ActorKind, ActorSubjectId = first.Actor, ActorRolesJson = "[]",
+                OccurredAtUtc = first.OccurredAtUtc.AddMinutes(-index),
+                OperationKey = $"earlier-{index}", RequestHash = new string('0', 64)
+            }));
+        await context.SaveChangesAsync(token);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "link-notes");
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(detail.Record.Origin.ReceiptId, token);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receipt!.Id, caseId, receipt.Version, lease.Version, lease.Token, actor, "link",
+                "Staff confirmed the photographs belong with this instruction."), token);
+
+        var after = await caseNotes.ListTimelineAsync(caseId, 1, 1, token);
+        Assert.Equal(CaseTimelinePage.Size + 2, after.Notes.Total);
+        Assert.Equal(CaseTimelinePage.Size, after.Notes.Items.Count);
+        Assert.Null(after.Notes.Items[0].ImageIntakeId);
+        var merged = after.Notes.Items[1];
+        Assert.Equal(detail.Record.Id, merged.ImageIntakeId);
+        Assert.Equal(detail.Record.ImageIntakeReference, merged.ImageIntakeReference);
+        Assert.Equal(first.EntryId, merged.EntryId);
+        Assert.Equal(first.Actor, merged.Actor);
+        Assert.Equal(first.OccurredAtUtc, merged.OccurredAtUtc);
+        Assert.Equal(first.Reason, merged.Reason);
+        var inherited = after.Notes.Items[2];
+        Assert.Equal(original.EntryId, inherited.EntryId);
+        Assert.Equal(previousWriter.SubjectId, inherited.Actor);
+        Assert.Equal(original.OccurredAtUtc, inherited.OccurredAtUtc);
+        Assert.Equal(original.Reason, inherited.Reason);
+        Assert.Equal(sourceItem.Id, inherited.UnidentifiedItemId);
+        Assert.Equal(sourceItem.Reference, inherited.UnidentifiedReference);
+        var second = await caseNotes.ListTimelineAsync(caseId, 2, 1, token);
+        Assert.Equal(2, second.Notes.Items.Count);
+        Assert.Equal($"Earlier {CaseTimelinePage.Size - 1}", second.Notes.Items[^1].Reason);
+        Assert.Equal(CaseTimelinePage.Size + 1, await context.IntakeRecordNotes.CountAsync(token));
+
+        var list = await services.GetRequiredService<ICaseListQueries>().GetAsync(
+            new(null, null, false, CaseListFacts.Activity, new HashSet<string>(), new HashSet<string>()), token);
+        Assert.Equal(after.Notes.Total, Assert.Single(list, row => row.CaseId == caseId).Activity.Notes);
+        Assert.Equal(1, await context.CaseWorkflowEvents.CountAsync(
+            row => row.CaseId == caseId && row.EventType == AddCaseNote.EventType, token));
+
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=notes");
+        Assert.Contains($"/VehicleImages/{detail.Record.Id:D}#record-notes", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-pin-note=\"{first.EntryId:D}\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-pin-note=\"{original.EntryId:D}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"/Unidentified/{sourceItem.Id:D}#record-notes", html, StringComparison.Ordinal);
+        var source = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
+        Assert.Contains("Photographs supplied by the garage.", source, StringComparison.Ordinal);
+        Assert.Contains($"/Unidentified/{sourceItem.Id:D}#record-notes", source, StringComparison.Ordinal);
+        Assert.Contains("The garage supplied the claim number.", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit record", source, StringComparison.Ordinal);
     }
 
     [Fact]

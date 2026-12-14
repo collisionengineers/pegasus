@@ -233,6 +233,13 @@ Where a change belongs:
   override; the execution strategy retries transient faults only outside a
   transaction. **Why.** Serializable gap locks deadlock concurrent acts,
   and a retry inside a store's transaction would replay half its work.
+- **Decision.** A writer locking both WhatsApp messages and a Case takes
+  the retained messages first, the workflow or Triage second and the
+  standing links last. Batches pass distinct message IDs in sorted order.
+  A query or manual chase checks its replay before enforcing the standing
+  link. A lost race retries the whole transaction. **Why.** A Case action
+  and a link or merge on the same message must queue on the same first
+  lock. A later Unlink cannot undo an action already committed.
 - **Decision.** Test databases turn read-committed snapshot on; production's
   setting is read back, never written. **Why.** Azure SQL has it on by
   default; LocalDB and the container do not.

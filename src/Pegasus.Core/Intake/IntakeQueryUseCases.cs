@@ -116,7 +116,13 @@ public static class IntakeFileIdentity
     public static IntakeAssetRecord? SourceAsset(IntakeReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        var sources = receipt.AssetRecords
+        return SourceOfAssets(receipt.AssetRecords);
+    }
+
+    public static IntakeAssetRecord? SourceOfAssets(IEnumerable<IntakeAssetRecord> assets)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        var sources = assets
             .Where(asset => asset.Kind == IntakeAssetKind.Source
                 && asset.Disposition == IntakeAssetDisposition.Source)
             .Take(2)

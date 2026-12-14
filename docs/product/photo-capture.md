@@ -458,7 +458,20 @@ Facts with source **Photo link** ([intake](intake.md) owns provenance).
   typed mileage is the photo-link rung of the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage). The report still says the mileage was "advised by our
   instructing principal".
-- The registration is never written: it routed the capture.
+- The typed registration only routes the capture. Even a staff merge
+  from Vehicle images leaves a missing Case registration empty.
+- When a batch's Vehicle images record merges into an instruction Case,
+  a standing link from a Claim Source or Repairer can fill that party on
+  the Case. This applies whether the firm's staff took the photographs
+  or sent the customer a link. A website link names no firm.
+- Apply the [chat contact checks](whatsapp.md#parties-from-a-chat).
+  Count each active firm once across linked chats and merged standing
+  links. A Claim Source must work with the Case's Principal. Two eligible
+  firms of one type leave that choice to staff. An existing party or name,
+  a value staff cleared, and any contact details already held stay as they
+  are. The source is **Photo link (standing)**. The merge records the
+  fields filled. Triage and ended Cases take no such fill.
+- The customer's e-mail stays on the capture.
 - The typed inspection location is not written; it stays on the capture
   and staff type the address if they want it. So do the views with no Case
   field: roadworthy, preferred outcome, in hire, airbags and steering.
@@ -537,9 +550,11 @@ gallery):
   Case shows a capture's photos once any of its Vehicle images records has
   reached it.
 
-A Vehicle images record a capture made shows its Images first beside a
-Summary with the source Photo link, the details and the note, on the record
-of every batch ([image-intake](image-intake.md) owns the record).
+A [Vehicle images record](image-intake.md#the-two-record-pages) opens
+on Files. Each batch shows the source Photo link, details and customer
+note beside its photographs. After merge, Files on the Case keeps the
+Image reference and source Summary alongside the gallery. The customer's
+note from settlement stays distinct from the staff notes on Vehicle images.
 
 ### Not shown, by decision
 

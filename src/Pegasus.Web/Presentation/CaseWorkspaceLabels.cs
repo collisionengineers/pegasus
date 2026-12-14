@@ -1130,11 +1130,14 @@ public static class CaseWorkspaceLabels
 
         /// <summary>Which entries of a tab the page shows: "51 to 100 of 120".</summary>
         public static string Range(Pegasus.Core.Cases.CaseTimelinePage page)
+            => Range(page.Page, page.Items.Count, page.Total);
+
+        public static string Range(int page, int count, int total)
         {
-            var first = ((page.Page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
+            var first = ((page - 1) * Pegasus.Core.Cases.CaseTimelinePage.Size) + 1;
             return string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $"{first} to {first + page.Items.Count - 1} of {page.Total}");
+                $"{first} to {first + count - 1} of {total}");
         }
 
         /// <summary>

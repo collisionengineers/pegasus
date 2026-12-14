@@ -277,6 +277,9 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
             .Concat(db.CaseWorkflowEvents.AsNoTracking()
                 .Where(item => item.EventType == AddCaseNote.EventType && EF.Parameter(caseIds).Contains(item.CaseId))
                 .Select(item => new ActivityTick { Figure = ActivityFigure.Notes, CaseId = item.CaseId, InReport = 0 }))
+            .Concat(EfIntakeRecordTimelineStore.OnCases(db,
+                    db.Cases.Where(row => EF.Parameter(caseIds).Contains(row.Id)).Select(row => row.Id))
+                .Select(item => new ActivityTick { Figure = ActivityFigure.Notes, CaseId = item.CaseId, InReport = 0 }))
             .Concat(db.CaseManualChases.AsNoTracking()
                 .Where(item => EF.Parameter(caseIds).Contains(item.CaseId))
                 .Select(item => new ActivityTick { Figure = ActivityFigure.Chases, CaseId = item.CaseId, InReport = 0 }))

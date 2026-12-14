@@ -2,7 +2,9 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure.Persistence;
@@ -19,6 +21,103 @@ public sealed class UnidentifiedPersistenceTests
 {
     private static readonly DateTimeOffset CreatedAtUtc =
         new(2031, 8, 9, 10, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ResolutionStopsNotesUntilReopenAndKeepsEarlierPagesAndAuthors()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var item = await RegisterAsync(services.GetRequiredService<IRegisterUnidentified>(), Guid.NewGuid());
+        var store = services.GetRequiredService<IUnidentifiedStore>();
+        var add = services.GetRequiredService<AddIntakeRecordNote>();
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var record = IntakeRecord.Unidentified(item.Id);
+        var request = new AddIntakeRecordNoteRequest(record, ActionActor.Automation("test-worker"), "first", "First");
+        var token = CancellationToken.None;
+        await add.ExecuteAsync(request, token);
+        var (resolved, _) = await TransitionAsync(store, "resolve", item, "resolve-item");
+        await add.ExecuteAsync(request, token);
+        var next = request with { OperationKey = "next", Note = "Next" };
+        await Assert.ThrowsAsync<UnidentifiedVersionConflictException>(() => add.ExecuteAsync(next, token));
+        var first = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
+        Assert.Equal(nameof(ActorKind.Automation), first.ActorKind);
+        Assert.Equal("test-worker", first.Actor);
+
+        await TransitionAsync(store, "reopen", resolved, "reopen-item");
+        await add.ExecuteAsync(next, token);
+        await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync(token);
+        context.IntakeRecordNotes.AddRange(Enumerable.Range(1, CaseTimelinePage.Size - 1).Select(index =>
+            new IntakeRecordNoteEntity
+            {
+                Id = Guid.NewGuid(),
+                UnidentifiedItemId = item.Id,
+                Note = "Earlier",
+                ActorKind = first.ActorKind,
+                ActorSubjectId = first.Actor,
+                ActorRolesJson = "[]",
+                OccurredAtUtc = first.OccurredAtUtc.AddDays(-index),
+                OperationKey = $"earlier-{index}",
+                RequestHash = new string('0', 64)
+            }));
+        await context.SaveChangesAsync(token);
+        var newest = await notes.ListNotesAsync(record, 0, token);
+        var oldest = await notes.ListNotesAsync(record, 99, token);
+        Assert.Equal(CaseTimelinePage.Size + 1, newest.Total);
+        Assert.Equal(CaseTimelinePage.Size, newest.Items.Count);
+        Assert.Contains(newest.Items, note => note.EntryId == first.EntryId);
+        Assert.Contains(newest.Items, note => note.Reason == "Next");
+        Assert.Equal(2, oldest.Page);
+        Assert.Equal(first.OccurredAtUtc.AddDays(1 - CaseTimelinePage.Size), Assert.Single(oldest.Items).OccurredAtUtc);
+    }
+
+    [Fact]
+    public async Task ReadingsKeepTheirOrderAcrossTheHistoryPageBoundaryAlongsideEvents()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var item = await RegisterAsync(services.GetRequiredService<IRegisterUnidentified>(), Guid.NewGuid());
+        var origin = Assert.Single(await services.GetRequiredService<IUnidentifiedStore>().HistoryAsync(item.Id));
+        var token = CancellationToken.None;
+        await using var context = await database.CreateContextAsync();
+        var at = origin.OccurredAtUtc;
+        context.Set<UnidentifiedHistoryEntity>().AddRange(Enumerable.Range(1, 55).Select(index =>
+            new UnidentifiedHistoryEntity
+            {
+                Id = Guid.NewGuid(), UnidentifiedItemId = item.Id,
+                PreviousState = nameof(UnidentifiedState.Open), NewState = nameof(UnidentifiedState.Resolved),
+                ActorKind = nameof(ActorKind.Automation), ActorSubjectId = "test-worker", ActorRolesJson = "[]",
+                OccurredAtUtc = at.AddMinutes(index), OperationKey = $"event-{index}", Reason = "Resolved"
+            }));
+        await context.SaveChangesAsync(token);
+
+        ImageVrmSuggestion Reading(double minute) => new(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "fixture", new string('0', 64), "test", "1", "{}",
+            VrmRecognitionOutcomeKind.Suggested, "AB12CDE", 0.9, null, null,
+            at.AddMinutes(minute), ImageVrmSuggestionDisposition.Pending, null, null, null);
+        // The first of two readings tied with the event at minute 8
+        // takes the last place on page one. The other opens page two.
+        ImageVrmSuggestion[] readings = [Reading(55.5), Reading(8), Reading(8), Reading(5.5)];
+        var store = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var record = IntakeRecord.Unidentified(item.Id);
+        var first = await store.ListHistoryAsync(record, readings, 1, token);
+        var second = await store.ListHistoryAsync(record, readings, 2, token);
+        Assert.Equal(60, first.Total);
+        Assert.Equal(60, second.Total);
+        Assert.Equal(CaseTimelinePage.Size, first.Items.Count);
+        Assert.Equal(10, second.Items.Count);
+        Assert.Equal("event-8", first.Items[^2].Unidentified?.OperationKey);
+        Assert.Equal(readings[1], first.Items[^1].Reading);
+        Assert.Equal(readings[2], second.Items[0].Reading);
+        Assert.Equal("event-7", second.Items[1].Unidentified?.OperationKey);
+        Assert.Equal(readings[3], second.Items[3].Reading);
+        var rows = first.Items.Concat(second.Items).ToArray();
+        Assert.Equal(readings, rows.Select(row => row.Reading).OfType<ImageVrmSuggestion>());
+        Assert.Equal(56, rows.Select(row => row.Unidentified).OfType<UnidentifiedHistoryEntry>()
+            .DistinctBy(entry => entry.Id).Count());
+    }
 
     [Fact]
     public async Task RegisteringAnOverlongSafeDetailTruncatesTheHistoryReasonInsteadOfFailing()

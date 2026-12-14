@@ -23,7 +23,6 @@ namespace Pegasus.Web.Pages.Unidentified;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed partial class DetailsModel(
     GetUnidentifiedItemContext getContext,
-    IUnidentifiedStore store,
     ICloseUnidentified closeUnidentified,
     ReopenUnidentified reopenUnidentified,
     IIntakeAssociationDestinationQueries destinations,
@@ -32,15 +31,20 @@ public sealed partial class DetailsModel(
     ILinkIntake linkIntake,
     DismissRegistrationReading dismissReading,
     Pegasus.Web.Intake.StaffIntakeActions intakeActions,
+    IIntakeRecordTimelineStore timeline,
+    GetIntakeRecordCorrespondence correspondence,
+    ILogger<IntakeRecordPageModel> recordLogger,
+    IStaffAccountQueries staffAccounts,
     IGetPreCaseImagePreparations getPreparations,
     Pegasus.Core.Documents.IReadImageTagVocabulary tagVocabulary,
     TimeProvider timeProvider,
-    GetRetainedMailPreview getRetainedMailPreview,
     IApprovedMailboxStore approvedMailboxes,
     ILogger<DetailsModel> logger,
     IImageIntakeSourceReads? sourceReads = null,
-    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : StaffPageModel
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : IntakeRecordPageModel(timeline, correspondence, recordLogger, staffAccounts)
 {
+    protected override IntakeRecord Owner(Guid id) => IntakeRecord.Unidentified(id);
+
     public const string LinkDialog = "link";
     public const string RegisterDialog = "register";
     public const string TriageDialog = "triage";
@@ -49,16 +53,8 @@ public sealed partial class DetailsModel(
 
     public UnidentifiedItemContext Context { get; private set; } = null!;
 
-    /// <summary>
-    /// The Image Source of a WhatsApp group's photographs (the chat, who
-    /// sent, and the chat's confirmed contacts with the Principals they
-    /// suggest), read from the messages and never stored. Null for every
-    /// other channel, and wherever WhatsApp is not configured.
-    /// </summary>
-    public ImageIntakeSource? Source { get; private set; }
-
     /// <summary>Whether the chat reads are composed here: the reader's token is configured.</summary>
-    public bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
+    public override bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
 
     /// <summary>The item's image's recorded crop and tags (pre-Case crop and tag, v26).</summary>
     public IReadOnlyDictionary<Guid, PreCaseImagePreparation> Preparations { get; private set; } =
@@ -80,21 +76,14 @@ public sealed partial class DetailsModel(
     public IReadOnlyList<IntakeReceipt> MaterialReceipts { get; private set; } = [];
 
     /// <summary>The retained originals and non-image e-mail attachments.</summary>
-    public IReadOnlyList<RetainedIntakeFile> RetainedFiles => MaterialReceipts
-        .SelectMany(receipt => IntakeFileIdentity.Ordered(receipt)
-            .Where(asset => asset.Kind == IntakeAssetKind.Source
-                || (receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                    && asset.Kind == IntakeAssetKind.Attachment
-                    && !InstructionEvidenceImages.IsImage(asset.MediaType)))
-            .Select(asset => new RetainedIntakeFile(
-                receipt.Id,
-                asset,
-                asset.Kind == IntakeAssetKind.Source)))
-        .ToArray();
+    public IReadOnlyList<RetainedIntakeFile> RetainedFiles { get; private set; } = [];
 
-    public IReadOnlyList<UnidentifiedHistoryEntry> History { get; private set; } = [];
-
-    public bool IsOpen => Item.State == UnidentifiedState.Open;
+    public override Guid RecordId => Item.Id;
+    public override string RecordReference => Item.Reference;
+    public override int FileCount => EvidenceImages.Count + RetainedFiles.Count == 0
+        ? SubmissionGroup?.Members.Count ?? 0
+        : EvidenceImages.Count + RetainedFiles.Count;
+    public override bool IsOpen => Item.State == UnidentifiedState.Open;
 
     /// <summary>The dialog to open on load: a no-script search round trip or a refused post keeps its dialog open.</summary>
     [BindProperty(SupportsGet = true, Name = "dialog")]
@@ -139,10 +128,7 @@ public sealed partial class DetailsModel(
     /// The selected photographs this item contains. A PDF may carry several;
     /// its source media type must not suppress their review surface.
     /// </summary>
-    public IReadOnlyList<RetainedIntakeImage> EvidenceImages => MaterialReceipts
-        .SelectMany(receipt => InstructionEvidenceImages.Select(receipt.AssetRecords)
-            .Select(asset => new RetainedIntakeImage(receipt.Id, asset)))
-        .ToArray();
+    public IReadOnlyList<RetainedIntakeImage> EvidenceImages { get; private set; } = [];
 
     /// <summary>
     /// VRM observations from each represented receipt. A group's list is
@@ -153,13 +139,20 @@ public sealed partial class DetailsModel(
     public bool IsSourceStored => SourceAsset?.CustodyState == IncomingArtifactCustodyState.Confirmed;
 
     /// <summary>Open file: the retained original, through the kept source route.</summary>
-    public string? OpenFileHref => Receipt is { } receipt && Context.SourceMessageId is null && IsSourceStored
+    public string? OpenFileHref => Receipt is { } receipt && SourceMessageId is null && IsSourceStored
         ? $"/Received/{receipt.Id:D}/Source"
         : Receipt is { } emailReceipt && IsSourceStored && !IsEmail
             ? $"/Received/{emailReceipt.Id:D}/Source"
             : null;
 
-    public string? OpenMessageHref => Context.SourceMessageId is { } messageId
+    private Guid? SourceMessageId => Receipt?.SourceIdentity.Channel switch
+    {
+        IntakeSourceChannel.Mailbox => Mail?.RetainedMessageId ?? Context.SourceMessageId,
+        IntakeSourceChannel.ManualUpload => null,
+        _ => Context.SourceMessageId
+    };
+
+    public string? OpenMessageHref => SourceMessageId is { } messageId
         ? Pegasus.Core.Notifications.StaffNotificationPolicy.MessageRoute(messageId)
         : null;
 
@@ -167,7 +160,7 @@ public sealed partial class DetailsModel(
     /// Request again composes a reply to the message the material came in.
     /// Material without a source message has no Request again action.
     /// </summary>
-    public string? RequestAgainHref => IsOpen && Context.SourceMessageId is { } messageId
+    public string? RequestAgainHref => IsOpen && SourceMessageId is { } messageId
         ? ReplyHrefFor(messageId)
         : null;
 
@@ -177,15 +170,15 @@ public sealed partial class DetailsModel(
     /// open, Request again is that same reply, so Reply is offered once the
     /// item is closed.
     /// </summary>
-    public string? ReplyHref => !IsOpen && SourceMessageCanReply && Context.SourceMessageId is { } messageId
+    public string? ReplyHref => !IsOpen && SourceMessageCanReply && SourceMessageId is { } messageId
         ? ReplyHrefFor(messageId)
         : null;
 
     /// <summary>Whether a mailbox can send the reply (<see cref="StaffMailAnswer"/>) and the message has a sender to answer.</summary>
     public bool SourceMessageCanReply { get; private set; }
 
-    private static string ReplyHrefFor(Guid messageId) =>
-        $"{Pegasus.Core.Notifications.StaffNotificationPolicy.MessageRoute(messageId)}&compose=reply";
+    private string? ReplyHrefFor(Guid messageId) =>
+        Url.Page("/Mail/Message", new { id = messageId, compose = "reply", returnItem = Item.Id, returnSection = "files" });
 
     public bool IsEmail => UnidentifiedMediaKindPolicy.Classify(Receipt?.SourceIdentity.Channel, Receipt?.MediaType)
         == UnidentifiedMediaKind.Email;
@@ -232,7 +225,7 @@ public sealed partial class DetailsModel(
     [TempData(Key = "UnidentifiedError")]
     public string? ErrorMessage { get; set; }
 
-    public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken cancellationToken) =>
+    public override async Task<IActionResult> OnGetAsync(Guid id, CancellationToken cancellationToken) =>
         await LoadAsync(id, cancellationToken) ?? Page();
 
     /// <summary>
@@ -503,41 +496,76 @@ public sealed partial class DetailsModel(
                 .ToArray();
         }
 
-        var imageAssetIds = EvidenceImages.Select(image => image.Asset.Id).ToArray();
-        if (imageAssetIds.Length > 0)
-        {
-            Preparations = await getPreparations.ExecuteAsync(actor, imageAssetIds, cancellationToken);
-            ImageTags = await tagVocabulary.ListAsync(cancellationToken);
-        }
+        EvidenceImages = MaterialReceipts
+            .SelectMany(receipt => InstructionEvidenceImages.Select(receipt.AssetRecords)
+                .Select(asset => new RetainedIntakeImage(receipt.Id, asset)))
+            .ToArray();
 
-        // A WhatsApp burst's chat is named by the member tokens its receipts
-        // were submitted under, which its messages keep.
-        if (WhatsAppConfigured
-            && (SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
-                || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp))
-        {
-            Source = await sourceReads!.ReadAsync(
-                MaterialReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
-                cancellationToken,
-                includeRegistrationMessages: true);
-        }
+        var pictured = EvidenceImages.Select(image => image.Asset.Id).ToHashSet();
+        RetainedFiles = MaterialReceipts
+            .SelectMany(receipt => IntakeFileIdentity.Ordered(receipt)
+                .Where(asset => (asset.Kind == IntakeAssetKind.Source
+                        || (receipt.SourceIdentity.Channel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
+                            && asset.Kind == IntakeAssetKind.Attachment
+                            && !InstructionEvidenceImages.IsImage(asset.MediaType)))
+                    && !pictured.Contains(asset.Id))
+                .Select(asset => new RetainedIntakeFile(
+                    receipt.Id,
+                    asset,
+                    asset.Kind == IntakeAssetKind.Source)))
+            .ToArray();
 
-        if (!IsOpen && context.SourceMessageId is { } sourceMessageId
-            && await getRetainedMailPreview.ExecuteAsync(actor, sourceMessageId, cancellationToken: cancellationToken) is { } source)
-        {
-            SourceMessageCanReply = !string.IsNullOrWhiteSpace(source.Summary.SenderAddress)
-                && (await approvedMailboxes.ListAsync(cancellationToken)).Any(mailbox => mailbox.CanSend);
-        }
+        using var reads = new BoundedReads(cancellationToken);
+        var notesRead = reads.Start(token => ReadNotesAsync(id, token));
+        var historyRead = reads.Start(token => ReadHistoryAsync(id, RegistrationReadings, token));
+        var imageAssetIds = pictured.ToArray();
+        var preparationsRead = imageAssetIds.Length > 0
+            ? reads.Start(token => getPreparations.ExecuteAsync(actor, imageAssetIds, token))
+            : null;
+        var tagsRead = IsOpen && imageAssetIds.Length > 0 ? reads.Start(tagVocabulary.ListAsync) : null;
+        var fromChat = SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
+            || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp;
+        var sourceRead = WhatsAppConfigured && fromChat
+            ? reads.Start(token => ReadSourceAsync(sourceReads!, id, MaterialReceipts
+                .Where(member => member.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+                .Select(member => member.SourceIdentity.ExternalReceiptToken).ToArray(), token))
+            : null;
+        var mailRead = context.SourceMessageId.HasValue
+            || Receipt?.SourceIdentity.Channel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
+            ? reads.Start(token => ReadMailAsync(actor, id, token))
+            : null;
+        var mailboxesRead = !IsOpen && mailRead is not null
+            && Receipt?.SourceIdentity.Channel != IntakeSourceChannel.ManualUpload
+            ? reads.Start(token => approvedMailboxes.ListAsync(token))
+            : null;
+        var query = CaseQuery?.Trim();
+        var destinationsRead = CanLinkCase && Receipt is { } receipt
+            ? reads.Start(token => string.IsNullOrWhiteSpace(query) || query.Length < 2
+                ? destinations.GetSuggestedAsync(receipt, actor, token)
+                : destinations.SearchAsync(receipt, query.Length > 300 ? query[..300] : query, actor, token))
+            : null;
+        await FinishReadsAsync(reads, notesRead, historyRead);
 
-        History = await store.HistoryAsync(id, cancellationToken);
-        if (CanLinkCase && Receipt is { } receipt)
+        if (preparationsRead is not null)
         {
-            var query = CaseQuery?.Trim();
-            CaseResults = string.IsNullOrWhiteSpace(query) || query.Length < 2
-                ? await destinations.GetSuggestedAsync(receipt, actor, cancellationToken)
-                : await destinations.SearchAsync(receipt, query.Length > 300 ? query[..300] : query, actor, cancellationToken);
+            Preparations = await preparationsRead;
         }
-
+        ImageTags = tagsRead is null ? [] : await tagsRead;
+        if (sourceRead is not null)
+        {
+            (Source, ChatFailed) = await sourceRead;
+        }
+        else if (fromChat)
+        {
+            ChatFailed = true;
+        }
+        if (mailRead is not null)
+        {
+            (Mail, MailFailed) = await mailRead;
+            SourceMessageCanReply = mailboxesRead is not null && !string.IsNullOrWhiteSpace(Mail?.SenderAddress)
+                && (await mailboxesRead).Any(mailbox => mailbox.CanSend);
+        }
+        CaseResults = destinationsRead is null ? [] : await destinationsRead;
         return null;
     }
 
@@ -562,7 +590,7 @@ public sealed partial class DetailsModel(
             }
 
             StatusMessage = await execute(actor, context);
-            return RedirectToPage(new { id });
+            return dialog is null ? ReturnToItem(id, commandName) : RedirectToPage(new { id });
         }
         catch (StaffAuthorizationException)
         {
@@ -577,9 +605,19 @@ public sealed partial class DetailsModel(
                 SendToAiRefusedException refused => refused.Message,
                 _ => OperatorLabels.ActionNotApplied
             };
-            return dialog is null ? RedirectToPage(new { id }) : RedirectToPage(new { id, dialog });
+            return dialog is null ? ReturnToItem(id, commandName) : RedirectToPage(new { id, dialog });
         }
     }
+
+    private RedirectToPageResult ReturnToItem(Guid id, string commandName) =>
+        commandName == "dismiss_reading"
+            ? RedirectToPage(null, null, new
+            {
+                id,
+                notesPage = NotesPage > 1 ? NotesPage : (int?)null,
+                historyPage = HistoryPage > 1 ? HistoryPage : (int?)null
+            }, "record-history")
+            : RedirectToPage(new { id });
 
     /// <summary>The Administrator switch, or Core, refused a new AI job; its sentence is shown as it is.</summary>
     private sealed class SendToAiRefusedException(string message) : Exception(message);

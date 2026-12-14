@@ -50,6 +50,9 @@ public sealed record ImageIntakeSource(
     /// </summary>
     public static readonly TimeSpan CorrespondenceWindow = TimeSpan.FromMinutes(15);
 
+    /// <summary>Retained messages in the window, when the record asks for its tab count.</summary>
+    public int MessageCount { get; init; }
+
     /// <summary>
     /// Messages in the burst's chat within <see cref="CorrespondenceWindow"/>
     /// of the burst's first and last message that name one or more UK vehicle
@@ -115,5 +118,6 @@ public interface IImageIntakeSourceReads
     Task<ImageIntakeSource?> ReadAsync(
         IReadOnlyCollection<string> memberTokens,
         CancellationToken cancellationToken,
-        bool includeRegistrationMessages = false);
+        bool includeRegistrationMessages = false,
+        bool includeMessageCount = false);
 }

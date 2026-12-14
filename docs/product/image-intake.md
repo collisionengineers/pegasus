@@ -321,9 +321,11 @@ Instruction-initiated Case".
   staff act. Merge and closure are named, reasoned history events.
 - Staff closure needs a reason and is never automatic. There is no generic
   Close control. Merged and Staff-closed records are read-only.
-- Staff with the casework right, and the Automation Actor, may record,
-  replace or clear the record's known Principal; "Not known" is a real
-  choice. This needs no reason. Both may close the record with a reason.
+- While the record awaits instruction, staff with the casework right and
+  the Automation Actor may record, replace or clear the known Principal.
+  "Not known" is a real choice. This needs no reason. Both may close the
+  record with a reason. Once merged or closed, even a page left open in
+  Edit cannot change the Principal, registration, notes or photographs.
 - **Principal from the chat.** When a record's photographs came from a chat
   confirmed to a Principal's organisation and exactly one active Principal
   stands behind it, the pairing records that Principal as the record's known
@@ -363,12 +365,44 @@ Instruction-initiated Case".
 - Records are searchable by Image reference or registration and show their
   state by name. Cases lists those Awaiting instruction under Unassigned
   Images ([work-centre](work-centre.md)).
-- The record shows its photographs, custody, registration reading and
-  history. A record a photo link made names Photo link as its source, with
-  what the sender typed. A record made from a WhatsApp chat names its Image
-  Source and suggested Principal
-  ([whatsapp](whatsapp.md#where-it-appears)). It offers Open Triage when a
-  Triage Case shares its origin receipt. It exposes no Box link.
+- A photo link's record names Photo link as its source and shows what the
+  sender typed. A WhatsApp record names its Image Source and shows the
+  Suggested Principal separately from the known Principal
+  ([whatsapp](whatsapp.md#where-it-appears)). Open Triage appears when a
+  Triage Case shares the origin receipt. A link to a Case without its
+  reference reads "Open case". There is no Box link.
+
+### The two record pages
+
+Vehicle images and [Unidentified](#unidentified-items) have a short ribbon
+and four tabs with counts. Files opens first. The `#` in the address remembers
+the tab through a refresh or a save. Without script all four sections show.
+
+- **Files** puts the gallery and retained files with their custody beside
+  Summary. Each photograph opens its original from its tile.
+- **Correspondence** always has a tab. Open the retained e-mail by its
+  subject, including an uploaded .eml ([mailbox](mailbox.md#the-message-dialog)),
+  or read the burst's [WhatsApp conversation](whatsapp.md#where-it-appears).
+  A known empty list counts zero. An unavailable chat or a failed read
+  shows the failure and omits an unknown count.
+- **Notes** holds the Note box and Add note while Vehicle images awaits
+  instruction or the Unidentified item is open. The Case's writers and
+  2,000-character limit apply. A note needs no edit lease and changes
+  neither the record version nor its place in the queue. It stays with its
+  writer and time, separate from the customer's own note on a photo link.
+  Merge, resolution and closure leave the notes visible without a form.
+  Reopening an Unidentified item restores Add note. Register images shows
+  the item's notes on the Vehicle images record too, with the Unidentified
+  reference linking back to the original. A [Case's Notes](case-workspace.md#notes)
+  reads through the completed merge or a direct link to the item.
+- **History** puts events and registration readings in one list in time
+  order. Vehicle images reads the origin receipt alone. Unidentified reads
+  the group's members in order, keeping that order for simultaneous
+  readings. The row shows the read, result and decision and offers Dismiss
+  where the open item allows it. "Registration corrected" appears once
+  with the old and new registrations.
+- Notes and History show the newest entries first, grouped by day. Each
+  pages independently in groups of 50, counting readings with the events.
 
 ## Pairing and merge
 
@@ -424,6 +458,23 @@ below find exactly one target. Otherwise staff decide.
   PDF) a Case document, each with the next document number. Crop, rotation
   and tags travel with the photograph. The fold is system work, holds no
   staff lease and files nothing twice on replay.
+- **What the Case keeps.** In Files, Images keeps the Image reference
+  linking back to the record and a Summary of its source, even after the
+  photographs have joined the Case's gallery. The known and suggested
+  Principals stay visible there. Neither changes the Case's Principal.
+  Reversing the receipt link after a merge leaves the Image reference and
+  Summary on the Case that received the photographs. Its [Notes](case-workspace.md#notes)
+  include the record's notes and those of its original Unidentified item,
+  under each note's original writer and time. The linked e-mail appears in
+  Correspondence. A chat's messages, including those on either side of the
+  photographs, get [Case links](whatsapp.md#case-links) at merge.
+- **Empty fields.** A staff link that completes a merge fills a missing
+  registration from the record, except for a photo link, whose typed
+  registration only routes it. [Standing photo links](photo-capture.md#case-fields)
+  and [linked chats](whatsapp.md#parties-from-a-chat) can supply a Claim
+  Source or Repairer. These fills leave facts, confirmed values and boxes
+  staff cleared alone. They apply to the current work on the instruction
+  Case. Triage and ended Cases take no such fill.
 - **Images complete.** The fold completes the Case's images, so a Not ready
   Case with nothing else missing moves on ([cases](cases.md)). A record made
   by a photo link whose capture already completed the Case's images does not
@@ -431,9 +482,7 @@ below find exactly one target. Otherwise staff decide.
 - **Seen.** Pairing shows as the derived Associated with Case label on the
   origin receipt, the merge event on the Case's history, and a Vehicle
   images paired Needs attention item ([work-centre](work-centre.md)). A
-  record made from a chat leaves the burst's messages linked to the Case it
-  merged into ([whatsapp](whatsapp.md#case-links)). Nobody
-  is notified personally, except for a photo link's capture
+  photo link's capture is the only one that notifies anyone personally
   ([photo-capture](photo-capture.md)).
 
 Association, reversal and correction each record attributable relationship
@@ -515,8 +564,8 @@ There is no separate "blocked" outcome.
   closed.
 - **Close with reason** is the item's one refusal: for readable material
   that must not become a Case. The item keeps its U-reference and is listed
-  under Closed. A closed item reads "Closed · {reason}"; plain "Closed" is
-  only for a Case disposition.
+  under Closed. Its chip reads "Closed" and the outcome reads
+  "Closed · {reason}".
 - **Reopen** withdraws a resolution, a closure or a destination, and writes a
   "Resolved to Open" history row. The withdrawn destination stays in the
   history.
@@ -535,9 +584,10 @@ There is no separate "blocked" outcome.
 - An upload whose Case was declared before the upload never becomes
   Unidentified.
 
-**The record.** The Unidentified record uses the Case record frame: a ribbon
-with the U-reference as its heading and "Needs attention" in it, the retained
-material in the main column, and the actions in one aside card.
+**The record.** The [four tabs](#the-two-record-pages) sit under a ribbon
+with the U-reference as its heading and "Needs attention" in it. Files
+keeps the retained material in the main column and the actions in one
+aside card.
 
 - The record shows the U-reference, reason, bounded safe detail, source or
   group, custody and the next permitted actions. It never shows the positive
@@ -545,7 +595,7 @@ material in the main column, and the actions in one aside card.
 - Resolve lists Link to Case first, with Close with reason set apart at the
   end.
 - "Original file unavailable" shows only when the original is not stored.
-  The Source row shows only when it differs from Kind.
+  The Source row in Summary shows only when it differs from Kind.
 - A post from a stale page (an act on an item closed meanwhile, for
   example) changes nothing and shows "The action was not applied because the item
   changed or the action is not permitted. Reload and try again." Leave on an
@@ -554,10 +604,13 @@ material in the main column, and the actions in one aside card.
 ## Pre-Case images
 
 Photographs on an Image intake record or an Unidentified item carry the
-same stored crop, rotation and tags as Case images, editable there with the
-casework right against the image's own version. A pre-Case tile shows the
-image as cropped and rotated; the viewer and Open file still read the
-original. When the image becomes a Case document (a Case created from its
+same stored crop, rotation and tags as Case images. Staff with the casework
+right can prepare them on a record awaiting instruction or an open item.
+A save checks the owner's state and the crop checks the image's version.
+When Register images resolves the item, the Vehicle images record owns
+preparation. A pre-Case tile shows the image as cropped and rotated. The
+viewer and Open file still read the original. When the image becomes a Case
+document (a Case created from its
 message, a merge, or a linked message's photographs filed on its Case) its
 crop, rotation and tags travel with it. A Triage Case's page offers no crop
 and no tag. Tag meanings are [documents](documents.md)'.

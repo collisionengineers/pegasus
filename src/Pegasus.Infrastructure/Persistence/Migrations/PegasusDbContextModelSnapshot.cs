@@ -4613,6 +4613,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("ImageIntakeReference")
                         .IsUnique();
 
+                    b.HasIndex("MergedIntoCaseId")
+                        .HasFilter("[MergedIntoCaseId] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MergedIntoCaseId"), new[] { "ImageIntakeReference", "SubmissionGroupId", "OriginReceiptId", "SourceChannel", "LifecycleState" });
+
                     b.HasIndex("OriginReceiptId")
                         .IsUnique();
 
@@ -5903,6 +5908,79 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("IntakeReceiptId");
 
                     b.ToTable("IntakeReceiptEvents", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeRecordNoteEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ActorKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("ActorRolesJson")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("ActorSubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid?>("ImageIntakeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("OperationKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid?>("UnidentifiedItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("ViaConnector")
+                        .HasColumnType("bit");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ImageIntakeId", "OperationKey")
+                        .IsUnique()
+                        .HasFilter("[ImageIntakeId] IS NOT NULL");
+
+                    b.HasIndex("UnidentifiedItemId", "OperationKey")
+                        .IsUnique()
+                        .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+
+                    b.HasIndex("ImageIntakeId", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasFilter("[ImageIntakeId] IS NOT NULL");
+
+                    b.HasIndex("UnidentifiedItemId", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasFilter("[UnidentifiedItemId] IS NOT NULL");
+
+                    b.ToTable("IntakeRecordNotes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_IntakeRecordNotes_OneOwner", "([ImageIntakeId] IS NOT NULL AND [UnidentifiedItemId] IS NULL) OR ([ImageIntakeId] IS NULL AND [UnidentifiedItemId] IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeSearchDocumentEntity", b =>
@@ -11281,6 +11359,19 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("IntakeReceiptId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeRecordNoteEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.ImageIntakeEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ImageIntakeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.UnidentifiedItemEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UnidentifiedItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.IntakeSearchDocumentEntity", b =>

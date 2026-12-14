@@ -459,6 +459,23 @@ Next walk that section's messages; Reply, Reply all and Forward open the
 composer in place with that Case chosen. While the Case is being edited on
 that page, the dialog offers no Link, Change or Unlink for it.
 
+**On Vehicle images or Unidentified.** The subject under
+[Correspondence](image-intake.md#the-two-record-pages) opens this dialog
+for the retained original, including an uploaded .eml. Open message on
+the record still opens the Inbox. That shortcut and Unidentified's
+Request again or Reply apply to mailbox mail only.
+
+A write from the dialog returns to the record's tab and reopens the
+message with its result, including a failed send. Dismiss returns to the
+tab with the message shut. Request again and Reply from Files return to
+Files. Pegasus checks that the staff member can read the record and the
+message is its original before returning there. An unchecked destination
+falls back to the Inbox.
+
+The record lists only the received original. A sent reply can join a
+Case's Correspondence. It gets no separate link to the record. The
+conversation inside the dialog still follows the mailbox rule above.
+
 ## Dismiss and Restore
 
 Dismiss hides a received message in Pegasus: it leaves the other Inbox scopes

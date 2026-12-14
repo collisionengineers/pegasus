@@ -34,6 +34,45 @@ public sealed class ImageIntakePersistenceTests
         [StaffRole.Administrator]);
 
     [Fact]
+    public async Task ARecordNoteAppendsOnceWithoutALeaseAndClosingLeavesItReadable()
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("record-note");
+        using var host = factory;
+        var id = detail.Record.Id;
+        var record = IntakeRecord.VehicleImages(id);
+        var add = services.GetRequiredService<AddIntakeRecordNote>();
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
+        var actor = StaffActor();
+        var body = new string('a', AddCaseNote.MaximumLength);
+        var request = new AddIntakeRecordNoteRequest(record, actor, "record-note", $" {body} ");
+        var token = CancellationToken.None;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => add.ExecuteAsync(request with { Note = " " }, token));
+        await Assert.ThrowsAsync<ArgumentException>(() => add.ExecuteAsync(request with { Note = body + "a" }, token));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => add.ExecuteAsync(
+            request with { Actor = ActionActor.Principal(Guid.NewGuid()) }, token));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => add.ExecuteAsync(
+            request with { Actor = ActionActor.SystemWorker("worker") }, token));
+        await Task.WhenAll(add.ExecuteAsync(request, token), add.ExecuteAsync(request, token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => add.ExecuteAsync(
+            request with { Note = "Changed" }, token));
+
+        var lease = await ClaimImageEditLeaseAsync(services, id, detail.LifecycleVersion, actor, "record-note-lease");
+        await services.GetRequiredService<IImageIntakeStore>().CloseAsync(
+            new(id, actor, "record-note-close", "No instructions.", detail.LifecycleVersion) { EditLeaseToken = lease },
+            token);
+        await add.ExecuteAsync(request, token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => add.ExecuteAsync(
+            request with { OperationKey = "after-close" }, token));
+        var note = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
+        Assert.Equal(body, note.Reason);
+        Assert.Equal(actor.SubjectId, note.Actor);
+        Assert.Equal(nameof(ActorKind.Staff), note.ActorKind);
+        Assert.NotEqual(Guid.Empty, note.EntryId);
+        Assert.Empty((await notes.ListNotesAsync(IntakeRecord.Unidentified(id), 1, token)).Items);
+    }
+
+    [Fact]
     public async Task RegistrationAllocatesSequentialReferencesAndMovesTheReceiptDecision()
     {
         using var factory = new IntakeWebApplicationFactory(
@@ -1385,6 +1424,58 @@ public sealed class ImageIntakePersistenceTests
         }
     }
 
+    [Theory]
+    [InlineData(null, "AB12CDE")]
+    [InlineData("", "")]
+    [InlineData("XY34ZZZ", "XY34ZZZ")]
+    public async Task AStaffLinkSuppliesOnlyAMissingRegistration(string? held, string expected)
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("registration-merge");
+        using var host = factory;
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        var token = CancellationToken.None;
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        void Field(string name, string value, bool confirmed)
+        {
+            context.CaseDataFields.Add(new()
+            {
+                WorkId = caseId, FieldName = name, ValueType = CaseDataCodes.Text, Value = value,
+                ValueKind = confirmed ? CaseDataCodes.Confirmed : CaseDataCodes.Fact,
+                SourceKind = CaseDataCodes.IntakeEvidence, SourceIdentity = "case", SourceLabel = "Fixture",
+                PolicyKey = "fixture", PolicyVersion = 1,
+                ConfirmedByActor = confirmed ? "staff" : null,
+                ConfirmedAtUtc = confirmed ? CreatedAfterRegistration : null
+            });
+        }
+
+        Field(CaseDataFieldNames.PrincipalCode, "QDOS", false);
+        if (held is not null)
+        {
+            Field(CaseDataFieldNames.VehicleRegistration, held, held.Length == 0);
+        }
+        await context.SaveChangesAsync(token);
+        var actor = StaffActor();
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(detail.Record.Origin.ReceiptId, token);
+        var lease = await ClaimLeaseAsync(services, caseId, actor, "registration-lease");
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receipt!.Id, caseId, receipt.Version, lease.Version, lease.Token, actor, "registration-link",
+                "Staff confirmed the destination."), token);
+
+        var registration = await context.CaseDataFields.AsNoTracking().SingleAsync(
+            row => row.WorkId == caseId && row.FieldName == CaseDataFieldNames.VehicleRegistration, token);
+        Assert.Equal(expected, registration.Value);
+        if (held is null)
+        {
+            Assert.Equal(detail.Record.Id.ToString("D"), registration.SourceIdentity);
+            Assert.Equal(expected, await context.CaseMatchIndex.AsNoTracking().Where(row => row.CaseId == caseId)
+                .Select(row => row.NormalizedVrm).SingleAsync(token));
+        }
+        else
+        {
+            Assert.Equal("case", registration.SourceIdentity);
+        }
+    }
+
     [Fact]
     public async Task ReceiptLinkMergesTheImageIntakeAndReversalKeepsItsRegistration()
     {
@@ -1497,7 +1588,13 @@ public sealed class ImageIntakePersistenceTests
             await queries.ListAsync(associated: false, state: null, CancellationToken.None),
             item => item.Id == afterUnlink.Record.Id);
         Assert.Equal("AB12CDE-01", afterUnlink.Record.ImageIntakeReference);
-        Assert.Empty(await queries.ListForCaseAsync(eligibleCaseId, CancellationToken.None));
+        // The merge survives reversal, including the source in Case Files.
+        var source = Assert.Single(await queries.ListForCaseAsync(eligibleCaseId, CancellationToken.None));
+        Assert.Equal(afterUnlink.Record.Id, source.Id);
+        Assert.Null(source.AssociatedCaseId);
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, source.State);
+        Assert.Equal("vehicle.png", source.MergedSource?.OriginalFileName);
+        Assert.False(source.PhotographsAreCaseImages); // Custody has not folded them yet.
     }
 
     /// <summary>
@@ -2316,7 +2413,14 @@ public sealed class ImageIntakePersistenceTests
                     new WhatsAppChatInput(unlinkedChat, "Oakwood group", true, null, null, null, null, null, false, at, 0, 0, null, false, false)
                 ],
                 null,
-                [Message("m-principal", principalChat, at, "Sam"), Message("m-unlinked", unlinkedChat, at, "Pat")],
+                [
+                    Message("m-principal", principalChat, at, "Sam"),
+                    Message("just-before", principalChat, at.AddMinutes(-15), "Sam"),
+                    Message("marked-nearby", principalChat, at.AddMinutes(15), "Sam"),
+                    Message("standing", principalChat, at.AddMinutes(6), "Sam"),
+                    Message("outside", principalChat, at.AddMinutes(15).AddSeconds(1), "Sam"),
+                    Message("m-unlinked", unlinkedChat, at, "Pat")
+                ],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             at,
@@ -2357,6 +2461,17 @@ public sealed class ImageIntakePersistenceTests
             services, otherPrincipalOrigin, "IMG26051", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
         var unlinkedChatCase = await SeedCaseAsync(
             services, unlinkedOrigin, "IMG26053", nameof(CaseLifecycleState.Review), "CD62EFG", CreatedAfterRegistration);
+
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var ids = await context.Set<RetainedWhatsAppMessageEntity>()
+                .ToDictionaryAsync(message => message.ProviderMessageId, message => message.Id);
+            await services.GetRequiredService<IWhatsAppCaseAssociationStore>().LinkAsync(
+                new(StaffActor(), otherPrincipalsCase, [ids["standing"]], null, "standing-link"), at, CancellationToken.None);
+            await new EfWhatsAppTriageStore(contextFactory).MarkAsync(
+                new(StaffActor(), [ids["marked-nearby"]], WhatsAppTriageDecision.NoCaseNeeded, null, "marked-before-merge"),
+                at, CancellationToken.None);
+        }
 
         // The first chat is confirmed to a Principal of its own, whose Case does
         // not carry the plate yet.
@@ -2407,6 +2522,31 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
         Assert.Equal(principalsCase, merged.MergedIntoCaseId);
         Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
+        var summary = Assert.Single(await store.ListForCaseAsync(principalsCase, CancellationToken.None));
+        var source = Assert.IsType<ImageIntakeSource>(summary.MergedSource?.Chat);
+        Assert.Equal("A garage", source.ChatName);
+        Assert.Equal("Sam", Assert.Single(source.Senders));
+        Assert.Equal(organizationId, Assert.Single(source.Contacts).OrganizationId);
+        Assert.Equal(principalId, Assert.Single(source.SuggestedPrincipals).Id);
+
+        // The real links exist at commit, before the association sweep runs.
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var links = await (
+                from message in context.Set<RetainedWhatsAppMessageEntity>()
+                join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
+                where message.ChatId == principalChatId
+                select new { message.ProviderMessageId, link.CaseId, link.LinkReason, message.TriageDisposition })
+                .ToDictionaryAsync(row => row.ProviderMessageId);
+            Assert.Equal(4, links.Count);
+            Assert.Equal(principalsCase, links["m-principal"].CaseId);
+            Assert.Equal("image_on_case", links["m-principal"].LinkReason);
+            Assert.Equal("image_correspondence", links["just-before"].LinkReason);
+            Assert.Equal(principalsCase, links["marked-nearby"].CaseId);
+            Assert.Equal("NoCaseNeeded", links["marked-nearby"].TriageDisposition);
+            Assert.Equal(otherPrincipalsCase, links["standing"].CaseId);
+            Assert.DoesNotContain("outside", links.Keys);
+        }
         Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
     }
 
@@ -2992,14 +3132,27 @@ public sealed class ImageIntakePersistenceTests
             },
             CancellationToken.None);
 
-        var lease = await ClaimImageEditLeaseAsync(
-            services, detail.Record.Id, closed.LifecycleVersion, actor, "closed-correction-lease-2");
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
+        Assert.Contains(">Closed</span>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-precase-tools", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=Principal", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit record", page, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ClaimImageEditLeaseAsync(
+            services, detail.Record.Id, closed.LifecycleVersion, actor, "closed-correction-lease-2"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, Guid.NewGuid(), actor, closed.LifecycleVersion),
+            CancellationToken.None));
+        var assetId = Assert.Single(await store.ListImagesAsync(detail.Record.Id, CancellationToken.None)).AssetId!.Value;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<ISavePreCaseImageCrop>()
+            .ExecuteAsync(new(assetId, 0, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, actor, "closed-crop"),
+                CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<ITagPreCaseImage>()
+            .ExecuteAsync(new(assetId, ImageTagVocabulary.OverviewId, true, actor, "closed-tag"),
+                CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => services
             .GetRequiredService<CorrectImageIntakeRegistration>().ExecuteAsync(
-                new(detail.Record.Id, "AB12CDE", actor, closed.LifecycleVersion)
-                {
-                    EditLeaseToken = lease
-                },
+                new(detail.Record.Id, "AB12CDE", actor, closed.LifecycleVersion),
                 CancellationToken.None));
         Assert.Equal(
             "XY34ZZZ",
@@ -3358,7 +3511,7 @@ public sealed class ImageIntakePersistenceTests
             CancellationToken.None));
     }
 
-    private static async Task<(IntakeWebApplicationFactory Factory, IServiceProvider Services, ImageIntakeDetail Detail)>
+    internal static async Task<(IntakeWebApplicationFactory Factory, IServiceProvider Services, ImageIntakeDetail Detail)>
         RegisteredRecordAsync(string key, TimeProvider? clock = null)
     {
         var factory = new IntakeWebApplicationFactory(
@@ -3431,7 +3584,7 @@ public sealed class ImageIntakePersistenceTests
             CancellationToken.None);
     }
 
-    private static async Task<CaseEditLease> ClaimLeaseAsync(
+    internal static async Task<CaseEditLease> ClaimLeaseAsync(
         IServiceProvider services,
         Guid caseId,
         ActionActor actor,

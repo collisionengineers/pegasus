@@ -1113,7 +1113,8 @@ public sealed class ImageIntakeCasePairingTests
         public Task<ImageIntakeSource?> ReadAsync(
             IReadOnlyCollection<string> memberTokens,
             CancellationToken cancellationToken,
-            bool includeRegistrationMessages = false)
+            bool includeRegistrationMessages = false,
+            bool includeMessageCount = false)
         {
             Asked.Add(memberTokens);
             return Task.FromResult(Source);

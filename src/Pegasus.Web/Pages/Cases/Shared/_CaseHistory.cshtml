@@ -65,7 +65,17 @@
                         {
                             <span class="note-pinned" data-note-pinned-badge="@entry.EntryId">@CaseWorkspaceLabels.PinnedNotes.Pinned</span>
                         }
-                        @if (Model.MayPinNotes)
+                        @if (entry.ImageIntakeId is { } imageId)
+                        {
+                            <a href="@Url.Page("/ImageIntake/Details", null, new { id = imageId }, protocol: null, host: null, fragment: "record-notes")"
+                               data-note-source="@imageId">@OperatorLabels.PhotoCapture.VehicleImages @entry.ImageIntakeReference</a>
+                        }
+                        else if (entry.UnidentifiedItemId is { } itemId)
+                        {
+                            <a href="@Url.Page("/Unidentified/Details", null, new { id = itemId }, protocol: null, host: null, fragment: "record-notes")"
+                               data-note-source="@itemId">@OperatorLabels.UploadDecision.Unidentified @entry.UnidentifiedReference</a>
+                        }
+                        else if (Model.MayPinNotes)
                         {
                             @* Inside a non-async Razor local function, opt out of the form tag helper and write the antiforgery token directly. *@
                             <!form method="post"

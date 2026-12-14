@@ -857,7 +857,23 @@ public sealed class EfCaseQueryStore(
     {
         const string note = AddCaseNote.EventType;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var notes = context.CaseWorkflowEvents.Where(item => item.CaseId == caseId && item.EventType == note);
+        // Read through the completed merge. The original note keeps its identity,
+        // author and time. It never becomes a workflow event or a pinnable Case note.
+        var notes = context.CaseWorkflowEvents
+            .Where(item => item.CaseId == caseId && item.EventType == note)
+            .Select(item => new
+            {
+                item.Id, item.ActorSubjectId, item.ActorKind, item.ViaConnector, item.OccurredAtUtc,
+                item.Reason, item.BeforeVersion, item.AfterVersion,
+                ImageIntakeId = (Guid?)null, UnidentifiedItemId = (Guid?)null, Reference = (string?)null
+            })
+            .Concat(EfIntakeRecordTimelineStore.OnCases(context, context.Cases.Where(row => row.Id == caseId).Select(row => row.Id))
+                .Select(source => new
+                {
+                    source.Note.Id, source.Note.ActorSubjectId, source.Note.ActorKind, source.Note.ViaConnector, source.Note.OccurredAtUtc,
+                    Reason = (string?)source.Note.Note, BeforeVersion = 0L, AfterVersion = 0L,
+                    source.Note.ImageIntakeId, source.Note.UnidentifiedItemId, Reference = (string?)source.Reference
+                }));
         var history = TimelineRows(context, caseId).Where(item => item.EventType != note);
         var totals = await context.Cases
             .AsNoTracking()
@@ -874,8 +890,26 @@ public sealed class EfCaseQueryStore(
             return new(CaseTimelinePage.Empty, CaseTimelinePage.Empty);
         }
 
+        var page = CaseTimelinePage.Clamp(notesPage, totals.Notes);
+        CaseHistoryEntry[] entries = totals.Notes == 0 ? [] : await notes
+            .OrderByDescending(item => item.OccurredAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * CaseTimelinePage.Size)
+            .Take(CaseTimelinePage.Size)
+            .Select(item => new CaseHistoryEntry(
+                note, item.ActorSubjectId, item.ActorKind, item.OccurredAtUtc,
+                item.Reason, item.BeforeVersion, item.AfterVersion)
+            {
+                EntryId = item.Id,
+                ViaConnector = item.ViaConnector,
+                ImageIntakeId = item.ImageIntakeId,
+                ImageIntakeReference = item.ImageIntakeId != null ? item.Reference : null,
+                UnidentifiedItemId = item.UnidentifiedItemId,
+                UnidentifiedReference = item.UnidentifiedItemId != null ? item.Reference : null
+            })
+            .ToArrayAsync(cancellationToken);
         return new(
-            await TimelinePageAsync(notes, totals.Notes, notesPage, cancellationToken),
+            new(entries, totals.Notes, page),
             await TimelinePageAsync(history, totals.History, historyPage, cancellationToken))
         {
             PinnedNoteIds = totals.Pinned

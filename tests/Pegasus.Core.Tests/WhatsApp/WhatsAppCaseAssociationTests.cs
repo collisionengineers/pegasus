@@ -48,28 +48,23 @@ public sealed class WhatsAppCaseAssociationTests
     }
 
     [Fact]
-    public void AnImageOnExactlyOneCaseLinksAndIsIntersectedLikeAnyOtherSignal()
+    public void ACompletedMergeCarriesItsMessagesBeforeTheOrdinarySignals()
     {
-        var target = WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA]));
+        var member = WhatsAppCaseAssociationPolicy.SelectTarget(
+            Evidence(reference: [CaseB], imageOnCase: [CaseA]));
+        Assert.NotNull(member);
+        Assert.Equal(CaseA, member.CaseId);
+        Assert.Equal("image_on_case", member.Reason);
 
-        Assert.NotNull(target);
-        Assert.Equal(CaseA, target.CaseId);
-        Assert.Equal("image_on_case", target.Reason);
-
-        // A text naming a registration two Cases share is settled by the
-        // Case the photograph is on, as a narrower signal settles a broader.
-        var narrowed = WhatsAppCaseAssociationPolicy.SelectTarget(
-            Evidence(registration: [CaseA, CaseB], imageOnCase: [CaseA]));
-        Assert.NotNull(narrowed);
-        Assert.Equal(CaseA, narrowed.CaseId);
-        Assert.Equal("vehicle_registration,image_on_case", narrowed.Reason);
-
-        // Two Cases the image could be on, or none, offer nothing; a text
-        // naming another Case leaves the message for staff.
+        var shared = Evidence(registration: [CaseB]) with { ImageCorrespondenceCaseIds = [CaseA, CaseA] };
+        var nearby = WhatsAppCaseAssociationPolicy.SelectTarget(shared);
+        Assert.NotNull(nearby);
+        Assert.Equal(CaseA, nearby.CaseId);
+        Assert.Equal("image_correspondence", nearby.Reason);
+        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(shared with { ImageCorrespondenceCaseIds = [CaseA, CaseB] }));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA, CaseB])));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [])));
-        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(reference: [CaseB], imageOnCase: [CaseA])));
-        Assert.Equal(2, WhatsAppCaseAssociationPolicy.PolicyVersion);
+        Assert.Equal(3, WhatsAppCaseAssociationPolicy.PolicyVersion);
     }
 
     [Fact]
@@ -96,6 +91,24 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Null(store.Afters[0]);
         Assert.Equal(second, store.Afters[1]);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sweep.ExecuteAsync(0, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MarkedMessagesReachTheMergePassButNeverAskForOrdinaryEvidence()
+    {
+        var first = new WhatsAppAssociationPosition(Now, Guid.NewGuid(), Marked: true);
+        var recent = new WhatsAppAssociationPosition(Now.AddMinutes(1), Guid.NewGuid(), Marked: true);
+        var store = new RecordingStore();
+        store.RecentPages.Enqueue([recent]);
+        store.Pages.Enqueue([first, recent]);
+        var cursor = new WhatsAppAssociationSweepCursor();
+        var sweep = new AssociateRetainedWhatsAppWithCase(store, cursor, new FixedTimeProvider(Now));
+
+        Assert.Equal(new WhatsAppAssociationSummary(2, 0), await sweep.ExecuteAsync(2, CancellationToken.None));
+
+        Assert.Equal([recent, first], store.MergeReads);
+        Assert.Empty(store.ReadOrder);
+        Assert.Equal(recent, cursor.After);
     }
 
     [Fact]
@@ -221,6 +234,7 @@ public sealed class WhatsAppCaseAssociationTests
         public List<DateTimeOffset?> Sinces { get; } = [];
         public List<WhatsAppAssociationPosition?> Afters { get; } = [];
         public List<Guid> ReadOrder { get; } = [];
+        public List<WhatsAppAssociationPosition> MergeReads { get; } = [];
         public Dictionary<Guid, WhatsAppAssociationEvidence> Evidence { get; } = new();
         public List<Guid> Linked { get; } = [];
         public WhatsAppManualCaseLink? ManualLink { get; private set; }
@@ -242,6 +256,13 @@ public sealed class WhatsAppCaseAssociationTests
         {
             Afters.Add(after);
             return Pages.Dequeue();
+        }
+
+        public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
+            IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            MergeReads.AddRange(positions);
+            return Task.FromResult(new WhatsAppMergePass(new HashSet<Guid>(), 0));
         }
 
         public Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken)

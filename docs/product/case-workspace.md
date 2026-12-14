@@ -480,6 +480,17 @@ else uses it: no report prints it and no workflow depends on it.
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
   on its own page. Crop is never offered on an archived Case.
+- After [Vehicle images merges](image-intake.md#pairing-and-merge),
+  Images keeps a link by Image reference and a Summary with the record's
+  registration, Registered time, Principal and source. Read the original
+  and its custody, the chat's contacts, senders and Suggested Principal,
+  or the photo link's firm and customer there. Follow the reference for
+  the record's own History. Once filed, the prepared photographs appear
+  once in the Case gallery. Other files go to Documents.
+- A linked source e-mail, including an uploaded .eml, appears in
+  Correspondence. The record's [linked chat](whatsapp.md#case-links)
+  appears under WhatsApp, including messages around the photographs.
+  These messages have the same paging and actions as any other link.
 - Take snapshot: on a Case that is not closed or archived, a confirmed MP4
   or MOV in the viewer offers Take snapshot, in or out of Edit mode, without
   waiting on or ending any lease. The frame files as a JPEG Image, in the
@@ -500,6 +511,14 @@ else uses it: no report prints it and no workflow depends on it.
   entry, report downloads and previews included), each with its count. The
   note box sits above the tabs, needs no session, is offered unless
   archived, and the section opens on Notes. A chase reads back on History.
+- Notes includes entries from every Vehicle images record merged into
+  the Case and the Unidentified item each came from. An Unidentified
+  item linked straight to the Case contributes its notes while that link
+  stands. Each note keeps its writer, time and text. The Image or
+  Unidentified reference opens its source at Notes. The Case reads the
+  originals alongside its own entries before counting and paging. A group
+  with several receipts contributes each note once. No note is copied.
+  Only a Case's own notes can be pinned.
 - Newest first, a heading per day, each entry's time, actor and words. A
   reason equal to its label is printed once; no label is rewritten. An entry
   by the Automation Actor carries the AI tag; actor names are unchanged.
@@ -508,7 +527,7 @@ else uses it: no report prints it and no workflow depends on it.
   show.
 - Notes has no Record chase button: it is an
   [Actions menu](#actions-menu) item.
-- A note can be pinned as it is added (**Pin to sidebar**, beside Add Case
+- A Case note can be pinned as it is added (**Pin to sidebar**, beside Add Case
   note), or pinned and unpinned by the pin at the end of its row, without a
   session. The pin is filled while the note is pinned; its word, **Pin** or
   **Unpin**, names it and shows when it is pointed at or focused. A pinned row
@@ -756,10 +775,12 @@ Inspection, or a standalone Audit Case's first Audit.
 
 ### Triage and Image Intake scopes
 
-- An Image Intake record opens read-only; Edit claims a scope on that
-  record, five minutes with a one-minute heartbeat. Save checks token and
-  version, applies and releases in one transaction; Cancel releases and
-  changes nothing; leaving releases by beacon. A new record has no scope.
+- While a Vehicle images record awaits instruction, Edit claims a scope
+  for five minutes with a one-minute heartbeat. Save checks the token and
+  version, applies and releases in one transaction. Cancel releases and
+  changes nothing. Leaving releases by beacon. A new record has no scope.
+  A merged or closed record takes no edit or hand-over. Adding a
+  [record note](image-intake.md#the-two-record-pages) needs no scope.
 - A Triage Case has no Edit and no Case lease: each change claims its Triage
   scope for that one save, wherever a Case would need a lease (custody and
   upload association included), and releases it. A save posted against a
