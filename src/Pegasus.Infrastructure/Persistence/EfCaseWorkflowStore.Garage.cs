@@ -96,7 +96,8 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
 
         // The initial report the send carried, and so its Case.
         var caseId = await context.Set<CaseReportGenerationEntity>().AsNoTracking()
-            .Where(item => (item.Id == send.ContextId || item.Id == send.SecondContextId) && item.IsInitial)
+            .Where(item => (item.Id == send.ContextId || item.Id == send.SecondContextId)
+                && item.WorkId == item.CaseId && item.IsInitial)
             .Select(item => (Guid?)item.CaseId)
             .FirstOrDefaultAsync(cancellationToken);
         if (caseId is not { } heldCaseId)
@@ -115,7 +116,9 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
             .ToListAsync(cancellationToken);
         var workflow = await WorkflowQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.CaseId == heldCaseId, cancellationToken);
-        if (workflow is null)
+        // A delayed observation of the primary's initial send must not
+        // take a version or place a hold on a further Audit.
+        if (workflow is null || !CaseGarage.Applies(workflow.Case))
         {
             return false;
         }

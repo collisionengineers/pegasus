@@ -148,8 +148,8 @@ public sealed class CaseListPersistenceTests
     /// The list is one row per report. An Inspection + Audit Case is two
     /// rows, its Inspection's then its Audit's, each with its own first send,
     /// sender, fee and case data; one e-mail carrying both reports is the
-    /// first send of each. The Audit's row is listed, blank, before Create
-    /// audit, and the Case-wide counts are on the Case's own row only.
+    /// first send of each. The Audit has a row only once created.
+    /// The Case-wide counts are on the Case's own row only.
     /// </summary>
     [Fact]
     public async Task EachReportIsOneRowWithItsOwnFirstSendSenderFeeAndCaseData()
@@ -161,7 +161,7 @@ public sealed class CaseListPersistenceTests
             var principal = await SeededPrincipals.QdosAsync(context);
             var first = await AddStaffAsync(context, "first.sender");
             var second = await AddStaffAsync(context, "second.sender");
-            apart = AddCase(context, principal, 1, "inspection_and_audit", Received, auditReference: true);
+            apart = AddCase(context, principal, 1, "inspection", Received, auditReference: true);
             together = AddCase(context, principal, 2, "inspection_and_audit", Received, auditReference: true);
             awaiting = AddCase(context, principal, 3, "inspection_and_audit", Received);
             triage = AddCase(context, principal, 4, "triage", Received);
@@ -190,7 +190,7 @@ public sealed class CaseListPersistenceTests
             "report", "case.audit_reference", "sent", "resends", "sent_by", "agreed_fee", "vehicle.registration", "activity.emails_sent");
 
         Assert.Equal(
-            ["QDOS31001 Inspection", "QDOS31001 Audit", "QDOS31002 Inspection", "QDOS31002 Audit", "QDOS31003 Inspection", "QDOS31003 Audit", "t.QDOS31004 N/A"],
+            ["QDOS31001 Inspection", "QDOS31001 Audit", "QDOS31002 Inspection", "QDOS31002 Audit", "QDOS31003 Inspection", "t.QDOS31004 N/A"],
             result.Rows.Select(row => $"{row.Record.Reference} {Cell(result, row, "report")}"));
 
         // Each report's row reads its own sends and its own work's case data.
@@ -225,15 +225,9 @@ public sealed class CaseListPersistenceTests
         Assert.Equal(0, Cell(result, togetherAuditRow, "resends"));
         Assert.Equal(1, Cell(result, togetherInspectionRow, "activity.emails_sent"));
 
-        // Before Create audit the Audit's row is listed, blank.
-        var awaitingAuditRow = RowOf(result, awaiting, CaseListSide.Audit);
-        Assert.Null(awaitingAuditRow.Work);
-        Assert.Null(Cell(result, awaitingAuditRow, "sent"));
-        Assert.Null(Cell(result, awaitingAuditRow, "resends"));
-        Assert.Null(Cell(result, awaitingAuditRow, "sent_by"));
-        Assert.Null(Cell(result, awaitingAuditRow, "agreed_fee"));
-        Assert.Equal(0, Cell(result, RowOf(result, awaiting, CaseListSide.Inspection), "activity.emails_sent"));
-        Assert.Equal(CaseListPolicy.NotApplicable, Cell(result, awaitingAuditRow, "activity.emails_sent"));
+        var beforeCreate = Assert.Single(result.Rows, row => row.Record.CaseId == awaiting);
+        Assert.Equal(CaseListSide.Inspection, beforeCreate.Report);
+        Assert.Equal(0, Cell(result, beforeCreate, "activity.emails_sent"));
 
         // A Triage Case's one row has no report.
         var triageRow = RowOf(result, triage, CaseListSide.Case);

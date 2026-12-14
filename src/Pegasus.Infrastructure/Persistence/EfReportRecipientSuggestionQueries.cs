@@ -162,7 +162,7 @@ public sealed class EfReportRecipientSuggestionQueries(
         // send offers them.
         var offers = rules.MayAttach(ReportSendingFile.OfferExternalEstimates)
             || rules.MayAttach(ReportSendingFile.OfferRepairInvoices)
-            || CaseGarage.Applies(row.Type, row.AuditWorkflow);
+            || (workKind == CaseWorkKind.Primary && CaseGarage.Applies(row.Type, row.AuditWorkflow));
         IReadOnlyList<OfferedCaseFile> offerable = offers
             ? await EfFiledEstimateAttachmentQueries.ReadOfferableAsync(context, caseId, cancellationToken)
             : [];

@@ -66,7 +66,7 @@ public sealed record CaseListActivity(
 /// <summary>
 /// One Case as the adapter reads it. <see cref="Primary"/> is the Case's own
 /// work; <see cref="AuditWork"/> is the second work created by Create audit on
-/// an Inspection + Audit Case or a standalone Audit Case.
+/// an Inspection or an Audit.
 /// </summary>
 public sealed record CaseListRecord(
     Guid CaseId,
@@ -91,14 +91,13 @@ public sealed record CaseListRecord(
 /// One report's row, the row the columns read: the Case's
 /// record, which report the row is (<see cref="CaseListSide.Inspection"/> or
 /// <see cref="CaseListSide.Audit"/>; <see cref="CaseListSide.Case"/> on a
-/// Triage Case's one row, which has no report), that report's work, null for
-/// an Inspection + Audit Case's Audit before Create audit, and the people
-/// named.
+/// Triage Case's one row, which has no report), that report's work and the
+/// people named.
 /// </summary>
 public sealed record CaseListRow(
     CaseListRecord Record,
     CaseListSide Report,
-    CaseListWorkFacts? Work,
+    CaseListWorkFacts Work,
     string? AssignedEngineer,
     string? SignOffEngineer,
     string? SentBy,
@@ -181,21 +180,9 @@ public static class CaseListPolicy
     }
 
     /// <summary>
-    /// The work for a row: <see cref="CaseListRecord.AuditWork"/> for a
-    /// created Audit work (null on an Inspection + Audit Case before Create
-    /// audit), else <see cref="CaseListRecord.Primary"/>.
-    /// </summary>
-    public static CaseListWorkFacts? Work(CaseListRecord record, CaseWorkKind workKind)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-        return workKind == CaseWorkKind.Audit ? record.AuditWork : record.Primary;
-    }
-
-    /// <summary>
     /// Who wrote the report the Audit row reviews: the recorded third-party
     /// assessor on a standalone Audit's primary row, or Collision Engineers on
-    /// a created Audit work (an Inspection + Audit Case's Audit or a paired
-    /// standalone Audit's second Audit).
+    /// a created Audit work.
     /// </summary>
     public static object? OriginalFirm(CaseListRow row)
     {
@@ -212,13 +199,12 @@ public static class CaseListPolicy
     /// <summary>
     /// The reviewed report's outcome code: the recorded third-party original
     /// outcome on a standalone Audit's primary work, or Collision Engineers'
-    /// primary outcome on a created Audit work (an Inspection + Audit Case's
-    /// Audit or a paired standalone Audit's second Audit); null otherwise.
+    /// primary outcome on a created Audit work.
     /// </summary>
     public static string? OriginalOutcomeCode(CaseType type, CaseWorkKind workKind, CaseListWorkFacts primary)
     {
         ArgumentNullException.ThrowIfNull(primary);
-        if (workKind == CaseWorkKind.Audit && type is CaseType.InspectionAndAudit or CaseType.Audit)
+        if (workKind == CaseWorkKind.Audit && type != CaseType.Triage)
         {
             return Value(primary, AssessmentVocabulary.Outcome);
         }
@@ -308,10 +294,8 @@ public sealed record CaseListResult(
 
 /// <summary>
 /// One row per report of each Case received in the period (or ever),
-/// open and closed, with the columns the Administrator chose. An
-/// Inspection + Audit Case has two rows, its Inspection's then its Audit's;
-/// a standalone Audit has one row before Create audit and two Audit rows
-/// afterwards; every other Case has one. Triage Cases are included only when
+/// open and closed, with the columns the Administrator chose. A further
+/// Audit has its own row once created. Triage Cases are included only when
 /// asked for.
 /// </summary>
 public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries staffAccounts)
@@ -356,7 +340,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
             .ThenBy(record => record.Reference, StringComparer.OrdinalIgnoreCase)
             .SelectMany(record => Sides(record).Select(entry =>
             {
-                var work = CaseListPolicy.Work(record, entry.WorkKind);
+                var work = entry.Work;
                 return new CaseListRow(
                     record,
                     entry.Side,
@@ -370,54 +354,37 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
         return new(request.ReceivedFrom, request.ReceivedTo, columns, rows);
     }
 
-    /// <summary>
-    /// A Case's rows: one for each report its type has (the Inspection's first
-    /// on Inspection + Audit, with its Audit row listed even before Create
-    /// audit); on a standalone Audit one Audit row before Create audit and a
-    /// second Audit row once the Audit work exists; on Triage one row.
-    /// </summary>
-    private static IEnumerable<(CaseListSide Side, CaseWorkKind WorkKind)> Sides(CaseListRecord record)
+    /// <summary>The Case's own row, then its further Audit if one stands.</summary>
+    private static IEnumerable<(CaseListSide Side, CaseWorkKind WorkKind, CaseListWorkFacts Work)> Sides(
+        CaseListRecord record)
     {
-        switch (record.Type)
+        var primary = record.Type switch
         {
-            case CaseType.Triage:
-                yield return (CaseListSide.Case, CaseWorkKind.Primary);
-                break;
-            case CaseType.Inspection:
-                yield return (CaseListSide.Inspection, CaseWorkKind.Primary);
-                break;
-            case CaseType.InspectionAndAudit:
-                yield return (CaseListSide.Inspection, CaseWorkKind.Primary);
-                yield return (CaseListSide.Audit, CaseWorkKind.Audit);
-                break;
-            case CaseType.Audit:
-                yield return (CaseListSide.Audit, CaseWorkKind.Primary);
-                if (record.AuditWork is not null)
-                {
-                    yield return (CaseListSide.Audit, CaseWorkKind.Audit);
-                }
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(record), record.Type, null);
+            CaseType.Triage => CaseListSide.Case,
+            CaseType.Inspection or CaseType.InspectionAndAudit => CaseListSide.Inspection,
+            CaseType.Audit => CaseListSide.Audit,
+            _ => throw new ArgumentOutOfRangeException(nameof(record), record.Type, null)
+        };
+        yield return (primary, CaseWorkKind.Primary, record.Primary);
+        if (record.AuditWork is { } audit)
+        {
+            yield return (CaseListSide.Audit, CaseWorkKind.Audit, audit);
         }
     }
 
     /// <summary>
     /// The signatory of a row's report: the one frozen in that report's latest
     /// confirmed generation, else the one the Case would sign with now
-    /// (<see cref="CaseSignOffEngineerResolver"/>). An Audit row before Create
-    /// audit has no report yet, so no signatory.
+    /// (<see cref="CaseSignOffEngineerResolver"/>).
     /// </summary>
     private static Guid? SignOffEngineerId(
         CaseListRecord record,
-        CaseListWorkFacts? work,
+        CaseListWorkFacts work,
         IReadOnlyList<SignOffEngineerProfile> profiles) =>
-        work is null
-            ? null
-            : work.LatestReportSignatoryId
-                ?? (record.Type == CaseType.Triage
-                    ? null
-                    : CaseSignOffEngineerResolver.Resolve(record.SignOffEngineerId, record.AssignedEngineerId, profiles)?.StaffId);
+        work.LatestReportSignatoryId
+            ?? (record.Type == CaseType.Triage
+                ? null
+                : CaseSignOffEngineerResolver.Resolve(record.SignOffEngineerId, record.AssignedEngineerId, profiles)?.StaffId);
 
     private static IEnumerable<Guid> StaffIds(CaseListRecord record)
     {
@@ -453,7 +420,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
         || (record.Type == CaseType.Triage
             ? !includeTriage || record.TriageState is null
             : record.State is null)
-        || (record.AuditWork is not null && record.Type is not (CaseType.InspectionAndAudit or CaseType.Audit))
+        || (record.AuditWork is not null && record.Type == CaseType.Triage)
         || record.Activity.Images < 0
         || record.Activity.ImagesInReport < 0
         || record.Activity.ImagesInReport > record.Activity.Images

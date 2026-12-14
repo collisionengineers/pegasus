@@ -1373,10 +1373,10 @@ internal sealed class EfDocumentCustodyStore(
         // type stales the report as a new file would.
         if ((beforeRole == DocumentSemanticRole.RepairInvoice
                 || command.NewRole == DocumentSemanticRole.RepairInvoice)
-            && CaseGarage.Applies(workflow.Case))
+            && CaseGarage.Applies(workflow.Case.Type, workflow.Case.AuditWorkflow))
         {
-            await EfCaseReportGenerationStore.MarkStaleAsync(
-                context, command.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, command.CaseId, command.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
         }
         if (reportImagesBefore is null)
         {
@@ -1668,10 +1668,10 @@ internal sealed class EfDocumentCustodyStore(
         // A Garage authorisation and invoice Audit's Repair invoice decides
         // whether its report is the initial one, so taking that type away
         // stales the report, as any other change of it does.
-        if (beforeRole == DocumentSemanticRole.RepairInvoice && CaseGarage.Applies(workflow.Case))
+        if (beforeRole == DocumentSemanticRole.RepairInvoice && CaseGarage.Applies(workflow.Case.Type, workflow.Case.AuditWorkflow))
         {
-            await EfCaseReportGenerationStore.MarkStaleAsync(
-                context, workflow.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, workflow.CaseId, workflow.CaseId, CaseReportStaleReasons.SourceDocumentsChanged, now, cancellationToken);
         }
 
         return new(beforeRole, filled, replacedInspectionDate);

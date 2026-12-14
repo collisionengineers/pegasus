@@ -72,6 +72,7 @@ internal static class CaseReadinessReads
                 && row.FieldName == CaseDataFieldNames.InspectionAddress),
             ImagesComplete = workflow.Case.ImagesComplete,
             ExternalEstimateAwaited = workflow.Case.Type == CaseTypeCodes.Audit
+                && workflow.Case.AuditReference == null
                 && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode
                 && !estimates.Any(estimate => estimate.CaseId == workflow.CaseId),
             ProfileId = workflow.Case.Principal.WorkflowProfile.Id,
@@ -112,6 +113,7 @@ internal static class CaseReadinessReads
         Waiting(
             db,
             db.CaseWorkflows.Where(workflow => workflow.Case.Type == CaseTypeCodes.Audit
+                && workflow.Case.AuditReference == null
                 && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode),
             nowUtc,
             CaseReadiness.NothingHoldsUnderAnyProfile);

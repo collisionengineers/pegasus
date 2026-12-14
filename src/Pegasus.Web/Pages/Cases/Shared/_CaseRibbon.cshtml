@@ -46,6 +46,7 @@
     // whose garage is authorised: Core's
     // own offer rule, which reads only whether the Case is one and is authorised.
     var canUndoGarageAuthorisation = mayActOnCaseData
+        && Model.Works?.HasAudit != true
         && GarageAuthorisationPolicy.CanUndo(
             state,
             workflow.Archive is not null,

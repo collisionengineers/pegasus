@@ -543,7 +543,12 @@ public sealed class ReportDispatchPolicyTests
         Assert.True(Holds("InspectionAndAudit", CaseType.InspectionAndAudit, CaseWorkKind.Audit));
         Assert.False(Holds("Inspection", CaseType.InspectionAndAudit, CaseWorkKind.Audit));
 
-        // A Case of one type has only that type's report.
+        // Create audit leaves the Case an Inspection and gives its
+        // further report the Audit rules.
+        Assert.True(Holds("Audit", CaseType.Inspection, CaseWorkKind.Audit));
+        Assert.False(Holds("Inspection", CaseType.Inspection, CaseWorkKind.Audit));
+        Assert.False(Holds("InspectionAndAudit", CaseType.Inspection, CaseWorkKind.Audit));
+        Assert.True(Holds("Audit", CaseType.Audit, CaseWorkKind.Audit));
         Assert.True(Holds("Inspection", CaseType.Inspection, CaseWorkKind.Primary));
         Assert.False(Holds("Audit", CaseType.Inspection, CaseWorkKind.Primary));
         Assert.False(Holds("InspectionAndAudit", CaseType.Inspection, CaseWorkKind.Primary));

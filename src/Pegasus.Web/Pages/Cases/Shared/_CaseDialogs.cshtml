@@ -192,7 +192,7 @@
             ["DialogHiddenFields"] = LeaseFields()
         })" />
     }
-    @if (workflow.GarageAuthorisedAtUtc is not null && state is not CaseLifecycleState.Held)
+    @if (Model.Works?.HasAudit != true && workflow.GarageAuthorisedAtUtc is not null && state is not CaseLifecycleState.Held)
     {
         @* Undo garage authorisation takes a reason. *@
         <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)

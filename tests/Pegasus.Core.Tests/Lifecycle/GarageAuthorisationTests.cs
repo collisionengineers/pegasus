@@ -136,6 +136,16 @@ public sealed class GarageAuthorisationTests
     }
 
     [Fact]
+    public void ALateInitialSendDoesNotHoldTheCaseAgainAfterItsFinalReport() =>
+        Assert.False(GarageAuthorisationPolicy.HoldsForRepairInvoice(
+            StaffMailPurpose.CaseReport,
+            StaffMailState.Sent,
+            initialReport: true,
+            CaseLifecycleState.ReportPreparation,
+            isArchived: false,
+            Garage(authorised: true) with { InitialAndRealReportSent = true }));
+
+    [Fact]
     public void AnotherCaseIsNeverHeldForAnInvoice() =>
         Assert.False(GarageAuthorisationPolicy.HoldsForRepairInvoice(
             StaffMailPurpose.CaseReport,

@@ -16,7 +16,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal static class CaseGarage
 {
-    internal static bool Applies(CaseEntity caseEntity) => Applies(caseEntity.Type, caseEntity.AuditWorkflow);
+    // Staff actions and the Worker act on current work. The garage belongs
+    // to the primary alone, including when it is reopened by Undo audit.
+    internal static bool Applies(CaseEntity caseEntity) =>
+        caseEntity.AuditReference is null && Applies(caseEntity.Type, caseEntity.AuditWorkflow);
 
     internal static bool Applies(string caseTypeCode, string auditWorkflowCode) =>
         GarageAuthorisationPolicy.Applies(
@@ -29,8 +32,9 @@ internal static class CaseGarage
         CaseEntity caseEntity,
         DateTimeOffset? garageAuthorisedAtUtc,
         CancellationToken cancellationToken) =>
-        ReadAsync(
-            db, caseEntity.Id, caseEntity.Type, caseEntity.AuditWorkflow, garageAuthorisedAtUtc, cancellationToken);
+        caseEntity.AuditReference is null
+            ? ReadAsync(db, caseEntity.Id, caseEntity.Type, caseEntity.AuditWorkflow, garageAuthorisedAtUtc, cancellationToken)
+            : Task.FromResult(CaseGarageFacts.None);
 
     /// <summary>The same, for a reader that projected the Case's type and Audit workflow codes.</summary>
     internal static async Task<CaseGarageFacts> ReadAsync(
@@ -137,6 +141,7 @@ internal static class CaseGarage
             .Where(workflow => workflow.ArchivedAtUtc == null
                 && (after == null || workflow.CaseId.CompareTo(afterId) > 0)
                 && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
+                && workflow.Case.AuditReference == null
                 && workflow.Case.Type == audit
                 && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode
                 && ((workflow.State == held

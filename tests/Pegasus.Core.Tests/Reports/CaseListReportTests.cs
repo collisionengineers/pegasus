@@ -43,19 +43,21 @@ public sealed class CaseListReportTests
         Assert.Throws<ArgumentException>(() => CaseListColumns.Resolve(["case.reference", "report.types"]));
     }
 
-    [Fact]
-    public async Task AnInspectionAndAuditCaseIsTwoRowsItsInspectionsThenItsAudits()
+    [Theory]
+    [InlineData(CaseType.Inspection)]
+    [InlineData(CaseType.InspectionAndAudit)]
+    public async Task AnInspectionWithAFurtherAuditListsBothReportsInOrder(CaseType type)
     {
         var rows = await RowsAsync(Record(
-            CaseType.InspectionAndAudit,
+            type,
             primary: Work((AssessmentVocabulary.Outcome, "repairable")),
-            audit: Work((AssessmentVocabulary.Outcome, "total_loss"))));
+            audit: Work((AssessmentVocabulary.Outcome, "total_loss"))) with { AuditReference = "a.QDOS26001" });
 
         Assert.Equal([CaseListSide.Inspection, CaseListSide.Audit], rows.Select(row => row.Report));
         Assert.Equal(["QDOS26001", "QDOS26001"], rows.Select(row => Cell("case.reference", row)));
         // The Report column names each row's report in the Case-type words.
         Assert.Equal(["Inspection", "Audit"], rows.Select(row => Cell("report", row)));
-        Assert.Equal(["InspectionAndAudit", "InspectionAndAudit"], rows.Select(row => Cell("case.type", row)));
+        Assert.Equal([type.ToString(), type.ToString()], rows.Select(row => Cell("case.type", row)));
         // The Audit reference names the Audit's report, so only its row carries it.
         Assert.Equal([CaseListPolicy.NotApplicable, "a.QDOS26001"], rows.Select(row => Cell("case.audit_reference", row)));
         // Each row reads its own report's work.
@@ -66,9 +68,8 @@ public sealed class CaseListReportTests
         Assert.Equal([CaseListPolicy.NotApplicable, CaseListPolicy.Differs], rows.Select(row => Cell("original.agrees", row)));
     }
 
-    /// <summary>An Inspection + Audit Case's Audit row is listed before Create audit, blank.</summary>
     [Fact]
-    public async Task BeforeCreateAuditTheAuditRowIsListedWithItsReportCellsBlankNotNotApplicable()
+    public async Task BeforeCreateAuditOnlyTheInspectionIsListed()
     {
         var rows = await RowsAsync(Record(
             CaseType.InspectionAndAudit,
@@ -79,24 +80,8 @@ public sealed class CaseListReportTests
                 ClaimData = Claims((CaseDataFieldNames.VehicleRegistration, "AB12 CDE"))
             }));
 
-        Assert.Equal([CaseListSide.Inspection, CaseListSide.Audit], rows.Select(row => row.Report));
-        var audit = rows[1];
-        Assert.Null(audit.Work);
-        Assert.Equal("Audit", Cell("report", audit));
-        Assert.Equal("a.QDOS26001", Cell("case.audit_reference", audit));
-        string[] blank =
-        [
-            "sent", "resends", "outcome", "salvage_category", "original.agrees", "sent_by",
-            "agreed_fee", "engineers_value", "repair_cost", "vehicle.registration"
-        ];
-        Assert.All(blank, key => Assert.Null(Cell(key, audit)));
-        // No Audit report yet, so no signatory.
-        Assert.Null(audit.SignOffEngineer);
-        // What the Audit reviews is known already: the Case's own Inspection.
-        Assert.Equal(AssessmentReportWording.CompanyName, Cell("original.firm", audit));
-        Assert.Equal("Repairable", Cell("original.outcome", audit));
-
-        var inspection = rows[0];
+        var inspection = Assert.Single(rows);
+        Assert.Equal(CaseListSide.Inspection, inspection.Report);
         Assert.Equal(new DateOnly(2026, 9, 3), Cell("sent", inspection));
         Assert.Equal(120m, Cell("agreed_fee", inspection));
         Assert.Equal(900m, Cell("engineers_value", inspection));
@@ -344,7 +329,7 @@ public sealed class CaseListReportTests
     {
         var rows = await RowsAsync(
             Record(CaseType.Inspection) with { CaseId = Guid.NewGuid(), Reference = "QDOS26003" },
-            Record(CaseType.InspectionAndAudit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26002", AuditReference = "a.QDOS26002" },
+            Record(CaseType.InspectionAndAudit, audit: Work()) with { CaseId = Guid.NewGuid(), Reference = "QDOS26002", AuditReference = "a.QDOS26002" },
             Record(CaseType.Audit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26004", ReceivedDate = new DateOnly(2026, 9, 2) });
 
         Assert.Equal(["QDOS26004", "QDOS26002", "QDOS26002", "QDOS26003"], rows.Select(row => row.Record.Reference));
@@ -425,7 +410,6 @@ public sealed class CaseListReportTests
             Record(CaseType.Inspection) with { Reference = " " },
             Record(CaseType.Inspection) with { State = null },
             Record(CaseType.Triage, state: null, triageState: TriageState.Open),
-            Record(CaseType.Inspection, audit: Work()),
             Record(CaseType.Inspection) with { Activity = CaseListActivity.None with { Images = 1, ImagesInReport = 2 } },
             Record(CaseType.Inspection) with { Activity = CaseListActivity.None with { Queries = -1 } }
         ];

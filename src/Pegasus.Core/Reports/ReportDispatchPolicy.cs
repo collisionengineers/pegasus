@@ -572,11 +572,8 @@ public static class ReportDispatchPolicy
         };
 
     /// <summary>
-    /// A "Case type" condition (operator, 13 October 2026): InspectionAndAudit
-    /// holds for every report of an Inspection + Audit Case, while Inspection
-    /// and Audit hold for the report being sent, which on that Case is the
-    /// work it is sent from. It does not hold when the Case's type, or on an
-    /// Inspection + Audit Case the report's work, is not known.
+    /// Inspection and Audit name the report being sent. The stored combined
+    /// type still names either report on a Case of that type.
     /// </summary>
     private static bool CaseTypeHolds(IReadOnlyList<string> values, ReportDispatchFacts facts)
     {
@@ -584,20 +581,22 @@ public static class ReportDispatchPolicy
         {
             return false;
         }
-        if (Contains(values, caseType.ToString()))
+        if (caseType == CaseType.InspectionAndAudit)
         {
-            return true;
+            if (Contains(values, nameof(CaseType.InspectionAndAudit)))
+            {
+                return true;
+            }
+            if (facts.ReportWork is null)
+            {
+                return false;
+            }
         }
-        if (caseType != Cases.CaseType.InspectionAndAudit)
-        {
-            return false;
-        }
-        return facts.ReportWork is { } work
-            && Contains(
-                values,
-                CaseWorkPolicy.IsAuditReport(caseType, work)
-                    ? nameof(Cases.CaseType.Audit)
-                    : nameof(Cases.CaseType.Inspection));
+
+        return caseType != CaseType.Triage
+            && Contains(values, CaseWorkPolicy.IsAuditReport(caseType, facts.ReportWork ?? CaseWorkKind.Primary)
+                ? nameof(CaseType.Audit)
+                : nameof(CaseType.Inspection));
     }
 
     private static bool Contains(IReadOnlyList<string> values, string value) =>

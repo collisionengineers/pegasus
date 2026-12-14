@@ -162,7 +162,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
         var kinds = await (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
             from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
             where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
-                && generation.CaseId == caseId
+                && generation.WorkId == caseId
                 && send.Purpose == StaffMailPurpose.CaseReport
                 && (send.State == StaffMailState.Submitted || send.State == StaffMailState.Sent)
             select generation.IsInitial).Distinct().ToListAsync(cancellationToken);
@@ -179,7 +179,7 @@ internal sealed class EfCaseReportSendHistoryQueries(
             join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 on new { declaration.GenerationId, declaration.WorkId }
                 equals new { GenerationId = generation.Id, generation.WorkId }
-            where generation.CaseId == caseId
+            where generation.WorkId == caseId
                 && declaration.UndoneAtUtc == null
                 && !generation.IsInitial
             select declaration.Id).AnyAsync(cancellationToken);
