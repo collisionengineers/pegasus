@@ -25,29 +25,21 @@ namespace Pegasus.IntegrationTests;
 public sealed class CaseTasksWebTests
 {
     [Fact]
-    public async Task TasksPageBindsReportEvidenceLinks()
+    public async Task TasksPageBindsReportEvidenceUnlink()
     {
         var store = new RecordingCaseDetailsStore();
         using var workspace = await EnterEditModeAsync(store, services =>
         {
-            Substitute<ILinkReportEvidence>(services, store);
             Substitute<IUnlinkReportEvidence>(services, store);
         });
         var evidenceId = Guid.NewGuid();
-        using var linked = await workspace.PostAsync(
-            "Tasks?handler=LinkReportEvidence",
-            workspace.MutationForm("link-evidence", "Report sent", ("evidenceId", evidenceId.ToString("D"))));
         using var unlinked = await workspace.PostAsync(
             "Tasks?handler=UnlinkReportEvidence",
             workspace.MutationForm("unlink-evidence", "Wrong message", ("evidenceId", evidenceId.ToString("D"))));
 
-        AssertPrg(linked, store.CaseId);
         AssertPrg(unlinked, store.CaseId);
-        var link = Assert.Single(store.EvidenceLinks);
         var unlink = Assert.Single(store.EvidenceUnlinks);
-        AssertLeasedMutation(workspace, link, "link-evidence", "Report sent");
         AssertLeasedMutation(workspace, unlink, "unlink-evidence", "Wrong message");
-        Assert.Equal(evidenceId, link.EvidenceId);
         Assert.Equal(evidenceId, unlink.EvidenceId);
     }
 

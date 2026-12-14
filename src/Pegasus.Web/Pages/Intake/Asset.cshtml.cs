@@ -219,6 +219,11 @@ public sealed partial class AssetModel(
                 new IntakeAssetPreview(id, assetId, asset.FileName, asset.ContentType, asset.ContentLength, asset.Sha256),
                 cancellationToken);
         }
+        catch (PdfRenderingPendingException)
+        {
+            LogIntakeAssetRenditionPending(logger, id, assetId);
+            return TransientlyUnavailable();
+        }
         catch (IntakeCustodyUnavailableException)
         {
             return TransientlyUnavailable();
@@ -319,6 +324,11 @@ public sealed partial class AssetModel(
         Guid receiptId,
         Guid assetId,
         Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "PDF rendering is pending for intake receipt {ReceiptId}, asset {AssetId}.")]
+    private static partial void LogIntakeAssetRenditionPending(ILogger logger, Guid receiptId, Guid assetId);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

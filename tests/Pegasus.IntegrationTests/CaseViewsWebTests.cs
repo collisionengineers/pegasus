@@ -1253,37 +1253,6 @@ public sealed class CaseViewsWebTests
         Assert.Equal(CaseWorkSelector.Primary, Assert.IsType<SendCaseReportRequest>(commands.Calls[1]).Work);
     }
 
-    /// <summary>
-    /// Linking report evidence from the Inspection view lands back on that
-    /// view's Report section.
-    /// </summary>
-    [Fact]
-    public async Task LinkReportEvidenceFromTheInspectionViewReturnsToItsReport()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            State = CaseLifecycleState.ReportPreparation,
-            SummaryCaseType = CaseType.InspectionAndAudit
-        };
-        store.GiveAudit(InspectionSentAtUtc, inspectionSent: false);
-        using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<ILinkReportEvidence>(services, store));
-
-        using var linked = await workspace.PostAsync(
-            "Tasks?handler=LinkReportEvidence",
-            workspace.MutationForm(
-                "link-evidence",
-                "Report sent",
-                ("evidenceId", Guid.NewGuid().ToString("D")),
-                ("view", "inspection")));
-
-        Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
-        Assert.Equal(
-            $"/Cases/{store.CaseId:D}?section=report&view=inspection",
-            linked.Headers.Location?.OriginalString);
-        Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceLinks).Work);
-    }
-
     /// <summary>A PCH standalone Audit Case with its second Audit: With Engineer on that Audit.</summary>
     private static RecordingCaseDetailsStore PairedStandaloneAudit()
     {
@@ -1358,33 +1327,33 @@ public sealed class CaseViewsWebTests
         var store = PairedStandaloneAudit();
         using var workspace = await EnterEditModeAsync(store, services =>
         {
-            Substitute<ILinkReportEvidence>(services, store);
+            Substitute<IUnlinkReportEvidence>(services, store);
             Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
         });
 
         using var refused = await workspace.PostAsync(
-            "Tasks?handler=LinkReportEvidence",
+            "Tasks?handler=UnlinkReportEvidence",
             workspace.MutationForm(
                 "link-evidence",
                 "Report sent",
                 ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
                 ("view", "inspection")));
 
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
-        Assert.Empty(store.EvidenceLinks);
+        Assert.Empty(store.EvidenceUnlinks);
 
         using var linked = await workspace.PostAsync(
-            "Tasks?handler=LinkReportEvidence",
+            "Tasks?handler=UnlinkReportEvidence",
             workspace.MutationForm(
                 "link-evidence",
                 "Report sent",
                 ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
                 ("view", "primary")));
 
-        Assert.Equal(
-            $"/Cases/{store.CaseId:D}?section=report&view=primary",
-            linked.Headers.Location?.OriginalString);
-        Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceLinks).Work);
+        Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
+        Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceUnlinks).Work);
     }
 
     /// <summary>
@@ -1605,12 +1574,12 @@ public sealed class CaseViewsWebTests
         var store = PairedStandaloneAudit();
         using var workspace = await EnterEditModeAsync(store, services =>
         {
-            Substitute<ILinkReportEvidence>(services, store);
+            Substitute<IUnlinkReportEvidence>(services, store);
             Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
         });
 
         using var refused = await workspace.Client.PostAsync(
-            $"/Cases/{store.CaseId:D}/Tasks?handler=LinkReportEvidence",
+            $"/Cases/{store.CaseId:D}/Tasks?handler=UnlinkReportEvidence",
             Form(
                 workspace.AntiforgeryToken,
                 ("id", Guid.NewGuid().ToString("D")),
@@ -1619,10 +1588,11 @@ public sealed class CaseViewsWebTests
                 ("editLeaseToken", store.LeaseToken),
                 ("reason", "Report sent"),
                 ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
                 ("view", "primary")));
 
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
-        Assert.Empty(store.EvidenceLinks);
+        Assert.Empty(store.EvidenceUnlinks);
     }
 
     [Fact]

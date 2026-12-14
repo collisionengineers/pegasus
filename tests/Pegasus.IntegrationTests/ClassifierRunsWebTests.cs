@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Configuration;
 using Pegasus.Core.Operations;
 using Pegasus.Web.Presentation;
 using static Pegasus.IntegrationTests.IntakeWebDriver;
@@ -39,6 +41,127 @@ public sealed partial class ClassifierRunsWebTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("Engineer")]
+    [InlineData("User")]
+    public async Task StartingASweepIsForbiddenToAnyoneButAnAdministrator(string role)
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        client.DefaultRequestHeaders.Add("X-Test-Roles", role);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent([]));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(ClassifierSweepStartResult.Requested, OperatorLabels.ClassifierRuns.SweepRequested)]
+    [InlineData(ClassifierSweepStartResult.AlreadyRequested, OperatorLabels.ClassifierRuns.SweepBusy)]
+    [InlineData(ClassifierSweepStartResult.Failed, OperatorLabels.ClassifierRuns.SweepFailed)]
+    public async Task AdministratorCanRequestASweepAndKeepFilters(ClassifierSweepStartResult result, string expected)
+    {
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var starter = new FakeSweepStarter(result);
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IClassifierSweepStarter>();
+            services.AddSingleton<IClassifierSweepStarter>(starter);
+        }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
+        var page = await GetHtmlAsync(client, Page + "?From=2031-05-03&To=2031-05-06");
+        Assert.Contains(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
+        Assert.Contains("From=2031-05-03", page, StringComparison.Ordinal);
+        Assert.Contains("To=2031-05-06", page, StringComparison.Ordinal);
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep&From=2031-05-03&To=2031-05-06&Acted=acted&Sort=oldest", new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", token)]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!.ToString();
+        Assert.Contains("From=2031-05-03", location, StringComparison.Ordinal);
+        Assert.Contains("To=2031-05-06", location, StringComparison.Ordinal);
+        Assert.Contains("Acted=acted", location, StringComparison.Ordinal);
+        Assert.Contains("Sort=oldest", location, StringComparison.Ordinal);
+        var html = await GetHtmlAsync(client, location);
+        Assert.Contains(expected, html, StringComparison.Ordinal);
+        Assert.Equal(1, starter.Calls);
+    }
+
+    [Fact]
+    public async Task TheControlIsAbsentWhenTheStarterIsNotConfigured()
+    {
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IClassifierSweepStarter>();
+            services.AddSingleton<IClassifierSweepStarter>(new FakeSweepStarter(ClassifierSweepStartResult.Failed) { IsConfigured = false });
+        }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
+        var page = await GetHtmlAsync(client, Page);
+        Assert.DoesNotContain(OperatorLabels.ClassifierRuns.StartSweep, page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PostingWithoutAConfiguredStarterReportsFailure()
+    {
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IClassifierSweepStarter>();
+            services.AddSingleton<IClassifierSweepStarter>(new FakeSweepStarter(ClassifierSweepStartResult.Failed) { IsConfigured = false });
+        }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        factory.Services.GetRequiredService<IConfiguration>()["Runtime:Profile"] = "Production";
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", token)]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var html = await GetHtmlAsync(client, response.Headers.Location!.ToString());
+        Assert.Contains(OperatorLabels.ClassifierRuns.SweepFailed, html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TestInstanceAdministratorCannotPostAStartRequest()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent(
+            [new("__RequestVerificationToken", token)]));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdministratorPostNeedsAntiforgery()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent([]));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SignedOutPostRedirectsToSignIn()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = CreateClient(factory);
+        client.DefaultRequestHeaders.Add("X-Test-Anonymous", "true");
+        using var response = await client.PostAsync(Page + "?handler=StartSweep", new FormUrlEncodedContent([]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("/Account/SignIn", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeSweepStarter(ClassifierSweepStartResult result) : IClassifierSweepStarter
+    {
+        public bool IsConfigured { get; init; } = true;
+        public int Calls { get; private set; }
+        public Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(result);
+        }
+    }
+
     [Fact]
     public async Task AFreshInstallSaysNoRunIsRecordedAndWhyTheLiveRunsAreMissing()
     {
@@ -50,6 +173,7 @@ public sealed partial class ClassifierRunsWebTests
         Assert.Contains("data-classifier-empty", html, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.ClassifierRuns.None, html, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.ClassifierRuns.LiveOff, html, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.ClassifierRuns.StartSweep, html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-classifier-health", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-classifier-runs", html, StringComparison.Ordinal);
     }

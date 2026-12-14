@@ -13,6 +13,42 @@ namespace Pegasus.Core.Tests.Operations;
 /// </summary>
 public sealed class ClassifierRunsTests
 {
+    [Fact]
+    public async Task OnlyAnAdministratorCanStartASweepAndTheAttemptNamesTheActor()
+    {
+        var starter = new SweepStarter();
+        var useCase = new StartClassifierSweep(starter, starter, TimeProvider.System);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => useCase.ExecuteAsync(staff, CancellationToken.None));
+        Assert.Null(starter.Actor);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        Assert.Equal(ClassifierSweepStartResult.AlreadyRequested, await useCase.ExecuteAsync(administrator, CancellationToken.None));
+        Assert.Equal(administrator.SubjectId, starter.Actor);
+        Assert.Equal(ClassifierSweepStartResult.AlreadyRequested, starter.Result);
+    }
+
+    [Fact]
+    public async Task ACanceledRequestStillLogsTheAttempt()
+    {
+        var starter = new SweepStarter { Cancel = true };
+        var useCase = new StartClassifierSweep(starter, starter, TimeProvider.System);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => useCase.ExecuteAsync(administrator, CancellationToken.None));
+        Assert.Equal(administrator.SubjectId, starter.Actor);
+        Assert.Equal(ClassifierSweepStartResult.Failed, starter.Result);
+    }
+
+    private sealed class SweepStarter : IClassifierSweepStarter, IClassifierSweepLog
+    {
+        public bool IsConfigured => true;
+        public bool Cancel { get; init; }
+        public string? Actor { get; private set; }
+        public ClassifierSweepStartResult Result { get; private set; }
+        public Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken) =>
+            Cancel ? throw new OperationCanceledException() : Task.FromResult(ClassifierSweepStartResult.AlreadyRequested);
+        public void Requested(string actor, ClassifierSweepStartResult result) { Actor = actor; Result = result; }
+    }
+
     private static readonly DateTimeOffset Now = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
     private static readonly ClassifierRunFacts Facts = new(false, "claude-sonnet-5-5", 20, 10, 2m, "1.0.0");
 

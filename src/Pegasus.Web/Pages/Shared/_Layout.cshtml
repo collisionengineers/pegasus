@@ -47,6 +47,7 @@
     @await RenderSectionAsync("Styles", required: false)
 </head>
 <body>
+    <partial name="/Pages/Shared/_EnvironmentBanner.cshtml" />
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <div class="app-shell @(railCollapsed ? "rail-collapsed" : null)" data-app-shell>
         <header class="app-rail">

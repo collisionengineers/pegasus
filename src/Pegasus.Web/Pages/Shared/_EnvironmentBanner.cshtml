@@ -1,0 +1,6 @@
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Environment
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@if (ShellRail.ShowTestEnvironmentBanner(Environment, Configuration))
+{
+    <div class="env-banner" data-test-environment-banner>@OperatorLabels.Shell.TestEnvironment</div>
+}

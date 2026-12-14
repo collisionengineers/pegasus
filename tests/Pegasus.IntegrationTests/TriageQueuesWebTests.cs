@@ -222,6 +222,7 @@ public sealed class TriageQueuesWebTests
         using var awaiting = await client.GetAsync("/Cases?tab=unassigned");
         var awaitingHtml = await awaiting.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, awaiting.StatusCode);
+        Assert.Contains("Unidentified<span class=\"n\">1</span>", awaitingHtml, StringComparison.Ordinal);
         Assert.DoesNotContain(instructionCaseReference, awaitingHtml, StringComparison.Ordinal);
         Assert.Contains(imageIntake.ImageIntakeReference, awaitingHtml, StringComparison.Ordinal);
         Assert.Contains("Image reference", awaitingHtml, StringComparison.Ordinal);

@@ -10,7 +10,7 @@
 .triage-record .ribbon-actions { border-left: 1px solid var(--line); }
 .triage-record .ribbon-actions form { margin: 0; }
 
-.triage-sticky { position: sticky; top: var(--utility-h); z-index: 20; background: var(--surface); }
+.triage-sticky { position: sticky; top: calc(var(--env-banner-h) + var(--utility-h)); z-index: 20; background: var(--surface); }
 .triage-tabrow { display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .triage-tabrow .tabs { flex: 1; min-width: 0; border-bottom: 0; }
 .triage-finding { display: flex; gap: 18px; flex: none; margin: 0 0 0 auto; padding: 6px 0; }

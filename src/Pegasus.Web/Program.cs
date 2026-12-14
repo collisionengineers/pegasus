@@ -44,7 +44,6 @@ using Pegasus.Infrastructure.Transport;
 using Microsoft.ApplicationInsights.Extensibility;
 
 const string OriginalIssueClaim = "pegasus:original-issued-at";
-const string DevelopmentOfflineProfile = "DevelopmentOffline";
 const string DevelopmentOfflineAuthenticationScheme = "DevelopmentOffline";
 const string AuthenticationRoutingScheme = "Pegasus";
 const string StaffSignInRateLimitPolicy = "StaffSignIn";
@@ -116,18 +115,17 @@ var applicationArgs = args
     .ToArray();
 var builder = WebApplication.CreateBuilder(applicationArgs);
 startupTimeline.Mark("configuration loaded");
-var configuredRuntimeProfile = builder.Configuration["Runtime:Profile"]
+var configuredRuntimeProfile = builder.Configuration[WebRuntimeProfile.ConfigurationKey]
     ?? throw new InvalidOperationException("Runtime:Profile is required.");
-var developmentOfflineProfile = builder.Environment.IsDevelopment()
-    && configuredRuntimeProfile.Equals(DevelopmentOfflineProfile, StringComparison.Ordinal);
-var productionProfile = configuredRuntimeProfile.Equals("Production", StringComparison.Ordinal);
+var developmentOfflineProfile = WebRuntimeProfile.IsDevelopmentOffline(builder.Environment, builder.Configuration);
+var productionProfile = configuredRuntimeProfile.Equals(WebRuntimeProfile.Production, StringComparison.Ordinal);
 QueueClient? intakeWorkQueue = null;
 TokenCredential? automationMcpCredential = null;
 // The Web's managed identity in Production, for the photo link text send.
 TokenCredential? textMessageCredential = null;
 var allowLocalQueueCreation = false;
 var applicationInsightsConfigured = false;
-if (configuredRuntimeProfile.Equals(DevelopmentOfflineProfile, StringComparison.Ordinal)
+if (WebRuntimeProfile.IsDevelopmentOfflineValue(configuredRuntimeProfile)
     && !builder.Environment.IsDevelopment())
 {
     throw new InvalidOperationException(
@@ -585,10 +583,7 @@ builder.Services.AddAuthentication(options =>
             // Features:PasswordSignIn hands the offline host back to the
             // Identity cookie so the real sign-in page and role matrix can be
             // exercised; the automatic scheme then never answers.
-            return environment.IsDevelopment()
-                && configuration["Runtime:Profile"]?.Equals(
-                    DevelopmentOfflineProfile,
-                    StringComparison.Ordinal) == true
+            return WebRuntimeProfile.IsDevelopmentOffline(environment, configuration)
                 && !configuration.GetValue<bool>("Features:PasswordSignIn")
                     ? DevelopmentOfflineAuthenticationScheme
                     : IdentityConstants.ApplicationScheme;
@@ -1146,11 +1141,9 @@ if (applicationInsightsConfigured)
     _ = app.Services.GetRequiredService<DocumentReadTelemetryBridge>();
 }
 startupTimeline.Mark("telemetry bridge resolved");
-var runtimeProfile = app.Configuration["Runtime:Profile"]
+var runtimeProfile = app.Configuration[WebRuntimeProfile.ConfigurationKey]
     ?? throw new InvalidOperationException("Runtime:Profile is required.");
-var developmentOffline = runtimeProfile.Equals(
-    DevelopmentOfflineProfile,
-    StringComparison.Ordinal);
+var developmentOffline = WebRuntimeProfile.IsDevelopmentOfflineValue(runtimeProfile);
 var localIntakeConfigured = app.Configuration.GetValue<bool>("Features:LocalIntake");
 // The document surface follows composed custody, not the Development-only feature
 // flag: Production composes Box-backed custody and must serve the staff pages.
@@ -1678,10 +1671,7 @@ internal sealed class DevelopmentOfflineAuthenticationHandler(
 {
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!environment.IsDevelopment()
-            || configuration["Runtime:Profile"]?.Equals(
-                "DevelopmentOffline",
-                StringComparison.Ordinal) != true)
+        if (!WebRuntimeProfile.IsDevelopmentOffline(environment, configuration))
         {
             return AuthenticateResult.NoResult();
         }

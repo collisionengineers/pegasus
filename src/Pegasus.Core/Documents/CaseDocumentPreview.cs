@@ -344,7 +344,7 @@ public static class CaseDocumentPreviews
 /// </summary>
 /// <remarks>
 /// Answers <c>null</c> when no rendering can be made of this document, and
-/// throws <see cref="TimeoutException"/> when one is still being made after
+/// throws <see cref="PdfRenderingPendingException"/> when one is still being made after
 /// <see cref="CaseDocumentPreviews.RenditionWait"/>; the caller answers that
 /// with a retry. The rendering is derived data: the document a reader saves
 /// is always the stored original.
