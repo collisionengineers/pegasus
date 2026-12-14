@@ -330,15 +330,6 @@ internal sealed class EfQueuedCustodyProcessor(
         }
     }
 
-    private static void RequireSameRecordedRoot(CaseEntity owner, string remoteId)
-    {
-        if (!string.IsNullOrWhiteSpace(owner.CustodyRootRemoteId)
-            && !string.Equals(owner.CustodyRootRemoteId, remoteId, StringComparison.Ordinal))
-        {
-            throw new InvalidDataException("The recorded Case folder identity cannot be replaced.");
-        }
-    }
-
     /// <summary>
     /// The Case's custody root. The Case's recorded folder is proved directly
     /// when there is one; a Case that has none yet is looked up by name.
@@ -983,7 +974,6 @@ internal sealed class EfQueuedCustodyProcessor(
         var caseEntity = authority.Case;
 
         var beforeVersion = authority.Version;
-        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.CustodySourceRemoteId = version.RemoteId;
         caseEntity.CustodySourceContentHash = version.ContentHash;
@@ -1096,7 +1086,6 @@ internal sealed class EfQueuedCustodyProcessor(
         authority.RequireMutable();
 
         var beforeVersion = authority.Version;
-        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.CustodyConfirmedAtUtc = now;
         caseEntity.CustodyState = "confirmed";
@@ -1163,7 +1152,6 @@ internal sealed class EfQueuedCustodyProcessor(
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
-        RequireSameRecordedRoot(caseEntity, root.RemoteId);
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
         caseEntity.AuditCustodyConfirmedAtUtc = now;
