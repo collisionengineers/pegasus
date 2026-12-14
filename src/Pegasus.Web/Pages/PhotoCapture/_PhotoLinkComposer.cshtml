@@ -43,10 +43,20 @@
         <div class="pc-channel-bar">
             <fieldset class="pc-channel-seg">
                 <legend class="sr-only">@Labels.DeliveryMethod</legend>
+                @* Razor writes a data- attribute even for a false bool value, so
+                   site.js's [data-dialog-initial-focus] selector would always pick
+                   the first radio instead of the active channel (#2479). *@
                 @if (Model.CanEmail)
                 {
                     <label>
-                        <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByEmail" checked="@(channel == PhotoLinkComposerPageModel.ByEmail)" data-dialog-initial-focus="@(channel == PhotoLinkComposerPageModel.ByEmail)" />
+                        @if (channel == PhotoLinkComposerPageModel.ByEmail)
+                        {
+                            <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByEmail" checked="checked" data-dialog-initial-focus />
+                        }
+                        else
+                        {
+                            <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByEmail" />
+                        }
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-mail")" /></svg>
                         <span>@Labels.Email</span>
                     </label>
@@ -54,13 +64,27 @@
                 @if (Model.CanText)
                 {
                     <label>
-                        <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByText" checked="@(channel == PhotoLinkComposerPageModel.ByText)" data-dialog-initial-focus="@(channel == PhotoLinkComposerPageModel.ByText)" />
+                        @if (channel == PhotoLinkComposerPageModel.ByText)
+                        {
+                            <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByText" checked="checked" data-dialog-initial-focus />
+                        }
+                        else
+                        {
+                            <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ByText" />
+                        }
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-send")" /></svg>
                         <span>@Labels.TextMessage</span>
                     </label>
                 }
                 <label>
-                    <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ToCopy" checked="@(channel == PhotoLinkComposerPageModel.ToCopy)" data-dialog-initial-focus="@(channel == PhotoLinkComposerPageModel.ToCopy)" />
+                    @if (channel == PhotoLinkComposerPageModel.ToCopy)
+                    {
+                        <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ToCopy" checked="checked" data-dialog-initial-focus />
+                    }
+                    else
+                    {
+                        <input type="radio" name="Channel" value="@PhotoLinkComposerPageModel.ToCopy" />
+                    }
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
                     <span>@Labels.LinkToCopy</span>
                 </label>

@@ -267,6 +267,70 @@ public sealed partial class CaseValuationSectionWebTests
     }
 
     /// <summary>
+    /// Razor writes a <c>data-</c> attribute even for a null value, so read mode
+    /// must omit <c>data-valuation-form</c> and its sibling edit-only attributes
+    /// instead of passing null (#2479): Done then clears kept/said and the read
+    /// section never runs edit bindings or replays edit notices.
+    /// </summary>
+    [Fact]
+    public async Task ReadModeOmitsEditOnlyValuationDataAttributes()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+
+        var read = await ReadValuationAsync(store, valuation);
+        Assert.Contains("data-valuation-calc", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-form", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-ptl-preselected", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-preview-url", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-text-preview-failed", read, StringComparison.Ordinal);
+
+        using var workspace = await EnterEngineerEditModeAsync(store, valuation.Register);
+        var edit = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        Assert.Contains("data-valuation-form=\"true\"", edit, StringComparison.Ordinal);
+        Assert.Contains("data-preview-url=\"", edit, StringComparison.Ordinal);
+        Assert.Contains("data-text-preview-failed=\"", edit, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-ptl-preselected", edit, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An earlier AI market research card stays a card of its own outside the
+    /// Manual / AI switch, so it must not carry <c>data-valuation-research-side</c>
+    /// at all, and an idle research card must not carry <c>data-valuation-pending</c>
+    /// (#2479).
+    /// </summary>
+    [Fact]
+    public async Task EarlierAiMarketResearchCardOmitsResearchSideAndPendingWhenIdle()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var latest = valuation.AddGuide(ValuationSource.AiMarketResearch, 12_500m, null, new DateOnly(2031, 5, 1));
+        var earlier = valuation.AddGuide(ValuationSource.AiMarketResearch, 11_900m, null, new DateOnly(2031, 4, 1));
+
+        static string CardOpeningTag(string html, Guid valuationId)
+        {
+            var hook = html.IndexOf($"data-valuation-card=\"{valuationId:D}\"", StringComparison.Ordinal);
+            Assert.True(hook >= 0, $"The Valuation section must render research card {valuationId:D}.");
+            var start = html.LastIndexOf("<div", hook, StringComparison.Ordinal);
+            return OpeningTag(html[start..]);
+        }
+
+        void AssertResearchCards(string html)
+        {
+            Assert.DoesNotContain("data-valuation-pending", html, StringComparison.Ordinal);
+            Assert.Equal(2, Regex.Count(html, "data-valuation-research-side=", RegexOptions.CultureInvariant));
+            Assert.Contains("data-valuation-research-side=\"ai\"", CardOpeningTag(html, latest.ValuationId), StringComparison.Ordinal);
+            Assert.DoesNotContain("data-valuation-research-side", CardOpeningTag(html, earlier.ValuationId), StringComparison.Ordinal);
+        }
+
+        AssertResearchCards(await ReadValuationAsync(store, valuation));
+
+        using var workspace = await EnterEngineerEditModeAsync(store, valuation.Register);
+        AssertResearchCards(await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"));
+    }
+
+    /// <summary>
     /// Typing a figure on the Manual side is the decision to use it
     /// (operator, 5 December 2026: "if the user enters a market research
     /// value here that goes in the engineers value (with any deductions or
@@ -2524,12 +2588,12 @@ public sealed partial class CaseValuationSectionWebTests
             automaticWork = madeFor;
         }
 
-        public CaseValuation AddGuide(ValuationSource source, decimal retail, decimal? trade)
+        public CaseValuation AddGuide(ValuationSource source, decimal retail, decimal? trade, DateOnly? guideMonth = null)
         {
             var valuation = new CaseValuation(
                 Guid.NewGuid(),
                 caseId,
-                new ValuationDetails(source, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), 42_000, retail, trade, new DateOnly(2031, 5, 1)),
+                new ValuationDetails(source, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), 42_000, retail, trade, guideMonth ?? new DateOnly(2031, 5, 1)),
                 Guid.NewGuid().ToString("D"),
                 RecordedAt.AddMinutes(guides.Count));
             guides.Add(valuation);

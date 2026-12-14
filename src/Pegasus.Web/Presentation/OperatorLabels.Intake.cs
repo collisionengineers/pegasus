@@ -422,15 +422,11 @@ public static partial class OperatorLabels
         public static string NotChanged(int count) => $"{count} not changed";
 
         // A classification correction's refusals, on the message record and for ticked rows alike.
-        public const string ChooseClassification = "Choose a valid classification.";
-        public const string ChooseCaseType = "Choose a valid case type.";
         public const string CorrectionReasonRequired = "Explain why this classification is being corrected.";
 
         // The correction's words: the bulk dialog's fields and the record's
         // Classification chips, which apply a correction at once.
         public const string Classification = "Type";
-        public const string ChooseClassificationOption = "Choose classification";
-        public const string ChooseCaseTypeOption = "Choose case type";
         public const string CorrectionReason = "Reason for correction";
         public const string SaveCorrection = "Save correction";
 

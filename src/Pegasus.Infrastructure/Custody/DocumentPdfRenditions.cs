@@ -119,7 +119,7 @@ internal sealed partial class CachedDocumentContentStore
     /// Box where the representation is takes no read-gate slot, because that
     /// call waits while Box makes it; the download takes one, with the same
     /// 429/5xx retry as every other managed read. A representation still being
-    /// made after <paramref name="wait"/> is a <see cref="TimeoutException"/>.
+    /// made after <paramref name="wait"/> is a <see cref="PdfRenderingPendingException"/>.
     /// </remarks>
     internal async Task<byte[]?> ReadPdfRepresentationAsync(
         ReadLogicalDocumentVersionRequest request,

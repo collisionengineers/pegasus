@@ -399,14 +399,12 @@ internal static partial class CaseWebTestSupport
         IAssignCaseTask,
         ICompleteCaseTask,
         ICancelCaseTask,
-        ILinkReportEvidence,
         IUnlinkReportEvidence
     {
         public List<CreateCaseTaskRequest> TaskCreations { get; } = [];
         public List<AssignCaseTaskRequest> TaskAssignments { get; } = [];
         public List<CompleteCaseTaskRequest> TaskCompletions { get; } = [];
         public List<CancelCaseTaskRequest> TaskCancellations { get; } = [];
-        public List<LinkReportEvidenceRequest> EvidenceLinks { get; } = [];
         public List<UnlinkReportEvidenceRequest> EvidenceUnlinks { get; } = [];
 
         Task<CaseTaskRecord> ICreateCaseTask.ExecuteAsync(
@@ -456,16 +454,6 @@ internal static partial class CaseWebTestSupport
             TaskCancellations.Add(request);
             ConsumeLease();
             return Task.FromResult(TaskRecord(request.TaskId, "task", null, CaseTaskState.Cancelled, request.ExpectedTaskVersion + 1));
-        }
-
-        Task<LinkReportEvidenceResult> ILinkReportEvidence.ExecuteAsync(
-            LinkReportEvidenceRequest request,
-            CancellationToken cancellationToken)
-        {
-            ThrowNextFailure();
-            EvidenceLinks.Add(request);
-            ConsumeLease();
-            return Task.FromResult(new LinkReportEvidenceResult(CreateWorkflow(), []));
         }
 
         Task<CaseWorkflowRecord> IUnlinkReportEvidence.ExecuteAsync(

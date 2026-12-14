@@ -46,6 +46,9 @@ pwsh ./scripts/Invoke-Release.ps1 -Execute -Version 1.1.0 -Route Destructive `
 
 .EXAMPLE
 pwsh ./scripts/Invoke-Release.ps1 -PromoteOnly -ApprovedReleaseSha <sha>
+
+.EXAMPLE
+pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance [-ReleaseId <guid>]
 #>
 [CmdletBinding(DefaultParameterSetName = 'Prepare')]
 param(
@@ -87,6 +90,14 @@ param(
     # Promote the exact SHA and stop: no build, no Azure write.
     [Parameter(Mandatory, ParameterSetName = 'PromoteOnly')]
     [switch] $PromoteOnly,
+
+    # Clear a leftover maintenance schedule row after an interrupted release and read back.
+    [Parameter(Mandatory, ParameterSetName = 'ClearMaintenance')]
+    [switch] $ClearMaintenance,
+
+    [Parameter(ParameterSetName = 'ClearMaintenance')]
+    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
+    [string] $ReleaseId,
 
     [Parameter(Mandatory, ParameterSetName = 'Execute')]
     [Parameter(Mandatory, ParameterSetName = 'PromoteOnly')]
@@ -133,6 +144,9 @@ $workerApp = 'pegasus-prod-worker-252ow37gij'
 $workerIdentity = 'pegasus-prod-worker-id-252ow37gij'
 $classifierApp = 'pegasus-prod-classifier-252ow37gij'
 $classifierIdentity = 'pegasus-prod-classifier-id-252ow37gij'
+# Engineering bound past EndsAt: matches ShutdownScheduleReader.SafetyCeilingMinutes
+# in src/Pegasus.Web/Maintenance/ShutdownScheduleReader.cs.
+$maintenanceSafetyCeilingMinutes = 60
 $keyVault = 'pegasusprodkv252ow37g'
 $webStack = 'DOTNETCORE|10.0'
 $gitHubRepository = 'collisionengineers/pegasus'
@@ -493,7 +507,7 @@ function Wait-ShutdownCountdown {
     $query = @"
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
-DELETE FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1 AND EndsAt <= SYSUTCDATETIME();
+DELETE FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1 AND DATEADD(minute, $maintenanceSafetyCeilingMinutes, EndsAt) <= SYSUTCDATETIME();
 IF EXISTS (SELECT 1 FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1)
     THROW 51000, 'A shutdown countdown is already scheduled.', 1;
 DECLARE @now datetime2 = SYSUTCDATETIME();
@@ -531,9 +545,53 @@ COMMIT;
     } while ($remaining -gt 0)
 }
 
+function Test-OwnMaintenanceScheduleActive {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    $rows = @(Invoke-ShutdownSql -Values $Values -Query "SELECT COUNT(*) AS Active FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId' AND EndsAt <= SYSUTCDATETIME() AND DATEADD(minute, $maintenanceSafetyCeilingMinutes, EndsAt) > SYSUTCDATETIME()")
+    return $rows.Count -eq 1 -and [int]$rows[0].Active -eq 1
+}
+
 function Clear-ShutdownCountdown {
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
-    Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
+    $lastError = ''
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        try {
+            Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
+            $remaining = @(Invoke-ShutdownSql -Values $Values -Query "SELECT ReleaseId FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+            if ($remaining.Count -eq 0) {
+                return
+            }
+            $lastError = "dbo.ShutdownSchedule Slot = 1 still holds ReleaseId $ReleaseId after delete."
+        }
+        catch {
+            $lastError = $_.Exception.Message
+        }
+        if ($attempt -lt 4) {
+            Write-Warning "Unable to clear dbo.ShutdownSchedule (attempt $attempt/4): $lastError; retrying."
+            if ($PollSeconds -gt 0) { Start-Sleep -Seconds ([Math]::Min(15, $PollSeconds * 3)) }
+        }
+    }
+    throw $lastError
+}
+
+function Clear-MaintenanceSchedule {
+    param([Parameter(Mandatory)][hashtable] $Values, [string] $ReleaseId = '')
+    foreach ($key in 'AZURE_SQL_SERVER_FQDN', 'AZURE_SQL_DATABASE_NAME') {
+        if ([string]::IsNullOrWhiteSpace($Values[$key])) { throw "azd environment is missing $key." }
+    }
+    $deleteQuery = if ([string]::IsNullOrWhiteSpace($ReleaseId)) {
+        'DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1'
+    }
+    else {
+        "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'"
+    }
+    Invoke-ShutdownSql -Values $Values -Query $deleteQuery | Out-Null
+    $remaining = @(Invoke-ShutdownSql -Values $Values -Query 'SELECT ReleaseId FROM dbo.ShutdownSchedule WHERE Slot = 1')
+    if ($remaining.Count -ne 0) {
+        $remainingId = [string]$remaining[0].ReleaseId
+        throw "Maintenance schedule was not cleared: dbo.ShutdownSchedule Slot = 1 still holds ReleaseId $remainingId."
+    }
+    Write-Host 'Maintenance schedule cleared and read back empty (dbo.ShutdownSchedule Slot = 1 has 0 rows).'
 }
 
 function Get-CandidateMigrationIdentity {
@@ -674,6 +732,16 @@ function Set-RecordValue {
     $script:record[$Key] = $Value
     if ($script:recordPath) {
         ConvertTo-Json -InputObject $script:record -Depth 2 | Set-Content -LiteralPath $script:recordPath -Encoding utf8NoBOM
+    }
+}
+
+function Remove-RecordValue {
+    param([Parameter(Mandatory)][string] $Key)
+    if ($script:record.Contains($Key)) {
+        $script:record.Remove($Key)
+        if ($script:recordPath) {
+            ConvertTo-Json -InputObject $script:record -Depth 2 | Set-Content -LiteralPath $script:recordPath -Encoding utf8NoBOM
+        }
     }
 }
 
@@ -1794,7 +1862,10 @@ function Write-Record {
     Write-Host ''
     Write-Host '| Observation | Value |'
     Write-Host '| --- | --- |'
-    foreach ($entry in $script:record.GetEnumerator()) { Write-Host "| $($entry.Key) | $($entry.Value) |" }
+    foreach ($entry in $script:record.GetEnumerator()) {
+        if ([string]$entry.Key -like '_*') { continue }
+        Write-Host "| $($entry.Key) | $($entry.Value) |"
+    }
     Write-Host '| Owed | <issues, or none> |'
 }
 
@@ -1815,6 +1886,15 @@ switch ($PSCmdlet.ParameterSetName) {
     'PromoteOnly' {
         Invoke-Promotion -Sha $ApprovedReleaseSha
         Write-Host 'Promotion only: no build, no Azure write. Record the promotion as one row in docs/operations-history.md; the release record in docs/operations.md stays.'
+    }
+    'ClearMaintenance' {
+        $account = Invoke-AzJson -Failure 'az account show failed.' -Arguments @('account', 'show', '--query', '{subscription:id,tenant:tenantId}')
+        if ([string]$account.subscription -ne $subscriptionId -or [string]$account.tenant -ne $tenantId) {
+            throw "The Azure CLI account is $($account.subscription)/$($account.tenant), not the fixed target."
+        }
+        $values = Get-AzdValues -Root $RepositoryRoot
+        Assert-AzdEnvironment -Values $values
+        Clear-MaintenanceSchedule -Values $values -ReleaseId $ReleaseId
     }
     'Execute' {
         $account = Invoke-AzJson -Failure 'az account show failed.' -Arguments @('account', 'show', '--query', '{subscription:id,tenant:tenantId}')
@@ -1898,8 +1978,15 @@ switch ($PSCmdlet.ParameterSetName) {
             }
         }
         $countdownId = [guid]::NewGuid()
-        $countdownValues = $null
+        $countdownValues = $executeValues
         $script:countdownAcquired = $false
+        $countdownCompleted = $false
+        $routeCompleted = $false
+        $maintenanceReleaseId = if ($script:record.Contains('_maintenanceReleaseId') -and
+            -not [string]::IsNullOrWhiteSpace([string]$script:record['_maintenanceReleaseId'])) {
+            [string]$script:record['_maintenanceReleaseId']
+        }
+        else { '' }
         try {
             # An interrupted deployment already stopped or activated needs recovery,
             # not another countdown against an unavailable or replaced Web.
@@ -1909,9 +1996,16 @@ switch ($PSCmdlet.ParameterSetName) {
             if ($SkipCountdown) {
                 if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'explicitly skipped' }
             }
+            elseif (-not [string]::IsNullOrWhiteSpace($maintenanceReleaseId) -and (Test-OwnMaintenanceScheduleActive -Values $countdownValues -ReleaseId ([guid]$maintenanceReleaseId))) {
+                $countdownCompleted = $true
+                Write-Host "Resuming under existing maintenance schedule $maintenanceReleaseId; no second countdown."
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'resumed under existing maintenance schedule; no second countdown' }
+            }
             elseif ([string]$siteBeforeRoute.state -ceq 'Running' -and -not $alreadyActivated) {
-                $countdownValues = $executeValues
                 Wait-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId
+                $countdownCompleted = $true
+                $maintenanceReleaseId = $countdownId.ToString()
+                Set-RecordValue '_maintenanceReleaseId' $maintenanceReleaseId
                 Set-RecordValue 'Shutdown notice' "$CountdownMinutes minute countdown completed"
             }
             else {
@@ -1923,11 +2017,37 @@ switch ($PSCmdlet.ParameterSetName) {
             else {
                 Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
             }
+            $routeCompleted = $true
         }
         finally {
-            if ($script:countdownAcquired) {
+            # Clear only on a pre-T=0 abort or right after Invoke-FullSmoke passes
+            # (including a resumed run whose id was persisted in release-record.json).
+            # On a failure after T=0, leave the row up so an unsmoked or broken site
+            # is not exposed until the lead resumes or runs -ClearMaintenance.
+            if ($script:countdownAcquired -and -not $countdownCompleted) {
                 try { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
-                catch { Write-Warning "Unable to clear the shutdown notice; it expires at its deadline. $($_.Exception.Message)" }
+                catch {
+                    Write-Warning "ACTION REQUIRED — run first: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $countdownId"
+                    Write-Warning "Unable to clear the aborted countdown ($countdownId); unless cleared, the Down for maintenance page will go up at the deadline for up to $maintenanceSafetyCeilingMinutes minutes on a healthy site. $($_.Exception.Message)"
+                }
+            }
+            elseif ($routeCompleted -and -not [string]::IsNullOrWhiteSpace($maintenanceReleaseId)) {
+                try {
+                    Clear-ShutdownCountdown -Values $countdownValues -ReleaseId ([guid]$maintenanceReleaseId)
+                    Remove-RecordValue '_maintenanceReleaseId'
+                    Set-RecordValue 'Maintenance clear' ("cleared at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
+                }
+                catch {
+                    $clearFailure = $_.Exception.Message
+                    Set-RecordValue 'Maintenance clear' "FAILED (ReleaseId $maintenanceReleaseId; page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end — run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId)"
+                    Write-Host "| Maintenance clear | $($script:record['Maintenance clear']) |"
+                    Write-Warning "ACTION REQUIRED — run first: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
+                    Write-Warning "Full smoke passed, but clearing dbo.ShutdownSchedule failed ($clearFailure). The Down for maintenance page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end. Promotion of main was NOT run."
+                    throw "Full smoke passed, but clearing the maintenance schedule ($maintenanceReleaseId) failed: $clearFailure. Run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
+                }
+            }
+            elseif (-not $routeCompleted -and ($countdownCompleted -or -not [string]::IsNullOrWhiteSpace($maintenanceReleaseId))) {
+                Write-Warning "Release stopped after the countdown; the Down for maintenance page remains active (ReleaseId $maintenanceReleaseId, automatic ceiling $maintenanceSafetyCeilingMinutes minutes past countdown end). Resume this release, or clear it once the site is verified healthy with: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
             }
         }
         # main records what is live: it moves only now, after the full smoke.

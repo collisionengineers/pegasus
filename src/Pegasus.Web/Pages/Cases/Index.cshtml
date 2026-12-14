@@ -154,7 +154,7 @@ else
                     <input type="hidden" name="tab" value="unassigned" />
                     <div class="chips" role="group" aria-label="Show">
                         <button id="queue-identified" type="submit" formaction="/Cases#queue-identified" name="show" value="identified" class="chip" aria-pressed="@(!Model.ShowingUnidentified ? "true" : "false")">Identified</button>
-                        <button id="queue-unidentified" type="submit" formaction="/Cases#queue-unidentified" name="show" value="unidentified" class="chip" aria-pressed="@(Model.ShowFilter == "unidentified" ? "true" : "false")">Unidentified</button>
+                        <button id="queue-unidentified" type="submit" formaction="/Cases#queue-unidentified" name="show" value="unidentified" class="chip" aria-pressed="@(Model.ShowFilter == "unidentified" ? "true" : "false")">Unidentified<span class="n">@Model.UnidentifiedCount</span></button>
                         <button id="queue-closed" type="submit" formaction="/Cases#queue-closed" name="show" value="closed" class="chip" aria-pressed="@(Model.ShowingClosed ? "true" : "false")">Closed items</button>
                     </div>
                 </form>

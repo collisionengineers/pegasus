@@ -403,6 +403,7 @@ builder.Services.AddHttpContextAccessor();
 // error page runs (ClientAbort), not logged as an unhandled exception.
 builder.Services.AddExceptionHandler<ClientAbortExceptionHandler>();
 builder.Services.AddScoped<Pegasus.Web.Presentation.IconSprite>();
+builder.Services.AddSingleton<ShutdownScheduleReader>();
 builder.Services
     .AddIdentity<PegasusIdentityUser, IdentityRole<Guid>>(options =>
     {
@@ -1459,6 +1460,14 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseAuthorization();
+app.Use((context, next) => MaintenanceGate.InvokeAsync(
+    context,
+    next,
+    context.RequestServices.GetRequiredService<ShutdownScheduleReader>(),
+    context.RequestServices.GetRequiredService<IWebHostEnvironment>(),
+    context.RequestServices.GetRequiredService<IConfiguration>(),
+    context.RequestServices.GetRequiredService<Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider>(),
+    IsMachineSurface));
 if (!documentCustodyEnabled)
 {
     app.Use(async (context, next) =>
@@ -1504,7 +1513,7 @@ app.MapGet("/diagnostics/version", () => Results.Ok(new
     sourceSha
 })).AllowAnonymous()
     .ShortCircuit();
-app.MapPost("/hooks/microsoft-graph/mail", GraphMailWebhook.HandleAsync)
+app.MapPost(GraphMailWebhook.Path, GraphMailWebhook.HandleAsync)
     .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024))
     .AllowAnonymous();
 app.MapGet(ShutdownStatus.Path, ShutdownStatus.ReadAsync).AllowAnonymous();
