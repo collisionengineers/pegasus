@@ -457,7 +457,7 @@ public sealed class LinkAndFileReadyMediaTests
             WhatsAppAssociationPosition? after, int maximum, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
-            IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             Task.FromResult(new WhatsAppMergePass(new HashSet<Guid>(), 0));
 
         public Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken) =>

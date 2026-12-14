@@ -594,7 +594,9 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
   paired standalone Audit); each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit
-  work's row, so a total counts each Case once.
+  work's row, so a total counts each Case once. **Notes** counts the
+  entries on the [Case's Notes tab](case-workspace.md#notes), including
+  notes read through from Vehicle images and Unidentified.
 - **N/A** means the column does not apply; blank means nothing is recorded
   yet. **Original firm** and **Original outcome** are the reviewed report's
   (the third-party assessor and original outcome on a standalone Audit's

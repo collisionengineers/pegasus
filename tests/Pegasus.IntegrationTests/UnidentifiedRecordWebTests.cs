@@ -469,7 +469,7 @@ public sealed class UnidentifiedRecordWebTests
         var zeroMarksHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-state=\"open\"", zeroMarksHtml, StringComparison.Ordinal);
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", zeroMarksHtml, StringComparison.Ordinal);
-        Assert.Contains("data-unidentified-chat-messages", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-messages>", zeroMarksHtml, StringComparison.Ordinal);
         var feed = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}?handler=WhatsAppTab");
         Assert.Contains("Photos are for AB12 CDE", feed, StringComparison.Ordinal);
         Assert.DoesNotContain("ZZ99 ZZZ", feed, StringComparison.Ordinal);

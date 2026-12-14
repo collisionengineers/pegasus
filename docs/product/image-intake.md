@@ -391,7 +391,10 @@ the tab through a refresh or a save. Without script all four sections show.
   neither the record version nor its place in the queue. It stays with its
   writer and time, separate from the customer's own note on a photo link.
   Merge, resolution and closure leave the notes visible without a form.
-  Reopening an Unidentified item restores Add note.
+  Reopening an Unidentified item restores Add note. Register images shows
+  the item's notes on the Vehicle images record too, with the Unidentified
+  reference linking back to the original. A [Case's Notes](case-workspace.md#notes)
+  reads through the completed merge or a direct link to the item.
 - **History** puts events and registration readings in one list in time
   order. Vehicle images reads the origin receipt alone. Unidentified reads
   the group's members in order, keeping that order for simultaneous
@@ -459,8 +462,10 @@ below find exactly one target. Otherwise staff decide.
   linking back to the record and a Summary of its source, even after the
   photographs have joined the Case's gallery. The known and suggested
   Principals stay visible there. Neither changes the Case's Principal.
-  The record's [notes](case-workspace.md#notes) appear in the Case's Notes
-  under the original writer and time. The linked e-mail appears in
+  Reversing the receipt link after a merge leaves the Image reference and
+  Summary on the Case that received the photographs. Its [Notes](case-workspace.md#notes)
+  include the record's notes and those of its original Unidentified item,
+  under each note's original writer and time. The linked e-mail appears in
   Correspondence. A chat's messages, including those on either side of the
   photographs, get [Case links](whatsapp.md#case-links) at merge.
 - **Empty fields.** A staff link that completes a merge fills a missing

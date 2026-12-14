@@ -270,6 +270,9 @@
     const seq = (Number(container.dataset.waSeq) || 0) + 1;
     container.dataset.waSeq = String(seq);
     container.dataset.waLoaded = 'loading';
+    // Without script the whole registration table remains readable. Once
+    // mounted, show only rows for a message page actually on screen.
+    showVisibleRegistrations(container);
     const leaseInput = document.querySelector('#case-edit-form [name="editLeaseToken"]');
     const headers = { 'X-Requested-With': 'fetch' };
     if (leaseInput && leaseInput.value) {

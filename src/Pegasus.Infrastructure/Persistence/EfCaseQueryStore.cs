@@ -865,18 +865,15 @@ public sealed class EfCaseQueryStore(
             {
                 item.Id, item.ActorSubjectId, item.ActorKind, item.ViaConnector, item.OccurredAtUtc,
                 item.Reason, item.BeforeVersion, item.AfterVersion,
-                ImageIntakeId = (Guid?)null, ImageIntakeReference = (string?)null
+                ImageIntakeId = (Guid?)null, UnidentifiedItemId = (Guid?)null, Reference = (string?)null
             })
-            .Concat(
-                from image in context.ImageIntakes
-                where image.MergedIntoCaseId == caseId
-                join entry in context.IntakeRecordNotes on (Guid?)image.Id equals entry.ImageIntakeId
-                select new
+            .Concat(EfIntakeRecordTimelineStore.OnCases(context, context.Cases.Where(row => row.Id == caseId).Select(row => row.Id))
+                .Select(source => new
                 {
-                    entry.Id, entry.ActorSubjectId, entry.ActorKind, entry.ViaConnector, entry.OccurredAtUtc,
-                    Reason = (string?)entry.Note, BeforeVersion = 0L, AfterVersion = 0L,
-                    entry.ImageIntakeId, ImageIntakeReference = (string?)image.ImageIntakeReference
-                });
+                    source.Note.Id, source.Note.ActorSubjectId, source.Note.ActorKind, source.Note.ViaConnector, source.Note.OccurredAtUtc,
+                    Reason = (string?)source.Note.Note, BeforeVersion = 0L, AfterVersion = 0L,
+                    source.Note.ImageIntakeId, source.Note.UnidentifiedItemId, Reference = (string?)source.Reference
+                }));
         var history = TimelineRows(context, caseId).Where(item => item.EventType != note);
         var totals = await context.Cases
             .AsNoTracking()
@@ -906,7 +903,9 @@ public sealed class EfCaseQueryStore(
                 EntryId = item.Id,
                 ViaConnector = item.ViaConnector,
                 ImageIntakeId = item.ImageIntakeId,
-                ImageIntakeReference = item.ImageIntakeReference
+                ImageIntakeReference = item.ImageIntakeId != null ? item.Reference : null,
+                UnidentifiedItemId = item.UnidentifiedItemId,
+                UnidentifiedReference = item.UnidentifiedItemId != null ? item.Reference : null
             })
             .ToArrayAsync(cancellationToken);
         return new(

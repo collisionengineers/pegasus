@@ -94,6 +94,24 @@ public sealed class WhatsAppCaseAssociationTests
     }
 
     [Fact]
+    public async Task MarkedMessagesReachTheMergePassButNeverAskForOrdinaryEvidence()
+    {
+        var first = new WhatsAppAssociationPosition(Now, Guid.NewGuid(), Marked: true);
+        var recent = new WhatsAppAssociationPosition(Now.AddMinutes(1), Guid.NewGuid(), Marked: true);
+        var store = new RecordingStore();
+        store.RecentPages.Enqueue([recent]);
+        store.Pages.Enqueue([first, recent]);
+        var cursor = new WhatsAppAssociationSweepCursor();
+        var sweep = new AssociateRetainedWhatsAppWithCase(store, cursor, new FixedTimeProvider(Now));
+
+        Assert.Equal(new WhatsAppAssociationSummary(2, 0), await sweep.ExecuteAsync(2, CancellationToken.None));
+
+        Assert.Equal([recent, first], store.MergeReads);
+        Assert.Empty(store.ReadOrder);
+        Assert.Equal(recent, cursor.After);
+    }
+
+    [Fact]
     public async Task NewlyRetainedMessagesRunInTimeOrderAheadOfTheOldestQueueWithoutReadingAnyMessageTwice()
     {
         var old = new WhatsAppAssociationPosition(Now.AddHours(-2), Guid.NewGuid());
@@ -216,6 +234,7 @@ public sealed class WhatsAppCaseAssociationTests
         public List<DateTimeOffset?> Sinces { get; } = [];
         public List<WhatsAppAssociationPosition?> Afters { get; } = [];
         public List<Guid> ReadOrder { get; } = [];
+        public List<WhatsAppAssociationPosition> MergeReads { get; } = [];
         public Dictionary<Guid, WhatsAppAssociationEvidence> Evidence { get; } = new();
         public List<Guid> Linked { get; } = [];
         public WhatsAppManualCaseLink? ManualLink { get; private set; }
@@ -240,8 +259,11 @@ public sealed class WhatsAppCaseAssociationTests
         }
 
         public Task<WhatsAppMergePass> LinkMergedCorrespondenceAsync(
-            IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-            Task.FromResult(new WhatsAppMergePass(new HashSet<Guid>(), 0));
+            IReadOnlyList<WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            MergeReads.AddRange(positions);
+            return Task.FromResult(new WhatsAppMergePass(new HashSet<Guid>(), 0));
+        }
 
         public Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken)
         {

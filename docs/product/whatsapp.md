@@ -214,11 +214,14 @@ past retention with it and the system never links it again.
   where it stopped, starting again after the last page. A message sent
   inside the interval qualifies even when retained later. This also links
   the still-retained correspondence of records merged before this rule
-  applied. Expired text is gone.
+  applied. Only a completed merge can give a marked message an automatic
+  link. Expired text is gone.
 - A completed merge takes precedence over text, quotation and sibling
   matches. A photograph follows its own merge. Where the surrounding
   message has no link and two completed merges would put it on different
-  Cases, staff decide. An archived Case takes no link.
+  Cases, staff decide. An archived Case still counts in this comparison
+  but takes no new link. A direct receipt link from Unidentified does
+  not complete a Vehicle images merge or link its surrounding chat.
 - **Other automatic links** require an undecided message. Pegasus looks
   for non-archived Cases (including Triage) linked to a quoted message,
   linked to a message of the same album or from the same sender within 75
@@ -603,7 +606,8 @@ from the contact of the chats its messages stand linked from.
   replies, reactions and receipts. Opening the tab loads the latest page,
   then earlier messages as on the Case. With no reader configured or no
   surviving first message to identify the chat, the record shows a failed
-  read. The record offers no Case actions. On the Case the links count
+  read and omits the unknown count. The record offers no Case actions.
+  On the Case the links count
   under **Files › WhatsApp** and the usual File to Case, Record chase,
   Open query and Unlink rules apply. Linking a message alone puts no
   picture in Images.
@@ -618,7 +622,9 @@ from the contact of the chats its messages stand linked from.
   fifteen minutes after its last message, and the messages naming them, to
   offer a plate-first prefill for **Register images**: a prefill only, since
   a registration named in neighbouring messages never registers a burst or
-  links a message by itself, and staff confirm it. The intake tools the
+  links a message by itself, and staff confirm it. The table follows the
+  page of messages on screen. Without script it lists all the messages
+  naming a registration within the same interval. The intake tools the
   Automation reads carry the same only for a client that also holds the
   WhatsApp scope. When a Vehicle images record made from a chat completes a
   merge into a Case, its confirmed Repairer or Claim Source contact's address

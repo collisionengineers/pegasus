@@ -511,11 +511,14 @@ else uses it: no report prints it and no workflow depends on it.
   entry, report downloads and previews included), each with its count. The
   note box sits above the tabs, needs no session, is offered unless
   archived, and the section opens on Notes. A chase reads back on History.
-- Notes also includes the notes on every Vehicle images record merged
-  into the Case. Each keeps its writer, time and text. The Image reference
-  opens the source record at Notes. The Case reads these entries alongside
-  its own before counting and paging. No note is copied. Only a Case's own
-  notes can be pinned.
+- Notes includes entries from every Vehicle images record merged into
+  the Case and the Unidentified item each came from. An Unidentified
+  item linked straight to the Case contributes its notes while that link
+  stands. Each note keeps its writer, time and text. The Image or
+  Unidentified reference opens its source at Notes. The Case reads the
+  originals alongside its own entries before counting and paging. A group
+  with several receipts contributes each note once. No note is copied.
+  Only a Case's own notes can be pinned.
 - Newest first, a heading per day, each entry's time, actor and words. A
   reason equal to its label is printed once; no label is rewritten. An entry
   by the Automation Actor carries the AI tag; actor names are unchanged.

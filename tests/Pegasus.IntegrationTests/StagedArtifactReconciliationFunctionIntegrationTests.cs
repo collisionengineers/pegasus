@@ -584,7 +584,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition>>([]);
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppMergePass> LinkMergedCorrespondenceAsync(
-            IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppAssociationPosition> positions, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppAssociationEvidence?> ReadEvidenceAsync(
