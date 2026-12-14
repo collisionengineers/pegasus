@@ -653,8 +653,10 @@ public sealed class StaffCorrespondenceWebTests
         Assert.False(Assert.Single(send.Commands).TidiesCaseCorrespondence);
     }
 
-    [Fact]
-    public async Task SelectingTheWrongCaseAndThenTheInstructionCaseRestoresTheRejectionTick()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectingTheWrongCaseAndThenTheInstructionCaseKeepsTheChoice(bool ticked)
     {
         var send = new RecordingStaffMailSend();
         using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
@@ -670,7 +672,7 @@ public sealed class StaffCorrespondenceWebTests
         var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
         form["compose"] = "reply";
         form["template"] = "CaseRejection";
-        form["DeleteCaseCorrespondence"] = "true";
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
         form["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, otherCaseId)).Summary.Reference;
         using var wrong = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(form));
         var wrongHtml = await wrong.Content.ReadAsStringAsync();
@@ -679,12 +681,40 @@ public sealed class StaffCorrespondenceWebTests
         var retry = RetainedReplyForm(wrongHtml, InputValue(wrongHtml, "CorrespondenceOperationKey"), "Rejection reply.");
         retry["compose"] = "reply";
         retry["template"] = InputValue(wrongHtml, "template");
+        retry["DeleteCaseCorrespondence"] = InputValue(wrongHtml, "DeleteCaseCorrespondence");
         retry["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, caseId)).Summary.Reference;
         using var right = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(retry));
         var rightHtml = await right.Content.ReadAsStringAsync();
         var tick = Regex.Match(rightHtml, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
         Assert.True(tick.Success);
-        Assert.Contains("checked", tick.Value, StringComparison.Ordinal);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectingTheInstructionCaseKeepsTheRejectionTickChoice(bool ticked)
+    {
+        var send = new RecordingStaffMailSend();
+        using var root = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(root, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(root, caseId);
+        await MakeInstructionEmailAsync(root, caseId, instruction.ReceiptId);
+        using var factory = Configure(root, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{instruction.MessageId:D}?compose=reply&template=CaseRejection");
+        var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
+        form["compose"] = "reply";
+        form["template"] = "CaseRejection";
+        if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        form["SelectedCorrespondenceCaseReference"] = (await CaseHeaderAsync(factory, caseId)).Summary.Reference;
+        using var selected = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=SelectCorrespondenceCase", new FormUrlEncodedContent(form));
+        var selectedHtml = await selected.Content.ReadAsStringAsync();
+        var tick = Regex.Match(selectedHtml, "<input[^>]*data-delete-case-correspondence[^>]*>", RegexOptions.CultureInvariant);
+        Assert.True(tick.Success);
+        Assert.Equal(ticked, tick.Value.Contains("checked", StringComparison.Ordinal));
     }
 
     [Theory]

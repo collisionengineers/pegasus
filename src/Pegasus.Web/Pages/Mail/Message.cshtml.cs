@@ -1091,10 +1091,6 @@ public sealed class MessageModel(
         ModelState.Remove(nameof(ExpectedCorrespondenceCaseVersion));
         FixedCorrespondenceCaseReference = CorrespondenceCase.Summary.Reference;
         ExpectedCorrespondenceCaseVersion = CorrespondenceCase.Workflow.Version;
-        if (IsRejectionInstructionReply && !Request.Form.ContainsKey(nameof(DeleteCaseCorrespondence)))
-        {
-            DeleteCaseCorrespondence = true;
-        }
         return result;
     }
 

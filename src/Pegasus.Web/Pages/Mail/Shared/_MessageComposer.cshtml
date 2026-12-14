@@ -81,6 +81,10 @@
         {
             <label class="choice"><input type="checkbox" name="DeleteCaseCorrespondence" value="true" checked="@(Model.IsRejectionInstructionReply && Model.DeleteCaseCorrespondence)" data-delete-case-correspondence /><span>@OperatorLabels.StaffMail.DeleteCaseCorrespondence</span></label>
         }
+        else if (Model.Template == "CaseRejection" && Model.CorrespondenceMode == "reply")
+        {
+            <input type="hidden" name="DeleteCaseCorrespondence" value="@Model.DeleteCaseCorrespondence.ToString().ToLowerInvariant()" />
+        }
     </text>;
     var routeValues = new
     {
