@@ -545,6 +545,7 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveCaseFolderAsync(
         string folderId,
         string caseFolderName,
+        string? recordedCaseFolderId,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
@@ -558,6 +559,7 @@ internal sealed partial class BoxContentClient(
                 null,
                 cancellationToken);
             if (response.StatusCode == HttpStatusCode.NotFound
+                && string.Equals(folderId, recordedCaseFolderId, StringComparison.Ordinal)
                 && await ApprovedRootReadableAsync(cancellationToken))
             {
                 throw new CaseFolderMissingException(folderId);
@@ -571,7 +573,8 @@ internal sealed partial class BoxContentClient(
             }
             if (IsTrashed(document.RootElement))
             {
-                if (await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(folderId);
+                if (string.Equals(folderId, recordedCaseFolderId, StringComparison.Ordinal)
+                    && await ApprovedRootReadableAsync(cancellationToken)) throw new CaseFolderMissingException(folderId);
                 throw new UnauthorizedAccessException("A Box custody object is in trash.");
             }
             if (!string.Equals(folder.Name, caseFolderName, StringComparison.Ordinal))
@@ -625,8 +628,8 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveFolderAsync(
         string folderId,
         bool classifyConfiguredHoldingFolderNotFound = false,
-        CancellationToken cancellationToken = default,
-        string? recordedCaseFolderId = null)
+        string? recordedCaseFolderId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
         await WalkToRootAsync(
@@ -635,8 +638,8 @@ internal sealed partial class BoxContentClient(
             captureItem: false,
             provedAncestor: null,
             classifyInitialFolderIdentity404: classifyConfiguredHoldingFolderNotFound,
-            cancellationToken: cancellationToken,
-            recordedCaseFolderId: recordedCaseFolderId);
+            recordedCaseFolderId: recordedCaseFolderId,
+            cancellationToken: cancellationToken);
         return new ProvedFolder(folderId);
     }
 
@@ -2102,8 +2105,8 @@ internal sealed partial class BoxContentClient(
         bool captureItem,
         ProvedFolder? provedAncestor,
         bool classifyInitialFolderIdentity404 = false,
-        CancellationToken cancellationToken = default,
-        string? recordedCaseFolderId = null)
+        string? recordedCaseFolderId = null,
+        CancellationToken cancellationToken = default)
     {
         if (itemId.Equals(options.RootFolderId, StringComparison.Ordinal))
         {
@@ -2522,7 +2525,7 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken)
             ?? throw new InvalidOperationException("The case custody root has not been created.");
         var root = new CaseCustodyRoot(caseId, folder.Id, caseReference);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, cancellationToken: cancellationToken);
         return root;
     }
 
@@ -2537,7 +2540,7 @@ internal sealed partial class BoxCaseCustody(
         CancellationToken cancellationToken)
     {
         var root = new CaseCustodyRoot(caseId, remoteId, caseReference);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, recordedCaseFolderId: remoteId, cancellationToken: cancellationToken);
         return root;
     }
 
@@ -2704,7 +2707,7 @@ internal sealed partial class BoxCaseCustody(
         // The fold proves its image folder once, here, and that proof dies
         // with the call. The Case folder's proof is the one this adapter
         // already keeps for the root object. Every move relies on both.
-        var caseProof = await ProveRootAsync(caseRoot, cancellationToken);
+        var caseProof = await ProveRootAsync(caseRoot, cancellationToken: cancellationToken);
         var imageProof = await client.ProveFolderAsync(imageRoot.RemoteId, cancellationToken: cancellationToken);
 
         // Flat, like everything else in the case folder (operator direction,
@@ -2798,7 +2801,7 @@ internal sealed partial class BoxCaseCustody(
         ArgumentNullException.ThrowIfNull(root);
         ArgumentException.ThrowIfNullOrWhiteSpace(auditReference);
         ValidateOperation(operationKey);
-        await ProveRootAsync(root, cancellationToken);
+        await ProveRootAsync(root, cancellationToken: cancellationToken);
         var folder = await GetOrCreateOwnedFolderAsync(
             root.RemoteId,
             CustodyNames.SafeName(auditReference),
@@ -2817,14 +2820,15 @@ internal sealed partial class BoxCaseCustody(
     /// </summary>
     private async Task<BoxContentClient.ProvedFolder> ProveRootAsync(
         CaseCustodyRoot root,
-        CancellationToken cancellationToken)
+        string? recordedCaseFolderId = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(root);
         ValidateCase(root.CaseId, root.Reference);
         var proof = provedRoots.GetValue(
             root,
             held => new(() => client.ProveCaseFolderAsync(
-                held.RemoteId, CaseFolderName(held.Reference), cancellationToken)));
+                held.RemoteId, CaseFolderName(held.Reference), recordedCaseFolderId, cancellationToken)));
         try
         {
             return await proof.Value;
@@ -2861,7 +2865,7 @@ internal sealed partial class BoxCaseCustody(
         CustodyEffectLeaseGuard? leaseGuard,
         CancellationToken cancellationToken)
     {
-        var folder = await ProveRootAsync(root, cancellationToken);
+        var folder = await ProveRootAsync(root, cancellationToken: cancellationToken);
         var (content, actualHash) = await ReadVerifiedSourceAsync(source, cancellationToken);
         var attempt = 0;
         var file = (await BoxDocumentContentStore.RetryTransientAsync(

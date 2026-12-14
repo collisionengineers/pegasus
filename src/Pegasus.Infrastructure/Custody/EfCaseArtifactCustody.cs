@@ -327,11 +327,13 @@ internal sealed partial class EfCaseArtifactCustody(
                 existing.version.MediaType, existing.version.BoxFileId, existing.version.BoxVersionId);
             try
             {
-                await BoxDocumentContentStore.ReadGatedWithRetryAsync(async token =>
+                var result = await BoxDocumentContentStore.ReadGatedWithRetryAsync(async token =>
                 {
                     content.Position = 0;
                     return await boxStore.StoreVersionAsync(address, content, request.ContentLength, request.Sha256, token);
                 }, cancellationToken);
+                if (result.Disposition == DocumentContentWriteDisposition.Deferred)
+                    throw new IntakeDependencyUnavailableException("The Case artifact content store is unavailable.");
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {

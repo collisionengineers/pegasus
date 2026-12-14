@@ -326,6 +326,76 @@ public sealed class ProductionBoxCustodyTests
     }
 
     [Fact]
+    public async Task VehicleImagesFolder404RetainsItsDependencyFailureAndRetry()
+    {
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+            ? Json("""{"id":"405543781910","type":"folder","trashed_at":null}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        var custody = Create(handler);
+        var bytes = Encoding.UTF8.GetBytes("image");
+        var source = new IntakeSourceCustodyReference(Guid.NewGuid(), "image.jpg", "image/jpeg", Sha256(bytes), "source", bytes.Length);
+        var root = new CaseCustodyRoot(Guid.NewGuid(), "images-folder", "AB12CDE-01");
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            custody.RetainAcceptedIntakeSourceAsync(root, source, "retain-images", default));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+        var code = EfQueuedCustodyProcessor.GetFailureCode(error);
+        Assert.Equal("custody_dependency_failure", code);
+        Assert.Equal(TimeSpan.FromMinutes(1), ImageCustodyRetryPolicy.NextAttemptDelay(1, code));
+        Assert.Single(handler.Uris);
+    }
+
+    [Fact]
+    public async Task MissingDocumentFolderDefersAndCreatesOneHold()
+    {
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+            ? Json("""{"id":"405543781910","type":"folder","trashed_at":null}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await CaseArtifactCustodyRecoveryTests.SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var hold = new EfCaseFolderHold(factory, () => Create(handler), TimeProvider.System, NullLogger<EfCaseFolderHold>.Instance);
+        var documents = new BoxDocumentContentStore(CreateClient(handler), hold);
+        var bytes = Encoding.UTF8.GetBytes("evidence");
+        var address = Address(caseId, "case-root", 2, 1, "evidence.pdf");
+        var result = await documents.StoreVersionAsync(address, bytes, Sha256(bytes), default);
+        Assert.Equal(DocumentContentWriteDisposition.Deferred, result.Disposition);
+        var again = await documents.StoreVersionAsync(address, bytes, Sha256(bytes), default);
+        Assert.Equal(DocumentContentWriteDisposition.Deferred, again.Disposition);
+        await using var db = await database.CreateContextAsync();
+        Assert.Single(await db.ExternalWorkItems.Where(item => item.OperationKey == EfCaseFolderHold.OperationKey(caseId)).ToListAsync());
+        Assert.Equal(2, handler.Uris.Count);
+    }
+
+    [Fact]
+    public async Task RecheckUsesRealFolderProofAndAcceptsTheRestoredFolderWithANewName()
+    {
+        var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/2.0/folders/case-root" => Json("""{"id":"case-root","name":"RENAMED","type":"folder","parent":{"id":"405543781910"},"trashed_at":null}"""),
+            _ => throw new InvalidOperationException(request.RequestUri.AbsoluteUri)
+        });
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await CaseArtifactCustodyRecoveryTests.SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var client = CreateClient(handler);
+        var hold = new EfCaseFolderHold(factory, () => Create(handler), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance, proveFolder: async (folder, token) =>
+            {
+                await client.ProveFolderAsync(folder, cancellationToken: token);
+            });
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        await using var db = await database.CreateContextAsync();
+        var work = await db.ExternalWorkItems.SingleAsync(item => item.OperationKey == EfCaseFolderHold.OperationKey(caseId));
+        work.DueAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+        await hold.ExecuteAsync(work.Id, default);
+        Assert.False(await hold.IsHeldAsync(caseId, default));
+        Assert.Single(handler.Uris);
+    }
+
+    [Fact]
     public async Task FolderWalkUsesTheExistingCaseReadAndOneRootReadForMissingProof()
     {
         var handler = new DelegateHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
@@ -333,7 +403,7 @@ public sealed class ProductionBoxCustodyTests
             : new HttpResponseMessage(HttpStatusCode.NotFound));
         var client = CreateClient(handler);
         var missing = await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
-            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+            client.ProveFolderAsync("case-folder", recordedCaseFolderId: "case-folder", cancellationToken: default));
         Assert.Equal("case-folder", missing.FolderId);
         Assert.Equal(2, handler.Uris.Count);
     }
@@ -344,7 +414,7 @@ public sealed class ProductionBoxCustodyTests
         var handler = new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
         var client = CreateClient(handler);
         var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            client.ProveFolderAsync("child-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+            client.ProveFolderAsync("child-folder", recordedCaseFolderId: "case-folder", cancellationToken: default));
         Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
         Assert.Single(handler.Uris);
     }
@@ -360,7 +430,7 @@ public sealed class ProductionBoxCustodyTests
                 ? rootStatus : HttpStatusCode.NotFound));
         var client = CreateClient(handler);
         var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+            client.ProveFolderAsync("case-folder", recordedCaseFolderId: "case-folder", cancellationToken: default));
         Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
     }
 
@@ -372,7 +442,7 @@ public sealed class ProductionBoxCustodyTests
                 ? throw new TaskCanceledException("root timeout") : new HttpResponseMessage(HttpStatusCode.NotFound));
         var client = CreateClient(handler);
         var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            client.ProveFolderAsync("case-folder", cancellationToken: default, recordedCaseFolderId: "case-folder"));
+            client.ProveFolderAsync("case-folder", recordedCaseFolderId: "case-folder", cancellationToken: default));
         Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
     }
 
@@ -572,7 +642,7 @@ public sealed class ProductionBoxCustodyTests
         var source = new IntakeSourceCustodyReference(
             Guid.NewGuid(), "instruction.eml", "message/rfc822", Sha256(bytes), "source-key", bytes.Length);
 
-        await Assert.ThrowsAsync<CaseFolderMissingException>(() =>
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             custody.RetainAcceptedIntakeSourceAsync(root, source, "retain-operation", default));
         current = "restored";
         var retained = await custody.RetainAcceptedIntakeSourceAsync(root, source, "retain-operation", default);
@@ -2134,7 +2204,7 @@ public sealed class ProductionBoxCustodyTests
         artifactStore ?? new EmptyArtifactStore(),
         CreateClient(handler));
 
-    private static BoxContentClient CreateClient(DelegateHandler handler) => new(
+    internal static BoxContentClient CreateClient(DelegateHandler handler) => new(
         BoxCustodyOptions.Create(
             "https://api.box.com/2.0/",
             "https://upload.box.com/api/2.0/",
@@ -2260,7 +2330,7 @@ public sealed class ProductionBoxCustodyTests
             Task.FromResult<ReadOnlyMemory<byte>?>(content);
     }
 
-    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    internal sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         public List<HttpMethod> Methods { get; } = [];
         public List<Uri> Uris { get; } = [];

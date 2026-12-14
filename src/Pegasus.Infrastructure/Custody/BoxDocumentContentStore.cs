@@ -88,20 +88,20 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
     internal async Task<BoxContentClient.ProvedFolder> ProveFolderAsync(
         string folderId,
         bool configuredHoldingFolder = false,
-        CancellationToken cancellationToken = default,
-        string? recordedCaseFolderId = null)
+        string? recordedCaseFolderId = null,
+        CancellationToken cancellationToken = default)
     {
         var proofs = batchProofs.Value;
         if (proofs is null)
         {
             return await client.ProveFolderAsync(
-                folderId, configuredHoldingFolder, cancellationToken, recordedCaseFolderId);
+                folderId, configuredHoldingFolder, recordedCaseFolderId, cancellationToken);
         }
         var key = new FolderProofKey(folderId, configuredHoldingFolder);
         var proof = proofs.GetOrAdd(
             key,
             id => new Lazy<Task<BoxContentClient.ProvedFolder>>(
-                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, cancellationToken, recordedCaseFolderId)));
+                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, recordedCaseFolderId, cancellationToken)));
         try
         {
             return await proof.Value;
@@ -318,7 +318,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
         BoxContentClient.ProvedFolder folder;
         try
         {
-            folder = await ProveFolderAsync(caseFolder, cancellationToken: cancellationToken, recordedCaseFolderId: recordedRoot);
+            folder = await ProveFolderAsync(caseFolder, recordedCaseFolderId: recordedRoot, cancellationToken: cancellationToken);
         }
         catch (CaseFolderMissingException exception) when (caseFolderHold is not null)
         {

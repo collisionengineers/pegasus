@@ -1516,6 +1516,42 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Fact]
+    public async Task HeldCaseDoesNotVerifyOrCompleteAConfirmedAssociatedReplay()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var bytes = "associated evidence"u8.ToArray();
+        var request = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, bytes);
+        var receiptId = request.IntakeReceiptId!.Value;
+        var assetId = Guid.ParseExact(request.OccurrenceIdentity, "N");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new MemoryArtifactStore();
+        var initial = new EfCaseArtifactCustody(factory, new IdentifiedContentStore(), artifacts, TimeProvider.System);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, (await initial.RetainAsync(request, default)).Disposition);
+        var preparation = await new EfIntakeMutationStore(factory).PrepareAsync(
+            new(receiptId, caseId, [assetId], false, AssociationVersion: 1), default);
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
+        var handler = new ProductionBoxCustodyTests.DelegateHandler(_ => throw new InvalidOperationException("Box must not be read while held."));
+        var client = ProductionBoxCustodyTests.CreateClient(handler);
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        var replay = new EfCaseArtifactCustody(factory, new BoxDocumentContentStore(client, hold), artifacts, TimeProvider.System);
+        await Assert.ThrowsAsync<IntakeDependencyUnavailableException>(() => replay.RetainAsync(request with
+        {
+            ExpectedAssociationVersion = 1,
+            CompletionProofs = [],
+            Content = new MemoryStream(bytes, writable: false)
+        }, default));
+        Assert.Empty(handler.Uris);
+        await using var db = await database.CreateContextAsync();
+        var verified = AutomaticCaseEvidencePromotionOperationKey.Verified(receiptId, 1, assetId);
+        var completed = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, 1);
+        Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == verified || item.OperationKey == completed));
+    }
+
+    [Fact]
     public async Task ANewAssociationGenerationKeepsTheEarlierPlanAndCompletesItsOwnPlan()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
