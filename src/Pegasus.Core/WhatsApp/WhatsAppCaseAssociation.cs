@@ -148,6 +148,9 @@ public sealed class WhatsAppAssociationSweepCursor
     public DateTimeOffset? LastRunUtc { get; set; }
 }
 
+/// <param name="Read">Distinct unrevoked, never-linked messages read across the two pages,
+/// including marks checked for completed merges.</param>
+/// <param name="Linked">New standing links made on this pass.</param>
 public sealed record WhatsAppAssociationSummary(int Read, int Linked);
 
 /// <summary>Messages settled by the batch, including marks and unresolved overlaps that cannot use ordinary signals.</summary>

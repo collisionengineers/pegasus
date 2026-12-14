@@ -238,7 +238,17 @@ public sealed class AutomationImageIntakeIngressTests
             Assert.Equal("The images belong to no instruction.", detail.GetProperty("closureReason").GetString());
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_edit_end", new
+        using (var renewal = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_edit_renew", new
+        {
+            recordKind = "ImageIntake",
+            recordId = imageIntakeId,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:image-renew-after-close"
+        })))
+        {
+            _ = await ReadErrorTextAsync(renewal);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_edit_end", new
         {
             recordKind = "ImageIntake",
             recordId = imageIntakeId,
@@ -275,8 +285,13 @@ public sealed class AutomationImageIntakeIngressTests
             [StaffRole.Administrator]);
         await services.GetRequiredService<AddIntakeRecordNote>().ExecuteAsync(
             new(IntakeRecord.VehicleImages(imageIntakeId), actor, "early", "Before the outcome."), none);
+        // A malformed token after closure and a real staff token left open
+        // across a system merge must both give the ordinary refusal.
+        var staleToken = Guid.NewGuid().ToString("N");
         if (merged)
         {
+            staleToken = (await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+                new(EditScopeKind.ImageIntake, imageIntakeId, version, actor, "edit-before-merge"), none)).Token;
             var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(host, staff, "XY34 ZZZ", "MCP-OUTCOME");
             var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, actor, "outcome-lease");
             await services.GetRequiredService<ILinkIntake>().ExecuteAsync(new(
@@ -311,7 +326,7 @@ public sealed class AutomationImageIntakeIngressTests
                     ["__RequestVerificationToken"] = antiforgery,
                     ["operationKey"] = Guid.NewGuid().ToString("N"),
                     ["principalId"] = principalId.ToString("D"),
-                    ["editLeaseToken"] = Guid.NewGuid().ToString("N"),
+                    ["editLeaseToken"] = staleToken,
                     ["expectedVersion"] = expectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     ["registration"] = "AB12CDE",
                     ["reason"] = "Not ours.",
@@ -322,7 +337,7 @@ public sealed class AutomationImageIntakeIngressTests
             };
             post.Headers.Add("X-Requested-With", "fetch");
             using var refused = await staff.SendAsync(post);
-            Assert.Equal(status, refused.StatusCode);
+            Assert.Equal((handler, status), (handler, refused.StatusCode));
             var response = await refused.Content.ReadAsStringAsync();
             if (handler == "RequestEdit")
             {

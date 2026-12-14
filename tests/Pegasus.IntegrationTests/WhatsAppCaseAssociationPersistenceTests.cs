@@ -501,6 +501,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             new EfImageIntakeStore(Factory(database, reads), time).MergeAsync(one, token),
             new EfImageIntakeStore(Factory(database), time).MergeAsync(two, token));
 
+        Assert.True(reads.Locks > 0);
+        Assert.Equal(IsolationLevel.Serializable, reads.LockIsolation);
         Assert.Equal(first, Assert.Single(await LinksOfAsync(database, "one")).CaseId);
         Assert.Equal(first, Assert.Single(await LinksOfAsync(database, "text")).CaseId);
         Assert.Equal(second, Assert.Single(await LinksOfAsync(database, "two")).CaseId);
@@ -693,9 +695,10 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(Staff.SubjectId.ToString(), await database.ScalarAsync<string>(
             $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{ids[1]:D}' AND UnlinkedAtUtc IS NULL"));
 
-        // The rule's own link still takes the message its evidence names (the stale, hidden and Triage-target ones it
-        // tries and leaves), and steps over the one already linked.
-        Assert.Equal(new WhatsAppAssociationSummary(4, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // Four undecided messages and one mark are read for completed merges.
+        // Only the undecided messages can take an ordinary rule link.
+        Assert.Equal(new WhatsAppAssociationSummary(5, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Empty(await LinksOfAsync(database, "decided"));
         Assert.Equal(anotherRulesCase, Assert.Single(await LinksOfAsync(database, "elsewhere")).CaseId);
         Assert.Single(await LinksOfAsync(database, "same"));
 
@@ -830,8 +833,11 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             await database.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_marked' AND CorrelationId = N'eligible-2'"));
 
-        // The rule takes the message it names, as the mark left it for it; the others it leaves.
-        Assert.Equal(new WhatsAppAssociationSummary(7, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // Seven undecided messages and both marks are read once. No completed
+        // merge covers them, so neither mark can get an automatic link.
+        Assert.Equal(new WhatsAppAssociationSummary(9, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Empty(await LinksOfAsync(database, "chatter"));
+        Assert.Empty(await LinksOfAsync(database, "decided"));
         Assert.Equal(rulesCase, Assert.Single(await LinksOfAsync(database, "rule")).CaseId);
 
         // Once the work item has failed for good, nothing more can come of the receipt: the photograph is offered and marked.
@@ -1175,8 +1181,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             CancellationToken cancellationToken = default)
         {
             var text = command.CommandText;
-            if (text.Contains("[RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK)", StringComparison.Ordinal))
+            if (text.Contains("[RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK", StringComparison.Ordinal))
             {
+                Assert.Contains("FORCESEEK", text, StringComparison.Ordinal);
                 Locks++;
                 LockIsolation = command.Transaction?.IsolationLevel;
                 if (Locks == 1 && beforeFirstLock is not null)
@@ -1187,6 +1194,11 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
                 {
                     throw new DbUpdateConcurrencyException("Lost the first merge race.");
                 }
+            }
+            else if (beforeFirstLock is not null && Locks == 0
+                && command.Transaction?.IsolationLevel == IsolationLevel.Serializable)
+            {
+                Assert.Fail("The merge took another serializable read before locking the chat.");
             }
             else if (text.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal))
             {

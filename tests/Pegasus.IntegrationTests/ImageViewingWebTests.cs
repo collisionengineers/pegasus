@@ -101,12 +101,6 @@ public sealed class ImageViewingWebTests
             recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
-        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory,
-            client,
-            "AB12 CDE",
-            "GALLERY-01");
-
         var upload = await IntakeWebDriver.UploadAndProcessAsync(
             factory,
             client,
@@ -123,33 +117,7 @@ public sealed class ImageViewingWebTests
         var queries = scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>();
         var detail = await queries.GetByOriginReceiptAsync(receiptId, CancellationToken.None);
         Assert.NotNull(detail);
-        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
-            .GetAsync(receiptId, CancellationToken.None);
-        var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
-            .GetAsync(caseId, CancellationToken.None);
-        Assert.NotNull(receipt);
-        Assert.NotNull(workflow);
-
-        var fields = new Dictionary<string, string>
-        {
-            ["id"] = detail!.Record.Id.ToString("D"),
-            ["receiptId"] = receiptId.ToString("D"),
-            ["operationId"] = Guid.NewGuid().ToString("D"),
-            ["receiptVersion"] = receipt!.Version.ToString(CultureInfo.InvariantCulture),
-            ["caseId"] = caseId.ToString("D"),
-            ["caseVersion"] = workflow!.Version.ToString(CultureInfo.InvariantCulture),
-            ["reference"] = string.Empty,
-            ["reason"] = "Staff matched the reviewed image to the instructed case."
-        };
-        fields["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
-        using var attach = await client.PostAsync(
-            "/Cases?handler=Attach",
-            new FormUrlEncodedContent(fields));
-        Assert.Equal(HttpStatusCode.Redirect, attach.StatusCode);
-
-        detail = await queries.GetByOriginReceiptAsync(receiptId, CancellationToken.None);
-        Assert.Equal(caseId, detail!.AssociatedCaseId);
-
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, detail.State);
         var images = await queries.ListImagesAsync(detail.Record.Id, CancellationToken.None);
         var galleryImage = Assert.Single(images);
         Assert.Equal(receiptId, galleryImage.ReceiptId);
@@ -166,8 +134,7 @@ public sealed class ImageViewingWebTests
         // browser may keep the image.
         var contentHash = Assert.IsType<string>(galleryImage.ContentHash);
         var expectedHref = $"{expectedSource}?v={contentHash}";
-        // The tile is the same rendering at tile size on both pages; only the
-        // link and the download are the original.
+        // The link and download keep the original across preparations.
         var expectedTile = $"{expectedSource}?size=thumb&amp;v={contentHash}&amp;prep=0&amp;renderer={CaseDocumentThumbnails.RendererIdentity}";
         var imageCasePage = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
         Assert.Contains(expectedSource, imageCasePage, StringComparison.OrdinalIgnoreCase);
@@ -188,17 +155,65 @@ public sealed class ImageViewingWebTests
         Assert.Contains(">Save as<", imageCasePage, StringComparison.Ordinal);
         Assert.Contains(">Close<", imageCasePage, StringComparison.Ordinal);
 
+        // Prepare the photograph while the record is still open. Its tile
+        // keeps the crop on the Case while the fold is waiting for custody.
+        var cropped = await scope.ServiceProvider.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
+            new SavePreCaseImageCropRequest(
+                imageAssetId,
+                ExpectedVersion: 0,
+                CaseAssetRotation.Clockwise90,
+                new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                Guid.NewGuid().ToString("N")));
+        var croppedTile = $"{expectedSource}?size=thumb&amp;v={contentHash}&amp;prep={cropped.Version}&amp;renderer={CaseDocumentThumbnails.RendererIdentity}";
+        Assert.NotEqual(0, cropped.Version);
+        var prepared = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
+        Assert.Contains($"<img src=\"{croppedTile}\"", prepared, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(expectedTile, prepared, StringComparison.OrdinalIgnoreCase);
+
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory,
+            client,
+            "AB12 CDE",
+            "GALLERY-01");
+
+        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
+            .GetAsync(caseId, CancellationToken.None);
+        Assert.NotNull(receipt);
+        Assert.NotNull(workflow);
+
+        var fields = new Dictionary<string, string>
+        {
+            ["id"] = detail.Record.Id.ToString("D"),
+            ["receiptId"] = receiptId.ToString("D"),
+            ["operationId"] = Guid.NewGuid().ToString("D"),
+            ["receiptVersion"] = receipt!.Version.ToString(CultureInfo.InvariantCulture),
+            ["caseId"] = caseId.ToString("D"),
+            ["caseVersion"] = workflow!.Version.ToString(CultureInfo.InvariantCulture),
+            ["reference"] = string.Empty,
+            ["reason"] = "Staff matched the reviewed image to the instructed case."
+        };
+        fields["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var attach = await client.PostAsync(
+            "/Cases?handler=Attach",
+            new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.Redirect, attach.StatusCode);
+
+        detail = await queries.GetByOriginReceiptAsync(receiptId, CancellationToken.None);
+        Assert.Equal(caseId, detail!.AssociatedCaseId);
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, detail.State);
+
         var casePage = await IntakeWebDriver.GetHtmlAsync(
             client,
             $"/Cases/{caseId:D}?section=files");
         Assert.Contains(expectedSource, casePage, StringComparison.OrdinalIgnoreCase);
         Assert.Contains($"<a href=\"{expectedHref}\"", casePage, StringComparison.OrdinalIgnoreCase);
-        // An unmerged photograph's tile and filmstrip thumbnail are the tile
-        // address, not the original; the link and the download keep the
-        // original.
+        // The link and download still address the original.
         Assert.Contains($"data-download-href=\"{expectedHref}\"", casePage, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-thumb=\"{expectedTile}\"", casePage, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"<img src=\"{expectedTile}\"", casePage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"data-thumb=\"{croppedTile}\"", casePage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"<img src=\"{croppedTile}\"", casePage, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("AB12CDE-01", casePage, StringComparison.Ordinal);
         // v26 § Image viewer: the Case record carries its own full-screen
         // viewer rather than the shell's dialog; the intake photographs join
@@ -213,28 +228,7 @@ public sealed class ImageViewingWebTests
             casePage,
             StringComparison.OrdinalIgnoreCase);
 
-        // A photograph with a crop recorded on its record shows the crop on its
-        // tile, as its other tiles do: the tile address names the recorded
-        // version (operator, 12 October 2026). The link and the download keep
-        // the original.
-        var cropped = await scope.ServiceProvider.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
-            new SavePreCaseImageCropRequest(
-                imageAssetId,
-                ExpectedVersion: 0,
-                CaseAssetRotation.Clockwise90,
-                new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
-                ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
-                Guid.NewGuid().ToString("N")));
-        var croppedCasePage = await IntakeWebDriver.GetHtmlAsync(
-            client,
-            $"/Cases/{caseId:D}?section=files");
-        var croppedTile = $"{expectedSource}?size=thumb&amp;v={contentHash}&amp;prep={cropped.Version}&amp;renderer={CaseDocumentThumbnails.RendererIdentity}";
-        Assert.NotEqual(0, cropped.Version);
-        Assert.Contains($"data-thumb=\"{croppedTile}\"", croppedCasePage, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"<img src=\"{croppedTile}\"", croppedCasePage, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"<a href=\"{expectedHref}\"", croppedCasePage, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-download-href=\"{expectedHref}\"", croppedCasePage, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(expectedTile, croppedCasePage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(expectedTile, casePage, StringComparison.OrdinalIgnoreCase);
         // The original's address is kept for a week.
         using (var kept = await client.GetAsync(expectedHref))
         {
@@ -251,7 +245,7 @@ public sealed class ImageViewingWebTests
     /// <summary>
     /// Once a Vehicle images record has merged into a Case, its photograph is
     /// a Case image (operator, 27 September 2026). The Case page shows it
-    /// once, as a tile, and the record has no group of its own there.
+    /// once, as a tile, and retains the source even after a reversal.
     /// </summary>
     [Fact]
     public async Task AMergedRecordsPhotographShowsOnceOnTheCasePageAsACaseImage()
@@ -335,6 +329,23 @@ public sealed class ImageViewingWebTests
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
         Assert.Equal("image/png", preview.Content.Headers.ContentType?.MediaType);
         Assert.Equal(pngBytes, await preview.Content.ReadAsByteArrayAsync());
+
+        // A reversal ends the receipt association. The source and its one
+        // filed photograph stay on the Case that received them.
+        var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId,
+            [StaffRole.Administrator]);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(
+            scope.ServiceProvider, caseId, actor, "reverse-after-fold-lease");
+        receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        await scope.ServiceProvider.GetRequiredService<IReverseIntakeLink>().ExecuteAsync(
+            new(receiptId, caseId, receipt!.Version, lease.Version, lease.Token, actor,
+                "reverse-after-fold", "Reverse the receipt association."), CancellationToken.None);
+        var reversed = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
+        Assert.Contains($"data-merged-source=\"{detail.Record.Id:D}\"", reversed, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(tile, reversed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-intake-group", reversed, StringComparison.Ordinal);
+        Assert.DoesNotContain($"/Received/{receiptId:D}/", reversed, StringComparison.OrdinalIgnoreCase);
 
         // The record keeps its own page and photograph.
         var recordPage = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");

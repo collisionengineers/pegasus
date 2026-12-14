@@ -177,9 +177,8 @@ public interface IRegisterImageIntake
 }
 
 /// <param name="PhotographsAreCaseImages">
-/// The record's merge has folded into the Case it is associated with, which
-/// filed its photographs as that Case's images. The Case shows them as its
-/// own, so it does not list them again under the record.
+/// The Case whose files are being read has filed the photographs as its own.
+/// It does not list them again under the record, even after a receipt reversal.
 /// </param>
 /// <param name="DeclaredIncidentDate">
 /// The accident date a photo link's sender typed, read from the record's
@@ -489,6 +488,10 @@ public interface IImageIntakeQueries
         Guid intakeReceiptId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Case Files includes each current association and each record merged
+    /// into this Case once. Reversal ends only the receipt association.
+    /// </summary>
     Task<IReadOnlyList<ImageIntakeSummary>> ListForCaseAsync(
         Guid caseId,
         CancellationToken cancellationToken);
