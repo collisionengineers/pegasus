@@ -28,25 +28,22 @@ public sealed class DetailsModel(
     IHostApplicationLifetime hostLifetime,
     TimeProvider clock,
     IDescribeCaseEditAuthorityHolder describeEditAuthorityHolder,
+    IIntakeRecordTimelineStore timeline,
+    GetIntakeRecordCorrespondence correspondence,
+    ILogger<IntakeRecordPageModel> recordLogger,
+    IStaffAccountQueries staffAccounts,
     IGetPreCaseImagePreparations getPreparations,
     Pegasus.Core.Documents.IReadImageTagVocabulary tagVocabulary,
-    Pegasus.Core.Intake.GetRetainedMail? getRetainedMail = null,
     Pegasus.Core.PhotoCapture.IPhotoCaptureQueries? photoCaptureQueries = null,
     IImageIntakeSourceReads? sourceReads = null,
-    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : StaffPageModel
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : IntakeRecordPageModel(timeline, correspondence, recordLogger, staffAccounts)
 {
+    protected override IntakeRecord Owner(Guid id) => IntakeRecord.VehicleImages(id);
+
     public ImageIntakeDetail Detail { get; private set; } = null!;
 
-    /// <summary>
-    /// The Image Source of a WhatsApp record's photographs (the chat, who
-    /// sent, and the chat's confirmed contacts with the Principals they
-    /// suggest), read from the messages and never stored. Null for every
-    /// other channel, and wherever WhatsApp is not configured.
-    /// </summary>
-    public ImageIntakeSource? Source { get; private set; }
-
     /// <summary>Whether the chat reads are composed here: the reader's token is configured.</summary>
-    public bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
+    public override bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
 
     /// <summary>
     /// The photo links whose photos made this record: read only when
@@ -66,7 +63,7 @@ public sealed class DetailsModel(
         HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>());
 
     /// <summary>The Inbox message the images came in, when they came by e-mail (Open message).</summary>
-    public Guid? SourceMessageId { get; private set; }
+    public Guid? SourceMessageId => Mail?.RetainedMessageId;
 
     /// <summary>
     /// Each receipt represented by the image record: its origin first, then
@@ -94,7 +91,7 @@ public sealed class DetailsModel(
     public IReadOnlyList<RetainedIntakeFile> RetainedFiles => RetainedReceipts
         .SelectMany(receipt => IntakeFileIdentity.Ordered(receipt)
             .Where(asset => (asset.Kind == IntakeAssetKind.Source
-                    || (receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+                    || (receipt.SourceIdentity.Channel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
                         && asset.Kind == IntakeAssetKind.Attachment
                         && !InstructionEvidenceImages.IsImage(asset.MediaType)))
                 && !InGallery(receipt.Id, asset))
@@ -118,11 +115,12 @@ public sealed class DetailsModel(
     /// <summary>Add to an existing case: the Cases list's Unassigned Images attach owns the decision.</summary>
     public string AddToCaseHref => $"/Cases?tab=unassigned&selected={Detail.Record.Id:D}";
 
-    public IReadOnlyList<ImageIntakeLifecycleEvent> History { get; private set; } = [];
+    public override Guid RecordId => Detail.Record.Id;
+    public override string RecordReference => Detail.Record.ImageIntakeReference;
+    public override int FileCount => Images.Count + RetainedFiles.Count;
+    public override bool IsOpen => Detail.State == ImageInitiatedCaseState.AwaitingInstruction;
 
     public IReadOnlyList<ImageIntakeImage> Images { get; private set; } = [];
-
-    public IReadOnlyList<ImageVrmSuggestion> Suggestions { get; private set; } = [];
 
     public IReadOnlyList<ImageIntakeCaseCandidate> AssociationCandidates { get; private set; } = [];
 
@@ -216,7 +214,7 @@ public sealed class DetailsModel(
     /// <summary>What a Principal, Close or Edit post says when the record changed underneath it.</summary>
     private const string ChangedWhileWorking = "This Vehicle images changed while you were working. Reload and try again.";
 
-    public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken cancellationToken)
+    public override async Task<IActionResult> OnGetAsync(Guid id, CancellationToken cancellationToken)
     {
         var detail = await imageIntakeStore.GetAsync(id, cancellationToken);
         if (detail is null)
@@ -225,19 +223,21 @@ public sealed class DetailsModel(
         }
 
         Detail = detail;
+        if (!IsOpen)
+        {
+            EditLease = null;
+        }
         var hasActor = TryGetActor(out var actor);
         // The reads below are independent of one another, so they run side by
         // side; the receipts, preparations and tags start once the images are in.
         using var reads = new BoundedReads(cancellationToken);
         var imagesRead = reads.Start(token => imageIntakeStore.ListImagesAsync(id, token));
-        var editScopeRead = hasActor
+        var editScopeRead = IsOpen && hasActor
             && StaffAuthorization.IsAuthorized(actor!, StaffAccessRight.PerformCasework)
                 ? reads.Start(token => editScopeRequests.ReadRequestAsync(
                     EditScopeKind.ImageIntake, id, actor!, token))
                 : null;
-        var historyRead = reads.Start(token => imageIntakeStore.ListHistoryAsync(id, token));
-        var suggestionsRead = reads.Start(token => vrmSuggestionStore.ListForReceiptAsync(
-            detail.Record.Origin.ReceiptId, token));
+        var notesRead = reads.Start(token => ReadNotesAsync(id, token));
         var candidatesRead = detail.AssociatedCaseId is null
             ? reads.Start(token => imageIntakeCaseCandidates.FindEligibleByRegistrationAsync(
                 detail.Record.NormalizedVehicleRegistration, token))
@@ -251,24 +251,23 @@ public sealed class DetailsModel(
             && detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture
                 ? reads.Start(token => photoCaptureQueries.ListForImageIntakeAsync(id, token))
                 : null;
-        var sourceMessageRead = getRetainedMail is not null && hasActor
-            ? reads.Start(token => getRetainedMail.FindIdBySourceAsync(
-                actor!, detail.Record.Origin.SourceIdentity, token))
+        var sourceMessageRead = hasActor && detail.Record.Origin.SourceIdentity.Channel
+            is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
+            ? reads.Start(token => ReadMailAsync(actor!, id, token))
             : null;
-        // The chat the photographs came from is named by the token the origin
-        // receipt was submitted under, which one message of the burst keeps.
-        var imageSourceRead = WhatsAppConfigured && detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
-            ? reads.Start(token => sourceReads!.ReadAsync([detail.Record.Origin.SourceIdentity.ExternalReceiptToken], token))
-            : null;
-
         var images = await imagesRead;
+        var receiptIds = images.Select(image => image.ReceiptId).Distinct().ToList();
+        if (!receiptIds.Contains(detail.Record.Origin.ReceiptId))
+        {
+            receiptIds.Insert(0, detail.Record.Origin.ReceiptId);
+        }
+        var historyRead = reads.Start(async token =>
+        {
+            var readings = await vrmSuggestionStore.ListForReceiptsAsync(receiptIds, token);
+            return await ReadHistoryAsync(id, receiptIds.SelectMany(key => readings[key]).ToArray(), token);
+        });
         var receiptsRead = hasActor
-            ? reads.Start(token => getIntake.ExecuteManyAsync(
-                new[] { detail.Record.Origin.ReceiptId }
-                    .Concat(images.Select(image => image.ReceiptId))
-                    .ToArray(),
-                actor!,
-                token))
+            ? reads.Start(token => getIntake.ExecuteManyAsync(receiptIds, actor!, token))
             : null;
         var preparationsRead = hasActor
             ? reads.Start(token => getPreparations.ExecuteAsync(
@@ -276,8 +275,18 @@ public sealed class DetailsModel(
                 images.Where(image => image.AssetId is not null).Select(image => image.AssetId!.Value).ToArray(),
                 token))
             : null;
-        var tagsRead = hasActor && images.Count > 0
+        var tagsRead = IsOpen && hasActor && images.Count > 0
             ? reads.Start(token => tagVocabulary.ListAsync(token))
+            : null;
+        var imageSourceRead = WhatsAppConfigured && receiptsRead is not null
+            && detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+            ? reads.Start(async token =>
+            {
+                var receipts = await receiptsRead;
+                return await ReadSourceAsync(sourceReads!, id, receipts
+                    .Where(receipt => receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+                    .Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(), token);
+            })
             : null;
         await reads.WhenAllAsync();
 
@@ -298,8 +307,7 @@ public sealed class DetailsModel(
         {
             ImageTags = await tagsRead;
         }
-        History = await historyRead;
-        Suggestions = await suggestionsRead;
+        await SetTimelineAsync(await notesRead, await historyRead, cancellationToken);
         AssociationCandidates = candidatesRead is null ? [] : await candidatesRead;
         if (principalsRead is not null)
         {
@@ -317,7 +325,7 @@ public sealed class DetailsModel(
         Triage = await triageRead;
         if (sourceMessageRead is not null)
         {
-            SourceMessageId = await sourceMessageRead;
+            (Mail, MailFailed) = await sourceMessageRead;
         }
         if (photoCapturesRead is not null)
         {
@@ -325,7 +333,7 @@ public sealed class DetailsModel(
         }
         if (imageSourceRead is not null)
         {
-            Source = await imageSourceRead;
+            (Source, ChatFailed) = await imageSourceRead;
         }
 
         return Page();

@@ -1,5 +1,7 @@
+using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake.Unidentified;
 
 namespace Pegasus.Core.Intake;
@@ -37,18 +39,60 @@ public sealed record AddIntakeRecordNoteRequest(
     string OperationKey,
     string Note);
 
-public interface IIntakeRecordNoteStore
+public interface IIntakeRecordTimelineStore
 {
     Task AddAsync(
         AddIntakeRecordNoteRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
-    Task<CaseTimelinePage> ListAsync(IntakeRecord record, int page, CancellationToken cancellationToken);
+    Task<CaseTimelinePage> ListNotesAsync(IntakeRecord record, int page, CancellationToken cancellationToken);
+
+    Task<IntakeRecordHistory> ListHistoryAsync(
+        IntakeRecord record,
+        IReadOnlyList<ImageVrmSuggestion> readings,
+        int page,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>A reading belongs at the time it was made, even after a later decision.</summary>
+public sealed record IntakeRecordEvent(
+    DateTimeOffset OccurredAtUtc,
+    ImageIntakeLifecycleEvent? Image = null,
+    UnidentifiedHistoryEntry? Unidentified = null,
+    ImageVrmSuggestion? Reading = null)
+{
+    public ActionActor? Actor => Image?.Actor ?? Unidentified?.Actor;
+}
+
+public sealed record IntakeRecordHistory(IReadOnlyList<IntakeRecordEvent> Items, int Total, int Page);
+
+public sealed record IntakeRecordTimeline(
+    CaseTimelinePage Notes,
+    IntakeRecordHistory History,
+    IReadOnlyDictionary<Guid, string> StaffNames)
+{
+    public static async Task<IntakeRecordTimeline> ReadAuthorsAsync(
+        CaseTimelinePage notes,
+        IntakeRecordHistory history,
+        IStaffAccountQueries staffAccounts,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        ArgumentNullException.ThrowIfNull(history);
+        var authors = notes.Items.Where(note => note.ActorKind == nameof(ActorKind.Staff)).Select(note => note.Actor)
+            .Concat(history.Items.Where(entry => entry.Actor?.Kind == ActorKind.Staff)
+                .Select(entry => entry.Actor!.SubjectId));
+        var names = await ActorDisplayNames.ResolveStaffNamesAsync(
+            staffAccounts, authors.Where(id => Guid.TryParse(id, out _)).Select(id => Guid.Parse(id)), cancellationToken);
+        return new(notes, history, names);
+    }
+
+    public string Author(ActorKind kind, string subjectId) => ActorDisplayNames.Resolve(kind, subjectId, StaffNames);
 }
 
 /// <summary>A staff or Automation note needs no edit lease and never changes the record's version.</summary>
-public sealed class AddIntakeRecordNote(IIntakeRecordNoteStore store, TimeProvider timeProvider)
+public sealed class AddIntakeRecordNote(IIntakeRecordTimelineStore store, TimeProvider timeProvider)
 {
     public Task ExecuteAsync(AddIntakeRecordNoteRequest request, CancellationToken cancellationToken)
     {
@@ -67,13 +111,5 @@ public sealed class AddIntakeRecordNote(IIntakeRecordNoteStore store, TimeProvid
             request with { Note = AddCaseNote.Normalize(request.Note, nameof(request)), OperationKey = key },
             timeProvider.GetUtcNow(),
             cancellationToken);
-    }
-
-    public static void RequireOpen(UnidentifiedState state)
-    {
-        if (state != UnidentifiedState.Open)
-        {
-            throw new UnidentifiedVersionConflictException();
-        }
     }
 }

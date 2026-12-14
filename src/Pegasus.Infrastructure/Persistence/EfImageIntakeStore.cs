@@ -1157,6 +1157,8 @@ public sealed class EfImageIntakeStore(
             throw new DbUpdateConcurrencyException(
                 "This Image Intake changed before the principal assignment.");
         }
+        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
+
         // The system worker (the pairing recording the chat's Principal) holds no
         // lease, as the system merge holds none; staff and the Automation do.
         var leased = request.Actor.Kind != ActorKind.SystemWorker;
@@ -1236,6 +1238,7 @@ public sealed class EfImageIntakeStore(
                 "This Image Intake changed before the registration was corrected.");
         }
 
+        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
         var now = timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
         await EfEditScopeStore.RequireAsync(
             context,
@@ -1247,8 +1250,6 @@ public sealed class EfImageIntakeStore(
             request.EditLeaseToken,
             now,
             cancellationToken);
-        ImageIntakeLifecycleRules.RequireTransitionable(ParseState(entity.LifecycleState));
-
         if (string.Equals(entity.NormalizedVehicleRegistration, registration, StringComparison.Ordinal))
         {
             EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
@@ -2739,7 +2740,7 @@ public sealed class EfImageIntakeStore(
         _ => throw new InvalidDataException($"Unknown Image-initiated state '{state}'.")
     };
 
-    private static ImageIntakeLifecycleEvent Map(ImageIntakeLifecycleEventEntity entity) => new(
+    internal static ImageIntakeLifecycleEvent Map(ImageIntakeLifecycleEventEntity entity) => new(
         entity.Id,
         entity.ImageIntakeId,
         entity.EventType,

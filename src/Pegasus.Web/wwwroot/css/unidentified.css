@@ -1,12 +1,4 @@
-/* Unidentified record. Linked from Pages/Unidentified/Details.cshtml only.
-   The frame is the Case record's (site.css: sticky-block, ribbon, workspace,
-   workspace-aside): a sticky 56px ribbon, the retained material in the wide
-   column and the item's actions in the 285px aside. */
-
-/* The sticky block here is the ribbon alone, so its height is fixed and the
-   aside's sticky offset needs no measuring script. */
-.unidentified-record { min-width: 0; --sticky-h: 56px; }
-.unidentified-record .sticky-block { border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+/* The record shares the Triage ribbon and tabs. Resolve stays in the Case aside. */
 .unidentified-record .ribbon-ref .ribbon-value { display: block; }
 .unidentified-record .ribbon .ribbon-item { flex: 0 1 auto; }
 .unidentified-record .ribbon .ribbon-ref { flex: 0 0 auto; min-width: 120px; }
@@ -62,7 +54,6 @@
 }
 
 @media (max-width: 1100px) {
-    .unidentified-record .sticky-block { position: static; }
     .unidentified-record .ribbon { flex-wrap: wrap; }
     .unidentified-record .ribbon .ribbon-item { flex: 1 1 33%; }
     .unidentified-record .ribbon-actions { padding: 6px 10px; }

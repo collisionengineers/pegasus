@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -306,14 +307,52 @@ internal sealed class EfPreCaseImagePreparationStore(
 
     private static async Task RequireImageAsync(PegasusDbContext context, Guid intakeAssetId, CancellationToken cancellationToken)
     {
-        var mediaType = await context.IntakeAssets.AsNoTracking()
+        var asset = await context.IntakeAssets.AsNoTracking()
             .Where(item => item.Id == intakeAssetId)
-            .Select(item => item.MediaType)
+            .Select(item => new { item.MediaType, item.IntakeReceiptId })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new KeyNotFoundException("The image is unavailable.");
-        if (!mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        if (!asset.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Only an image can be cropped or tagged.");
+        }
+
+        // A stale viewer must not change the preparation after an outcome.
+        // Hold the owner's state until commit. Registration can have resolved
+        // an Unidentified item, in which case Vehicle images now owns the image.
+        var receiptId = asset.IntakeReceiptId;
+        var groups =
+            from evaluation in context.IntakeEvaluations
+            where evaluation.ProcessedReceiptId == receiptId
+                && !context.IntakeEvaluations.Any(later => later.StagedReceiptId == evaluation.StagedReceiptId
+                    && later.Revision > evaluation.Revision)
+            join member in context.IntakeSubmissionGroupMembers
+                on evaluation.StagedReceiptId equals member.StagedReceiptId
+            select member.GroupId;
+        var imageState = await context.ImageIntakes
+            .FromSqlRaw("SELECT * FROM [ImageIntakes] WITH (HOLDLOCK)")
+            .Where(item => item.OriginReceiptId == receiptId
+                || (item.SubmissionGroupId.HasValue && groups.Contains(item.SubmissionGroupId.Value)
+                    && context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receiptId
+                        && history.EventType == "image_intake_registered")))
+            .Select(item => item.LifecycleState)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (imageState is not null)
+        {
+            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(imageState));
+            return;
+        }
+
+        var state = await context.UnidentifiedItems
+            .FromSqlRaw("SELECT * FROM [UnidentifiedItems] WITH (HOLDLOCK)")
+            .Where(item => (item.OriginKind == nameof(UnidentifiedOriginKind.Receipt) && item.OriginId == receiptId)
+                || (item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup) && groups.Contains(item.OriginId)))
+            .OrderByDescending(item => item.State == nameof(UnidentifiedState.Open))
+            .Select(item => item.State)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (state is not null)
+        {
+            UnidentifiedValidation.RequireOpen(Enum.Parse<UnidentifiedState>(state));
         }
     }
 

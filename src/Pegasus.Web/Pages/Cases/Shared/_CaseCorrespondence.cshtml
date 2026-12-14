@@ -1,7 +1,6 @@
 @model Pegasus.Web.Pages.Cases.CaseCorrespondenceView
 @using Pegasus.Core.Intake
 @using Pegasus.Web.Presentation
-@using FilesLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Files
 @using Frame = Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame
 @{
     var emails = Model.Emails;
@@ -11,14 +10,14 @@
    associated with the Case - polled mail, uploaded .eml files and the Sent
    items of mail Pegasus sent for it. The Subject opens the Inbox's own
    e-mail dialog over the Case, whose Previous and Next walk these rows;
- without script the link opens that record. Open query, once the
+   without script the link opens that record. Open query, once the
    report is sent, opens a query on a received e-mail that holds none. The
-   Case record and the Triage Case both draw the tab; only the Case record
+   Case, Triage and intake records draw the same rows. Only the Case record
    offers Open query. *@
 <div class="correspondence" data-mail-list="files" data-correspondence>
     @if (emails.Count == 0)
     {
-        <p class="muted" data-correspondence-empty>@FilesLabels.NoCorrespondence</p>
+        <p class="muted" data-correspondence-empty>@Model.EmptyMessage</p>
     }
     else
     {
@@ -43,7 +42,8 @@
                             <td><time datetime="@row.ReceivedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(row.ReceivedAtUtc)</time></td>
                             <td>@(row.EffectiveSenderAddress ?? row.SenderDisplayName ?? row.SenderAddress)</td>
                             <td class="wrap">
-                                <a class="correspondence-subject-link" asp-page="/Mail/Message" asp-route-id="@row.RetainedMessageId" data-mail-open>@(string.IsNullOrWhiteSpace(row.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : row.Subject)</a>
+                                <a class="correspondence-subject-link" asp-page="/Mail/Message" asp-route-id="@row.RetainedMessageId"
+                                   asp-route-returnImages="@Model.ImageIntakeId" asp-route-returnItem="@Model.UnidentifiedItemId" data-mail-open>@(string.IsNullOrWhiteSpace(row.Subject) ? OperatorLabels.CaseWorkspace.AbsentValue : row.Subject)</a>
                             </td>
                             @* A Sent item carries no received classification; the
                                scope's own word names its direction instead. *@

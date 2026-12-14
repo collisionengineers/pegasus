@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -123,6 +124,37 @@ public sealed class CaseCorrespondenceUploadWebTests
             Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
             Assert.Equal("/Inbox", restored.Headers.Location?.OriginalString);
         }
+    }
+
+    [Fact]
+    public async Task ARecordCanOnlyReturnFromItsOwnRetainedOriginal()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var message = await UnidentifiedRecordWebTests.SeedSourceMessageAsync(factory, sendReady: true);
+        var (_, item, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent, sourceMessageId: message);
+        var address = $"/Unidentified/{item:D}";
+        var page = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains($"data-correspondence-row=\"{message:D}\"", page, StringComparison.Ordinal);
+        var dialog = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{message:D}?handler=Dialog&returnItem={item:D}");
+        Assert.DoesNotContain(OutsideView, dialog, StringComparison.Ordinal);
+        var form = DismissalForm(dialog, "dismiss");
+        var action = FormAction(form);
+        Assert.Contains($"returnItem={item:D}", action, StringComparison.Ordinal);
+        Assert.Contains("returnSection=correspondence", action, StringComparison.Ordinal);
+        using var dismissed = await client.PostAsync(action, DismissalPost(dialog, form));
+        Assert.Equal(HttpStatusCode.Redirect, dismissed.StatusCode);
+        Assert.Equal(address + "#record-correspondence", dismissed.Headers.Location?.OriginalString);
+
+        var stranger = Guid.NewGuid();
+        var elsewhere = await IntakeWebDriver.GetHtmlAsync(client, $"/Inbox/{message:D}?handler=Dialog&returnItem={stranger:D}");
+        var restore = DismissalForm(elsewhere, "restore");
+        Assert.DoesNotContain("returnItem=", FormAction(restore), StringComparison.Ordinal);
+        using var restored = await client.PostAsync(
+            $"{FormAction(restore)}&returnItem={stranger:D}", DismissalPost(elsewhere, restore));
+        Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
+        Assert.Equal("/Inbox", restored.Headers.Location?.OriginalString);
     }
 
     [Fact]

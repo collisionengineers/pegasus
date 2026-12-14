@@ -89,7 +89,7 @@ public sealed class ImageIntakeWebTests
             .GetByOriginReceiptAsync(receiptId, CancellationToken.None);
         var imageIntakePage = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail!.Record.Id:D}");
         Assert.Contains("AB12CDE-01", imageIntakePage);
-        Assert.Contains("awaiting definitive instruction", imageIntakePage);
+        Assert.Contains("Awaiting definitive instruction", imageIntakePage);
         Assert.Equal($"/Cases?tab=unassigned&selected={detail.Record.Id:D}", BackToCasesHref(imageIntakePage));
         // The attach decision lives on the Cases list; the original file opens
         // through the kept source route.
@@ -197,6 +197,12 @@ public sealed class ImageIntakeWebTests
         Assert.Contains("<dt>Image Source</dt>", page, StringComparison.Ordinal);
         Assert.Contains("data-image-source=\"contact\"", page, StringComparison.Ordinal);
         Assert.Contains("data-image-suggested-principal=\"QDOS\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-image-suggested-principal=\"QDOS\">QDOS</dd>", page, StringComparison.Ordinal);
+        Assert.Contains("data-case-whatsapp-host", page, StringComparison.Ordinal);
+        var feed = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{recordId:D}?handler=WhatsAppTab");
+        Assert.Contains("data-case-wa-msg=", feed, StringComparison.Ordinal);
+        Assert.Contains("Oakwood Repairs", feed, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-unlink", feed, StringComparison.Ordinal);
         Assert.Contains("Oakwood Repairs · Sam", page, StringComparison.Ordinal);
         Assert.DoesNotContain("No confirmed contact", page, StringComparison.Ordinal);
     }
@@ -906,11 +912,29 @@ public sealed class ImageIntakeWebTests
         var imageIntakeId = await RegisterImageIntakeForPrincipalAsync(factory, client);
 
         var initial = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{imageIntakeId:D}");
+        foreach (var tab in new[] { "files", "correspondence", "notes", "history" })
+        {
+            Assert.Contains($"data-file-tab=\"{tab}\"", initial, StringComparison.Ordinal);
+            Assert.Contains($"data-file-tab-panel=\"{tab}\"", initial, StringComparison.Ordinal);
+        }
+        Assert.Contains("data-record-note-form", initial, StringComparison.Ordinal);
+        Assert.Contains("maxlength=\"2000\"", initial, StringComparison.Ordinal);
+        using var posted = await client.PostAsync(
+            $"/VehicleImages/{imageIntakeId:D}?handler=AddNote",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client),
+                ["operationKey"] = Guid.NewGuid().ToString("N"),
+                ["note"] = "Please confirm the Principal."
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Equal($"/VehicleImages/{imageIntakeId:D}#record-notes", posted.Headers.Location?.OriginalString);
         AssertPrincipalFact(initial, "Not known");
         Assert.Contains("Edit record", initial, StringComparison.Ordinal);
         Assert.DoesNotContain($"value=\"{alpha:D}\"", initial, StringComparison.Ordinal);
 
         var edit = await ClaimEditAsync(factory, client, imageIntakeId);
+        Assert.Contains("Please confirm the Principal.", edit.Html, StringComparison.Ordinal);
         Assert.Contains($"value=\"{alpha:D}\"", edit.Html, StringComparison.Ordinal);
         Assert.Contains($"value=\"{beta:D}\"", edit.Html, StringComparison.Ordinal);
         Assert.DoesNotContain($"value=\"{retired:D}\"", edit.Html, StringComparison.Ordinal);
@@ -981,6 +1005,7 @@ public sealed class ImageIntakeWebTests
         Assert.Contains("AB12CDX", after, StringComparison.Ordinal);
         Assert.Contains("AB12CDE-01", after, StringComparison.Ordinal);
         Assert.Contains("Registration corrected from AB12CDE to AB12CDX.", after, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(after, "Registration corrected"));
     }
 
     /// <summary>

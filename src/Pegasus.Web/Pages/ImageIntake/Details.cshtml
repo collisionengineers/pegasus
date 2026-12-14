@@ -6,6 +6,7 @@
 @using Pegasus.Web.Presentation
 @using Record = Pegasus.Web.Pages.ImageIntake.DetailsModel
 @{
+    ViewData["RefreshFields"] = Model.RefreshFields;
     ViewData["Title"] = $"{OperatorLabels.PhotoCapture.VehicleImages} {Model.Detail.Record.ImageIntakeReference}";
     var awaiting = Model.Detail.State == ImageInitiatedCaseState.AwaitingInstruction;
 
@@ -44,46 +45,53 @@
 
 @section Styles {
     <link rel="stylesheet" href="~/css/image-record.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/triage.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/inbox.css" asp-append-version="true" />
+    @if (Model.WhatsAppConfigured)
+    {
+        <link rel="stylesheet" href="~/css/whatsapp.css" asp-append-version="true" />
+    }
     <link rel="stylesheet" href="~/css/pre-case-images.css" asp-append-version="true" />
     @* The Summary card is the photo link page's (v51 O). *@
     <link rel="stylesheet" href="~/css/photo-capture.css" asp-append-version="true" />
 }
 
 @section Scripts {
+    @if (Model.WhatsAppConfigured)
+    {
+        <script src="~/js/whatsapp.js" asp-append-version="true"></script>
+    }
     <script src="~/js/edit-scope-release.js" asp-append-version="true"></script>
     <script src="~/js/image-intake-edit-request.js" asp-append-version="true"></script>
 }
 
-<header class="page-header">
-    <div class="page-title">
-        <p class="eyebrow">@OperatorLabels.PhotoCapture.VehicleImages</p>
-        <h1>@Model.Detail.Record.ImageIntakeReference</h1>
-    </div>
-    <div class="page-actions">
-        <a class="btn" asp-page="/Cases/Index"
-           asp-route-tab="@(awaiting ? "unassigned" : null)"
-           asp-route-selected="@(awaiting ? Model.Detail.Record.Id : null)">
-            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
-            <span>Back to Cases</span>
-        </a>
-        <partial name="Shared/_RefreshButton" />
-    </div>
-</header>
-
 <div asp-validation-summary="All" class="validation-summary" role="alert"></div>
 
-<article class="record image-record" data-image-record data-image-record-state="@Model.Detail.State">
-    <div class="ribbon" aria-label="@OperatorLabels.PhotoCapture.VehicleImagesRecord">
-        <div class="ribbon-facts">
-            <div class="ribbon-item ribbon-ref"><span class="ribbon-label">Image reference</span><span class="ribbon-value mono">@Model.Detail.Record.ImageIntakeReference</span></div>
-            <div class="ribbon-item"><span class="ribbon-label">Registration</span><span class="ribbon-value mono">@Model.Detail.Record.NormalizedVehicleRegistration</span></div>
-            <div class="ribbon-item"><span class="ribbon-label">Registered</span><span class="ribbon-value">@OperatorLabels.OfficeTime(Model.Detail.RegisteredAtUtc)</span></div>
-            <div class="ribbon-item"><span class="ribbon-label">Images</span><span class="ribbon-value">@Model.Images.Count</span></div>
-            <div class="ribbon-item"><span class="ribbon-label">@OperatorLabels.Principal</span><span class="ribbon-value" data-image-principal>@(Model.Detail.PrincipalCode ?? OperatorLabels.PrincipalNotKnown)</span></div>
+<article class="record image-record intake-record" data-file-tabs-wrap data-file-tabs-hash="record-" data-image-record data-image-record-state="@Model.Detail.State">
+    <div class="triage-sticky" data-sticky-block>
+        <div class="ribbon" aria-label="@OperatorLabels.PhotoCapture.VehicleImagesRecord">
+            <div class="ribbon-facts">
+                <div class="ribbon-item ribbon-ref"><div class="ribbon-label">@OperatorLabels.PhotoCapture.VehicleImages</div>
+                    <h1 class="ribbon-value" title="Image reference"><span class="sr-only">Image reference </span>@Model.RecordReference</h1></div>
+                <div class="ribbon-item image-ribbon-registration"><span class="ribbon-label">Registration</span><span class="ribbon-value mono">@Model.Detail.Record.NormalizedVehicleRegistration</span></div>
+                <div class="ribbon-item image-ribbon-at"><span class="ribbon-label">Registered</span><span class="ribbon-value">@OperatorLabels.OfficeTime(Model.Detail.RegisteredAtUtc)</span></div>
+                <div class="ribbon-item image-ribbon-count"><span class="ribbon-label">Images</span><span class="ribbon-value">@Model.Images.Count</span></div>
+                <div class="ribbon-item image-ribbon-principal"><span class="ribbon-label">@OperatorLabels.Principal</span><span class="ribbon-value" data-image-principal>@(Model.Detail.PrincipalCode ?? OperatorLabels.PrincipalNotKnown)</span></div>
+            </div>
+            <div class="ribbon-chips">
+                <partial name="Shared/_StatusChip" model="@OperatorLabels.ImageIntakeLifecycleState(Model.Detail.State)" />
+            </div>
+            <div class="ribbon-actions">
+                <a class="btn btn--small" asp-page="/Cases/Index"
+                   asp-route-tab="@(awaiting ? "unassigned" : null)"
+                   asp-route-selected="@(awaiting ? Model.Detail.Record.Id : null)">
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-right")" /></svg>
+                    <span>Back to Cases</span>
+                </a>
+                <partial name="Shared/_RefreshButton" />
+            </div>
         </div>
-        <div class="ribbon-chips">
-            <partial name="Shared/_StatusChip" model="@OperatorLabels.ImageIntakeLifecycleState(Model.Detail.State)" />
-        </div>
+        <partial name="Shared/_IntakeRecordTabs" model="Model" />
     </div>
 
     <div class="image-record-bar">
@@ -119,123 +127,120 @@
                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg><span>Add to an existing case</span>
             </a>
         }
-        <span class="image-record-bar-end">
-            @if (!Model.IsEditing)
-            {
-                @if (Model.ViewerEditRequestIsPending && Model.EditAuthorityHolder is { } askedHolder)
+        @if (awaiting)
+        {
+            <span class="image-record-bar-end">
+                @if (!Model.IsEditing)
                 {
-                    @* The viewer asked the member of staff holding the scope and the answer
-                       window is open: the bar says so and offers nothing until the holder
-                       answers or the window closes. *@
-                    <span class="status status--amber status--plain" data-edit-request-waiting>@CaseWorkspaceLabels.Frame.WaitingFor(EditModeDisplay.HolderName(askedHolder))</span>
-                }
-                else if (Model.ViewerMayAskToEdit)
-                {
-                    @* A member of staff holds the scope: the second editor asks instead of
-                       seizing it. A denial says so beside the offer to ask again. *@
-                    @if (Model.ViewerEditRequest is { Answer: CaseEditRequestAnswer.Declined } && Model.EditAuthorityHolder is { } declinedBy)
+                    @if (Model.ViewerEditRequestIsPending && Model.EditAuthorityHolder is { } askedHolder)
                     {
-                        <span class="status status--neutral status--plain" data-edit-request-declined>@CaseWorkspaceLabels.Frame.Declined(EditModeDisplay.HolderName(declinedBy))</span>
+                        @* The viewer asked the member of staff holding the scope and the answer
+                           window is open: the bar says so and offers nothing until the holder
+                           answers or the window closes. *@
+                        <span class="status status--amber status--plain" data-edit-request-waiting>@CaseWorkspaceLabels.Frame.WaitingFor(EditModeDisplay.HolderName(askedHolder))</span>
                     }
-                    <form method="post" asp-page-handler="RequestEdit" asp-route-id="@Model.Detail.Record.Id" data-image-request-edit>
-                        <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
-                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Sending" data-image-ask-to-edit>@CaseWorkspaceLabels.Frame.AskToEdit</button>
-                    </form>
-                }
-                else if (!Model.ColleagueIsEditing || Model.CanTakeOverEdit)
-                {
-                    @* Edit record on a free record, and the viewer's own scope is resumed, never
-                       taken over. While another editor's request is being answered, a third
-                       editor is offered nothing. *@
-                    <form method="post" asp-page-handler="Edit" asp-route-id="@Model.Detail.Record.Id">
-                        <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
-                        @if (Model.CanTakeOverEdit)
+                    else if (Model.ViewerMayAskToEdit)
+                    {
+                        @* A member of staff holds the scope: the second editor asks instead of
+                           seizing it. A denial says so beside the offer to ask again. *@
+                        @if (Model.ViewerEditRequest is { Answer: CaseEditRequestAnswer.Declined } && Model.EditAuthorityHolder is { } declinedBy)
                         {
-                            @* The Automation Actor's scope is taken over at once, since nobody can
-                               be asked; a member of staff's only by the one who asked and was
-                               not answered in time. *@
-                            <input type="hidden" name="takeOver" value="true" />
-                            <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Opening">@(Model.ViewerEditRequest is not null ? CaseWorkspaceLabels.Frame.TakeOverAnyway : CaseWorkspaceLabels.Frame.TakeOver)</button>
+                            <span class="status status--neutral status--plain" data-edit-request-declined>@CaseWorkspaceLabels.Frame.Declined(EditModeDisplay.HolderName(declinedBy))</span>
                         }
-                        else
-                        {
-                            @* The viewer's own scope from another window is replaced, not taken over. *@
-                            @if (Model.ViewerHoldsEditScope)
+                        <form method="post" asp-page-handler="RequestEdit" asp-route-id="@Model.Detail.Record.Id" data-image-request-edit>
+                            <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
+                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                            <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Sending" data-image-ask-to-edit>@CaseWorkspaceLabels.Frame.AskToEdit</button>
+                        </form>
+                    }
+                    else if (!Model.ColleagueIsEditing || Model.CanTakeOverEdit)
+                    {
+                        @* Edit record on a free record, and the viewer's own scope is resumed, never
+                           taken over. While another editor's request is being answered, a third
+                           editor is offered nothing. *@
+                        <form method="post" asp-page-handler="Edit" asp-route-id="@Model.Detail.Record.Id">
+                            <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
+                            @if (Model.CanTakeOverEdit)
                             {
+                                @* The Automation Actor's scope is taken over at once, since nobody can
+                                   be asked; a member of staff's only by the one who asked and was
+                                   not answered in time. *@
                                 <input type="hidden" name="takeOver" value="true" />
+                                <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Opening">@(Model.ViewerEditRequest is not null ? CaseWorkspaceLabels.Frame.TakeOverAnyway : CaseWorkspaceLabels.Frame.TakeOver)</button>
                             }
-                            <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Opening">Edit record</button>
-                        }
-                    </form>
+                            else
+                            {
+                                @* The viewer's own scope from another window is replaced, not taken over. *@
+                                @if (Model.ViewerHoldsEditScope)
+                                {
+                                    <input type="hidden" name="takeOver" value="true" />
+                                }
+                                <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Opening">Edit record</button>
+                            }
+                        </form>
+                    }
+                    @if (Model.ViewerEditRequestIsPending && Model.ViewerEditRequest is { } waitingRequest)
+                    {
+                        @* Script beacons this as the asking page goes, so a request nobody is
+                           waiting on is withdrawn. *@
+                        <form method="post" asp-page-handler="AnswerEditRequest" asp-route-id="@Model.Detail.Record.Id" data-image-edit-withdraw hidden>
+                            <input type="hidden" name="requestId" value="@waitingRequest.Id" />
+                            <input type="hidden" name="answer" value="withdraw" />
+                        </form>
+                    }
+                    @if (Model.ViewerEditRequest is not null)
+                    {
+                        @* Posted by script once the holder accepts: the scope handed over is resumed
+                           as Edit record resumes the viewer's own. *@
+                        <form method="post" asp-page-handler="Edit" asp-route-id="@Model.Detail.Record.Id" data-image-edit-enter hidden>
+                            <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
+                            <input type="hidden" name="takeOver" value="true" />
+                        </form>
+                    }
                 }
-                @if (Model.ViewerEditRequestIsPending && Model.ViewerEditRequest is { } waitingRequest)
+                else
                 {
-                    @* Script beacons this as the asking page goes, so a request nobody is
-                       waiting on is withdrawn. *@
-                    <form method="post" asp-page-handler="AnswerEditRequest" asp-route-id="@Model.Detail.Record.Id" data-image-edit-withdraw hidden>
-                        <input type="hidden" name="requestId" value="@waitingRequest.Id" />
-                        <input type="hidden" name="answer" value="withdraw" />
+                    <form method="post" asp-page-handler="CancelEdit" asp-route-id="@Model.Detail.Record.Id">
+                        <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
+                        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Closing">Cancel</button>
                     </form>
-                }
-                @if (Model.ViewerEditRequest is not null)
-                {
-                    @* Posted by script once the holder accepts: the scope handed over is resumed
-                       as Edit record resumes the viewer's own. *@
-                    <form method="post" asp-page-handler="Edit" asp-route-id="@Model.Detail.Record.Id" data-image-edit-enter hidden>
-                        <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
-                        <input type="hidden" name="takeOver" value="true" />
+                    <form method="post" asp-page-handler="HeartbeatEdit" asp-route-id="@Model.Detail.Record.Id" data-edit-heartbeat data-edit-heartbeat-status="image-intake-edit-heartbeat-status" hidden>
+                        <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
                     </form>
-                }
-            }
-            else
-            {
-                <form method="post" asp-page-handler="CancelEdit" asp-route-id="@Model.Detail.Record.Id">
-                    <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
-                    <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Closing">Cancel</button>
-                </form>
-                <form method="post" asp-page-handler="HeartbeatEdit" asp-route-id="@Model.Detail.Record.Id" data-edit-heartbeat data-edit-heartbeat-status="image-intake-edit-heartbeat-status" hidden>
-                    <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
-                </form>
-                <form method="post" asp-page-handler="ReleaseScopeBeacon" asp-route-id="@Model.Detail.Record.Id" data-edit-scope-release hidden>
-                    <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
-                </form>
-                <p id="image-intake-edit-heartbeat-status" class="notice notice--danger" role="alert" hidden></p>
-                @if (awaiting)
-                {
+                    <form method="post" asp-page-handler="ReleaseScopeBeacon" asp-route-id="@Model.Detail.Record.Id" data-edit-scope-release hidden>
+                        <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
+                    </form>
+                    <p id="image-intake-edit-heartbeat-status" class="notice notice--danger" role="alert" hidden></p>
                     <button type="button" class="btn btn--danger" data-dialog-open="image-intake-close-dialog">Close with reason</button>
                 }
-            }
-            @if (Model.WatchesEditRequests)
-            {
-                @* The long poll on the record's scope and request: the holder's page learns of
-                   a request within a second, the asking page of its answer. *@
-                <form method="post" asp-page-handler="WatchEditRequest" asp-route-id="@Model.Detail.Record.Id" data-image-edit-watch
-                      data-edit-request-drawn="@Model.DrawnEditRequest"
-                      data-edit-request-declined-text="@(Model.ColleagueIsEditing && Model.EditAuthorityHolder is { } watchedHolder ? CaseWorkspaceLabels.Frame.Declined(EditModeDisplay.HolderName(watchedHolder)) : null)" hidden>
-                </form>
-            }
-        </span>
+                @if (Model.WatchesEditRequests)
+                {
+                    @* The long poll on the record's scope and request: the holder's page learns of
+                       a request within a second, the asking page of its answer. *@
+                    <form method="post" asp-page-handler="WatchEditRequest" asp-route-id="@Model.Detail.Record.Id" data-image-edit-watch
+                          data-edit-request-drawn="@Model.DrawnEditRequest"
+                          data-edit-request-declined-text="@(Model.ColleagueIsEditing && Model.EditAuthorityHolder is { } watchedHolder ? CaseWorkspaceLabels.Frame.Declined(EditModeDisplay.HolderName(watchedHolder)) : null)" hidden>
+                    </form>
+                }
+            </span>
+        }
     </div>
 
     <div class="image-record-body">
-        @if (awaiting)
-        {
-            await EligibleCandidates();
-        }
-        @* The images first, beside one 320px Summary of the record, the photo
-           link and what they told us; the Principal is the ribbon's, edited in
-           the Summary (v51 O). *@
         <div class="photo-link-layout">
             <div class="stack">
-                @if (Model.Images.Count > 0)
-                {
+                <div class="intake-pane" id="record-files" role="tabpanel" aria-labelledby="tab-files" data-file-tab-panel="files" tabindex="0">
+                    @if (awaiting)
+                    {
+                        await EligibleCandidates();
+                    }
                     <section class="panel" aria-labelledby="image-initiated-images-title">
                         <div class="panel-head">
-                            <h2 id="image-initiated-images-title">@OperatorLabels.PhotoCapture.Counted("Images", Model.Images.Count)</h2>
+                            <h2 id="image-initiated-images-title">Images</h2>
                         </div>
                         <div class="panel-section">
-                            @{
+                            @if (Model.Images.Count > 0)
+                            {
                                 var gallery = Model.Images
                                     .Select(item =>
                                     {
@@ -255,85 +260,50 @@
                                             ContentHash: item.ContentHash);
                                     })
                                     .ToArray();
-                                ViewData["PreCaseImageTags"] = Model.ImageTags;
-                            }
-                            <partial name="Shared/_ImageGallery" model="gallery" />
-                        </div>
-                    </section>
-                }
-                else
-                {
-                    <p class="muted">@OperatorLabels.PhotoCapture.NoImagesRecorded</p>
-                }
-
-                @if (!awaiting)
-                {
-                    await EligibleCandidates();
-                }
-
-                @if (Model.RetainedFiles.Count > 0)
-                {
-                    <section class="panel" aria-labelledby="image-intake-files-title" data-image-retained-files>
-                        <div class="panel-head"><h2 id="image-intake-files-title">Retained files</h2></div>
-                        <div class="panel-section stack">
-                            @foreach (var file in Model.RetainedFiles)
-                            {
-                                <p>
-                                    <strong>@(file.IsSource ? "Original file" : "Attached file")</strong> ·
-                                    @if (file.IsStored)
-                                    {
-                                        <a href="@file.Href" target="_blank" rel="noopener">@file.Asset.FileName</a>
-                                    }
-                                    else
-                                    {
-                                        <span>@file.Asset.FileName</span>
-                                    }
-                                    · @Record.CustodyLabel(file.Asset.CustodyState)
-                                </p>
-                            }
-                        </div>
-                    </section>
-                }
-
-                @if (Model.Suggestions.Count > 0)
-                {
-                    <section class="panel" aria-labelledby="image-intake-suggestions-title">
-                        <div class="panel-head"><h2 id="image-intake-suggestions-title">Registration reading</h2></div>
-                        <table class="table table--compact">
-                            <thead><tr><th scope="col">Read</th><th scope="col">Result</th><th scope="col">Decision</th></tr></thead>
-                            <tbody>
-                                @foreach (var suggestion in Model.Suggestions)
+                                if (awaiting)
                                 {
-                                    <tr>
-                                        <td class="nowrap">@OperatorLabels.OfficeTime(suggestion.OccurredAtUtc)</td>
-                                        <td class="@(suggestion.Outcome == VrmRecognitionOutcomeKind.Suggested ? "mono" : null)">@Pegasus.Web.Pages.Unidentified.DetailsModel.ReadingLabel(suggestion)</td>
-                                        <td>@Pegasus.Web.Pages.Unidentified.DetailsModel.DispositionLabel(suggestion.Disposition)</td>
-                                    </tr>
+                                    ViewData["PreCaseImageTags"] = Model.ImageTags;
                                 }
-                            </tbody>
-                        </table>
+                                <partial name="Shared/_ImageGallery" model="gallery" />
+                            }
+                            else
+                            {
+                                <p class="empty-line">@OperatorLabels.PhotoCapture.NoImagesRecorded</p>
+                            }
+                        </div>
                     </section>
-                }
+                    @if (!awaiting)
+                    {
+                        await EligibleCandidates();
+                    }
 
-                @if (Model.History.Count > 0)
-                {
-                    <section class="panel" aria-labelledby="image-initiated-history-title">
-                        <div class="panel-head"><h2 id="image-initiated-history-title">History</h2></div>
-                        <div class="panel-section">
-                            <div class="timeline">
-                                @foreach (var entry in Model.History.OrderByDescending(history => history.OccurredAtUtc))
+                    @if (Model.RetainedFiles.Count > 0)
+                    {
+                        <section class="panel" aria-labelledby="image-intake-files-title" data-image-retained-files>
+                            <div class="panel-head"><h2 id="image-intake-files-title">Retained files</h2></div>
+                            <div class="panel-section stack">
+                                @foreach (var file in Model.RetainedFiles)
                                 {
-                                    <div class="timeline-item">
-                                        <div class="timeline-title">@OperatorLabels.HistoryEvent(entry.EventType)</div>
-                                        <div class="timeline-meta">@OperatorLabels.OfficeTime(entry.OccurredAtUtc) · @entry.Reason</div>
-                                    </div>
+                                    <p>
+                                        <strong>@(file.IsSource ? "Original file" : "Attached file")</strong> ·
+                                        @if (file.IsStored)
+                                        {
+                                            <a href="@file.Href" target="_blank" rel="noopener">@file.Asset.FileName</a>
+                                        }
+                                        else
+                                        {
+                                            <span>@file.Asset.FileName</span>
+                                        }
+                                        · @Record.CustodyLabel(file.Asset.CustodyState)
+                                    </p>
                                 }
                             </div>
-                        </div>
-                    </section>
-                }
+                        </section>
+                    }
+                </div>
+                <partial name="Shared/_IntakeRecordCorrespondence" model="Model" />
+                <partial name="Shared/_IntakeRecordTimeline" model="Model" />
             </div>
-
             <aside class="stack">
                 <section class="panel photo-link-summary" aria-labelledby="image-intake-summary-title" data-image-summary>
                     <div class="panel-head">
@@ -413,7 +383,7 @@
                                 </div>
                                 @if (imageSource.SuggestedPrincipals.Count > 0)
                                 {
-                                    <div><dt>Suggested Principal</dt><dd data-image-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))"></dd></div>
+                                    <div><dt>Suggested Principal</dt><dd data-image-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))">@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))</dd></div>
                                 }
                             }
                             @if (Model.SourceAsset is { } sourceAsset)
@@ -426,11 +396,11 @@
                             <dd>
                                 @if (Model.Detail.AssociatedCaseId is { } caseId)
                                 {
-                                    <a asp-page="/Cases/Details" asp-route-id="@caseId">@(Model.Detail.AssociatedCaseReference ?? caseId.ToString())</a>
+                                    <a asp-page="/Cases/Details" asp-route-id="@caseId">@(string.IsNullOrWhiteSpace(Model.Detail.AssociatedCaseReference) ? "Open case" : Model.Detail.AssociatedCaseReference)</a>
                                 }
                                 else
                                 {
-                                    <text>None — @OperatorLabels.ImageIntakeLifecycleStateContinuation(Model.Detail.State)</text>
+                                    <text>None</text>
                                 }
                             </dd>
                         </div>
@@ -443,7 +413,7 @@
                             <div>
                                 <dt><label for="image-intake-registration">Registration</label></dt>
                                 <dd>
-                                    <form method="post" asp-page-handler="CorrectRegistration" asp-route-id="@Model.Detail.Record.Id" class="cluster" data-image-registration-form>
+                                    <form method="post" asp-page-handler="CorrectRegistration" asp-route-id="@Model.Detail.Record.Id" class="image-record-edit" data-image-registration-form>
                                         <input id="image-intake-registration" name="registration" type="text" class="mono" maxlength="20" autocomplete="off" value="@Model.Detail.Record.NormalizedVehicleRegistration" />
                                         <input type="hidden" name="expectedVersion" value="@Model.Detail.LifecycleVersion" />
                                         <input type="hidden" name="editLeaseToken" value="@Model.EditLease!.Token" />
@@ -452,12 +422,12 @@
                                 </dd>
                             </div>
                         }
-                        @if (Model.IsEditing)
+                        @if (Model.IsEditing && awaiting)
                         {
                             <div>
                                 <dt><label for="image-intake-principal">@OperatorLabels.Principal</label></dt>
                                 <dd>
-                                    <form method="post" asp-page-handler="Principal" asp-route-id="@Model.Detail.Record.Id" class="cluster">
+                                    <form method="post" asp-page-handler="Principal" asp-route-id="@Model.Detail.Record.Id" class="image-record-edit">
                                         @* "Not known" is a real, selectable state, not a
                                            placeholder: clearing a recorded principal is a
                                            legitimate staff decision. *@
@@ -537,4 +507,5 @@
     })" />
 }
 
+<div data-mail-dialog-root></div>
 <partial name="Shared/_EvidenceViewer" />

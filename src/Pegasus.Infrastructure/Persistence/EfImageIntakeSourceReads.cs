@@ -24,7 +24,8 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
     public async Task<ImageIntakeSource?> ReadAsync(
         IReadOnlyCollection<string> memberTokens,
         CancellationToken cancellationToken,
-        bool includeRegistrationMessages = false)
+        bool includeRegistrationMessages = false,
+        bool includeMessageCount = false)
     {
         ArgumentNullException.ThrowIfNull(memberTokens);
         var tokens = memberTokens
@@ -56,45 +57,13 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
             .Select(chat => chat.DisplayName)
             .SingleAsync(cancellationToken);
         var registrationMessages = new List<ImageIntakeChatRegistrationMessage>();
+        var messageCount = 0;
+        var window = includeRegistrationMessages || includeMessageCount
+            ? await EfImageSourceResolution.WindowAsync(context, tokens, chatBurst, cancellationToken)
+            : null;
         if (includeRegistrationMessages)
         {
-            // Before every burst member is marked, ResolveAsync may return only
-            // the anchored first row. Any remaining canonical member tokens of
-            // that anchored burst carry their actual image time on their
-            // WhatsApp intake receipts (unique index on channel + token), so
-            // the ±15-minute window is still measured from the actual last image.
-            var markedTokens = chatBurst
-                .Where(message => !string.IsNullOrWhiteSpace(message.MediaBurstKey))
-                .Select(message => message.MediaBurstKey!)
-                .ToHashSet(StringComparer.Ordinal);
-            var anchorIds = chatBurst.Select(message => message.Id).ToHashSet();
-            var missingTokens = tokens
-                .Where(token => !markedTokens.Contains(token)
-                    && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstId)
-                    && anchorIds.Contains(firstId)
-                    && !string.Equals(token, WhatsAppBurstIntake.GroupToken(firstId), StringComparison.Ordinal))
-                .ToArray();
-            var burstTimes = chatBurst.Select(message => message.TimestampUtc).ToList();
-            if (missingTokens.Length > 0)
-            {
-                var whatsappChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
-                var receiptTimes = await context.IntakeReceipts
-                    .AsNoTracking()
-                    .Where(receipt => receipt.SourceChannel == whatsappChannel
-                        && missingTokens.Contains(receipt.ExternalReceiptToken))
-                    .Select(receipt => receipt.ReceivedAtUtc)
-                    .ToListAsync(cancellationToken);
-                burstTimes.AddRange(receiptTimes);
-            }
-
-            var windowFrom = burstTimes.Min() - ImageIntakeSource.CorrespondenceWindow;
-            var windowTo = burstTimes.Max() + ImageIntakeSource.CorrespondenceWindow;
-            var windowMessages = await context.Set<RetainedWhatsAppMessageEntity>()
-                .AsNoTracking()
-                .Where(message => message.ChatId == chatId
-                    && message.RevokedAtUtc == null
-                    && message.TimestampUtc >= windowFrom
-                    && message.TimestampUtc <= windowTo)
+            var windowMessages = await window!.Messages(context)
                 .OrderBy(message => message.TimestampUtc)
                 .ThenBy(message => message.Id)
                 .Select(message => new
@@ -110,6 +79,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     message.FileName
                 })
                 .ToListAsync(cancellationToken);
+            messageCount = windowMessages.Count;
             foreach (var message in windowMessages)
             {
                 var extractionText = string.Join('\n', new[] { message.Body, message.Caption, message.FileName }
@@ -142,6 +112,10 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     registrations));
             }
         }
+        else if (window is not null)
+        {
+            messageCount = await window.Messages(context).CountAsync(cancellationToken);
+        }
 
         var contacts = await (
                 from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
@@ -164,7 +138,8 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         {
             return new ImageIntakeSource(chatName, senders, [])
             {
-                RegistrationMessages = registrationMessages
+                RegistrationMessages = registrationMessages,
+                MessageCount = messageCount
             };
         }
 
@@ -203,7 +178,8 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     principals.GetValueOrDefault(contact.Id) ?? [],
                     EfContactDirectoryAdministration.FullAddress(contact.Address, contact.Postcode)))])
         {
-            RegistrationMessages = registrationMessages
+            RegistrationMessages = registrationMessages,
+            MessageCount = messageCount
         };
     }
 

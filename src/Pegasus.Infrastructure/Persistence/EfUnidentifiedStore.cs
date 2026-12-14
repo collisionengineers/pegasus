@@ -999,7 +999,7 @@ public sealed class EfUnidentifiedStore(
         SourceAssetId = entity.SourceAssetId
     };
 
-    private static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
+    internal static UnidentifiedHistoryEntry Map(UnidentifiedHistoryEntity entity) => new(
         entity.Id,
         entity.UnidentifiedItemId,
         Enum.Parse<UnidentifiedState>(entity.PreviousState),

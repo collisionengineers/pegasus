@@ -284,7 +284,7 @@
     const scope = root || document;
     const host = scope.querySelector ? scope.querySelector('[data-case-whatsapp-host]') : null;
     if (!host) return;
-    const panel = host.closest('[data-file-tab-panel="whatsapp"]');
+    const panel = host.closest('[data-file-tab-panel="whatsapp"], .intake-record [data-file-tab-panel="correspondence"]');
     const isActive = panel && !panel.hidden;
     if (isActive && host.dataset.waLoaded !== 'true' && host.dataset.waLoaded !== 'loading') {
       const caseKey = host.dataset.caseWhatsappId || '';
@@ -465,7 +465,7 @@
       return;
     }
 
-    if (t.closest('[data-file-tab="whatsapp"]')) {
+    if (t.closest('[data-file-tab="whatsapp"], .intake-record [data-file-tab="correspondence"]')) {
       // site.js un-hides the panel on click; run after it flips hidden.
       queueMicrotask(() => ensureActiveCaseTabLoaded(document));
       return;

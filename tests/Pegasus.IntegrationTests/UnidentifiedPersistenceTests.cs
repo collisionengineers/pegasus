@@ -30,7 +30,7 @@ public sealed class UnidentifiedPersistenceTests
         var item = await RegisterAsync(services.GetRequiredService<IRegisterUnidentified>(), Guid.NewGuid());
         var store = services.GetRequiredService<IUnidentifiedStore>();
         var add = services.GetRequiredService<AddIntakeRecordNote>();
-        var notes = services.GetRequiredService<IIntakeRecordNoteStore>();
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
         var record = IntakeRecord.Unidentified(item.Id);
         var request = new AddIntakeRecordNoteRequest(record, ActionActor.Automation("test-worker"), "first", "First");
         var token = CancellationToken.None;
@@ -39,7 +39,7 @@ public sealed class UnidentifiedPersistenceTests
         await add.ExecuteAsync(request, token);
         var next = request with { OperationKey = "next", Note = "Next" };
         await Assert.ThrowsAsync<UnidentifiedVersionConflictException>(() => add.ExecuteAsync(next, token));
-        var first = Assert.Single((await notes.ListAsync(record, 1, token)).Items);
+        var first = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
         Assert.Equal(nameof(ActorKind.Automation), first.ActorKind);
         Assert.Equal("test-worker", first.Actor);
 
@@ -61,8 +61,8 @@ public sealed class UnidentifiedPersistenceTests
                 RequestHash = new string('0', 64)
             }));
         await context.SaveChangesAsync(token);
-        var newest = await notes.ListAsync(record, 0, token);
-        var oldest = await notes.ListAsync(record, 99, token);
+        var newest = await notes.ListNotesAsync(record, 0, token);
+        var oldest = await notes.ListNotesAsync(record, 99, token);
         Assert.Equal(CaseTimelinePage.Size + 1, newest.Total);
         Assert.Equal(CaseTimelinePage.Size, newest.Items.Count);
         Assert.Contains(newest.Items, note => note.EntryId == first.EntryId);

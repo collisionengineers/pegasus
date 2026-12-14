@@ -92,6 +92,8 @@
         queue = Model.QueueFilter,
         sort = Model.SortRouteValue,
         dir = Model.SortDirectionRouteValue,
+        returnImages = Model.ReturnRecord?.ImageIntakeId,
+        returnItem = Model.ReturnRecord?.UnidentifiedItemId,
         returnCase = Model.ReturnCase,
         returnSection = Model.ReturnSectionRouteValue,
     };
@@ -110,6 +112,11 @@
     {
         @* Opened from a Case page, the send returns there. *@
         hidden.Add(new("returnCase", returnCaseId.ToString("D")));
+        hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
+    }
+    if (Model.ReturnRecord is { } record)
+    {
+        hidden.Add(new(record.ImageIntakeId.HasValue ? "returnImages" : "returnItem", Model.ReturnRecordId?.ToString("D")));
         hidden.Add(new("returnSection", Model.ReturnSectionRouteValue));
     }
     hidden.Add(new(nameof(Model.CorrespondenceOperationKey), Model.CorrespondenceOperationKey));

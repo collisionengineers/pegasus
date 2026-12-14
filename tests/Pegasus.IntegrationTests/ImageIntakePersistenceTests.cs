@@ -41,7 +41,7 @@ public sealed class ImageIntakePersistenceTests
         var id = detail.Record.Id;
         var record = IntakeRecord.VehicleImages(id);
         var add = services.GetRequiredService<AddIntakeRecordNote>();
-        var notes = services.GetRequiredService<IIntakeRecordNoteStore>();
+        var notes = services.GetRequiredService<IIntakeRecordTimelineStore>();
         var actor = StaffActor();
         var body = new string('a', AddCaseNote.MaximumLength);
         var request = new AddIntakeRecordNoteRequest(record, actor, "record-note", $" {body} ");
@@ -64,12 +64,12 @@ public sealed class ImageIntakePersistenceTests
         await add.ExecuteAsync(request, token);
         await Assert.ThrowsAsync<InvalidOperationException>(() => add.ExecuteAsync(
             request with { OperationKey = "after-close" }, token));
-        var note = Assert.Single((await notes.ListAsync(record, 1, token)).Items);
+        var note = Assert.Single((await notes.ListNotesAsync(record, 1, token)).Items);
         Assert.Equal(body, note.Reason);
         Assert.Equal(actor.SubjectId, note.Actor);
         Assert.Equal(nameof(ActorKind.Staff), note.ActorKind);
         Assert.NotEqual(Guid.Empty, note.EntryId);
-        Assert.Empty((await notes.ListAsync(IntakeRecord.Unidentified(id), 1, token)).Items);
+        Assert.Empty((await notes.ListNotesAsync(IntakeRecord.Unidentified(id), 1, token)).Items);
     }
 
     [Fact]
@@ -3031,14 +3031,27 @@ public sealed class ImageIntakePersistenceTests
             },
             CancellationToken.None);
 
-        var lease = await ClaimImageEditLeaseAsync(
-            services, detail.Record.Id, closed.LifecycleVersion, actor, "closed-correction-lease-2");
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail.Record.Id:D}");
+        Assert.Contains(">Closed</span>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-note-form", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-precase-tools", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=Principal", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit record", page, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ClaimImageEditLeaseAsync(
+            services, detail.Record.Id, closed.LifecycleVersion, actor, "closed-correction-lease-2"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, Guid.NewGuid(), actor, closed.LifecycleVersion),
+            CancellationToken.None));
+        var assetId = Assert.Single(await store.ListImagesAsync(detail.Record.Id, CancellationToken.None)).AssetId!.Value;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<ISavePreCaseImageCrop>()
+            .ExecuteAsync(new(assetId, 0, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, actor, "closed-crop"),
+                CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<ITagPreCaseImage>()
+            .ExecuteAsync(new(assetId, ImageTagVocabulary.OverviewId, true, actor, "closed-tag"),
+                CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => services
             .GetRequiredService<CorrectImageIntakeRegistration>().ExecuteAsync(
-                new(detail.Record.Id, "AB12CDE", actor, closed.LifecycleVersion)
-                {
-                    EditLeaseToken = lease
-                },
+                new(detail.Record.Id, "AB12CDE", actor, closed.LifecycleVersion),
                 CancellationToken.None));
         Assert.Equal(
             "XY34ZZZ",

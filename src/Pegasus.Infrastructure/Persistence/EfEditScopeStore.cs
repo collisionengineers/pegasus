@@ -61,7 +61,7 @@ public sealed class EfEditScopeStore(
         var now = timeProvider.GetUtcNow();
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
         var currentVersion = await GetCurrentVersionAsync(
-            context, request.ScopeKind, request.RecordId, cancellationToken);
+            context, request.ScopeKind, request.RecordId, cancellationToken, requireEditable: true);
         if (currentVersion is null)
         {
             throw new KeyNotFoundException($"{request.ScopeKind} '{request.RecordId}' was not found.");
@@ -158,7 +158,7 @@ public sealed class EfEditScopeStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
         var currentVersion = await GetCurrentVersionAsync(
-            context, request.ScopeKind, request.RecordId, cancellationToken)
+            context, request.ScopeKind, request.RecordId, cancellationToken, requireEditable: true)
             ?? throw new KeyNotFoundException($"{request.ScopeKind} '{request.RecordId}' was not found.");
         EditScopeAuthority.RequireVersion(
             request.ScopeKind, request.RecordId, currentVersion, request.ExpectedVersion);
@@ -325,6 +325,7 @@ public sealed class EfEditScopeStore(
             Holder = request.Actor.SubjectId
         }));
         var image = await context.ImageIntakes.SingleAsync(item => item.Id == request.RecordId, cancellationToken);
+        ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
         context.ImageIntakeLifecycleEvents.Add(new ImageIntakeLifecycleEventEntity
         {
             Id = Guid.NewGuid(),
@@ -607,16 +608,29 @@ public sealed class EfEditScopeStore(
         PegasusDbContext context,
         EditScopeKind scopeKind,
         Guid recordId,
-        CancellationToken cancellationToken) => scopeKind switch
+        CancellationToken cancellationToken,
+        bool requireEditable = false)
     {
-        EditScopeKind.Triage => await context.Triage.AsNoTracking()
-            .Where(item => item.CaseId == recordId).Select(item => (long?)item.Version)
-            .SingleOrDefaultAsync(cancellationToken),
-        EditScopeKind.ImageIntake => await context.ImageIntakes.AsNoTracking()
-            .Where(item => item.Id == recordId).Select(item => (long?)item.LifecycleVersion)
-            .SingleOrDefaultAsync(cancellationToken),
-        _ => throw new ArgumentOutOfRangeException(nameof(scopeKind))
-    };
+        if (scopeKind == EditScopeKind.Triage)
+        {
+            return await context.Triage.AsNoTracking()
+                .Where(item => item.CaseId == recordId).Select(item => (long?)item.Version)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+        if (scopeKind != EditScopeKind.ImageIntake)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scopeKind));
+        }
+
+        var image = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.Id == recordId).Select(item => new { item.LifecycleVersion, item.LifecycleState })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (requireEditable && image is not null)
+        {
+            ImageIntakeLifecycleRules.RequireTransitionable(EfImageIntakeStore.ParseState(image.LifecycleState));
+        }
+        return image?.LifecycleVersion;
+    }
 
     /// <summary>
     /// Applies <see cref="EditScopeAuthority.RequireScope"/> to the retained scope, supplying the

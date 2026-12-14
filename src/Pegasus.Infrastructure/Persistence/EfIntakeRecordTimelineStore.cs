@@ -7,8 +7,8 @@ using Pegasus.Core.Intake.Unidentified;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-internal sealed class EfIntakeRecordNoteStore(IDbContextFactory<PegasusDbContext> contextFactory)
-    : IIntakeRecordNoteStore
+internal sealed class EfIntakeRecordTimelineStore(IDbContextFactory<PegasusDbContext> contextFactory)
+    : IIntakeRecordTimelineStore
 {
     public Task AddAsync(
         AddIntakeRecordNoteRequest request,
@@ -76,7 +76,7 @@ internal sealed class EfIntakeRecordNoteStore(IDbContextFactory<PegasusDbContext
         }
         else
         {
-            AddIntakeRecordNote.RequireOpen(Enum.Parse<UnidentifiedState>(state));
+            UnidentifiedValidation.RequireOpen(Enum.Parse<UnidentifiedState>(state));
         }
 
         context.IntakeRecordNotes.Add(new()
@@ -97,7 +97,7 @@ internal sealed class EfIntakeRecordNoteStore(IDbContextFactory<PegasusDbContext
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<CaseTimelinePage> ListAsync(IntakeRecord record, int page, CancellationToken cancellationToken)
+    public async Task<CaseTimelinePage> ListNotesAsync(IntakeRecord record, int page, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var notes = Notes(context, record);
@@ -121,6 +121,51 @@ internal sealed class EfIntakeRecordNoteStore(IDbContextFactory<PegasusDbContext
             })
             .ToArrayAsync(cancellationToken);
         return new(entries, total, page);
+    }
+
+    public async Task<IntakeRecordHistory> ListHistoryAsync(
+        IntakeRecord record,
+        IReadOnlyList<ImageVrmSuggestion> readings,
+        int page,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (record.ImageIntakeId is { } id)
+        {
+            var events = context.ImageIntakeLifecycleEvents.AsNoTracking()
+                .Where(row => row.ImageIntakeId == id)
+                .OrderByDescending(row => row.OccurredAtUtc).ThenByDescending(row => row.Id);
+            return await HistoryAsync(events, row => new(row.OccurredAtUtc, Image: EfImageIntakeStore.Map(row)),
+                readings, page, cancellationToken);
+        }
+
+        var changes = context.Set<UnidentifiedHistoryEntity>().AsNoTracking()
+            .Where(row => row.UnidentifiedItemId == record.UnidentifiedItemId)
+            .OrderByDescending(row => row.OccurredAtUtc).ThenByDescending(row => row.Id);
+        return await HistoryAsync(changes, row => new(row.OccurredAtUtc, Unidentified: EfUnidentifiedStore.Map(row)),
+            readings, page, cancellationToken);
+    }
+
+    private static async Task<IntakeRecordHistory> HistoryAsync<T>(
+        IOrderedQueryable<T> events,
+        Func<T, IntakeRecordEvent> map,
+        IReadOnlyList<ImageVrmSuggestion> readings,
+        int page,
+        CancellationToken cancellationToken)
+    {
+        var total = await events.CountAsync(cancellationToken) + readings.Count;
+        page = CaseTimelinePage.Clamp(page, total);
+        var offset = (page - 1) * CaseTimelinePage.Size;
+        // The readings already in the record can displace at most their own
+        // count of events. Read just the events that can reach this page.
+        var start = Math.Max(0, offset - readings.Count);
+        var rows = await events.Skip(start).Take(offset - start + CaseTimelinePage.Size)
+            .ToArrayAsync(cancellationToken);
+        var items = rows.Select(map)
+            .Concat(readings.Select(reading => new IntakeRecordEvent(reading.OccurredAtUtc, Reading: reading)))
+            .OrderByDescending(item => item.OccurredAtUtc) // Stable: keep member order at a tie.
+            .Skip(offset - start).Take(CaseTimelinePage.Size).ToArray();
+        return new(items, total, page);
     }
 
     private static IQueryable<IntakeRecordNoteEntity> Notes(PegasusDbContext context, IntakeRecord record) =>

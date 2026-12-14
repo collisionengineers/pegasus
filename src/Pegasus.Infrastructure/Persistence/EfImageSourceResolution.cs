@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -14,6 +16,15 @@ internal sealed record ResolvedBurstMessage(
     bool IsCollisionEngineersSender,
     string? SenderDisplayName,
     string? SenderPhoneNormalized);
+
+/// <summary>The retained, unrevoked chat the record shows. A triage mark is immaterial.</summary>
+internal sealed record IntakeChatWindow(Guid ChatId, DateTimeOffset From, DateTimeOffset Through, Guid[] Members)
+{
+    public IQueryable<RetainedWhatsAppMessageEntity> Messages(PegasusDbContext context) =>
+        context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .Where(message => message.ChatId == ChatId && message.RevokedAtUtc == null
+                && message.TimestampUtc >= From && message.TimestampUtc <= Through);
+}
 
 /// <summary>
 /// The one way a member token names a chat: through its first message, which
@@ -84,6 +95,72 @@ internal static class EfImageSourceResolution
                     && chats.Contains(message.ChatId)))
             .OrderBy(message => message.TimestampUtc)
             .ThenBy(message => message.Id)];
+    }
+
+    internal static async Task<IntakeChatWindow?> WindowAsync(
+        PegasusDbContext context,
+        IReadOnlyCollection<string> tokens,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveAsync(context, tokens, cancellationToken);
+        if (resolved.Count == 0)
+        {
+            return null;
+        }
+        var burst = resolved.Where(message => message.ChatId == resolved[0].ChatId).ToArray();
+        return await WindowAsync(context, tokens, burst, cancellationToken);
+    }
+
+    internal static async Task<IntakeChatWindow> WindowAsync(
+        PegasusDbContext context,
+        IReadOnlyCollection<string> tokens,
+        ResolvedBurstMessage[] chatBurst,
+        CancellationToken cancellationToken)
+    {
+        // Before every burst member is marked, ResolveAsync may return only
+        // the anchored first row. Any remaining canonical member tokens of
+        // that anchored burst carry their actual image time on their
+        // WhatsApp intake receipts (unique index on channel + token), so
+        // the ±15-minute window is still measured from the actual last image.
+        var markedTokens = chatBurst
+            .Where(message => !string.IsNullOrWhiteSpace(message.MediaBurstKey))
+            .Select(message => message.MediaBurstKey!)
+            .ToHashSet(StringComparer.Ordinal);
+        var anchorIds = chatBurst.Select(message => message.Id).ToHashSet();
+        var missingTokens = tokens
+            .Where(token => !markedTokens.Contains(token)
+                && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstId)
+                && anchorIds.Contains(firstId)
+                && !string.Equals(token, WhatsAppBurstIntake.GroupToken(firstId), StringComparison.Ordinal))
+            .ToArray();
+        var burstTimes = chatBurst.Select(message => message.TimestampUtc).ToList();
+        if (missingTokens.Length > 0)
+        {
+            var whatsappChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+            var receiptTimes = await context.IntakeReceipts
+                .AsNoTracking()
+                .Where(receipt => receipt.SourceChannel == whatsappChannel
+                    && missingTokens.Contains(receipt.ExternalReceiptToken))
+                .Select(receipt => receipt.ReceivedAtUtc)
+                .ToListAsync(cancellationToken);
+            burstTimes.AddRange(receiptTimes);
+        }
+
+        var windowFrom = burstTimes.Min() - ImageIntakeSource.CorrespondenceWindow;
+        var windowTo = burstTimes.Max() + ImageIntakeSource.CorrespondenceWindow;
+        return new(chatBurst[0].ChatId, windowFrom, windowTo, [.. anchorIds]);
+    }
+
+    internal static async Task<string[]> MemberTokensAsync(
+        PegasusDbContext context,
+        IReadOnlyList<Guid> receiptIds,
+        CancellationToken cancellationToken)
+    {
+        var whatsapp = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        return await context.IntakeReceipts.AsNoTracking()
+            .Where(receipt => receiptIds.Contains(receipt.Id) && receipt.SourceChannel == whatsapp)
+            .Select(receipt => receipt.ExternalReceiptToken)
+            .ToArrayAsync(cancellationToken);
     }
 
     /// <summary>The chat a member token names through its first message, or null.</summary>
