@@ -4264,19 +4264,24 @@ window.pegasusPreferences = (function () {
 
 // The 75-second lead-in gives the shell's 60-second poll time to learn a
 // schedule before its first warning. Only a fresh visible-tab answer renders.
-// At zero the open tab swaps itself into the Down for maintenance frame from
-// what it already holds and polls until the release clears the schedule.
+// At zero the open tab confirms once with the status endpoint (so a cancelled
+// countdown never wipes an open page), swaps into the Down for maintenance
+// frame from what it already holds, silences all other scripts' network calls,
+// and polls until the release clears the schedule.
 (function () {
     'use strict';
     var root = document.documentElement;
     var region = document.querySelector('[data-toast-region]');
     var inMaintenance = root.hasAttribute('data-maintenance-active');
     if ((!region && !inMaintenance) || typeof window.fetch !== 'function') { return; }
+    var rawFetch = window.fetch.bind(window);
     var marks = [900, 600, 300, 240, 180, 120, 60];
     var id = null, deadline = 0, wallDeadline = 0, starts = 0, wallStarts = 0;
     var clockMono = 0, clockWall = 0, duration = 0, shown = null;
     var notice = null, label = null, timer = 0, interval = 0, stopped = false, sequence = 0;
-    var maintenancePollMs = 10000;
+    var confirmingZero = false, pastKnownDeadline = false, requestsSilenced = false;
+    var maintenancePollMs = 10000 + Math.floor(Math.random() * 2000);
+    var zeroConfirmTimeoutMs = 1500;
     function dismissed(mark) {
         try { return window.sessionStorage.getItem('pegasus.shutdown.' + id) === String(mark); }
         catch (error) { return false; }
@@ -4284,26 +4289,42 @@ window.pegasusPreferences = (function () {
     function remove() {
         if (notice) { notice.remove(); notice = null; label = null; }
     }
+    function silenceOtherRequests() {
+        if (requestsSilenced) { return; }
+        requestsSilenced = true;
+        // Once maintenance is shown, the only request this tab makes is the
+        // maintenance status poll via rawFetch. Return a never-settling promise
+        // so background watchers and heartbeats neither hammer a stopped site
+        // nor trigger error-retry paths.
+        window.fetch = function () { return new Promise(function () { /* Silenced during maintenance. */ }); };
+        if (typeof window.XMLHttpRequest === 'function' && window.XMLHttpRequest.prototype) {
+            window.XMLHttpRequest.prototype.send = function () { /* Silenced during maintenance. */ };
+        }
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+            navigator.sendBeacon = function () { return false; };
+        }
+    }
     function returnToPage() {
         stopped = true;
         window.clearTimeout(timer);
         window.clearInterval(interval);
-        var target = root.getAttribute('data-maintenance-return');
-        if (target) {
-            window.location.replace(target);
-        } else {
-            window.location.reload();
-        }
+        // Navigate via GET (never location.reload()) so a page originally
+        // redrawn from a POST never prompts to resubmit its form.
+        var target = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search);
+        window.location.replace(target);
     }
     function enterMaintenance() {
         if (inMaintenance) { return; }
         inMaintenance = true;
+        confirmingZero = false;
+        pastKnownDeadline = false;
         ++sequence;
         id = null;
         shown = null;
         remove();
         window.clearTimeout(timer);
         window.clearInterval(interval);
+        silenceOtherRequests();
         root.setAttribute('data-maintenance-active', '');
 
         var heading = root.getAttribute('data-maintenance-heading') || '';
@@ -4365,16 +4386,72 @@ window.pegasusPreferences = (function () {
         document.title = heading ? heading + ' \u00b7 Pegasus' : 'Pegasus';
         interval = window.setInterval(poll, maintenancePollMs);
     }
+    function applyCountdownStatus(status, started, startedWall) {
+        if (status.id !== id) { id = status.id; shown = null; }
+        duration = status.durationMilliseconds;
+        // Use opposite conservative bounds: never show before SQL's
+        // start or after its end, even with network transit time.
+        clockMono = performance.now();
+        clockWall = Date.now();
+        starts = clockMono + status.untilStartMilliseconds;
+        wallStarts = clockWall + status.untilStartMilliseconds;
+        deadline = started + status.remainingMilliseconds;
+        wallDeadline = startedWall + status.remainingMilliseconds;
+        tick();
+    }
+    function confirmAtZero() {
+        if (inMaintenance || confirmingZero) { return; }
+        confirmingZero = true;
+        remove();
+        window.clearTimeout(timer);
+        var request = ++sequence;
+        var started = performance.now(), startedWall = Date.now();
+        var fallback = window.setTimeout(function () {
+            if (request !== sequence || inMaintenance) { return; }
+            confirmingZero = false;
+            enterMaintenance();
+        }, zeroConfirmTimeoutMs);
+        rawFetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
+            .then(function (response) {
+                window.clearTimeout(fallback);
+                confirmingZero = false;
+                if (request !== sequence || inMaintenance) { return null; }
+                if (response.status === 204) {
+                    // Countdown was cancelled before zero: keep the open page intact.
+                    id = null; shown = null; pastKnownDeadline = false; return null;
+                }
+                if (response.status === 401 || response.type === 'opaqueredirect') {
+                    stopped = true; id = null; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
+                }
+                if (response.status === 403 || response.status >= 500 || !response.ok) {
+                    enterMaintenance();
+                    return null;
+                }
+                return response.json();
+            }).then(function (status) {
+                if (!status || request !== sequence || inMaintenance) { return; }
+                if (status.maintenance || status.unavailable || status.remainingMilliseconds <= 0) {
+                    enterMaintenance();
+                    return;
+                }
+                applyCountdownStatus(status, started, startedWall);
+            }).catch(function () {
+                window.clearTimeout(fallback);
+                confirmingZero = false;
+                if (request !== sequence || inMaintenance) { return; }
+                enterMaintenance();
+            });
+    }
     function tick() {
         window.clearTimeout(timer);
-        if (document.hidden || inMaintenance) { return; }
+        if (document.hidden || inMaintenance || confirmingZero) { return; }
         var now = performance.now(), wall = Date.now();
         if (!id) { remove(); return; }
         if (Math.abs((now - clockMono) - (wall - clockWall)) > 3000) {
             id = null; remove(); ++sequence; poll(); return;
         }
         var seconds = Math.min(deadline - now, wallDeadline - wall) / 1000;
-        if (seconds <= 0) { enterMaintenance(); return; }
+        if (seconds <= 0) { confirmAtZero(); return; }
         var untilStart = Math.max(starts - now, wallStarts - wall);
         if (untilStart > 0) {
             remove();
@@ -4419,10 +4496,10 @@ window.pegasusPreferences = (function () {
         timer = window.setTimeout(tick, Math.max(1, Math.min(untilMark, untilMinute) * 1000));
     }
     function poll() {
-        if (stopped || document.hidden) { return; }
+        if (stopped || document.hidden || confirmingZero) { return; }
         var request = ++sequence;
         var started = performance.now(), startedWall = Date.now();
-        window.fetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
+        rawFetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
             .then(function (response) {
                 if (request !== sequence || document.hidden) { return null; }
                 if (inMaintenance) {
@@ -4434,10 +4511,14 @@ window.pegasusPreferences = (function () {
                     }
                     return response.ok ? response.json() : null;
                 }
-                if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
-                    stopped = true; id = null; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
+                if (pastKnownDeadline && (response.status === 403 || response.status >= 500)) {
+                    enterMaintenance();
+                    return null;
                 }
-                if (response.status === 204) { id = null; remove(); window.clearTimeout(timer); return null; }
+                if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
+                    stopped = true; id = null; pastKnownDeadline = false; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
+                }
+                if (response.status === 204) { id = null; pastKnownDeadline = false; remove(); window.clearTimeout(timer); return null; }
                 return response.ok ? response.json() : null;
             }).then(function (status) {
                 if (!status || status.unavailable || request !== sequence || document.hidden) { return; }
@@ -4449,21 +4530,17 @@ window.pegasusPreferences = (function () {
                     returnToPage();
                     return;
                 }
-                if (status.id !== id) { id = status.id; shown = null; }
-                duration = status.durationMilliseconds;
-                // Use opposite conservative bounds: never show before SQL's
-                // start or after its end, even with network transit time.
-                clockMono = performance.now();
-                clockWall = Date.now();
-                starts = clockMono + status.untilStartMilliseconds;
-                wallStarts = clockWall + status.untilStartMilliseconds;
-                deadline = started + status.remainingMilliseconds;
-                wallDeadline = startedWall + status.remainingMilliseconds;
-                tick();
-            }).catch(function () { /* A failed poll keeps polling in maintenance and does not extend a countdown deadline. */ });
+                pastKnownDeadline = false;
+                applyCountdownStatus(status, started, startedWall);
+            }).catch(function () {
+                if (!inMaintenance && pastKnownDeadline && request === sequence && !document.hidden) {
+                    enterMaintenance();
+                }
+            });
     }
     document.addEventListener('visibilitychange', function () {
         ++sequence;
+        confirmingZero = false;
         if (inMaintenance) {
             if (!document.hidden) { poll(); }
             return;
@@ -4471,8 +4548,14 @@ window.pegasusPreferences = (function () {
         window.clearTimeout(timer);
         if (notice && notice.isConnected) { shown = null; }
         remove();
-        if (!document.hidden) { poll(); }
+        if (!document.hidden) {
+            pastKnownDeadline = !!(id && (performance.now() >= deadline || Date.now() >= wallDeadline));
+            poll();
+        }
     });
+    if (inMaintenance) {
+        silenceOtherRequests();
+    }
     interval = window.setInterval(poll, inMaintenance ? maintenancePollMs : 60000);
     poll();
 }());

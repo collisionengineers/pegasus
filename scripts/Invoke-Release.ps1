@@ -545,9 +545,33 @@ COMMIT;
     } while ($remaining -gt 0)
 }
 
+function Test-OwnMaintenanceScheduleActive {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    $rows = @(Invoke-ShutdownSql -Values $Values -Query "SELECT COUNT(*) AS Active FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId' AND EndsAt <= SYSUTCDATETIME() AND DATEADD(minute, $maintenanceSafetyCeilingMinutes, EndsAt) > SYSUTCDATETIME()")
+    return $rows.Count -eq 1 -and [int]$rows[0].Active -eq 1
+}
+
 function Clear-ShutdownCountdown {
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
-    Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
+    $lastError = ''
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        try {
+            Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
+            $remaining = @(Invoke-ShutdownSql -Values $Values -Query "SELECT ReleaseId FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+            if ($remaining.Count -eq 0) {
+                return
+            }
+            $lastError = "dbo.ShutdownSchedule Slot = 1 still holds ReleaseId $ReleaseId after delete."
+        }
+        catch {
+            $lastError = $_.Exception.Message
+        }
+        if ($attempt -lt 4) {
+            Write-Warning "Unable to clear dbo.ShutdownSchedule (attempt $attempt/4): $lastError; retrying."
+            if ($PollSeconds -gt 0) { Start-Sleep -Seconds ([Math]::Min(15, $PollSeconds * 3)) }
+        }
+    }
+    throw $lastError
 }
 
 function Clear-MaintenanceSchedule {
@@ -1972,6 +1996,11 @@ switch ($PSCmdlet.ParameterSetName) {
             if ($SkipCountdown) {
                 if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'explicitly skipped' }
             }
+            elseif (-not [string]::IsNullOrWhiteSpace($maintenanceReleaseId) -and (Test-OwnMaintenanceScheduleActive -Values $countdownValues -ReleaseId ([guid]$maintenanceReleaseId))) {
+                $countdownCompleted = $true
+                Write-Host "Resuming under existing maintenance schedule $maintenanceReleaseId; no second countdown."
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'resumed under existing maintenance schedule; no second countdown' }
+            }
             elseif ([string]$siteBeforeRoute.state -ceq 'Running' -and -not $alreadyActivated) {
                 Wait-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId
                 $countdownCompleted = $true
@@ -1997,14 +2026,24 @@ switch ($PSCmdlet.ParameterSetName) {
             # is not exposed until the lead resumes or runs -ClearMaintenance.
             if ($script:countdownAcquired -and -not $countdownCompleted) {
                 try { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
-                catch { Write-Warning "Unable to clear the shutdown notice; it expires at its deadline. $($_.Exception.Message)" }
+                catch {
+                    Write-Warning "ACTION REQUIRED — run first: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $countdownId"
+                    Write-Warning "Unable to clear the aborted countdown ($countdownId); unless cleared, the Down for maintenance page will go up at the deadline for up to $maintenanceSafetyCeilingMinutes minutes on a healthy site. $($_.Exception.Message)"
+                }
             }
             elseif ($routeCompleted -and -not [string]::IsNullOrWhiteSpace($maintenanceReleaseId)) {
                 try {
                     Clear-ShutdownCountdown -Values $countdownValues -ReleaseId ([guid]$maintenanceReleaseId)
                     Remove-RecordValue '_maintenanceReleaseId'
+                    Remove-RecordValue 'Maintenance clear'
                 }
-                catch { Write-Warning "Unable to clear the maintenance schedule ($maintenanceReleaseId); clear it with: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId ($($_.Exception.Message))" }
+                catch {
+                    $clearFailure = $_.Exception.Message
+                    Set-RecordValue 'Maintenance clear' "FAILED (ReleaseId $maintenanceReleaseId; page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end — run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId)"
+                    Write-Warning "ACTION REQUIRED — run first: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
+                    Write-Warning "Full smoke passed, but clearing dbo.ShutdownSchedule failed ($clearFailure). The Down for maintenance page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end. Promotion of main was NOT run."
+                    throw "Full smoke passed, but clearing the maintenance schedule ($maintenanceReleaseId) failed: $clearFailure. Run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
+                }
             }
             elseif (-not $routeCompleted -and ($countdownCompleted -or -not [string]::IsNullOrWhiteSpace($maintenanceReleaseId))) {
                 Write-Warning "Release stopped after the countdown; the Down for maintenance page remains active (ReleaseId $maintenanceReleaseId, automatic ceiling $maintenanceSafetyCeilingMinutes minutes past countdown end). Resume this release, or clear it once the site is verified healthy with: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"

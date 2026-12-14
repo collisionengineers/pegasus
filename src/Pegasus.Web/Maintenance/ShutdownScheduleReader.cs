@@ -128,7 +128,7 @@ internal sealed partial class ShutdownScheduleReader : IDisposable
             {
                 if (Interlocked.Exchange(ref failureLogged, 1) == 0)
                 {
-                    LogScheduleReadFailed(logger, exception);
+                    LogScheduleReadFailed(logger, exception.GetType().Name);
                 }
 
                 entry = new CachedSchedule(
@@ -239,10 +239,13 @@ internal sealed partial class ShutdownScheduleReader : IDisposable
             reader.GetInt64(3));
     }
 
+    // Never pass an Exception object here: infra/modules/platform.bicep's
+    // application-exceptions alert counts logged exceptions, so a transient SQL
+    // blip during a restart or busy spell must log a plain warning line only.
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Shutdown schedule read failed; failing open until the database recovers.")]
-    private static partial void LogScheduleReadFailed(ILogger logger, Exception exception);
+        Message = "Shutdown schedule read failed ({ErrorType}); failing open until the database recovers.")]
+    private static partial void LogScheduleReadFailed(ILogger logger, string errorType);
 
     private sealed record CachedSchedule(
         bool Unavailable,

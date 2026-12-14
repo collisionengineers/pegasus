@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -90,7 +91,7 @@ public sealed class ShutdownStatusWebTests
 
         // Signed-in staff pages (GET and POST) receive 200 with no-store, the exact
         // operator heading, no extra sentence, and signed-in return polling.
-        foreach (var path in new[] { "/", "/Cases", "/PhotoCapture", "/Administration/PhotoLinks", "/connect/authorize" })
+        foreach (var path in new[] { "/", "/Cases", "/PhotoCapture", "/Administration/PhotoLinks", AutomationMcp.AuthorizationEndpointPath })
         {
             using var response = await client.GetAsync(path);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -117,7 +118,7 @@ public sealed class ShutdownStatusWebTests
             Assert.Contains("data-maintenance-return=\"/Cases/Create?keep=1\"", html, StringComparison.Ordinal);
         }
 
-        // Signed-out /Account/SignIn receives the 200 page with NO poll and NO script.
+        // Signed-out GET and POST /Account/SignIn receive the 200 page with NO poll and NO script.
         using (var signInRequest = new HttpRequestMessage(HttpMethod.Get, "/Account/SignIn"))
         {
             signInRequest.Headers.Add("X-Test-Anonymous", "1");
@@ -128,6 +129,28 @@ public sealed class ShutdownStatusWebTests
             Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
             Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
+        }
+        using (var signInPostForm = new FormUrlEncodedContent([]))
+        using (var signInPostRequest = new HttpRequestMessage(HttpMethod.Post, "/Account/SignIn") { Content = signInPostForm })
+        {
+            signInPostRequest.Headers.Add("X-Test-Anonymous", "1");
+            using var signInPost = await client.SendAsync(signInPostRequest);
+            Assert.Equal(HttpStatusCode.OK, signInPost.StatusCode);
+            Assert.Equal("no-store", signInPost.Headers.CacheControl?.ToString());
+            var html = await signInPost.Content.ReadAsStringAsync();
+            Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
+        }
+
+        // Anonymous /maintenance/shutdown-status during maintenance still answers 401
+        // (status-code re-execution must never rewrite it into 200 maintenance HTML).
+        using (var anonStatusRequest = new HttpRequestMessage(HttpMethod.Get, "/maintenance/shutdown-status"))
+        {
+            anonStatusRequest.Headers.Add("X-Test-Anonymous", "1");
+            using var anonStatus = await client.SendAsync(anonStatusRequest);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonStatus.StatusCode);
+            Assert.DoesNotContain("Down for maintenance", await anonStatus.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
 
         // Anonymous GET /Cases and / still return their 302 redirect to /Account/SignIn
@@ -213,12 +236,107 @@ public sealed class ShutdownStatusWebTests
 
         foreach (var gated in new[]
         {
-            "/", "/Cases", "/Account/SignIn", "/connect/authorize",
+            "/", "/Cases", "/Account/SignIn", AutomationMcp.AuthorizationEndpointPath,
             "/PhotoCapture", "/Administration/PhotoLinks", "/Upload", "/Inbox"
         })
         {
             Assert.False(MaintenanceGate.IsAllowedDuringMaintenance(gated, MachineSurface), $"{gated} must be gated.");
         }
+    }
+
+    [Fact]
+    public async Task ErrorAndStatusCodeReplaysPassThroughGateDuringMaintenance()
+    {
+        var clock = new AdjustableClock(new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero));
+        using var cache = new MemoryCache(new MemoryCacheOptions { Clock = new TestCacheClock(clock) });
+        var logger = new CountingLogger<ShutdownScheduleReader>();
+        var id = Guid.NewGuid();
+        using var reader = new ShutdownScheduleReader(
+            _ => Task.FromResult<ShutdownScheduleRow?>(new ShutdownScheduleRow(id, -1000, 60000, -61000)),
+            cache,
+            clock,
+            logger);
+
+        // Status-code replay (/status/503 from a faulting Graph webhook or /status/429 from capture)
+        var statusReplay = new DefaultHttpContext();
+        statusReplay.Request.Path = "/status/503";
+        statusReplay.Features.Set<IStatusCodeReExecuteFeature>(new StatusCodeReExecuteFeature { OriginalPath = "/hooks/microsoft-graph/mail" });
+        var statusNextCalled = false;
+        await MaintenanceGate.InvokeAsync(
+            statusReplay,
+            _ => { statusNextCalled = true; return Task.CompletedTask; },
+            reader, null!, null!, null!, _ => false);
+        Assert.True(statusNextCalled);
+
+        // Exception handler replay (/Error from an unhandled fault on /capture/api or /mcp)
+        var errorReplay = new DefaultHttpContext();
+        errorReplay.Request.Path = "/Error";
+        errorReplay.Features.Set<IExceptionHandlerFeature>(new ExceptionHandlerFeature { Error = new InvalidOperationException("boom"), Path = "/capture/api/v1/items" });
+        var errorNextCalled = false;
+        await MaintenanceGate.InvokeAsync(
+            errorReplay,
+            _ => { errorNextCalled = true; return Task.CompletedTask; },
+            reader, null!, null!, null!, _ => false);
+        Assert.True(errorNextCalled);
+    }
+
+    [Fact]
+    public void PostReturnUrlPrefersSameOriginRefererAndAvoidsPostOnlyEndpoints()
+    {
+        var caseId = Guid.NewGuid();
+        var withSameOriginReferer = new DefaultHttpContext();
+        withSameOriginReferer.Request.Scheme = "https";
+        withSameOriginReferer.Request.Host = new HostString("pegasus.example");
+        withSameOriginReferer.Request.Path = $"/Cases/{caseId}/Tasks";
+        withSameOriginReferer.Request.Headers.Referer = $"https://pegasus.example/Cases/{caseId}?section=tasks&handler=Add";
+        Assert.Equal($"/Cases/{caseId}?section=tasks", MaintenanceGate.BuildSafeGetReturnUrl(withSameOriginReferer.Request));
+
+        var withCrossOriginReferer = new DefaultHttpContext();
+        withCrossOriginReferer.Request.Scheme = "https";
+        withCrossOriginReferer.Request.Host = new HostString("pegasus.example");
+        withCrossOriginReferer.Request.Path = $"/Cases/{caseId}/Tasks";
+        withCrossOriginReferer.Request.Headers.Referer = "https://other.example/phish";
+        Assert.Equal($"/Cases/{caseId}", MaintenanceGate.BuildSafeGetReturnUrl(withCrossOriginReferer.Request));
+
+        var signOut = new DefaultHttpContext();
+        signOut.Request.Scheme = "https";
+        signOut.Request.Host = new HostString("pegasus.example");
+        signOut.Request.Path = "/Account/SignOut";
+        Assert.Equal("/", MaintenanceGate.BuildSafeGetReturnUrl(signOut.Request));
+    }
+
+    [Fact]
+    public async Task ConcurrentRefreshOnExpiredCacheMakesOneBackingRead()
+    {
+        var clock = new AdjustableClock(new DateTimeOffset(2026, 12, 14, 2, 0, 0, TimeSpan.Zero));
+        using var cache = new MemoryCache(new MemoryCacheOptions { Clock = new TestCacheClock(clock) });
+        var logger = new CountingLogger<ShutdownScheduleReader>();
+        var calls = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var reader = new ShutdownScheduleReader(
+            async ct =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    await release.Task.WaitAsync(ct);
+                }
+                return null;
+            },
+            cache,
+            clock,
+            logger);
+
+        var first = reader.ReadAsync(CancellationToken.None);
+        await started.Task;
+        var others = Enumerable.Range(0, 4).Select(_ => reader.ReadAsync(CancellationToken.None)).ToArray();
+        release.SetResult();
+        Task<ShutdownSnapshot>[] all = [first, .. others];
+        var results = await Task.WhenAll(all);
+
+        Assert.Equal(1, calls);
+        Assert.All(results, r => Assert.Equal(ShutdownPhase.None, r.Phase));
     }
 
     [Fact]
@@ -267,12 +385,13 @@ public sealed class ShutdownStatusWebTests
         Assert.Equal(ShutdownPhase.Maintenance, (await reader.ReadAsync(CancellationToken.None)).Phase);
         Assert.Equal(2, calls);
 
-        // Failure fails open, logs once across repeated failures, and lets the gate pass through.
+        // Failure fails open, logs once without passing an Exception object, and lets the gate pass through.
         mode = "throw";
         clock.Advance(TimeSpan.FromSeconds(6));
         var firstFailure = await reader.ReadAsync(CancellationToken.None);
         Assert.Equal(ShutdownPhase.Unavailable, firstFailure.Phase);
         Assert.Equal(1, logger.WarningCount);
+        Assert.Equal(0, logger.ExceptionCount);
 
         clock.Advance(TimeSpan.FromSeconds(6));
         var secondFailure = await reader.ReadAsync(CancellationToken.None);
@@ -300,6 +419,7 @@ public sealed class ShutdownStatusWebTests
         clock.Advance(TimeSpan.FromSeconds(6));
         Assert.Equal(ShutdownPhase.Unavailable, (await reader.ReadAsync(CancellationToken.None)).Phase);
         Assert.Equal(2, logger.WarningCount);
+        Assert.Equal(0, logger.ExceptionCount);
     }
 
     [Fact]
@@ -348,6 +468,7 @@ public sealed class ShutdownStatusWebTests
     private sealed class CountingLogger<T> : ILogger<T>
     {
         public int WarningCount { get; private set; }
+        public int ExceptionCount { get; private set; }
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
@@ -355,6 +476,10 @@ public sealed class ShutdownStatusWebTests
             if (logLevel == LogLevel.Warning)
             {
                 WarningCount++;
+            }
+            if (exception is not null)
+            {
+                ExceptionCount++;
             }
         }
     }

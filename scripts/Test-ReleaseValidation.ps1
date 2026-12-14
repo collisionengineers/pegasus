@@ -281,11 +281,18 @@ if ($Query -like '*INSERT dbo.ShutdownSchedule*') {
     if ($Query -notlike '*DATEADD(second, 75, @now)*') { throw 'Missing 75-second lead-in.' }
     if ($Query -notlike '*DATEADD(minute, 60, EndsAt) <= SYSUTCDATETIME()*') { throw 'Missing 60-minute maintenance safety ceiling.' }
     if ($env:PEGASUS_TEST_SQL_MODE -eq 'fail-acquire') { throw 'Fixture acquisition failed.' }
+    if ($env:PEGASUS_TEST_SQL_MODE -eq 'other-scheduled') { throw 'A shutdown countdown is already scheduled.' }
+    return
+}
+if ($Query -like '*AS Active*') {
+    Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql maintenance-check-own'
+    $active = if ($env:PEGASUS_TEST_SQL_MODE -eq 'own-active') { 1 } else { 0 }
+    [pscustomobject]@{ Active = $active }
     return
 }
 if ($Query -like '*AS Remaining*') {
     Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-wait'
-    if ($env:PEGASUS_TEST_SQL_MODE -eq 'fail-wait') { throw 'Fixture wait failed.' }
+    if ($env:PEGASUS_TEST_SQL_MODE -in @('fail-wait', 'fail-wait-and-clear')) { throw 'Fixture wait failed.' }
     [pscustomobject]@{ Remaining = 0 }
     return
 }
@@ -304,7 +311,7 @@ if ($Query -like '*DELETE FROM dbo.ShutdownSchedule*') {
     else {
         throw 'Unexpected DELETE against dbo.ShutdownSchedule.'
     }
-    if ($env:PEGASUS_TEST_SQL_MODE -eq 'fail-clear') { throw 'Fixture clear failed.' }
+    if ($env:PEGASUS_TEST_SQL_MODE -in @('fail-clear', 'fail-wait-and-clear')) { throw 'Fixture clear failed.' }
     return
 }
 throw 'Unexpected SQL query in release fixture.'
@@ -1116,10 +1123,45 @@ try {
     Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-wait'
-    $case = 'Pre-T=0 failure clears the countdown row and deploys nothing'
+    $case = 'Pre-T=0 failure clears the countdown row with read-back and deploys nothing'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Fixture wait failed')) $case 'did not fail during wait.' $result.Diagnostic
-    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-clear*') -gt (Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait')) $case 'did not clear on pre-T=0 failure.' $result.Diagnostic
+    Assert-Order -Result $result -Case $case -Patterns @('sql countdown-acquire', 'sql countdown-wait', 'sql countdown-clear*', 'sql maintenance-readback')
     Assert-NoCall -Result $result -Case $case -Patterns $writes
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-wait-and-clear'
+    $case = 'Pre-T=0 failed clear retries and prints ACTION REQUIRED -ClearMaintenance'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('ACTION REQUIRED') -and $result.Output.Contains('-ClearMaintenance -ReleaseId') -and $result.Output.Contains('will go up at the deadline')) $case 'did not warn loudly about failed pre-T=0 clear.' $result.Diagnostic
+    Assert-True ((Get-CallCount $result.Calls 'sql countdown-clear*') -eq 4) $case 'did not retry the clear four times.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+
+    # H1: A release that failed after T=0 while old Web is still Running resumes under its own
+    # persisted ReleaseId without a second countdown; a different release's row still refuses.
+    $ownId = '33333333-3333-3333-3333-333333333333'
+    ConvertTo-Json -InputObject ([ordered]@{ _maintenanceReleaseId = $ownId }) -Depth 2 | Set-Content -LiteralPath $sharedRecordPath -Encoding utf8NoBOM
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'own-active'
+    $case = 'Resumed release with own active row while old Web is Running skips countdown'
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql maintenance-check-own') -ge 0) $case 'did not verify own maintenance row.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('sql countdown-acquire', 'sql countdown-wait', 'sql countdown-clear*')
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'az webapp deploy*') -ge 0) $case 'did not continue into Web deployment.' $result.Diagnostic
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'other-scheduled'
+    $case = 'Different release active row still refuses acquisition'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('A shutdown countdown is already scheduled.')) $case 'did not refuse a foreign active row.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown-clear*'))
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+
+    # H2: Post-smoke failed clear retries, writes Maintenance clear record row, prints ACTION REQUIRED, and does NOT promote main.
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -FullSmoke 'pass' -SqlMode 'fail-clear'
+    $case = 'Post-smoke failed clear retries, warns loudly, records failure and stops before promotion'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail when post-smoke clear fails.' $result.Diagnostic
+    Assert-True ((Get-CallCount $result.Calls 'sql countdown-clear*') -eq 4) $case 'did not retry the post-smoke clear four times.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('ACTION REQUIRED') -and $result.Output.Contains('-ClearMaintenance -ReleaseId') -and $result.Output.Contains('Promotion of main was NOT run')) $case 'did not warn loudly about failed post-smoke clear.' $result.Diagnostic
+    Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted main despite failed maintenance clear.' $result.Diagnostic
+    $failedClearRecord = Get-Content -Raw -LiteralPath $sharedRecordPath | ConvertFrom-Json
+    Assert-True ($null -ne $failedClearRecord.PSObject.Properties['Maintenance clear'] -and ([string]$failedClearRecord.'Maintenance clear').Contains('FAILED')) $case 'did not record Maintenance clear failure in release-record.json.' $result.Diagnostic
     Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-SkipCountdown')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'forbid'

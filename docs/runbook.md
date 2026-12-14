@@ -135,9 +135,15 @@ resumed or cleared with `pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance
 Promotion-only show no maintenance page. A new tab or manual refresh cannot
 see the page while the Web App is not serving HTTP: during the Normal route's
 restart and warm-up (~90 seconds), during a `-Provision` stop, or during a
-Destructive stop (when Azure shows its own stopped-site error page); open tabs
-remain covered through all three. The first release carrying the server gate
-cannot show the server page before its own restart.
+Destructive stop (when Azure shows its own stopped-site error page). Open
+signed-in shell tabs that learned the schedule before zero (including hidden
+tabs waking during the stopped window) remain covered through all three, and
+silence all other background requests until the release clears; navless
+windows (Glass's windows, pop-out images) and a tab hidden through the entire
+lead-in and countdown do not swap at zero. A release running longer than the
+60-minute ceiling loses the maintenance page before its smoke finishes. The
+first release carrying the server gate cannot show the server page before its
+own restart.
 
 ### Platform capability differences
 

@@ -42,7 +42,13 @@ internal static class MaintenanceGate
         IFileVersionProvider fileVersions,
         Func<PathString, bool> isMachineSurface)
     {
-        if (IsAllowedDuringMaintenance(context.Request.Path, isMachineSurface))
+        // Re-executed error or status-code replays (/status/{code}, /Error)
+        // belong to an original request that already passed this gate (for
+        // example, a 401 on /maintenance/shutdown-status or a fault on the
+        // Graph webhook or /capture/api); never rewrite them into 200 HTML.
+        if (context.Features.Get<IStatusCodeReExecuteFeature>() is not null
+            || context.Features.Get<IExceptionHandlerFeature>() is not null
+            || IsAllowedDuringMaintenance(context.Request.Path, isMachineSurface))
         {
             await next(context);
             return;
@@ -92,20 +98,75 @@ internal static class MaintenanceGate
         await context.Response.WriteAsync(html, Encoding.UTF8, context.RequestAborted);
     }
 
+    private static readonly string[] PostOnlyCaseSubPaths =
+    [
+        "/Tasks",
+        "/Workflow",
+        "/Custody",
+        "/Closure",
+        "/Vehicle",
+        "/Documents/Export"
+    ];
+
     internal static string BuildSafeGetReturnUrl(HttpRequest request)
     {
-        var path = request.PathBase.Add(request.Path).ToUriComponent();
-        if (string.IsNullOrEmpty(path))
+        if (TrySameOriginRefererPathAndQuery(request, out var refererTarget))
         {
-            path = "/";
+            return refererTarget;
         }
 
-        if (!request.QueryString.HasValue)
+        return NormalizeSafeGetPathAndQuery(
+            request.PathBase.Add(request.Path).ToUriComponent(),
+            request.QueryString.HasValue ? request.QueryString.Value : null);
+    }
+
+    private static bool TrySameOriginRefererPathAndQuery(HttpRequest request, out string target)
+    {
+        target = string.Empty;
+        var referer = request.Headers.Referer.ToString();
+        if (string.IsNullOrWhiteSpace(referer)
+            || !Uri.TryCreate(referer, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var requestPort = request.Host.Port ?? (string.Equals(request.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? 443 : 80);
+        if (uri.Port != requestPort)
+        {
+            return false;
+        }
+
+        var normalized = NormalizeSafeGetPathAndQuery(uri.AbsolutePath, uri.Query);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return false;
+        }
+
+        target = normalized;
+        return true;
+    }
+
+    private static string NormalizeSafeGetPathAndQuery(string? rawPath, string? rawQuery)
+    {
+        var path = string.IsNullOrEmpty(rawPath) ? "/" : rawPath;
+        if (path.Equals("/Account/SignOut", StringComparison.OrdinalIgnoreCase))
+        {
+            return "/";
+        }
+
+        if (TryFallbackFromPostOnlyCaseSubPath(path, out var casePath))
+        {
+            return casePath;
+        }
+
+        if (string.IsNullOrEmpty(rawQuery))
         {
             return path;
         }
 
-        var parsed = QueryHelpers.ParseQuery(request.QueryString.Value);
+        var parsed = QueryHelpers.ParseQuery(rawQuery);
         var kept = new List<KeyValuePair<string, string?>>();
         foreach (var entry in parsed)
         {
@@ -121,6 +182,26 @@ internal static class MaintenanceGate
         }
 
         return kept.Count == 0 ? path : QueryHelpers.AddQueryString(path, kept);
+    }
+
+    private static bool TryFallbackFromPostOnlyCaseSubPath(string path, out string casePath)
+    {
+        casePath = string.Empty;
+        foreach (var suffix in PostOnlyCaseSubPaths)
+        {
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var prefix = path[..^suffix.Length];
+                if (prefix.StartsWith("/Cases/", StringComparison.OrdinalIgnoreCase)
+                    && prefix.Length > "/Cases/".Length)
+                {
+                    casePath = prefix;
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static string ResolveAssetUrl(

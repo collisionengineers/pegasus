@@ -172,9 +172,15 @@ signed-in tabs return automatically. `-SkipCountdown` and promotion-only show
 no maintenance page. A new tab or manual refresh cannot see the page while the
 Web App is restarting (Normal route, about 90 seconds) or stopped (`-Provision`
 and Destructive routes, when Azure serves its own stopped-site error page);
-open staff tabs stay on the maintenance screen across all of those windows. A
-resumed outage is not delayed again, and its persisted schedule id in
-`release-record.json` is cleared once the resumed run's full smoke passes.
+open signed-in shell tabs that learned the schedule before zero stay on the
+maintenance screen across all of those windows (navless windows and a tab
+hidden through the entire lead-in and countdown do not swap at zero). A
+resumed outage is not delayed again: if the release stopped after the
+countdown, the resumed run recognises its own persisted schedule id in
+`release-record.json` even while the old Web is still `Running`, skips any
+second countdown, and clears the schedule with retries and read-back once the
+full smoke passes (refusing to promote `main` silently if the clear fails). A
+release running past the 60-minute ceiling loses the page before its smoke.
 
 ## 3. The approved run
 
