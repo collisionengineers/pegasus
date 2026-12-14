@@ -56,6 +56,26 @@ internal static class AutomationMcpErrors
         }
         catch (CaseEditLeaseConflictException exception)
         {
+            string? namedRefusal = null;
+            if (context.DescribeCaseLeaseConflictAsync is { } describe)
+            {
+                try
+                {
+                    namedRefusal = await describe(exception.CaseId);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // Keep the original refusal when the holder cannot be read.
+                }
+            }
+            if (namedRefusal is not null)
+            {
+                throw new McpException(namedRefusal);
+            }
             throw new McpException(
                 "Refused: case edit authority is already held. The case is at version "
                 + $"{exception.CaseVersion}; if this caller holds it from pegasus_edit_begin, present "

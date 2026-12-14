@@ -213,9 +213,6 @@ public static partial class OperatorLabels
 
         public static string QueryOpenedOn(string caseReference) => $"Query opened on {caseReference}.";
 
-        public static string CaseCurrentlyBeingEdited(string caseReference, string editorName) =>
-            $"{caseReference} is currently being edited by {editorName}. Try again once they finish.";
-
         public static string TriageDecisionLabel(WhatsAppTriageDecision decision) => decision switch
         {
             WhatsAppTriageDecision.NoCaseNeeded => NoCaseNeeded,

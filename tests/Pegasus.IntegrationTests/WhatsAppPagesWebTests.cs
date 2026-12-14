@@ -3425,7 +3425,7 @@ public sealed class WhatsAppPagesWebTests
             Pegasus.Core.Lifecycle.CaseQueryRules.ReportNotSentRefusal);
         Assert.Equal(
             "QDOS26214 is currently being edited by Sarah Patel. Try again once they finish.",
-            OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited("QDOS26214", "Sarah Patel"));
+            OperatorLabels.CaseCurrentlyBeingEdited("QDOS26214", "Sarah Patel"));
 
         var (partialMark, partialWarn) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
             WhatsAppTriageDecision.NoCaseNeeded,

@@ -2,6 +2,8 @@ using System.Security.Claims;
 using ModelContextProtocol;
 using OpenIddict.Abstractions;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Workflow;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -125,6 +127,9 @@ internal sealed class AutomationActorContext
 
     public string TraceIdentifier { get; }
 
+    internal Func<Guid, Task<string?>>? DescribeCaseLeaseConflictAsync { get; set; }
+    internal CancellationToken RequestAborted { get; set; }
+
     /// <summary>Whether the call is made for a member of staff, not the Automation Actor.</summary>
     public bool IsStaff => Actor.Kind == ActorKind.Staff;
 
@@ -176,7 +181,9 @@ internal sealed class AutomationActorResolver(
     AutomationClientRegistry registry,
     AutomationMcpOptions options,
     ISecurityEventWriter securityEvents,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IGetCaseSectionFrame caseFrames,
+    IDescribeCaseEditAuthorityHolder holderNames)
 {
     public async Task<AutomationActorContext> RequireAsync(
         string toolName,
@@ -253,9 +260,28 @@ internal sealed class AutomationActorResolver(
 
         // A token that names a member of staff is never read as the
         // Automation Actor, whatever else it carries.
-        return StaffGrantPrincipal.NamesStaff(principal)
+        var context = StaffGrantPrincipal.NamesStaff(principal)
             ? await RequireStaffAsync(httpContext, principal, subject, requiredScope, cancellationToken)
             : await RequireAutomationAsync(httpContext, principal, subject, requiredScope, cancellationToken);
+        context.RequestAborted = httpContext.RequestAborted;
+        context.DescribeCaseLeaseConflictAsync = caseId => DescribeCaseLeaseConflictAsync(
+            caseFrames, holderNames, caseId, context.Actor, httpContext.RequestAborted);
+        return context;
+    }
+
+    internal static async Task<string?> DescribeCaseLeaseConflictAsync(
+        IGetCaseSectionFrame caseFrames, IDescribeCaseEditAuthorityHolder holderNames,
+        Guid caseId, ActionActor actor, CancellationToken cancellationToken)
+    {
+        var frame = await caseFrames.ExecuteAsync(new GetCaseQuery(caseId, actor), cancellationToken);
+        if (frame?.ActiveEditLease is not { HolderKind: ActorKind.Staff } lease)
+        {
+            return null;
+        }
+        var holder = await holderNames.ExecuteAsync(lease.HolderKind, lease.Holder, actor, cancellationToken);
+        return !holder.IsAutomation && !string.IsNullOrWhiteSpace(holder.DisplayName)
+            ? Pegasus.Web.Presentation.OperatorLabels.CaseCurrentlyBeingEdited(frame.Summary.Reference, holder.DisplayName)
+            : null;
     }
 
     private async Task<AutomationActorContext> RequireAutomationAsync(
