@@ -126,7 +126,7 @@ public sealed class CaseFilingReplayListingTests
         // The first preparation still runs. The Triage copy owns the bytes
         // but has no version yet, so A cannot finish its plan during the hold.
         var sweep = harness.Sweep(new EfIntakeMutationStore(harness.Factory));
-        Assert.Equal(1, (await sweep.ExecuteAsync(1)).Candidates);
+        Assert.Equal(new ReplayCaseFilingsResult(1, 1, 0, 0), await sweep.ExecuteAsync(1));
         var plan = await db.IntakeMutationHistory.SingleAsync(row => row.IntakeReceiptId == waiting.ReceiptId
             && row.EventType == EfCaseFilingReplayStore.PromotionStartedEventType);
         Assert.True(JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson!)!.WaitingForImages);
@@ -153,7 +153,7 @@ public sealed class CaseFilingReplayListingTests
             .Select(row => row.VersionId).SingleAsync();
         await db.Set<CaseImageFilingEntity>().Where(row => row.OperationKey == key)
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.VersionId, version));
-        Assert.Equal(1, (await sweep.ExecuteAsync(1)).Candidates);
+        Assert.Equal(new ReplayCaseFilingsResult(1, 0, 0, 0), await sweep.ExecuteAsync(1));
         Assert.True(await CompletedAsync(waiting.ReceiptId));
         Assert.Empty(await harness.ListAsync());
 
@@ -584,6 +584,15 @@ public sealed class CaseFilingReplayListingTests
         Assert.Equal(replayed ? 1 : 0, promotion.Calls);
     }
 
+    // An all-waiting plan opens an empty batch. Neither waiting nor
+    // already-held pictures may reach the remote writer.
+    private sealed class NoWritesExpected : ICaseArtifactCustody
+    {
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No picture should be written during this sweep.");
+    }
+
     private sealed record SeededReceipt(Guid ReceiptId, Guid StagedReceiptId, Guid CaseId);
 
     /// <summary>The filer's plan step, failing with the given fault or answering that nothing is left to file.</summary>
@@ -684,7 +693,7 @@ public sealed class CaseFilingReplayListingTests
             new(
                 Store,
                 new EfIntakeReceiptStore(Factory),
-                new PromoteAssociatedIntakeCaseEvidence(null!, null!, promotion),
+                new PromoteAssociatedIntakeCaseEvidence(null!, new NoWritesExpected(), promotion),
                 TimeProvider.System,
                 new EfIntakeStoreClock(Factory));
 

@@ -1921,7 +1921,7 @@ public sealed class ImageIntakePersistenceTests
         var source = await create.ExecuteAsync(new(StaffActor(), "hold-source", "QDOS", CaseType.Triage,
             new(VehicleRegistration: "AB12CDE")), default);
         var target = await create.ExecuteAsync(new(StaffActor(), "hold-target", "QDOS", CaseType.Inspection,
-            new(VehicleRegistration: "ZX12XYZ", ClaimantName: "Test", ClaimNumber: "HOLD-2732")), default);
+            new(VehicleRegistration: "XY34ZZZ", ClaimantName: "Test", ClaimNumber: "HOLD-2732")), default);
         await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateCaseCustody, caseId: source.CaseId);
         await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateCaseCustody, caseId: target.CaseId);
         var custody = services.GetRequiredService<ICaseArtifactCustody>();
@@ -1956,6 +1956,22 @@ public sealed class ImageIntakePersistenceTests
         Assert.NotNull(bound.VersionId);
         Assert.Equal(EfDocumentCustodyStore.ComputeSha256(first), bound.Sha256);
 
+        // A process that stops between deferral and cleanup leaves the
+        // same unbound claim for dispatch recovery. No new delivery reaches
+        // the copy while the source hold is active.
+        var sourceId = await db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == source.CaseId
+            && row.OperationKey == "second").Select(row => row.Id).SingleAsync();
+        var copyKey = EfTriageCaseFilesCopy.FileKeyPrefix(source.CaseId) + sourceId.ToString("N");
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
+        {
+            var claim = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, target.CaseId,
+                [new(copyKey, DocumentSemanticRole.Image, "image/png", EfDocumentCustodyStore.ComputeSha256(second))],
+                clock.GetUtcNow(), default);
+            Assert.True(claim[copyKey].OwnsHash);
+            await transaction.CommitAsync();
+        }
+        await services.GetRequiredService<IExternalWorkStore>().PrepareDispatchAsync(clock.GetUtcNow(), default);
+        Assert.Equal(bound.Id, Assert.Single(await owners.ToListAsync()).Id);
         await AddAsync(target.CaseId, "hand-add", second);
         var sourceHold = await EfCaseFolderHold.Active(db).SingleAsync();
         clock.Advance(EfCaseFolderHold.RecheckInterval);

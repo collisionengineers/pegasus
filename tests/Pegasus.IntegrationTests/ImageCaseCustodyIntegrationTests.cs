@@ -255,6 +255,8 @@ public sealed class ImageCaseCustodyIntegrationTests
         // The destination is back but the Vehicle images folder alone is missing.
         await CheckAsync();
         Assert.Equal(workId, Assert.Single(failures));
+        var source = await db.ImageIntakes.Where(row => row.Id == record.Id).Select(row => row.CustodyRootRemoteId).SingleAsync();
+        Assert.Contains(handler.Uris, uri => Uri.UnescapeDataString(uri.AbsolutePath).EndsWith("/" + source, StringComparison.Ordinal));
         Assert.Empty(await EfCaseFolderHold.Active(db).ToListAsync());
         Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
             && row.OwnsHash && row.RequestFingerprint != null && row.VersionId == null));
