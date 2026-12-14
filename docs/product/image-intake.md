@@ -212,7 +212,10 @@ association, a registration or an Unidentified outcome.
   a photo capture group never becomes Unidentified
   ([photo capture](photo-capture.md)).
   The window is judged on the database server's clock, from the group's
-  stored receipt time.
+  stored receipt time. A timeout leaves the identification open. If the
+  complete WhatsApp burst later identifies one registration, Pegasus
+  registers Vehicle images and resolves the open Unidentified item to
+  that record.
 
 ## Manual uploads that match a Case
 

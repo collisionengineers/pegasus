@@ -14,6 +14,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
     [Theory]
     [InlineData("AB12CDE", "linked", true)]
     [InlineData("AB12CD", "linked", true)]
+    [InlineData("AB12CDE", "triage", true)]
+    [InlineData("AB12CDE", "superseded-fact", false)]
     [InlineData("AB12CDF", "linked", false)]
     [InlineData("AB12CDE", "system", true)]
     [InlineData("AB12CDE", "other-chat", false)]
@@ -33,7 +35,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await using var scope = host.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var database = await host.DatabaseAsync;
-        var target = await CreateDestinationAsync(services, "AB12CDE");
+        var target = link == "triage"
+            ? (await services.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+                new(LinkActor(), "triage", "QDOS", CaseType.Triage, new(VehicleRegistration: "AB12CDE")), default)).CaseId
+            : await CreateDestinationAsync(services, link == "superseded-fact" ? "XY34ZZZ" : "AB12CDE");
         await EarlierRequestAsync(database);
         if (link != "unlinked")
         {
@@ -69,6 +74,28 @@ public sealed partial class WhatsAppBurstPersistenceTests
         {
             var future = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
             future.LinkedAtUtc = clock.GetUtcNow().AddMinutes(1);
+            await db.SaveChangesAsync();
+        }
+        else if (link == "superseded-fact")
+        {
+            // Staff confirmed a different registration on the current work.
+            // The older instruction fact alone matches the photograph.
+            var confirmed = await db.CaseDataFields.SingleAsync(row => row.WorkId == target
+                && row.FieldName == CaseDataFieldNames.VehicleRegistration && row.ValueKind == CaseDataCodes.Confirmed);
+            Assert.Equal("XY34ZZZ", confirmed.Value);
+            db.CaseDataFields.Add(new()
+            {
+                WorkId = target,
+                FieldName = confirmed.FieldName,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = confirmed.ValueType,
+                Value = "AB12CDE",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "instruction",
+                SourceLabel = "Instruction",
+                PolicyKey = "test",
+                PolicyVersion = 1
+            });
             await db.SaveChangesAsync();
         }
         else if (link == "suggestion-only")
@@ -135,6 +162,65 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 Assert.Empty(await db.ImageIntakes.ToListAsync());
                 Assert.Equal(item.Id, await db.UnidentifiedItems.Select(row => row.Id).SingleAsync());
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnIncompleteBurstCanFinishAfterTheSweepHasHeldItsFirstPicture(bool recognitionFails)
+    {
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock,
+            recognitionEngine: recognitionFails ? new FailedSecondPlate() : new FakeVrmRecognitionEngine("AB12CDE"));
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var staged = await SubmitPicturesAsync(database, services, separate: false);
+        // Dispatch without draining. The sweep must run between the two
+        // jobs, whichever order the queue would normally have picked.
+        var dispatch = new DispatchPendingIntakeWork(services.GetRequiredService<IIntakeWorkStore>(),
+            new IntakeWebDriver.NoOpIntakeWorkEnqueuer(), clock);
+        await dispatch.ExecuteCommittedAsync(staged[0]);
+        await dispatch.ExecuteCommittedAsync(staged[1]);
+        var processor = IntakeWebDriver.CreateProcessor(services);
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await processor.ExecuteAsync(staged[0]));
+
+        // The window uses SQL's clock, independent of the test clock.
+        // Backdate the submission as for pictures arriving late from the reader.
+        await using var db = await database.CreateContextAsync();
+        var received = DateTimeOffset.UtcNow - IntakeEscapeWindow.Length - TimeSpan.FromMinutes(5);
+        Assert.Equal(1, await db.IntakeSubmissionGroups.ExecuteUpdateAsync(update =>
+            update.SetProperty(group => group.ReceivedAtUtc, received)));
+        var sweep = ActivatorUtilities.CreateInstance<ReconcileGroupedImageIntake>(services, processor);
+        var pass = await sweep.ExecuteAsync(10);
+        Assert.Equal(0, pass.Failures);
+        Assert.Equal(1, pass.Escaped);
+        var timeout = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+        Assert.Equal("group_processing_incomplete", timeout.SafeDetail);
+        Assert.Equal(nameof(UnidentifiedState.Open), timeout.State);
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed, await processor.ExecuteAsync(staged[1]));
+        var reconciled = await services.GetRequiredService<ReconcileUnidentifiedDestinations>().ExecuteAsync(10);
+        Assert.Equal(0, reconciled.Failures);
+        var item = await db.UnidentifiedItems.AsNoTracking().SingleAsync();
+        Assert.Equal(timeout.Id, item.Id);
+        Assert.Equal(timeout.SafeDetail, item.SafeDetail);
+        if (recognitionFails)
+        {
+            Assert.Empty(await db.ImageIntakes.ToListAsync());
+            Assert.Equal(nameof(UnidentifiedState.Open), item.State);
+            Assert.True(await db.ImageVrmSuggestions.AnyAsync(row =>
+                row.Outcome == "technical_failure"));
+        }
+        else
+        {
+            var images = await db.ImageIntakes.SingleAsync();
+            Assert.Equal(timeout.OriginId, images.SubmissionGroupId);
+            Assert.Equal("AB12CDE", images.NormalizedVehicleRegistration);
+            Assert.Equal(nameof(UnidentifiedState.Resolved), item.State);
+            Assert.Equal(nameof(UnidentifiedResolutionTargetKind.ImageIntake), item.ResolutionTargetKind);
+            Assert.Equal(images.Id.ToString("N"), item.ResolutionTargetId);
         }
     }
 
@@ -207,6 +293,15 @@ public sealed partial class WhatsAppBurstPersistenceTests
         {
             MessageType = "chat", MimeType = null, FileSize = null, Body = "Pictures please."
         });
+
+    private sealed class FailedSecondPlate : IVrmRecognitionEngine
+    {
+        public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
+            imageBytes.Span.SequenceEqual(MultiFormatFixture.Photograph(2))
+                ? Task.FromResult(new VrmRecognitionResult(VrmRecognitionOutcomeKind.TechnicalFailure,
+                    [], "fake-engine", "1", "fake", "recognition_failure", "Test failure."))
+                : new FakeVrmRecognitionEngine("AB12CDE").RecognizeAsync(imageBytes, cancellationToken);
+    }
 
     private sealed class ForegroundPlate(string read) : IVrmRecognitionEngine
     {
