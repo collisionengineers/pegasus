@@ -330,10 +330,55 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(target, await db.ImageIntakes.Where(row => row.Id == second.Id).Select(row => row.MergedIntoCaseId).SingleAsync());
     }
 
+    [Fact]
+    public async Task OneStaffChoiceAndASiblingLinkCannotMoveAMixedSetUntilStaffConfirmTheSecondMessage()
+    {
+        var clock = new SweepClock();
+        using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new TwoPlates());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "SB12RHK");
+        await SettlePicturesAsync(database, services);
+        await using var db = await database.CreateContextAsync();
+        var ids = await db.Set<RetainedWhatsAppMessageEntity>().OrderBy(row => row.TimestampUtc)
+            .Select(row => row.Id).ToArrayAsync();
+        var links = services.GetRequiredService<IWhatsAppCaseAssociationStore>();
+        await links.LinkAsync(new(LinkActor(), target, [ids[0]], null, "first-car"), clock.GetUtcNow(), default);
+
+        // The ordinary sweep links the second picture by proximity alone.
+        // Both messages now stand linked, but staff chose only the first.
+        var association = new AssociateRetainedWhatsAppWithCase(links, new(), clock);
+        Assert.Equal(1, (await association.ExecuteAsync(10, default)).Linked);
+        var second = db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().Where(row => row.MessageId == ids[1]);
+        var sibling = await second.SingleAsync();
+        Assert.Equal(target, sibling.CaseId);
+        Assert.Equal("burst_or_album_sibling", sibling.LinkReason);
+        var sweep = ActivatorUtilities.CreateInstance<ReconcileLinkedWhatsAppBursts>(services);
+        var failures = new List<Exception>();
+        Task<int> RunAsync() => sweep.ExecuteAsync(5, (_, error) => failures.Add(error), default);
+        Assert.Equal(0, await RunAsync());
+        Assert.Equal(nameof(UnidentifiedState.Open), await db.UnidentifiedItems.Select(row => row.State).SingleAsync());
+        Assert.Empty(await db.IntakeManualAssociations.ToListAsync());
+
+        var confirm = new WhatsAppManualCaseLink(LinkActor(), target, [ids[1]], "confirmed", "second-car");
+        Assert.Equal(1, (await links.LinkAsync(confirm, clock.GetUtcNow(), default)).AlreadyLinked);
+        var confirmed = await second.SingleAsync();
+        Assert.Equal(sibling.Id, confirmed.Id);
+        Assert.Equal(LinkActor().SubjectId, confirmed.LinkedByActor);
+        Assert.Equal("confirmed", confirmed.LinkReason);
+        Assert.Equal(1, await RunAsync());
+        Assert.Empty(failures);
+        Assert.Equal(target.ToString("N"), await db.UnidentifiedItems.Select(row => row.ResolutionTargetId).SingleAsync());
+        Assert.Equal(2, await db.IntakeManualAssociations.CountAsync(row => row.CaseId == target));
+    }
+
     [Theory]
     [InlineData("image_on_case", false)]
+    [InlineData("burst_or_album_sibling", false)]
+    [InlineData("burst_or_album_sibling,vehicle_registration", true)]
     [InlineData("quoted_reply", true)]
-    public async Task OnlyASystemLinkIndependentOfAMergeCanDeclareTheDestination(string reason, bool declares)
+    public async Task OnlyASystemLinkWithTheMessagesOwnEvidenceCanDeclareTheDestination(string reason, bool declares)
     {
         using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
@@ -371,9 +416,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnUnreadableSiblingMustBeLinkedButDoesNotBlockTheRecordsPictures(bool identified)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AnUnreadableSiblingMustBeLinkedButDoesNotBlockTheRecordsPictures(bool identified, bool separateDecision)
     {
         using var host = new IntakeWebApplicationFactory("Development", true,
             recognitionEngine: new FakeVrmRecognitionEngine(identified ? "SB12RHK" : null));
@@ -403,12 +449,34 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var unreadableRow = Assert.Single(chat, message => message.ProviderMessageId == "shot-1");
         var item = await db.UnidentifiedItems.SingleAsync(row => row.OriginId == (identified ? unreadable : choice.GroupId));
         Assert.Equal(item.Id, unreadableRow.IntakeRecord?.Id);
+        if (separateDecision)
+        {
+            // Exercise a stored association of the separate receipt. The
+            // ordinary link page does not offer a file in technical failure.
+            db.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
+            {
+                IntakeReceiptId = unreadable, CaseId = target, Version = 1, IsActive = true,
+                LinkedAtUtc = At, ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "staff-1",
+                ActorRolesJson = "[]", LastOperationKey = "separate-choice"
+            });
+            await db.SaveChangesAsync();
+            Assert.Equal(choice, Assert.Single(await store.ListLinkedBurstsAsync(5, default)));
+        }
         await store.LinkBurstAsync(choice, default);
         Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
         if (identified)
         {
             var image = await db.ImageIntakes.AsNoTracking().SingleAsync();
-            Assert.Equal(image.OriginReceiptId, await db.IntakeManualAssociations.Select(row => row.IntakeReceiptId).SingleAsync());
+            var associations = await db.IntakeManualAssociations.AsNoTracking().ToListAsync();
+            if (separateDecision)
+            {
+                var earlier = Assert.Single(associations, row => row.IntakeReceiptId == unreadable);
+                Assert.Equal("separate-choice", earlier.LastOperationKey);
+                Assert.True(earlier.IsActive);
+                Assert.Equal(1, earlier.Version);
+                associations.Remove(earlier);
+            }
+            Assert.Equal(image.OriginReceiptId, Assert.Single(associations).IntakeReceiptId);
             Assert.Equal(target, image.MergedIntoCaseId);
             await ImageIntakeTestData.ProcessCustodyAsync(host, ExternalWorkKinds.MergeImageCaseCustody);
         }

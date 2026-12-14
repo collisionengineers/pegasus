@@ -52,7 +52,7 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
     public string Reason => string.Join(',', Signals.Select(signal => signal switch
     {
         WhatsAppAssociationSignal.QuotedReply => "quoted_reply",
-        WhatsAppAssociationSignal.BurstOrAlbumSibling => "burst_or_album_sibling",
+        WhatsAppAssociationSignal.BurstOrAlbumSibling => WhatsAppCaseAssociationPolicy.BurstOrAlbumSiblingReason,
         WhatsAppAssociationSignal.CaseOrClaimReference => "case_or_claim_reference",
         WhatsAppAssociationSignal.VehicleRegistration => "vehicle_registration",
         WhatsAppAssociationSignal.ImageOnCase => WhatsAppCaseAssociationPolicy.ImageOnCaseReason,
@@ -69,6 +69,7 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
 public static class WhatsAppCaseAssociationPolicy
 {
     public const string SystemActorId = "whatsapp-association";
+    public const string BurstOrAlbumSiblingReason = "burst_or_album_sibling";
     public const string ImageOnCaseReason = "image_on_case";
     public const string ImageCorrespondenceReason = "image_correspondence";
 

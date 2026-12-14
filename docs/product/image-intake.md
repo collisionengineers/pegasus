@@ -287,12 +287,15 @@ filed by the Worker's minute step as one submission per burst, channel
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
-- After settlement, the same choice applies apart from links made by a
-  merge for its own photographs or nearby chat. Those cannot send
-  another set of pictures to the Case. Staff can confirm a nearby message
-  by linking it to that Case. Each minute the Worker checks up to five
-  qualifying submissions, oldest first, separately from ordinary pairing.
-  It checks the original set of messages again before linking the receipts.
+- After settlement, staff and Automation links count. A system link
+  counts when the message itself points to the Case, for example by a
+  quoted reply or a registration. A merge's own links and links made
+  solely because a neighbour or album member is linked cannot send a
+  record to the Case. Staff can confirm a nearby chat or album link
+  by linking that message to the same Case.
+- Each minute the Worker checks up to five qualifying submissions, oldest
+  first, separately from ordinary pairing. It checks the original set of
+  messages again before linking the receipts.
 - An Awaiting instruction Vehicle images record merges into the Case
   even if its registration differs. The Case keeps a registration it
   already has. Every message still counts in the choice apart from revoked
@@ -302,8 +305,10 @@ filed by the Worker's minute step as one submission per burst, channel
   the reader could not read, as they would at settlement. The usual
   [staff link and merge rules](#image-intake-records) apply.
 - A partial or ambiguous choice leaves the record alone. So does any
-  earlier receipt link or unlink, a discarded submission, a closed or
-  merged record or a resolved item. An archived Case cannot take the
+  earlier link or unlink of a receipt the record holds, a discarded
+  submission, a closed or merged record or a resolved item. A decision
+  about a separate file outside the Vehicle images record stays in place
+  and leaves that record free to move. An archived Case cannot take the
   record. Archived Cases and live edits take no place in the five.
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves

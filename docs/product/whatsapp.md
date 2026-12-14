@@ -198,11 +198,14 @@ past retention with it and the system never links it again.
   record or Unidentified item to that Case. It checks each minute, so
   linking the messages can finish before the pictures arrive. Unlinking
   a message afterwards leaves the Case's files alone.
-- A merge's own links for photographs and nearby chat do not count
-  towards a later destination. Staff links, Automation links and other
-  system links still count. Linking a nearby message to the same Case
-  by hand confirms the standing link. It records who chose it, when
-  and why, adds the usual History entry and counts as already linked.
+- A late choice counts staff links, Automation links and system links
+  supported by the message's own quoted reply, reference or registration.
+  A merge's links for photographs or nearby chat do not count. Neither
+  does a link based only on another message in the same album or from
+  the same sender within 75 seconds. Linking a nearby chat or album
+  message to the same Case by hand confirms that standing link. It
+  records who chose it, when and why, adds the usual History entry
+  and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
   record shows. In the merge transaction Pegasus links the photographs'
   own messages and the retained conversation in that chat from 15 minutes
@@ -250,7 +253,7 @@ past retention with it and the system never links it again.
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
   already on the Case is left as it is unless staff are confirming a nearby
-  chat link as above. Repeating a request after staff have unlinked a
+  chat or album link as above. Repeating a request after staff have unlinked a
   message leaves it unlinked. A request that links or confirms messages
   leaves one entry in the Case's history.
 - A revoked message cannot be newly linked to a Case or marked by staff or

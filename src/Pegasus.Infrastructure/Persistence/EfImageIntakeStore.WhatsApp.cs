@@ -56,9 +56,14 @@ public sealed partial class EfImageIntakeStore
                     && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))
                 && !(from member in db.IntakeSubmissionGroupMembers
                      join work in db.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
-                     where member.GroupId == submission.Id && (work.State != "completed" || work.ProcessedReceiptId == null
-                         || db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
-                         || db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId))
+                     where member.GroupId == submission.Id
+                     // Registration stamps the origin too. A sibling
+                     // outside that record keeps its own decision.
+                     let decided = db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
+                         || db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId)
+                     let belongs = open.ImageId == null || db.IntakeMutationHistory.Any(history =>
+                         history.IntakeReceiptId == work.ProcessedReceiptId && history.EventType == "image_intake_registered")
+                     where work.State != "completed" || work.ProcessedReceiptId == null || (decided && belongs)
                      select member).Any()
             orderby claim.LastAttemptedAtUtc, claim.FirstTimestampUtc, claim.FirstMessageId
             select new LinkedWhatsAppBurst(claim.FirstMessageId, submission.Id, destination.CaseId,
@@ -66,13 +71,15 @@ public sealed partial class EfImageIntakeStore
             .Take(maximumItems).ToArrayAsync(cancellationToken);
     }
 
-    // A merge's own links describe where its photos went and the chat
-    // around them. They cannot direct a second record to the same Case.
+    // Neither a merge nor a neighbouring message can choose the
+    // destination for another picture. A sibling signal alongside
+    // evidence from the message itself is still a choice.
     private static IQueryable<WhatsAppMessageCaseLinkEntity> DestinationLinks(PegasusDbContext db) =>
         db.Set<WhatsAppMessageCaseLinkEntity>().Where(link => link.UnlinkedAtUtc == null
             && (link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId
                 || (link.LinkReason != WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason
-                    && link.LinkReason != WhatsAppCaseAssociationPolicy.ImageOnCaseReason)));
+                    && link.LinkReason != WhatsAppCaseAssociationPolicy.ImageOnCaseReason
+                    && link.LinkReason != WhatsAppCaseAssociationPolicy.BurstOrAlbumSiblingReason)));
 
     public async Task<Guid?> LinkBurstAsync(LinkedWhatsAppBurst burst, CancellationToken cancellationToken)
     {
@@ -147,8 +154,6 @@ public sealed partial class EfImageIntakeStore
             where claim.FirstMessageId == burst.FirstMessageId && claim.State == WhatsAppBurstClaimStates.Submitted
                 && submission.Id == burst.GroupId && submission.SourceChannel == "whatsapp" && submission.DiscardedAtUtc == null
                 && staged.SourceChannel == "whatsapp" && receipt.SourceChannel == "whatsapp" && work.State == "completed"
-                && !db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == receipt.Id)
-                && !db.CaseIntakeLinks.Any(link => link.IntakeReceiptId == receipt.Id)
                 && member.MemberToken == EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
                 && member.MemberToken == EF.Functions.Collate(receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
             orderby member.Ordinal
@@ -172,7 +177,8 @@ public sealed partial class EfImageIntakeStore
 
         // Every message participates in the choice. A Vehicle images
         // record can hold fewer receipts, for example after a reader failure.
-        // Its normal merge owns exactly which photographs can move.
+        // The normal merge chooses the receipts. ApplyGroupLinksAsync
+        // checks those receipts for earlier associations under the locks.
         var request = new LinkIntakeGroupRequest(burst.GroupId, authority.Case.Id, authority.Version, string.Empty,
             BurstActor, [.. roster.Where(row => registered is null || registered.Contains(row.Id))
                 .Select(row => new LinkIntakeGroupMember(row.Id, row.Version, $"declared-destination:{row.Id:N}"))]);

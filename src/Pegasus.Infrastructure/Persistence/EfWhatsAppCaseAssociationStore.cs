@@ -577,7 +577,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         // A repeated request cannot undo an unlink. Staff can confirm
-        // a link made only because the message was near another record.
+        // a link made only because of nearby chat or an album sibling.
         // Keep that row, including any file, chase or query it names.
         var keys = messageIds.ToDictionary(id => id, id => $"{request.OperationKey}:{id:N}");
         var keyValues = keys.Values.ToArray();
@@ -625,7 +625,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             {
                 if (!request.EligibleOnly && request.Actor.Kind == ActorKind.Staff && !replayed.Contains(messageId)
                     && nearby is { LinkedByActor: SystemActorId }
-                    && nearby.LinkReason == WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason)
+                    && nearby.LinkReason is WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason
+                        or WhatsAppCaseAssociationPolicy.BurstOrAlbumSiblingReason)
                 {
                     nearby.LinkedByActor = request.Actor.SubjectId;
                     nearby.LinkedAtUtc = nowUtc;
