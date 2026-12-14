@@ -21,7 +21,11 @@ public sealed class InstructedCaseTypeMigrationTests
     [Fact]
     public async Task TheConversionKeepsTheReportsEvidenceAndOriginalPchAllocationKeys()
     {
-        await using var database = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        // The allocator resolves the standalone Audit evidence store even for Inspections.
+        var artifactRoot = Path.Combine(Path.GetTempPath(), $"pegasus-case-type-migration-{Guid.NewGuid():N}");
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            migrate: false,
+            localArtifactRootFactory: _ => artifactRoot);
         var work = Guid.NewGuid();
         var standalone = Guid.NewGuid();
         var second = Guid.NewGuid();
