@@ -1846,7 +1846,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Cases", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
+                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] IN (N'inspection', N'inspection_and_audit') AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
 
                             t.HasCheckConstraint("CK_Cases_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
@@ -3086,6 +3086,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReportSentEvidenceId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("UndoneAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ReportApprovalId")
@@ -3097,13 +3100,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasFilter("[ReportSentEvidenceId] IS NOT NULL");
 
                     b.HasIndex("CaseId", "Kind")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[UndoneAtUtc] IS NULL");
 
                     b.ToTable("CaseWorks", null, t =>
                         {
                             t.HasCheckConstraint("CK_CaseWorks_Kind", "[Kind] IN (N'primary', N'audit')");
 
                             t.HasCheckConstraint("CK_CaseWorks_PrimaryId", "[Kind] <> N'primary' OR [Id] = [CaseId]");
+
+                            t.HasCheckConstraint("CK_CaseWorks_Undone", "[UndoneAtUtc] IS NULL OR [Kind] = N'audit'");
                         });
                 });
 
@@ -4390,6 +4396,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ActiveAccountKey")
@@ -4404,6 +4413,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("WorkId");
 
                     b.ToTable("GlassRepairEstimateSessions", (string)null);
                 });
@@ -10343,6 +10354,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("CreateAuditPrompt")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("never");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -10386,6 +10404,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("WorkflowProfiles", null, t =>
                         {
+                            t.HasCheckConstraint("CK_WorkflowProfiles_CreateAuditPrompt", "[CreateAuditPrompt] IN (N'never', N'always', N'on_total_loss')");
+
                             t.HasCheckConstraint("CK_WorkflowProfiles_Name", "[Name] <> ''");
 
                             t.HasCheckConstraint("CK_WorkflowProfiles_Version", "[Version] > 0");
@@ -10395,6 +10415,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         new
                         {
                             Id = new Guid("3b8f0f52-6a0d-4c1e-9d57-2f4c6f1b7a10"),
+                            CreateAuditPrompt = "never",
                             Name = "Default",
                             RequireClaimNumber = true,
                             RequireClaimantName = true,
@@ -11147,6 +11168,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
                         .WithMany()
                         .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseWorkEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
