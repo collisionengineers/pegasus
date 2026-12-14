@@ -41,6 +41,9 @@ public sealed record ImageIntakeGroupRoutingResult(
 
 public static class ImageIntakeGroupRoutingPolicy
 {
+    /// <summary>The sweep held an incomplete group before it could be identified.</summary>
+    public const string ProcessingIncomplete = "group_processing_incomplete";
+
     internal static RegisterUnidentifiedRequest BuildUnidentifiedRegistrationRequest(
         IntakeSubmissionGroup group,
         string reason) => new(

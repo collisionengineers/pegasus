@@ -64,12 +64,13 @@ public sealed class EfUnidentifiedStore(
                 // next. Keep the reason the first pass recorded. An unchanged
                 // decision still goes through the normal replay check.
                 var reason = request.ReasonCode.ToString();
+                var detail = request.SafeDetail.Trim();
                 if (await context.IntakeSubmissionGroups.AnyAsync(group => group.Id == request.Origin.Id
                     && (context.ImageIntakes.Any(image => image.SubmissionGroupId == group.Id)
                         || context.UnidentifiedItems.Any(item =>
                             item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
                             && item.OriginId == group.Id && item.RegistrationOperationKey == operationKey
-                            && item.ReasonCode != reason)), cancellationToken))
+                            && (item.ReasonCode != reason || item.SafeDetail != detail))), cancellationToken))
                 {
                     return new(null, Suppressed: true);
                 }
@@ -149,7 +150,8 @@ public sealed class EfUnidentifiedStore(
         if (lockedGroup is not null)
         {
             var requireFullGroupCoverage = request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup
-                && string.Equals(request.SafeDetail.Trim(), "group_processing_incomplete", StringComparison.Ordinal);
+                && string.Equals(request.SafeDetail.Trim(),
+                    ImageIntakeGroupRoutingPolicy.ProcessingIncomplete, StringComparison.Ordinal);
             var settlement = await EfImageIntakeStore.EvaluateAndSettleLockedGroupAsync(
                 context,
                 lockedGroup,

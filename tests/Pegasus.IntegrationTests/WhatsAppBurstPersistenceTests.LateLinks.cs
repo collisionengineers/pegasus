@@ -681,8 +681,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
             "QDOS", CaseType.Inspection, new(ClaimantName: "Test", ClaimNumber: $"WA-{registration}",
                 VehicleRegistration: registration)), default)).CaseId;
 
-    private static async Task SettlePicturesAsync(
-        LocalDbTestDatabase database, IServiceProvider services, bool separate = false)
+    private static async Task<Guid[]> SubmitPicturesAsync(
+        LocalDbTestDatabase database, IServiceProvider services, bool separate)
     {
         var later = At.AddSeconds(separate ? 480 : 10);
         await ApplyAsync(database, Image("shot-0", At), Image("shot-1", later));
@@ -698,6 +698,14 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var staged = await db.IntakeSubmissionGroupMembers.OrderBy(row => row.Ordinal)
             .Select(row => row.StagedReceiptId).ToArrayAsync();
         Assert.Equal(2, staged.Length);
+        return staged;
+    }
+
+    private static async Task SettlePicturesAsync(
+        LocalDbTestDatabase database, IServiceProvider services, bool separate = false)
+    {
+        var staged = await SubmitPicturesAsync(database, services, separate);
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
         foreach (var id in staged)
         {
             await IntakeWebDriver.DrainStagedAsync(services, id);

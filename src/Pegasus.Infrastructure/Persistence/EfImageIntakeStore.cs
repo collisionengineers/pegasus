@@ -178,8 +178,9 @@ public sealed partial class EfImageIntakeStore(
         }
 
         // A chat link can arrive between two passes. Recheck the first
-        // committed outcome in the existing group read, after the group
-        // lock, so a later pass cannot give the same burst two records.
+        // completed identification under the group lock. A timeout while
+        // waiting for a member still lets the full group register and
+        // resolve the open item to its Vehicle images record.
         var identifyingBurst = request.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
             && request.Actor.Kind == ActorKind.SystemWorker && request.Actor.SubjectId == ImageIntakeAutomation.ActorId;
         var locked = lockedGroupId is { } groupIdToRead
@@ -190,7 +191,8 @@ public sealed partial class EfImageIntakeStore(
                 {
                     Group = item,
                     AlreadyUnidentified = identifyingBurst && context.UnidentifiedItems.Any(u =>
-                        u.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup) && u.OriginId == item.Id)
+                        u.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup) && u.OriginId == item.Id
+                        && u.SafeDetail != ImageIntakeGroupRoutingPolicy.ProcessingIncomplete)
                 })
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
