@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
@@ -187,6 +188,88 @@ public sealed class ImageCaseCustodyIntegrationTests
         Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == caseId));
         Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
             && row.OwnsHash && row.VersionId != null));
+    }
+
+    [Fact]
+    public async Task FailedMoveProofHoldsOnlyTheMissingCaseAndSkipsItUntilRestoration()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+        await services.GetRequiredService<IProcessQueuedCustody>().ExecuteAsync(
+            await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+        const string reference = "IMG26028";
+        var (caseId, destination) = await SeedCaseWithFolderAsync(services, receipts[0], reference, imagesComplete: false);
+        var workId = await LinkAndMergeAsync(services, record, receipts, caseId);
+        await FailWithUnansweredMovesAsync(services, workId);
+
+        // Use the real Box proof with the same recorded ids as the failed local fold.
+        var missing = true;
+        const string approved = "405543781910";
+        var handler = new ProductionBoxCustodyTests.DelegateHandler(request =>
+        {
+            var path = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath);
+            if (path.EndsWith("/" + approved, StringComparison.Ordinal))
+            {
+                return Json(new { id = approved, type = "folder" });
+            }
+            if (!missing && path.EndsWith("/" + destination, StringComparison.Ordinal))
+            {
+                return Json(new { id = destination, name = reference, type = "folder", parent = new { id = approved } });
+            }
+            if (!missing && path.EndsWith("/" + destination + "/items", StringComparison.Ordinal))
+            {
+                return Json(new { entries = Array.Empty<object>(), total_count = 0 });
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var box = new BoxCaseCustody(services.GetRequiredService<IIntakeArtifactStore>(),
+            ProductionBoxCustodyTests.CreateClient(handler));
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        var hold = new EfCaseFolderHold(contexts, () => box, clock, NullLogger<EfCaseFolderHold>.Instance);
+        await using var provider = new ServiceCollection().AddSingleton(contexts).AddSingleton<ICaseCustody>(box)
+            .AddSingleton(hold).AddSingleton<ICaseFilingReplayStore, EfCaseFilingReplayStore>().BuildServiceProvider();
+        var sweep = provider.GetRequiredService<ICaseFilingReplayStore>();
+        var failures = new List<Guid>();
+        Task CheckAsync() => sweep.ResolveFailedImageMovesAsync(clock.GetUtcNow(), 1, (id, _) => failures.Add(id), default);
+        await CheckAsync();
+        await using var db = await contexts.CreateDbContextAsync();
+        var parked = await EfCaseFolderHold.Active(db).AsNoTracking().SingleAsync();
+        Assert.Equal(caseId, parked.WorkId);
+        Assert.Equal(destination, parked.ExternalReceipt);
+        var reads = handler.Uris.Count;
+        await CheckAsync();
+        Assert.Equal(reads, handler.Uris.Count);
+        Assert.Empty(failures);
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+            && row.OwnsHash && row.RequestFingerprint != null && row.VersionId == null));
+
+        missing = false;
+        clock.Advance(EfCaseFolderHold.RecheckInterval);
+        await hold.ExecuteAsync(parked.Id, default);
+        Assert.False(await hold.IsHeldAsync(caseId, default));
+        // The destination is back but the Vehicle images folder alone is missing.
+        await CheckAsync();
+        Assert.Equal(workId, Assert.Single(failures));
+        Assert.Empty(await EfCaseFolderHold.Active(db).ToListAsync());
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+            && row.OwnsHash && row.RequestFingerprint != null && row.VersionId == null));
+
+        // Both original folders are readable again. The two files are at source.
+        await services.GetRequiredService<ICaseFilingReplayStore>().ResolveFailedImageMovesAsync(
+            clock.GetUtcNow(), 1, (id, _) => failures.Add(id), default);
+        Assert.Single(failures);
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+            && !row.OwnsHash && row.ReleasedAtUtc != null));
+
+        static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json")
+        };
     }
 
     [Fact]
