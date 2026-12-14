@@ -822,6 +822,50 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Equal(startVersion + 1, await CaseVersionAsync(factory, caseId));
     }
 
+    [Fact]
+    public async Task JsonSaveAcknowledgementAndReceiptDoNotReadThePage()
+    {
+        var reads = new ReportReadiness();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = WithReportReadiness(baseFactory, reads);
+        var caseId = await AcceptCaseAsync(factory, "accept-save-receipt", withMileage: false);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ClaimLeaseAsync(client, caseId, await GetHtmlAsync(client, $"/Cases/{caseId:D}"));
+        var editing = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var key = InputValue(editing, "operationKey");
+        var start = long.Parse(InputValue(editing, "expectedVersion"), CultureInfo.InvariantCulture);
+        reads.Fault = new InvalidOperationException("readiness unavailable");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{caseId:D}?handler=Save")
+        {
+            Content = Form(AntiforgeryValue(editing), CurrentCaseSaveValues(editing, caseId, vehicleMake: "Example"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Add("Accept", "application/json");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(key, answer.RootElement.GetProperty("operationKey").GetString());
+        Assert.Equal(start + 1, answer.RootElement.GetProperty("version").GetInt64());
+        Assert.False(string.IsNullOrWhiteSpace(answer.RootElement.GetProperty("leaseToken").GetString()));
+        Assert.NotEqual(key, answer.RootElement.GetProperty("nextOperationKey").GetString());
+        using var receipt = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            Form(AntiforgeryValue(editing), [("operationKey", key)]));
+        Assert.Equal(HttpStatusCode.OK, receipt.StatusCode);
+        using var status = JsonDocument.Parse(await receipt.Content.ReadAsStringAsync());
+        Assert.Equal(start + 1, status.RootElement.GetProperty("version").GetInt64());
+        Assert.False(status.RootElement.TryGetProperty("leaseToken", out _));
+        using var scope = factory.Services.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<FindCaseWorkspaceSave>();
+        var other = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        Assert.Null(await probe.ExecuteAsync(caseId, key, other, CancellationToken.None));
+        Assert.Null(await probe.ExecuteAsync(Guid.NewGuid(), key, other, CancellationToken.None));
+        using var missing = await client.PostAsync($"/Cases/{caseId:D}?handler=SaveReceipt",
+            Form(AntiforgeryValue(editing), [("operationKey", "not-a-save")]));
+        using var unknown = JsonDocument.Parse(await missing.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, unknown.RootElement.GetProperty("version").ValueKind);
+        Assert.Equal(start + 1, await CaseVersionAsync(factory, caseId));
+    }
+
     private static WebApplicationFactory<Program> WithReportReadiness(
         IntakeWebApplicationFactory factory, ReportReadiness reads) =>
         factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>

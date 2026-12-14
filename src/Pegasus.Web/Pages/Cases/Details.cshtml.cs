@@ -1630,6 +1630,7 @@ public sealed partial class DetailsModel(
         string? bankError = null;
         string? savedEstimate = null;
         CaseDataProjection? savedData = null;
+        CaseSessionLease? savedLease = null;
         var result = await ExecuteCaseCommandAsync(
             id,
             editLeaseToken,
@@ -1933,6 +1934,7 @@ public sealed partial class DetailsModel(
                 }, cancellationToken);
                 RecordEditorCommit("case-edit-form", operationKey, expectedVersion, workspaceSave.Version);
                 savedData = workspaceSave.Data;
+                savedLease = workspaceSave.SessionLease;
                 if (workspaceSave.SessionLease is { } keptLease)
                 {
                     ContinueSession(keptLease.Token);
@@ -1985,10 +1987,30 @@ public sealed partial class DetailsModel(
             Say(StatusTempDataKey, bankStatus);
         }
 
+        if (AnswersInPlace && heldEditorCommit is not null
+            && Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return new JsonResult(new
+            {
+                editor = "case-edit-form", operationKey, expectedVersion,
+                version = heldEditorCommitVersion, leaseToken = savedLease?.Token,
+                nextOperationKey = NewOperationKey(), editing = savedLease is not null
+            });
+        }
+
         // The command ran (a refusal redirects too); only Forbid has nothing to answer.
         return AnswersInPlace && result is RedirectToPageResult
             ? await AnswerCommitAsync(id, section, preparationEdits is { Length: > 0 }, savedData, result, cancellationToken)
             : result;
+    }
+
+    public async Task<IActionResult> OnPostSaveReceiptAsync(
+        Guid id, string operationKey, [FromServices] FindCaseWorkspaceSave findSave, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        if (id == Guid.Empty || string.IsNullOrWhiteSpace(operationKey)) return BadRequest();
+        var version = await findSave.ExecuteAsync(id, operationKey, actor, cancellationToken);
+        return new JsonResult(new { operationKey, version });
     }
 
     private bool Posted(string field) => Request.HasFormContentType && Request.Form.ContainsKey(field);
