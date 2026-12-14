@@ -618,7 +618,7 @@ public sealed class DetailsModel(
                     editLeaseToken),
                 cancellationToken);
         }
-        catch (EditScopeExpiredException)
+        catch (Exception exception) when (exception is EditScopeExpiredException or EditScopeConflictException)
         {
             // The scope is already unusable. A read-only reload is the correct
             // cancellation result and commits no record mutation.

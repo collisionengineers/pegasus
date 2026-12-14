@@ -461,7 +461,7 @@ public sealed class EfEditScopeStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var now = timeProvider.GetUtcNow();
-        var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken);
+        var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken, renewing: true);
         Require(scope, request.ScopeKind, request.RecordId, request.Actor, request.LeaseToken, now);
         scope!.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         await context.SaveChangesAsync(cancellationToken);
@@ -596,13 +596,25 @@ public sealed class EfEditScopeStore(
         PegasusDbContext context,
         EditScopeKind scopeKind,
         Guid recordId,
-        CancellationToken cancellationToken) =>
-        await context.Set<EditScopeEntity>()
+        CancellationToken cancellationToken,
+        bool renewing = false)
+    {
+        var scopes = context.Set<EditScopeEntity>()
             .FromSqlInterpolated($"""
                 SELECT * FROM [EditScopes] WITH (UPDLOCK, HOLDLOCK)
                 WHERE [ScopeKind] = {ToCode(scopeKind)} AND [RecordId] = {recordId}
-                """)
-            .SingleOrDefaultAsync(cancellationToken);
+                """);
+        if (renewing && scopeKind == EditScopeKind.ImageIntake)
+        {
+            // A system merge can finish during a staff edit. A scope kept
+            // across an outcome can still be released, but cannot be renewed.
+            var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+            scopes = scopes.Where(scope => context.ImageIntakes.Any(image =>
+                image.Id == scope.RecordId && image.LifecycleState == awaiting));
+        }
+
+        return await scopes.SingleOrDefaultAsync(cancellationToken);
+    }
 
     private static async Task<long?> GetCurrentVersionAsync(
         PegasusDbContext context,
@@ -716,7 +728,6 @@ public sealed class EfEditScopeStore(
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
-        ValidateToken(request.LeaseToken);
     }
 
     private static void ValidateRelease(ReleaseEditScopeRequest request)
@@ -724,7 +735,6 @@ public sealed class EfEditScopeStore(
         ArgumentNullException.ThrowIfNull(request);
         ValidateScope(request.ScopeKind, request.RecordId, request.Actor);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
-        ValidateToken(request.LeaseToken);
     }
 
     private static void ValidateScope(EditScopeKind scopeKind, Guid recordId, ActionActor actor)
@@ -740,14 +750,6 @@ public sealed class EfEditScopeStore(
             throw new StaffAuthorizationException(StaffAccessRight.PerformCasework);
         }
         EditScopeAuthority.RequireActor(scopeKind, actor);
-    }
-
-    private static void ValidateToken(string? token)
-    {
-        if (string.IsNullOrWhiteSpace(token) || token.Length != CaseEditAuthority.LeaseTokenLength)
-        {
-            throw new ArgumentException("A valid edit lease token is required.", nameof(token));
-        }
     }
 
     private static string ToCode(EditScopeKind scopeKind) => scopeKind.ToString();

@@ -1588,7 +1588,13 @@ public sealed class ImageIntakePersistenceTests
             await queries.ListAsync(associated: false, state: null, CancellationToken.None),
             item => item.Id == afterUnlink.Record.Id);
         Assert.Equal("AB12CDE-01", afterUnlink.Record.ImageIntakeReference);
-        Assert.Empty(await queries.ListForCaseAsync(eligibleCaseId, CancellationToken.None));
+        // The merge survives reversal, including the source in Case Files.
+        var source = Assert.Single(await queries.ListForCaseAsync(eligibleCaseId, CancellationToken.None));
+        Assert.Equal(afterUnlink.Record.Id, source.Id);
+        Assert.Null(source.AssociatedCaseId);
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, source.State);
+        Assert.Equal("vehicle.png", source.MergedSource?.OriginalFileName);
+        Assert.False(source.PhotographsAreCaseImages); // Custody has not folded them yet.
     }
 
     /// <summary>

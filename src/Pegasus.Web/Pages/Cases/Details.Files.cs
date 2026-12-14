@@ -128,8 +128,8 @@ public sealed partial class DetailsModel
     private Guid CurrentCaseId => FilesSection?.Frame.Workflow.CaseId ?? Case!.Workflow.CaseId;
 
     /// <summary>
-    /// The associated Vehicle images records. After the fold, only the
-    /// Summary stays here. The Case gallery owns the photographs.
+    /// The associated and merged Vehicle images records. A reversal keeps
+    /// the source here. Once filed, photographs use only the Case gallery.
     /// </summary>
     public IReadOnlyList<ImageIntakeSummary> ImageIntakes { get; private set; } = [];
 

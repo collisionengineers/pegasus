@@ -1374,8 +1374,16 @@ public sealed class EfImageIntakeStore(
         // among every Case with the registration, and on each member
         // receipt's association; no one row covers them.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
-        var replay = await context.ImageIntakeLifecycleEvents.AsNoTracking()
-            .SingleOrDefaultAsync(item => item.OperationKey == operation, cancellationToken);
+        // A mark or link already holding a message can itself need the Case.
+        // Never hold a Case, intake or replay-key range while waiting for it.
+        var messages = correspondence is null
+            ? []
+            : await EfWhatsAppCaseAssociationStore.LockAtMergeAsync(context, correspondence, cancellationToken);
+        // Reserve the replay key on read. Two merges in the same empty
+        // range would otherwise both need to upgrade shared locks at save.
+        var replay = await context.ImageIntakeLifecycleEvents
+            .FromSqlInterpolated($"SELECT * FROM [ImageIntakeLifecycleEvents] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {operation}")
+            .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
             var replayEntity = await context.ImageIntakes.AsNoTracking()
@@ -1508,7 +1516,7 @@ public sealed class EfImageIntakeStore(
             if (correspondence is not null)
             {
                 await EfWhatsAppCaseAssociationStore.LinkAtMergeAsync(
-                    context, correspondence, memberIds, now, cancellationToken);
+                    context, correspondence, messages, memberIds, now, cancellationToken);
             }
 
             // Fold the image-case Box folder into the paired case through the
@@ -2700,7 +2708,7 @@ public sealed class EfImageIntakeStore(
                     // The fold files them on the Case the record merged into,
                     // which after a reversal may not be the Case it is
                     // associated with now.
-                    row.CustodyState == ImageCustodyStates.Merged && row.MergedIntoCaseId == caseId,
+                    row.CustodyState == ImageCustodyStates.Merged && row.MergedIntoCaseId == (filesOfCase ?? caseId),
                     row.DeclaredIncidentDate)
                 {
                     MergedSource = filesOfCase.HasValue && row.MergedIntoCaseId == filesOfCase
