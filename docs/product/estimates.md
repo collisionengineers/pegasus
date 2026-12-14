@@ -646,7 +646,9 @@ mismatch. A reopen, and a session whose vehicle is already known, do not search 
   the vehicle." Its filters are Vehicle type, Plate year (1999 to the current year,
   where Glass's tree answers), Plate month, Make, Model,
   Body type, Doors, Fuel, Transmission and Engine. The motorcycle tree
-  omits the Body type and Doors filters and gives Engine in cc. The
+  omits the Body type and Doors filters and gives Engine in cc. Any filter
+  option Glass's lists with neither a key nor words is left out of the filter,
+  and those vehicles are still listed when that filter is at Any. The
   results still show all eight columns. Filters start from what the
   Case records: plate year and month from the vehicle lookup's first-use
   date, tagged Lookup, or without one the Case's Year, with the month left to

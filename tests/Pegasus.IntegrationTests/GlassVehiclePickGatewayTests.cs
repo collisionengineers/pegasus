@@ -34,6 +34,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
     private static readonly GlassTreeQuery Listed =
         new(GlassVehiclePick.CarVehicleType, 2009, 6, TreeMakeKey, TreeModelKey, null, null, null, null, null);
 
+    private static readonly GlassTreeOption[] MotorcycleEngineSizes =
+        [new("125", "125"), new("155", "155"), new("300", "300")];
+
     private static Harness PickerHarness(CapturingLogger? logger = null, DateOnly? firstUsed = null)
     {
         var harness = Harness.Create(logger: logger);
@@ -405,6 +408,43 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
         Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
         Assert.Empty(harness.Store.Choices);
+    }
+
+    [Fact]
+    public async Task AMotorcycleMismatchWithModelAtAnyOpensThePickerWithoutBlankEngineOption()
+    {
+        var harness = Harness.Create();
+        ScriptCandidateMismatch(harness.Mva);
+        ScriptMotorcycleTree(harness.Mva);
+        harness.Mva.Respond(TreeFill, request => new(HttpStatusCode.OK, QueryText(request.Query, "field") switch
+        {
+            "make" => "{\"8123\":\"Willow\"}",
+            "model" => "{\"8754\":\"Fern\"}",
+            "fuel" => "{\"00901012\":\"Petrol\"}",
+            "transmission" => "{\"00901015\":\"Automatic stepless\"}",
+            "engine_size" => string.IsNullOrEmpty(QueryText(request.Query, "model_id"))
+                ? "{\"\":\"\",\"125\":\"125\",\"155\":\"155\",\"300\":\"300\"}"
+                : "{\"125\":\"125\",\"155\":\"155\",\"300\":\"300\"}",
+            _ => "[]"
+        }));
+        harness.Mva.Respond(TreeCount, request => new(HttpStatusCode.OK,
+            string.IsNullOrEmpty(QueryText(request.Query, "model_id")) ? TreeNoCount : "5"));
+        harness.CaseAuthority.VehicleFacts = new(Registration, "motorcycle", "2024", "WILLOW", "Unlisted 125",
+            "Petrol", "Scooter", "Automatic stepless", new DateOnly(2024, 3, 11), null);
+
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        Assert.Null(waiting.FailureCode);
+        var picker = await harness.Gateway.ReadVehiclePickerAsync(harness.Engineer, waiting.Id, null, CancellationToken.None);
+        Assert.NotNull(picker);
+        Assert.True(picker.CandidateMismatch);
+        Assert.Equal("30", picker.Query.VehicleType);
+        Assert.Equal(MotorcycleMakeKey, picker.Query.Make);
+        Assert.Null(picker.Query.Model);
+        Assert.Equal(MotorcycleEngineSizes, picker.EngineSize.Options);
+        Assert.DoesNotContain(picker.EngineSize.Options, option =>
+            string.IsNullOrWhiteSpace(option.Key) || string.IsNullOrWhiteSpace(option.Label));
     }
 
     [Fact]

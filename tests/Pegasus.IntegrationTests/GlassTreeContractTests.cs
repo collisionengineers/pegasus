@@ -17,6 +17,8 @@ public sealed class GlassTreeContractTests
 
     private static readonly string[] IgnoredNames = ["doors", "fuel", "transmission", "bodytype"];
 
+    private static readonly GlassTreeOption[] MotorcycleEngineOptions = [new("125", "125"), new("155", "155")];
+
     [Fact]
     public void EveryNarrowingFilterIsSentByTheNameGlassNarrowsBy()
     {
@@ -106,6 +108,24 @@ public sealed class GlassTreeContractTests
         Assert.Equal(
             new GlassTreeOption[] { new("0.0", "0.0"), new("1.2", "1.2"), new("1.25", "1.2"), new("1.5", "1.5") },
             options);
+    }
+
+    /// <summary>
+    /// Glass's lists an electric motorcycle's engine size with neither a key
+    /// nor words when Model is Any (14 December 2026 probe); leaving it out
+    /// keeps the rest of the filter usable and those vehicles still appear
+    /// when Engine is Any.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"125\":\"125\",\"155\":\"155\",\"\":\"\"}")]
+    [InlineData("{\"\":\"\",\"125\":\"125\",\"155\":\"155\"}")]
+    public void AnOptionWithNoKeyAndNoWordsIsLeftOut(string body)
+    {
+        using var answer = JsonDocument.Parse(body);
+
+        var options = GlassMvaClient.TreeOptionsOf(answer.RootElement);
+
+        Assert.Equal(MotorcycleEngineOptions, options);
     }
 
     [Theory]
