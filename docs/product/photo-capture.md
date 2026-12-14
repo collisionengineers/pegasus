@@ -204,9 +204,16 @@ Full-size originals follow in the background or are not sent; there is no
 - The original is the camera's full-resolution frame, sent after the
   photo. One over 25 MB, or one the phone cannot read, is not sent and the
   compressed picture stands.
-- It files as the next version of the same Box file: the image keeps its
-  tile, tags, report place and crop, Box keeps the compressed picture in
-  the file's history, and the report prints the original once filed.
+- Pegasus checks the [stored bytes](documents.md#images-already-on-the-case)
+  of the compressed picture and the original separately. They can differ
+  and both file. There is no visual matching.
+- A new original normally becomes the next version of the same Box file.
+  The image keeps its tile, tags, report place and crop. Box keeps the
+  compressed picture in the file's history and the report prints the
+  original once filed.
+- If the Case already held the compressed picture, a different original
+  can still file as a new image. It leaves the earlier picture alone.
+  An original the Case already holds creates no further copy or version.
 - While a capture has no Case the app is told originals are off; if its
   record later reaches a Case, the compressed pictures stand.
 
@@ -380,13 +387,17 @@ A batch **settles** once it holds a photo and the sender has pressed
 **Send**, or the link has expired or been cancelled. A Send with no photos
 settles nothing but still counts for photos that arrive later. The Worker
 checks every minute, so a Case moves within about a minute of Send once
-every photo has filed.
+every photo has an outcome.
 
-- A batch on a Case settles when every photo in it has filed in Box or has
-  ended for good without filing (its work failed before filing, its link
-  was withdrawn or moved, its replay gave up, or Pegasus's replay window
-  closed before filing started). A photo that can never file does not hold
-  its batch; a staff-linked photo whose filing never starts does.
+- A picture the Case already holds is left out. It does not hold the
+  batch open or count towards completing the Case's images. One or more
+  repeats in a batch add one [History line](case-workspace.md#files).
+  Paperwork filed as Other still files, even when sent as a JPEG or PNG.
+- A batch on a Case settles once every photo has filed in Box, been left
+  out as a duplicate or reached the end of its attempts. A photo can
+  end without filing when its work failed, its link was withdrawn or
+  moved, its replay gave up or the replay window closed before filing
+  started. A staff-linked photo whose filing never starts holds its batch.
 - An item in flight (received in the last five minutes, no receipt yet)
   holds its batch; an older one joins the next batch on its retry.
 

@@ -205,6 +205,8 @@ received item; creation from a received item is [intake](intake.md)'s.
   Audit only for an item classified as one.
 - A **Files** panel takes files, each with a document type; one press
   creates the Case, then files them through the declared-Case upload.
+  The Files notice links to [Upload review](intake.md#duplicate-pictures-on-upload)
+  for each picture already held.
 - A hand-made Case starts with its images incomplete.
 
 ## States
@@ -302,6 +304,8 @@ The Not ready queue names every unmet requirement, the Next action the first
 
 Each completion is recorded once in the history, with its actor, and never
 clears another requirement, assigns an Engineer or skips Review.
+A [picture left out as a duplicate](documents.md#images-already-on-the-case)
+does not count as a newly filed photograph or complete images on its own.
 
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing

@@ -472,7 +472,15 @@ else uses it: no report prints it and no workflow depends on it.
   count line and outcome notice; shown disabled without an edit session or on a
   closed or Held Case; omitted on Triage;
   [whatsapp](whatsapp.md)). Add evidence
-  opens Upload for this Case ([intake](intake.md)).
+  opens Upload for this Case. When a picture was left out, follow the
+  Files notice to [review each picture on Upload](intake.md#duplicate-pictures-on-upload).
+- When one or more [pictures already on the Case](documents.md#images-already-on-the-case)
+  arrive by e-mail, photo link, Vehicle images or an Unidentified item,
+  History shows “A duplicate image was found.” once for the arrival.
+  The same applies to a Triage copy, Automation and Principal API filing.
+  The line appears on the destination's own timeline, including a Triage
+  Case's History. A merge started by staff has the same line and no
+  Upload controls. WhatsApp leaves out repeats silently.
 - Documents, while editing: remove; Change type (type and reason, posted at
   once under the session's lease); Mark as original report on an Audit
   listing Original report missing; Import as repair spec on a confirmed file
@@ -496,7 +504,8 @@ else uses it: no report prints it and no workflow depends on it.
   waiting on or ending any lease. The frame files as a JPEG Image, in the
   report by default, named `{video-stem}-frame-{mm}m{ss}s.jpg`; the video
   stays open, and the page says "Snapshot added to Images." or "The video
-  snapshot could not be saved."
+  snapshot could not be saved." Taking a snapshot is a deliberate filing.
+  The frame counts in later checks for duplicate pictures.
 - Pop out opens the images in one window per Case, `/Cases/{id}/Images`; it
   holds no lease and posts nothing. Zoom is exactly twice the fitted displayed
   image or selected crop.

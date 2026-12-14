@@ -240,14 +240,21 @@ supplies suggestions ([intake](intake.md) owns the upload pages).
   routes remaining members to Unidentified, and gains no automatic link. It
   merges only once every member is linked.
 - A discarded upload registers, holds and associates nothing, and a replay of
-  its work cannot change that.
+  its work cannot change that. For an automatic discard staff may still
+  [override one picture on Upload](intake.md#duplicate-pictures-on-upload).
+  The upload stays discarded.
+
+This check decides what happens to the whole undecided upload. Once a
+destination is known, [filing checks each picture](documents.md#images-already-on-the-case)
+against that Case, including removed pictures, even when only part of
+the upload matches.
 
 ## Photo link batches
 
 A photo link's photos arrive one receipt per item
 ([photo-capture](photo-capture.md)). A capture for a known Case, or one whose
-typed registration already matched one eligible Case, files each photo on
-that Case as it arrives and forms no group.
+typed registration already matched one eligible Case, files each new photo
+on that Case as it arrives and forms no group.
 
 - A capture with no Case is not a group until it settles. Its receipts wait,
   processed, and are never Unidentified.
@@ -452,12 +459,17 @@ below find exactly one target. Otherwise staff decide.
   the staff identity, reason and version under system-worker attribution. It
   never overwrites or revives a member with association history, and the
   final merge refuses an origin decision that changed.
-- **The fold.** When the merge completes, the record's Box folder is folded
-  into the Case folder ([documents](documents.md)). Each photograph becomes a
-  Case image and each other file the record came from (such as the source
-  PDF) a Case document, each with the next document number. Crop, rotation
-  and tags travel with the photograph. The fold is system work, holds no
-  staff lease and files nothing twice on replay.
+- **The fold.** Photographs the Case already holds stay in the
+  [record's Box folder](documents.md#vehicle-images-folders) with its
+  binding. Each new photograph becomes a Case image and each other file
+  the record came from (such as the source PDF) a Case document, each
+  with the next document number. Crop, rotation and tags travel with the
+  photograph. The fold is system work, holds no staff lease and files
+  nothing twice on replay.
+- **Pictures already held.** When a Vehicle images merge or a direct link
+  from an Unidentified item leaves out pictures, it adds one line to the
+  [destination's History](case-workspace.md#files), including when staff
+  started it. There is no Upload override for a merge. WhatsApp is silent.
 - **What the Case keeps.** In Files, Images keeps the Image reference
   linking back to the record and a Summary of its source, even after the
   photographs have joined the Case's gallery. The known and suggested
@@ -475,8 +487,9 @@ below find exactly one target. Otherwise staff decide.
   Source or Repairer. These fills leave facts, confirmed values and boxes
   staff cleared alone. They apply to the current work on the instruction
   Case. Triage and ended Cases take no such fill.
-- **Images complete.** The fold completes the Case's images, so a Not ready
-  Case with nothing else missing moves on ([cases](cases.md)). A record made
+- **Images complete.** A fold that files at least one new photograph
+  completes the Case's images, so a Not ready Case with nothing else
+  missing moves on ([cases](cases.md)). A record made
   by a photo link whose capture already completed the Case's images does not
   complete them again. A Triage Case records no image completeness.
 - **Seen.** Pairing shows as the derived Associated with Case label on the

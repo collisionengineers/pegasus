@@ -227,7 +227,13 @@ retries with the same key.
 | `decision` | The intake decision; `CaseCreated` once a Case or Triage Case exists |
 | `allocationFailure`, `failureCode` | Why processing did not allocate, for example `principal_existing_case_match` |
 | `caseReference` | The Case/PO once allocated, or the Triage Case's `t.` reference |
+| `filesAlreadyHeld` | File names of pictures omitted because the destination already held the same bytes. An empty list means no such omission has been recorded for this result. |
 
+- A repeated picture leaves the submission successful. Pegasus files the
+  remaining material and records one [History line](case-workspace.md#files)
+  for the arrival. The list is on the result GET only. The POST receipt is
+  unchanged. Custody can finish after intake reaches `Complete`, so a
+  later GET can show omissions that were still undecided at allocation.
 - A submission that does not exist, or belongs to another Principal, is a
   404; the two cannot be told apart.
 - The result names a Case or Triage only when it is the credential's

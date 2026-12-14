@@ -296,6 +296,10 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
 
 ### Filing what is associated
 
+- Each arrival checks its [pictures against the destination](documents.md#images-already-on-the-case).
+  A repeat needs no second Box file or confirmation. The other files,
+  including the e-mail and any document carrying the pictures, still file.
+  A message with several repeats adds one [History line](case-workspace.md#files).
 - A member of staff's association (a link or a declared upload) files on any
   Case or Triage Case in any state; an archived Case never files.
 - When a received e-mail's intake work is Failed: “An explicit link files the
@@ -475,8 +479,10 @@ number; a Case may have many Triages.
   it is. Both histories record it; the Triage is never converted.
 - **Files**: the Triage Case's current photographs, documents and
   correspondence are copied onto the Case in document order, skipping content
-  the Case holds. Photographs keep crop, rotation, tags and report choice and
-  complete the Case's images. The copy is system work that waits for the
+  the Case holds. Skipping one or more [pictures already on the Case](documents.md#images-already-on-the-case)
+  adds one line to the destination's History. Copied photographs keep crop,
+  rotation, tags and report choice and complete the Case's images.
+  The copy is system work that waits for the
   Triage's own filing and merges and never copies twice. The Triage keeps its
   files.
 - **Finding**: fills the Case's roadworthiness and repair outcome once, on a
@@ -534,6 +540,26 @@ others.
   failed original unlinked, shown as Not processed; **Discard upload** closes
   the whole group including any failed file.
 
+### Duplicate pictures on Upload
+
+When an upload contains [pictures already on the Case](documents.md#images-already-on-the-case),
+Pegasus leaves those pictures out and continues with the other files.
+Upload lists each skipped picture by name with “A duplicate image was
+found.” Each has its own **Override**. Confirm the destination Case shown
+beside that picture to add an intentional copy. Staff can do this even
+when the first picture was removed.
+
+The decision records the person, time, Case, retained file and content
+hash. The server checks the upload, destination, Case version and staff
+edit authority again. Repeating the same override adds nothing further.
+It leaves the other pictures' decisions alone.
+
+An [automatically discarded upload](image-intake.md#manual-uploads-that-match-a-case)
+stays discarded. Even if several Cases hold those files, the Case found
+during discard is only a suggestion. Each override still needs explicit
+confirmation. A merge of Vehicle images or an Unidentified item is
+reported in the [destination's History](case-workspace.md#files) instead.
+
 ### Upload for a declared Case
 
 **Add evidence** on a Case or Triage Case page opens Upload for that Case:
@@ -560,7 +586,9 @@ the destination is the staff decision, made first.
   someone holds the Case's lease.
 - If the Case is gone or archived by processing time, the file stays
   unlinked; an image becomes Unidentified.
-- Create case's Files panel is this declared upload ([cases](cases.md)).
+- For a skipped picture the Files notice links to the same
+  [Upload review](#duplicate-pictures-on-upload) on a Case or Triage Case.
+  Create case's Files panel uses this declared upload too ([cases](cases.md)).
 
 ### Choosing a destination after the upload
 

@@ -326,6 +326,20 @@ is limited by the server to its reads, run record and guarded link and mark
 
 ## Files into Image Intake
 
+Ticking **Automatic image intake** or switching a chat on under
+**Manage › File collection** can bring in eligible pictures sent before
+the change. Pegasus looks back
+through messages it still holds. For unlinked messages that can reach
+back up to 14 days, depending on [retention](#retention). Linked messages
+can be older. The reader still needs the file if Pegasus has yet to
+receive it.
+
+If the [Case already holds the picture](documents.md#images-already-on-the-case),
+Pegasus leaves it out silently. This applies to automatic intake, a burst
+that reaches a Case through Vehicle images, **File to Case** and **File
+ready media to Case**. No duplicate notice, History line or override is
+shown. Other files and the message's Case link are unaffected.
+
 Where a reader has sent the files of a chat whose files are wanted, its
 received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
@@ -465,9 +479,11 @@ what they made.
   added to the Case as an image or as a document, through the Case's own way
   of adding a document, under the Case's edit lease. An image is filed with the
   Case's images; a document with its other documents. The file keeps the name
-  WhatsApp gave it, or one made from when the message was sent. The Case file
-  is kept on the link, so a message is filed once and asking again adds
-  nothing. On a Case with no Box folder yet, the file is recorded on the Case
+  WhatsApp gave it, or one made from when the message was sent. A picture
+  [already held](#files-into-image-intake) creates no new Case file.
+  When a file is added, its identity is kept on the link, so a message is
+  filed once and asking again adds nothing. On a Case with no Box folder
+  yet, the file is recorded on the Case
   (Case Files shows it as Storing) and files itself once the folder exists;
   the notice and the message's badge say filed all the same. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
   a WebP picture) is filed as a document. A file name the Case's document store
@@ -561,7 +577,8 @@ what they made.
   Administration › Configuration that saves with the retention days and
   leaves a history entry. While it is on, the files of a chat with a
   confirmed contact link are collected and its received photographs go to
-  Image Intake. While it is off, text from every chat is still kept, and
+  Image Intake, including [eligible earlier pictures](#files-into-image-intake).
+  While it is off, text from every chat is still kept, and
   those chats' files are neither asked for nor taken and nothing of theirs
   goes to Image Intake. A chat's own setting, when it has one, wins either
   way, and a message that stands linked to a Case asks for its own file

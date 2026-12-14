@@ -401,13 +401,25 @@ the Documents scope. The asset's recorded length is checked against the
 are verified before custody. A missing pair, a mixed source, an unknown
 receipt or asset, missing bytes, an integrity mismatch or an oversized asset
 is refused. The caller still supplies the destination file name, media type
-and role; the Image role's JPEG/PNG rule and completion of the Case's images
-still apply. Adding identical bytes under a new operation key and the default
-source identity creates another document just as `contentBase64` does; there
-is no hash-only deduplication. Pegasus files
-attachments on a linked message's Case itself, so this source is for an intake
-asset that is not already on the Case. The result carries the version's
-custody state (`Confirmed` or `Pending`). When the Case has no Box folder yet
+and role. This tool requires JPEG or PNG for Image.
+
+For all three sources, adding an [Image already on the Case](documents.md#images-already-on-the-case)
+succeeds with `custodyState` set to `AlreadyHeld` and its file name in
+`filesAlreadyHeld`. No new document, occurrence or version is returned.
+A new operation key cannot force a second copy. A replay returns the same
+decision. Other roles keep their usual filing behaviour.
+
+The same `filesAlreadyHeld` list appears in the details returned by
+`pegasus_intake_get`, `pegasus_mail_get`, `pegasus_upload_group_get`,
+`pegasus_image_intake_get` and `pegasus_unidentified_get`. For queued
+filing, read the detail again once custody finishes. Each arrival with
+omitted pictures adds one [History line](case-workspace.md#files).
+WhatsApp omits pictures silently. For an image follow-on,
+`pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
+out a duplicate and returns no document occurrence id.
+
+For a new filing the result carries the version's custody state
+(`Confirmed` or `Pending`). When the Case has no Box folder yet
 (initial custody still pending or failed), the verified bytes are staged and
 the version is recorded `Pending` for custody reconciliation to file once the
 folder exists; completing the Case's images for an `Image` waits until

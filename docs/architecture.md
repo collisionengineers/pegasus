@@ -323,6 +323,24 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
+- **Decision.** Core's `CaseImageFiling` selects incoming Images.
+  `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
+  workflow or Triage lock and checks the whole batch before any Box write.
+  Lock order is Case, photo capture, document, then claims. One SQL command
+  reads the Case's documents and versions through existing indexes, then
+  records each decision in `CaseImageFilings`. **Why.** Two arrivals can
+  race before either has a document, especially when moving a folder.
+  The filtered unique key on Case and SHA-256 permits one owner. The
+  unique Case and operation key makes retries repeatable. An explicit
+  [Upload override](product/intake.md#duplicate-pictures-on-upload)
+  records who chose it and when, outside the owner filter.
+- **Decision.** A writer binds its reservation to the version in the same
+  save. A competing reservation without a version delays only that picture.
+  Other files proceed. Terminal failure releases unbound claims. Withdrawing
+  a receipt also releases its pending claim on that Case in the same
+  transaction. Release frees the operation key and reopens dependent skips
+  with no confirmed copy. **Why.** A retry can finish interrupted work
+  without losing a picture or reviving a withdrawn filing.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent
   in Box's answer; chunked uploads send two parts at a time and abort on a
