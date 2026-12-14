@@ -18,10 +18,11 @@ using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
-public sealed class EfImageIntakeStore(
+public sealed partial class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider? timeProvider = null,
-    IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null) : IImageIntakeStore
+    IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null,
+    DashboardReaderGate? dashboardReaderGate = null) : IImageIntakeStore, ILinkedWhatsAppBurstStore
 {
     internal const string MergedEventType = "image_initiated_case_merged";
 
@@ -1057,6 +1058,12 @@ public sealed class EfImageIntakeStore(
         MergeImageInitiatedCaseRequest request,
         CancellationToken cancellationToken)
     {
+        return MergeAsync(request, null, cancellationToken);
+    }
+
+    private Task<ImageIntakeRecord> MergeAsync(
+        MergeImageInitiatedCaseRequest request, LinkedWhatsAppBurst? burst, CancellationToken cancellationToken)
+    {
         ImageIntakeLifecycleRules.ValidateMerge(request);
         return TransitionAsync(
             request.ImageIntakeId,
@@ -1069,6 +1076,7 @@ public sealed class EfImageIntakeStore(
             ImageInitiatedCaseState.MergedIntoInstructionCase,
             request.CaseId,
             request.ExpectedStaffOriginAssociationVersion,
+            burst,
             cancellationToken);
     }
 
@@ -1086,6 +1094,7 @@ public sealed class EfImageIntakeStore(
             request.EditLeaseToken,
             "staff_closed",
             ImageInitiatedCaseState.StaffClosed,
+            null,
             null,
             null,
             cancellationToken);
@@ -1315,10 +1324,11 @@ public sealed class EfImageIntakeStore(
         ImageInitiatedCaseState targetState,
         Guid? caseId,
         long? expectedStaffOriginAssociationVersion,
+        LinkedWhatsAppBurst? burst,
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(
             token => TransitionOnceAsync(imageIntakeId, expectedVersion, operationKey, actor, reason,
-                editLeaseToken, eventType, targetState, caseId, expectedStaffOriginAssociationVersion, token),
+                editLeaseToken, eventType, targetState, caseId, expectedStaffOriginAssociationVersion, burst, token),
             cancellationToken);
 
     private async Task<EfWhatsAppCaseAssociationStore.MergeCorrespondence?> ReadCorrespondenceAsync(
@@ -1359,6 +1369,7 @@ public sealed class EfImageIntakeStore(
         ImageInitiatedCaseState targetState,
         Guid? caseId,
         long? expectedStaffOriginAssociationVersion,
+        LinkedWhatsAppBurst? burst,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
@@ -1370,15 +1381,20 @@ public sealed class EfImageIntakeStore(
             ? await ReadCorrespondenceAsync(imageIntakeId, expectedVersion, destination, cancellationToken)
             : null;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var frozen = burst is null ? [] : await FrozenMessagesAsync(context, burst, cancellationToken);
         // Serializable: an automatic merge is decided on the one eligible Case
         // among every Case with the registration, and on each member
         // receipt's association; no one row covers them.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
         // A mark or link already holding a message can itself need the Case.
         // Never hold a Case, intake or replay-key range while waiting for it.
-        var messages = correspondence is null
+        var messages = correspondence is null && frozen.Length == 0
             ? []
-            : await EfWhatsAppCaseAssociationStore.LockAtMergeAsync(context, correspondence, cancellationToken);
+            : await EfWhatsAppCaseAssociationStore.LockAtMergeAsync(context, correspondence, frozen, cancellationToken);
+        if (burst is not null)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, burst.CaseId, cancellationToken);
+        }
         // Reserve the replay key on read. Two merges in the same empty
         // range would otherwise both need to upgrade shared locks at save.
         var replay = await context.ImageIntakeLifecycleEvents
@@ -1401,6 +1417,10 @@ public sealed class EfImageIntakeStore(
             ?? throw new KeyNotFoundException($"Image intake '{imageIntakeId}' was not found.");
         if (entity.LifecycleVersion != expectedVersion)
         {
+            if (burst is not null)
+            {
+                throw new IntakeVersionConflictException();
+            }
             throw new DbUpdateConcurrencyException("The Image-initiated Case changed before this transition.");
         }
         if (actor.Kind == ActorKind.Staff)
@@ -1430,7 +1450,23 @@ public sealed class EfImageIntakeStore(
                 ?? throw new KeyNotFoundException($"Case '{targetCaseId}' does not exist.");
             caseAuthority.RequireMutable(anyLifecycleState: true);
 
+            if (caseAuthority.SystemWorkYields(timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow()))
+            {
+                throw new IntakeAssociationConflictException("The Case is being edited; image merge yields.");
+            }
+
             memberIds = await MergeReceiptsAsync(context, entity.OriginReceiptId, entity.SubmissionGroupId, cancellationToken);
+            if (burst is not null)
+            {
+                if (entity.SubmissionGroupId != burst.GroupId || entity.SourceChannel != "whatsapp")
+                {
+                    throw new IntakeVersionConflictException();
+                }
+                await LinkMembersAsync(context, caseAuthority, burst, memberIds, cancellationToken);
+                // The ordinary merge below must see these links. A refusal
+                // rolls them back with the transition.
+                await context.SaveChangesAsync(cancellationToken);
+            }
             var associations = await context.IntakeManualAssociations.AsNoTracking()
                 .Where(item => memberIds.Contains(item.IntakeReceiptId)).ToArrayAsync(cancellationToken);
             // The recorded association owns the decision, not the actor running
@@ -1442,15 +1478,11 @@ public sealed class EfImageIntakeStore(
             // A staff link reaches every Case in any lifecycle state and every
             // Triage Case (operator, 24 September 2026), and this merge
             // completes it there. Automatic pairing keeps its eligibility.
-            if (!staffDecision && !caseAuthority.IsEligibleForAutomaticAssociation())
+            var declared = staffDecision || burst is not null;
+            if (!declared && !caseAuthority.IsEligibleForAutomaticAssociation())
             {
                 throw new ImageIntakeCaseNotEligibleException(targetCaseId);
             }
-            if (caseAuthority.SystemWorkYields(timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow()))
-            {
-                throw new IntakeAssociationConflictException("The Case is being edited; image merge yields.");
-            }
-
             if (associations.Length != memberIds.Length
                 || associations.Any(item => !item.IsActive || item.CaseId != targetCaseId))
             {
@@ -1463,7 +1495,7 @@ public sealed class EfImageIntakeStore(
             {
                 throw new IntakeAssociationConflictException("The originating staff decision changed before merge.");
             }
-            if (!staffDecision)
+            if (!declared)
             {
                 var candidates = await EfImageIntakeCaseCandidates.FindEligibleByRegistrationAsync(
                     context, entity.NormalizedVehicleRegistration, cancellationToken);
@@ -1475,7 +1507,7 @@ public sealed class EfImageIntakeStore(
                     throw new IntakeAssociationConflictException("The automatic image association is no longer unambiguous.");
                 }
             }
-            supplyRegistration = ImageIntakeLifecycleRules.SuppliesRegistration(staffDecision, ParseChannel(entity.SourceChannel));
+            supplyRegistration = ImageIntakeLifecycleRules.SuppliesRegistration(declared, ParseChannel(entity.SourceChannel));
             caseReference = caseAuthority.Case.Reference;
             mergeAuthority = caseAuthority;
         }

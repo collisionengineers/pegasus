@@ -956,7 +956,8 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         string DisplayName,
         bool IsGroup,
         bool? AutoIngestImagesOverride,
-        bool Confirmed);
+        bool Confirmed,
+        AttachmentOutcomeRecord? IntakeRecord);
 
     /// <summary>
     /// One page of <paramref name="messages"/>, newest first and after the
@@ -1000,6 +1001,27 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var hasPosition = page.BeforeUtc is not null && page.BeforeId is not null;
         var beforeAt = page.BeforeUtc ?? DateTimeOffset.MaxValue;
         var beforeId = page.BeforeId ?? Guid.Empty;
+        // MediaBurstKey names this member, including the ordinal after the
+        // first. Follow its staged receipt into the group in the page read.
+        var holders =
+            from staged in context.IntakeStagedReceipts
+            join member in context.IntakeSubmissionGroupMembers on staged.Id equals member.StagedReceiptId
+            join record in context.ImageIntakes on (Guid?)member.GroupId equals record.SubmissionGroupId into records
+            from image in records.DefaultIfEmpty()
+            join unresolved in context.UnidentifiedItems.Where(row => row.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup))
+                on member.GroupId equals unresolved.OriginId into items
+            from item in items.DefaultIfEmpty()
+            where staged.SourceChannel == "whatsapp" && member.Group.DiscardedAtUtc == null
+                && (image != null ? image.MergedIntoCaseId == null
+                    : item != null && (item.State == nameof(UnidentifiedState.Open)
+                        || item.ResolutionTargetKind == nameof(UnidentifiedResolutionTargetKind.Closed)))
+            select new
+            {
+                staged.ExternalReceiptToken,
+                Kind = image == null ? AttachmentOutcomeRecordKind.Unidentified : AttachmentOutcomeRecordKind.ImageIntake,
+                Id = image == null ? item.Id : image.Id,
+                Reference = image == null ? item.Reference : image.ImageIntakeReference
+            };
         // The database orders and compares the ids; the rows are kept in the
         // order it returns them, so the position the next page starts from is
         // the one this page ended on.
@@ -1049,6 +1071,9 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         Version = message.Version,
                         IntakeReceiptId = message.IntakeReceiptId
                     },
+                    IntakeRecord = holders.Where(holder => message.MediaBurstKey != null && message.RevokedAtUtc == null
+                            && holder.ExternalReceiptToken == message.MediaBurstKey)
+                        .Select(holder => new AttachmentOutcomeRecord(holder.Kind, holder.Id, holder.Reference)).FirstOrDefault(),
                     HasThumbnail = message.Thumbnail != null,
                     chat.DisplayName,
                     chat.IsGroup,
@@ -1062,7 +1087,8 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         return
         [
             .. rows.Select(row => new PageMessage(
-                row.Message, row.HasThumbnail, row.DisplayName, row.IsGroup, row.AutoIngestImagesOverride, row.Confirmed))
+                row.Message, row.HasThumbnail, row.DisplayName, row.IsGroup, row.AutoIngestImagesOverride, row.Confirmed,
+                row.IntakeRecord))
         ];
     }
 
@@ -1152,7 +1178,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     chips[row.Message.Id].ToList(),
                     ended[row.Message.Id].ToList(),
                     row.Confirmed,
-                    row.AutoIngestImagesOverride))
+                    row.AutoIngestImagesOverride) with { IntakeRecord = row.IntakeRecord })
         ];
     }
 

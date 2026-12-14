@@ -191,6 +191,13 @@ stands, by the system or by staff. A link records who made it, why and when,
 and who ended it and why; ending one keeps the row, so the message is kept
 past retention with it and the system never links it again.
 
+- **A link after Image Intake.** The [burst rule](image-intake.md#whatsapp-bursts)
+  applies whenever the links are made. If every message in the original
+  set, apart from revoked messages, has a standing link and exactly one
+  Case is common to them all, the Worker takes the open Vehicle images
+  record or Unidentified item to that Case. It checks each minute, so
+  linking the messages can finish before the pictures arrive. Unlinking
+  a message afterwards leaves the Case's files alone.
 - **At a Vehicle images merge** the Case takes the correspondence the
   record shows. In the merge transaction Pegasus links the photographs'
   own messages and the retained conversation in that chat from 15 minutes
@@ -369,6 +376,10 @@ is never taken: its message is kept without it.
 What a page shows of the retained messages is read, never changed, by Staff
 and the Automation actor.
 
+- On the WhatsApp page and in the Case's WhatsApp tab a picture held
+  in Vehicle images or Unidentified shows its record's reference as a
+  link. A closed Vehicle images record keeps the link. Once the pictures
+  go to a Case, the Case link and **Filed in Images** show where they are.
 - A **Case's** WhatsApp messages are the ones that stand linked to it, newest
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said

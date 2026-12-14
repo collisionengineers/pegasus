@@ -68,6 +68,8 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
 /// </summary>
 public static class WhatsAppCaseAssociationPolicy
 {
+    public const string SystemActorId = "whatsapp-association";
+
     public const string PolicyKey = "whatsapp_case_association";
     public const int PolicyVersion = 3;
 

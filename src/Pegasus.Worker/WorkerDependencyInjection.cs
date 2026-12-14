@@ -243,6 +243,7 @@ public static class WorkerDependencyInjection
         services.AddScoped<Pegasus.Core.WhatsApp.PurgeExpiredWhatsAppData>();
         services.AddScoped<Pegasus.Core.WhatsApp.SuggestWhatsAppContactLinks>();
         services.AddScoped<Pegasus.Core.WhatsApp.AssociateRetainedWhatsAppWithCase>();
+        services.AddScoped<Pegasus.Core.WhatsApp.ReconcileLinkedWhatsAppBursts>();
         services.AddScoped<Pegasus.Core.WhatsApp.SettleWhatsAppMediaBursts>();
         services.AddScoped<Pegasus.Core.WhatsApp.FillCasePartiesFromWhatsApp>();
         services.AddScoped<ReconcileGroupedImageIntake>();

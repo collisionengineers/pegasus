@@ -281,12 +281,26 @@ filed by the Worker's minute step as one submission per burst, channel
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- A burst whose messages all stand linked to a Case, with exactly one Case
-  common to every message's links, files its images on that Case, as a
-  member of staff's choice would, and reads no plate. A message linked to no
-  Case, or no single Case in common, and the burst is read like any other.
-  The Intake log's reason is "Destination: the Case the WhatsApp message is
-  linked to."
+- When every message in the burst has a standing link and exactly one
+  Case is common to all of them, the pictures go to that Case as they
+  would for a staff choice. Staff and system links both count. Pegasus
+  ignores revoked messages. At settlement this choice needs no plate
+  read. The Intake log's reason is "Destination: the Case the WhatsApp
+  message is linked to."
+- The same choice applies after settlement. Each minute the Worker
+  checks up to five qualifying submissions, oldest first, separately
+  from ordinary pairing. It checks the original set of messages again
+  before it links the receipts. An Awaiting instruction Vehicle images
+  record merges into the Case even if its registration differs. An open
+  Unidentified item resolves to the Case and its files follow. The usual
+  [staff link and merge rules](#image-intake-records) apply, including
+  keeping a registration the Case already has.
+- A partial or ambiguous choice leaves the record alone. So does any
+  earlier receipt link or unlink, a discarded submission, a closed or
+  merged record or a resolved item. An archived Case cannot take the
+  record. A live Case edit postpones the change. A failed attempt gives
+  other records their turn before it is retried. Ending a message link
+  after filing leaves the pictures on the Case.
 - Any other burst is identified from its photographs as a staff upload's
   batch is: one registration registers Vehicle images (which pair with the one
   eligible Case that carries it); none, or conflicting readings, make one

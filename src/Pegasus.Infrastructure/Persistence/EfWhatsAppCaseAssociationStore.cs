@@ -17,7 +17,7 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfWhatsAppCaseAssociationStore(
     IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppCaseAssociationStore
 {
-    internal const string SystemActorId = "whatsapp-association";
+    internal const string SystemActorId = WhatsAppCaseAssociationPolicy.SystemActorId;
     private const string DefaultManualReason = "staff";
     private const string PolicyVersion = "whatsapp-case-association/v3";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
@@ -259,8 +259,14 @@ internal sealed class EfWhatsAppCaseAssociationStore(
 
     /// <summary>Take the marks' and links' message locks before any Case or receipt locks.</summary>
     internal static Task<LockedMessage[]> LockAtMergeAsync(
-        PegasusDbContext context, MergeCorrespondence correspondence, CancellationToken cancellationToken) =>
-        LockWindowsAsync(context, correspondence.MessageIds, correspondence.Windows, cancellationToken);
+        PegasusDbContext context, MergeCorrespondence? correspondence, Guid[] frozen, CancellationToken cancellationToken)
+    {
+        // A revoked first message can leave a frozen burst without a chat
+        // window. Lock every member without extending the window we link.
+        var ids = correspondence?.MessageIds ?? [];
+        return LockWindowsAsync(context, frozen.Length == 0 ? ids : [.. ids.Union(frozen).Order()],
+            correspondence?.Windows ?? [], cancellationToken);
+    }
 
     /// <summary>The merge owns the transaction, the receipt checks and the destination Case lock.</summary>
     internal static async Task LinkAtMergeAsync(

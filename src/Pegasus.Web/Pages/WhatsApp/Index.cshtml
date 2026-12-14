@@ -727,6 +727,8 @@
                                     0 => "wa-ack--pending",
                                     _ => string.Empty
                                 };
+                                var holders = threadItem.Messages.Select(x => x.Message.IntakeRecord)
+                                    .OfType<Pegasus.Core.Intake.AttachmentOutcomeRecord>().Distinct().ToList();
                                 var allCases = threadItem.IsAlbum
                                     ? threadItem.Messages
                                         .SelectMany(x => x.Message.Cases.Select(c => (MessageId: x.Message.MessageId, FileName: x.Message.FileName, Chip: c)))
@@ -767,7 +769,7 @@
                                     ? msg.Cases.Where(c => c.CaseQueryId is null && Model.CanOpenQuery(c.CaseId)).ToList()
                                     : [];
                                 var hasInlineActions = canInlineFile || unchasedCases.Count > 0 || unqueriedCases.Count > 0;
-                                var hasTags = allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
+                                var hasTags = holders.Count > 0 || allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
                                 var quoteTarget = Model.FindQuoteTarget(msg.QuotedStanzaId);
 
                                 <article id="wa-msg-@msg.MessageId"
@@ -930,6 +932,10 @@
                                         {
                                             <div class="wa-msg-tags">
                                                 <div class="wa-chips">
+                                                    @foreach (var holder in holders)
+                                                    {
+                                                        <partial name="Shared/_WhatsAppIntakeChip" model="holder" />
+                                                    }
                                                     @foreach (var entry in allCases)
                                                     {
                                                         var chip = entry.Chip;

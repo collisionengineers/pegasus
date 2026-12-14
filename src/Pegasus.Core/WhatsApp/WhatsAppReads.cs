@@ -1,4 +1,5 @@
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.WhatsApp;
 
@@ -120,6 +121,10 @@ public sealed record WhatsAppMessageRow(
     string Decision,
     long Version)
 {
+    /// <summary>The feed's record chip. Automation reads the existing message contract.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AttachmentOutcomeRecord? IntakeRecord { get; init; }
+
     public bool HasThumbnail { get; init; }
 
     /// <summary>The words a shared location carries.</summary>

@@ -27,7 +27,7 @@ internal sealed class EfCaseFilingReplayStore(
     private const string SystemWorkerKind = nameof(ActorKind.SystemWorker);
 
     /// <summary>The system work whose association files as a member of staff's does.</summary>
-    private const string ReachActorId = Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.ReachActorId;
+    private static readonly string[] RecordLinkActors = [.. CaseFilingTargetRule.RecordLinkActors];
 
     // A delayed sweep may miss the last retry entirely. Look only at
     // unbound receipt claims whose original processing has ended. Staff
@@ -54,7 +54,7 @@ internal sealed class EfCaseFilingReplayStore(
             from claim in prepared.Concat(staged)
             join link in context.IntakeManualAssociations on claim.ProcessedReceiptId equals link.IntakeReceiptId
             where claim.CaseId == link.CaseId && link.IsActive && link.ActorKind == SystemWorkerKind
-                && link.ActorSubjectId != ReachActorId && link.LinkedAtUtc <= cutoff
+                && !RecordLinkActors.Contains(link.ActorSubjectId) && link.LinkedAtUtc <= cutoff
             select new { link.CaseId, link.IntakeReceiptId, link.Version };
         var page = await expired.Distinct().OrderBy(row => row.CaseId).ThenBy(row => row.IntakeReceiptId)
             .Take(maximumItems).ToArrayAsync(cancellationToken);
@@ -163,7 +163,7 @@ internal sealed class EfCaseFilingReplayStore(
                 // index's leading column.
                 && ((association.ActorKind == SystemWorkerKind
                         && (association.LinkedAtUtc > systemAssociationCutoff
-                            || association.ActorSubjectId == ReachActorId))
+                            || RecordLinkActors.Contains(association.ActorSubjectId)))
                     || association.ActorKind != SystemWorkerKind)
                 // CaseFilingTargetRule: not the Case's own origin receipt; a
                 // workflow Case that is not archived and in a state the
@@ -176,7 +176,7 @@ internal sealed class EfCaseFilingReplayStore(
                 && ((workflow != null
                         && workflow.ArchivedAtUtc == null
                         && (association.ActorKind != SystemWorkerKind
-                            || association.ActorSubjectId == ReachActorId
+                            || RecordLinkActors.Contains(association.ActorSubjectId)
                             || (automaticStates.Contains(workflow.State)
                                 && workflow.ReportSentEvidenceId == null
                                 && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
@@ -185,7 +185,7 @@ internal sealed class EfCaseFilingReplayStore(
                                         .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)))))
                     || (workflow == null
                         && (association.ActorKind != SystemWorkerKind
-                            || association.ActorSubjectId == ReachActorId)
+                            || RecordLinkActors.Contains(association.ActorSubjectId))
                         && context.Triage.Any(triage => triage.CaseId == association.CaseId)))
                 // A source the filer selects (PromoteAssociatedIntakeCaseEvidence's
                 // SelectAssets), so a listed pair never has nothing to file.

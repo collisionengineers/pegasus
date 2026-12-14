@@ -206,6 +206,7 @@ public static class DependencyInjection
         services.AddScoped<ILinkIntake, LinkIntake>();
         services.AddScoped<IReverseIntakeLink, ReverseIntakeLink>();
         services.AddScoped<EfImageIntakeStore>();
+        services.AddScoped<ILinkedWhatsAppBurstStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeStore>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<IImageIntakeQueries>(provider => provider.GetRequiredService<EfImageIntakeStore>());
         services.AddScoped<ListAwaitingImageIntakesByCursor>();

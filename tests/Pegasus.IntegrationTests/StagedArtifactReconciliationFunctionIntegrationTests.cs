@@ -91,6 +91,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppSuggestions(),
             new WhatsAppLinkSuggestionSchedule(TimeProvider.System),
             NoWhatsAppAssociation(),
+            new(new EmptyWhatsAppBursts(), new EmptyWhatsAppBursts()),
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(thumbnailCandidates, new UnreachableDocumentThumbnails()),
@@ -431,6 +432,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppSuggestions(),
             new WhatsAppLinkSuggestionSchedule(TimeProvider.System),
             NoWhatsAppAssociation(),
+            new(new EmptyWhatsAppBursts(), new EmptyWhatsAppBursts()),
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(
@@ -492,8 +494,18 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     private static Pegasus.Core.WhatsApp.SettleWhatsAppMediaBursts NoWhatsAppBursts() =>
         new(new EmptyWhatsAppBursts(), new UnreachableWhatsAppStaging(), new UnreachableGroupedSubmission(), TimeProvider.System);
 
-    private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore
+    private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore,
+        Pegasus.Core.WhatsApp.ILinkedWhatsAppBurstStore, Pegasus.Core.Custody.ICommittedExternalWorkPublisher
     {
+        public Task<IReadOnlyList<Pegasus.Core.WhatsApp.LinkedWhatsAppBurst>> ListLinkedBurstsAsync(
+            int maximumItems, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.LinkedWhatsAppBurst>>([]);
+
+        public Task<Guid?> LinkBurstAsync(Pegasus.Core.WhatsApp.LinkedWhatsAppBurst burst,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task PublishAsync(Guid workItemId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>> ListPendingClaimsAsync(
             int maximumClaims,
             Pegasus.Core.WhatsApp.WhatsAppBurstClaimPosition? after,
