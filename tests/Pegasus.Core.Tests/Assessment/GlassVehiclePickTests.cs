@@ -106,25 +106,31 @@ public sealed class GlassVehiclePickTests
     }
 
     [Theory]
-    [InlineData("car", true)]
-    [InlineData(" CAR ", true)]
-    [InlineData(null, true)]
-    [InlineData("", true)]
-    [InlineData("van", false)]
-    [InlineData("motorcycle", false)]
-    [InlineData("scooter", false)]
-    [InlineData("trailer", false)]
-    [InlineData("other", false)]
-    public void OnlyACarOrNoRecordedTypeIsPicked(string? recorded, bool picks) =>
-        Assert.Equal(picks, GlassVehiclePick.PicksFor(recorded));
-
-    [Theory]
     [InlineData("car", "10")]
-    [InlineData(" Car ", "10")]
-    [InlineData("van", null)]
-    [InlineData(null, null)]
-    public void OnlyACarIsGlassesCarType(string? recorded, string? expected) =>
+    [InlineData(" CAR ", "10")]
+    [InlineData(null, "10")]
+    [InlineData(" ", "10")]
+    [InlineData("van", "20")]
+    [InlineData(" Van ", "20")]
+    [InlineData("motorcycle", null)]
+    [InlineData("scooter", null)]
+    [InlineData("bicycle", null)]
+    [InlineData("caravan", null)]
+    [InlineData("trailer", null)]
+    [InlineData("other", null)]
+    public void TheCaseTypeSelectsTheTreeOrLeavesTheVehicleBlank(string? recorded, string? expected) =>
         Assert.Equal(expected, GlassVehiclePick.VehicleTypeFor(recorded));
+
+    [Fact]
+    public void AKeptChoiceOnTheSamePlateBelongsToItsOwnTree()
+    {
+        var choice = new GlassVehicleChoice("AB12CDE", "912345671", "typeId_20_9314_9472_912345671__2018_03",
+            new GlassTreeQuery(GlassVehiclePick.VanVehicleType, 2018, 3, "9314", "9472", null, null, null, null, null));
+        var facts = Facts(kept: choice);
+
+        Assert.Null(GlassVehiclePick.KeptFor(facts));
+        Assert.Same(choice, GlassVehiclePick.KeptFor(facts with { VehicleType = "van" }));
+    }
 
     [Theory]
     [InlineData(0, GlassTreeAnswer.None)]

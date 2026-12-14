@@ -613,20 +613,26 @@ part of the build, so the list stays until the staff member's next press of
 
 A member of staff's press that starts a new estimate on a plate Glass's does
 not know opens a vehicle picker in the Glass's window, so the estimate starts
-on the real car (operator, 10 December 2026). Only a car, or a Case with no
-vehicle type recorded yet, gets the picker: a van, motorcycle, scooter,
-trailer or any other type opens on a blank vehicle exactly as before, with no
-tree read. A connector's session starts on a placeholder vehicle, as it did
-before; a reopen and a continued session do not search the plate.
+on the real car or van (operator, 10 and 14 December 2026). The Case's
+Vehicle type sets the search tree. Van uses Glass's light commercial tree
+(`20`). Car and a Case with no type recorded use the car tree (`10`).
+Motorcycles and scooters still open on a blank vehicle. Their tree uses
+different filters and the estimator did not offer the company's operations
+on a motorcycle in the 10 December read. The earlier plate search can also
+fail for a motorcycle (#2659). Trailers and all other recorded types open
+on a blank vehicle too. Pegasus skips the tree for these types. A connector's
+session starts on a placeholder vehicle. A reopen and a continued session do
+not search the plate.
 
 - The launch's plate search is made once. An answer without a type number
   settles nothing. Pegasus then reads Glass's search tree once, and the session
   waits, open and holding the account, with no vehicle and no estimate. A tree
   Glass's will not answer fails the launch (`glass.tree.request`) as any
-  launch stage does, and frees the account. The host log says the session
-  waits for its vehicle.
+  launch stage does, and frees the account. The same happens if a picker
+  read finds the Case has changed to a type with no tree. The host log says
+  when the session waits for its vehicle.
 - The picker says "Glass's does not know <registration>. Choose the vehicle."
-  Its filters are Vehicle type (Car), Plate year (1999 to the current year,
+  Its filters are Vehicle type (Car or Van), Plate year (1999 to the current year,
   where Glass's tree answers), Plate month, Make, Model,
   Body type, Doors, Fuel, Transmission and Engine. They start from what the
   Case records: plate year and month from the vehicle lookup's first-use
@@ -639,7 +645,9 @@ before; a reopen and a continued session do not search the plate.
   never preset. A filter the Case set is tagged Case.
 - Each filter change asks Glass's again, and Glass's narrows by every filter.
   Glass's counts and lists only with a make and a model, and lists every row
-  it has, so Pegasus asks for the count first and the rows only up to 200.
+  it has, so Pegasus asks for the count first and the rows only for 1 to 200
+  matches. A van model can have over a thousand matches. Choose Body type
+  and, if needed, narrow further by Doors, Fuel, Transmission or Engine.
   With no plate year the picker says "Choose the plate year to list the
   vehicles."; with a year but no plate month, "Choose the plate month to list the
   vehicles."; with no match, "No vehicle matches these choices."; above 200,
@@ -664,7 +672,8 @@ before; a reopen and a continued session do not search the plate.
   carries on as after any press.
 - The vehicle chosen is kept for the Case, whoever chose it, and is already
   chosen the next time the picker opens on that Case while it records the
-  same registration. The picker still shows.
+  same registration and uses the same tree. Changing from Car to Van or
+  back starts from the Case's facts again. The picker still shows.
 - A press of Glass's while the picker waits opens it again; the Case page does
   not report a stalled estimator while it shows. Close session ends the
   session and frees the account. A return from Glass's to a waiting session

@@ -21,6 +21,9 @@ public sealed class GlassVehiclePickerWebTests
     private const string Listed = "?year=2009&month=6&make=" + GlassProviderFixture.TreeMakeKey
         + "&model=" + GlassProviderFixture.TreeModelKey;
 
+    private const string Van = "?year=2018&month=3&make=" + GlassProviderFixture.VanMakeKey
+        + "&model=" + GlassProviderFixture.VanModelKey;
+
     /// <summary>The eight columns the operator approved (round v65, J and the second round).</summary>
     private static readonly string[] Headings =
     [
@@ -33,15 +36,39 @@ public sealed class GlassVehiclePickerWebTests
     /// vehicle: its detail form replaces the placeholder's, which a Blank
     /// check's launch must still prove.
     /// </summary>
-    private static async Task<(Workspace Workspace, string Picker)> WaitingOnThePickerAsync(bool treeVehicle = true)
+    private static async Task<(Workspace Workspace, string Picker)> WaitingOnThePickerAsync(
+        bool treeVehicle = true, bool van = false)
     {
         var workspace = await Workspace.CreateAsync();
+        if (van)
+        {
+            await using var scope = workspace.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            context.CaseAssessmentFields.Add(new CaseAssessmentFieldEntity
+            {
+                WorkId = workspace.CaseId,
+                FieldPath = AssessmentVocabulary.VehicleType,
+                Value = "van",
+                RecordedByKind = "Staff",
+                RecordedBy = Guid.NewGuid().ToString("D"),
+                RecordedAtUtc = IntakeWebApplicationFactory.FixedUtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
         workspace.AnswerPickerBlank = false;
         await workspace.ClaimLeaseAsync();
         GlassProviderFixture.ScriptUnknownPlate(workspace.Mva);
+        if (van)
+        {
+            GlassProviderFixture.ScriptVanTree(workspace.Mva);
+        }
         if (treeVehicle)
         {
-            GlassProviderFixture.ScriptTreeVehicle(workspace.Mva);
+            GlassProviderFixture.ScriptTreeVehicle(workspace.Mva,
+                van ? GlassProviderFixture.VanNatCode : GlassProviderFixture.TreeNatCode);
         }
 
         using var launched = await workspace.LaunchAsync();
@@ -103,13 +130,21 @@ public sealed class GlassVehiclePickerWebTests
     /// on it, and the Case keeps the choice for its plate. The picker then
     /// hands on to the window, as the session no longer waits.
     /// </summary>
-    [Fact]
-    public async Task UseThisVehicleOpensTheEstimatorOnTheChosenVehicle()
+    [Theory]
+    [InlineData(false, "Car", "10")]
+    [InlineData(true, "Van", "20")]
+    public async Task UseThisVehicleOpensTheEstimatorOnTheChosenVehicle(bool van, string label, string tree)
     {
-        var (workspace, picker) = await WaitingOnThePickerAsync();
+        var (workspace, picker) = await WaitingOnThePickerAsync(van: van);
         await using var disposing = workspace;
-        var form = FormFor(await PageAsync(workspace, picker + Listed), "Use");
-        form["vehicle"] = GlassProviderFixture.TreeNatCode;
+        var filters = van ? Van + "&body=" + GlassProviderFixture.VanBodyKey + "&doors=4" : Listed;
+        var natCode = van ? GlassProviderFixture.VanNatCode : GlassProviderFixture.TreeNatCode;
+        var html = await PageAsync(workspace, picker + filters + "&type=10");
+        Assert.Contains(">" + label + "</option>", html, StringComparison.Ordinal);
+        Assert.Contains("data-picker-row=\"" + natCode + "\"", html, StringComparison.Ordinal);
+        var form = FormFor(html, "Use");
+        form["type"] = "10";
+        form["vehicle"] = natCode;
 
         using var used = await workspace.SettleAsync(
             await workspace.Client.PostAsync(picker + "?handler=Use", new FormUrlEncodedContent(form)));
@@ -120,7 +155,7 @@ public sealed class GlassVehiclePickerWebTests
         Assert.Equal(GlassProviderFixture.TreeVehicleId, session.ProviderVehicleId);
         Assert.Equal(1, workspace.Mva.Count(GlassProviderFixture.TreeCreate));
         var state = await workspace.ProviderStateAsync(session.Id);
-        Assert.Equal(GlassProviderFixture.TreeNatCode, state.GetProperty("natCode").GetString());
+        Assert.Equal(natCode, state.GetProperty("natCode").GetString());
 
         await using (var scope = workspace.Services.CreateAsyncScope())
         {
@@ -129,7 +164,10 @@ public sealed class GlassVehiclePickerWebTests
                 .CreateDbContextAsync();
             var kept = await context.Set<GlassVehicleChoiceEntity>().AsNoTracking().SingleAsync();
             Assert.Equal(workspace.CaseId, kept.CaseId);
-            Assert.Contains(GlassProviderFixture.TreeNatCode, kept.ChoiceJson, StringComparison.Ordinal);
+            var choice = GlassVehicleChoiceJson.Read(kept.Registration, kept.ChoiceJson);
+            Assert.NotNull(choice);
+            Assert.Equal(natCode, choice.NatCode);
+            Assert.Equal(tree, choice.Query.VehicleType);
         }
 
         using var again = await workspace.Client.GetAsync(picker);
@@ -198,12 +236,22 @@ public sealed class GlassVehiclePickerWebTests
     }
 
     /// <summary>Open on a blank vehicle opens the estimator on a placeholder and keeps no choice.</summary>
-    [Fact]
-    public async Task OpenOnABlankVehicleOpensTheEstimatorOnAPlaceholder()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenOnABlankVehicleOpensTheEstimatorOnAPlaceholder(bool van)
     {
-        var (workspace, picker) = await WaitingOnThePickerAsync(treeVehicle: false);
+        var (workspace, picker) = await WaitingOnThePickerAsync(treeVehicle: false, van: van);
         await using var disposing = workspace;
-        var form = FormFor(await PageAsync(workspace, picker + Listed), "Blank");
+        var html = await PageAsync(workspace, picker + (van ? Van : Listed));
+        if (van)
+        {
+            Assert.Contains("data-picker-count=\"too-many\"", html, StringComparison.Ordinal);
+            Assert.Contains(">Long panel</option>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-picker-row=", html, StringComparison.Ordinal);
+            Assert.Equal(0, workspace.Mva.Count(GlassProviderFixture.TreeRowsRoute));
+        }
+        var form = FormFor(html, "Blank");
 
         using var blank = await workspace.SettleAsync(
             await workspace.Client.PostAsync(picker + "?handler=Blank", new FormUrlEncodedContent(form)));

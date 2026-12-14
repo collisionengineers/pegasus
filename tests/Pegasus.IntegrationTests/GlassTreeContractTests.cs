@@ -42,6 +42,17 @@ public sealed class GlassTreeContractTests
     }
 
     [Fact]
+    public void ACommercialTreeListsItsOwnStockTypeAndTheSameEightColumns()
+    {
+        using var answer = JsonDocument.Parse(GlassProviderFixture.VanRows);
+        var row = Assert.Single(GlassMvaClient.TreeRowsOf(answer.RootElement));
+
+        Assert.Equal(new GlassTreeRow(
+            GlassProviderFixture.VanNatCode, GlassProviderFixture.VanTypeId, "Parcel Long 2.1 2018MY",
+            "201702", "202007", "Long panel", "4", "2091", "110bhp / 82kw", "Manual gearbox", "Diesel"), row);
+    }
+
+    [Fact]
     public void AFilterLeftAtAnyIsNotSent()
     {
         var sent = GlassMvaClient.TreeParameters(Everything with { BodyType = null, Doors = null, EngineSize = null })

@@ -9,6 +9,12 @@
     var here = Url.Page("/Integrations/Glass/Vehicle", new { sessionId });
     var listed = Model.Answer == GlassTreeAnswer.List && Model.Rows.Count > 0;
     var query = VehicleModel.RouteOf(Model.Query);
+    static string VehicleTypeName(string key) => key switch
+    {
+        GlassVehiclePick.CarVehicleType => GlassLabels.Car,
+        GlassVehiclePick.VanVehicleType => VehicleLabels.AssessmentValue(AssessmentVocabulary.VehicleType, GlassVehiclePick.CaseVanCode),
+        _ => key
+    };
     string MonthName(string key) =>
         int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var month) && month is >= 1 and <= 12
             ? GlassLabels.MonthNames[month - 1]
@@ -26,7 +32,7 @@
 <div class="glass-picker" data-glass-picker>
     <p class="glass-picker-lead">@GlassLabels.PickerLead(Model.Registration)</p>
     <form method="get" action="@here" class="filter-bar glass-picker-filters" data-auto-submit>
-        @Filter("type", VehicleLabels.VehicleType, null, Model.VehicleType, any: null, key => key == GlassVehiclePick.CarVehicleType ? GlassLabels.Car : key)
+        @Filter("type", VehicleLabels.VehicleType, null, Model.VehicleType, any: null, VehicleTypeName)
         @Filter("year", GlassLabels.PlateYear, VehicleModel.Field.Year, Model.PlateYear, any: Model.PlateYear.Value is null ? "—" : null, key => key)
         @Filter("month", GlassLabels.PlateMonth, VehicleModel.Field.Month, Model.PlateMonth, any: Model.PlateMonth.Value is null ? "—" : null, MonthName)
         @Filter("make", VehicleLabels.Make, VehicleModel.Field.Make, Model.Make, GlassLabels.Any, null)

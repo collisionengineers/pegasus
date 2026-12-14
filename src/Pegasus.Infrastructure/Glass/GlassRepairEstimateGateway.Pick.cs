@@ -147,23 +147,28 @@ public sealed partial class GlassRepairEstimateGateway
         GlassRepairEstimateSession session, ProviderState provider, GlassLogin credential,
         GlassTreeQuery? query, CancellationToken cancellationToken)
     {
+        // The current Case selects the tree, never a posted filter. If the
+        // type changed to one without a picker, no old row may create a vehicle.
+        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
+        var vehicleType = GlassVehiclePick.VehicleTypeFor(facts.VehicleType)
+            ?? throw new GlassMvaStageException(GlassFailure.TreeRequest, detail: "vehicle_type=unsupported");
         var cookies = new Dictionary<string, string>(provider.Cookies, StringComparer.Ordinal);
         var client = NewClient(cookies);
         try
         {
-            return await PickerAsync(client, session, provider, query, cancellationToken);
+            return await PickerAsync(client, session, provider, facts, vehicleType, query, cancellationToken);
         }
         catch (GlassMvaStageException refused) when (refused.FailureCode == GlassFailure.TreeRequest)
         {
             cookies.Clear();
             await StageAsync(session, "SignIn", () => client.SignInAsync(
                 credential.Username, credential.Password, cancellationToken));
-            return await PickerAsync(client, session, provider, query, cancellationToken);
+            return await PickerAsync(client, session, provider, facts, vehicleType, query, cancellationToken);
         }
     }
 
     /// <summary>
-    /// Fails a waiting session whose tree Glass's would not answer, and frees
+    /// Fails a waiting session whose tree cannot be read, and frees
     /// the account, only while it still waits at the version that was read: a
     /// read racing an accepted pick writes nothing.
     /// </summary>
@@ -189,22 +194,20 @@ public sealed partial class GlassRepairEstimateGateway
 
     /// <summary>
     /// The picker for the filters asked, or, with none, for the Case: its kept
-    /// vehicle's filters while it records the same registration, otherwise its
+    /// vehicle's filters for the same registration and tree, otherwise its
     /// own facts. Each filter is tagged where its value is the one the Case's
     /// facts give.
     /// </summary>
     private async Task<(GlassVehiclePicker Picker, IReadOnlyList<GlassTreeRow> Rows)> PickerAsync(
         GlassMvaClient client, GlassRepairEstimateSession session, ProviderState provider,
-        GlassTreeQuery? asked, CancellationToken cancellationToken)
+        GlassVehicleFacts facts, string vehicleType, GlassTreeQuery? asked, CancellationToken cancellationToken)
     {
-        var facts = await caseAuthority.ReadVehicleFactsAsync(session.CaseId, provider.Registration, cancellationToken);
         var kept = GlassVehiclePick.KeptFor(facts);
         var plate = GlassVehiclePick.PlateDate(facts.Year, facts.FirstUsedOn);
         var preset = asked ?? kept?.Query;
         var query = (preset ?? new GlassTreeQuery(
                 null, plate.Year, plate.Month, null, null, null, null, null, null, null))
-            // Car is the one type Glass's tree has been read for.
-            with { VehicleType = GlassVehiclePick.CarVehicleType };
+            with { VehicleType = vehicleType };
 
         var years = PlateYears();
         query = query with
@@ -274,8 +277,8 @@ public sealed partial class GlassRepairEstimateGateway
             session.Version,
             provider.Registration,
             query,
-            new([new(GlassVehiclePick.CarVehicleType, GlassVehiclePick.CarVehicleType)], query.VehicleType,
-                GlassVehiclePick.VehicleTypeFor(facts.VehicleType) is not null ? GlassPresetSource.Case : GlassPresetSource.None),
+            new([new(vehicleType, vehicleType)], vehicleType,
+                string.IsNullOrWhiteSpace(facts.VehicleType) ? GlassPresetSource.None : GlassPresetSource.Case),
             new(years, Key(query.PlateYear),
                 plate.Year is not null && plate.Year == query.PlateYear ? plate.YearSource : GlassPresetSource.None),
             new(GlassVehiclePick.PlateMonths, Key(query.PlateMonth),
