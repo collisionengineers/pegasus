@@ -221,7 +221,7 @@ report's own, a Held Case included; otherwise the first that applies:
   of its own, and an unchanged spec or card is not rewritten.
 - One save is in flight at a time; a change made meanwhile saves when it
   lands. An action (Done included) or a link away waits for it; Refresh
-  during a save is declined; a refused or lost save stops what waited. A
+  during a save is declined. A refused or unconfirmed save stops what waited. A
   value the browser cannot accept is not sent; the status word says so.
 - A save's answer redraws the ribbon, notices, aside and dialogs and carries
   the version, token and key the next save sends; nothing reloads. A save
@@ -230,11 +230,19 @@ report's own, a Held Case included; otherwise the first that applies:
   save's own version on every form, so the next save reconciles what system
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
-- A landed save is acknowledged separately from its page redraw. When its
-  answer is lost, the page checks the save's operation key before another
-  write. It catches up before sending queued edits. If an estimate save's
-  answer is lost and its later line edits cannot be mapped to the saved
-  lines, those edits stay on the page unsent and the queue stops.
+- The server acknowledges a save separately from its page redraw. If the
+  redraw fails, the save stays confirmed. If the answer is lost, the page
+  checks the save's operation key up to four times. It never resends that
+  save. After confirmation it reads the Case once to catch up. If the check
+  was inconclusive or the read failed, the next change needs a fresh Case
+  read before it can save. If someone took over, editing ends and the
+  values stay on screen to copy.
+- If the answer to a changed Repair Spec is lost, the page cannot match
+  the posted rows to saved lines. It marks the estimate unconfirmed and
+  leaves it out of later saves, including on tab close. Other sections can
+  still save. Anything waiting for that save stops. Pressing Done again
+  ends editing and discards any unsent estimate changes. Edit then draws
+  the saved estimate and allows changes again.
 - Done ends editing and releases the lease; there is no Save or Cancel.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,

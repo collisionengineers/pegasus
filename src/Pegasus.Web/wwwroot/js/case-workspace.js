@@ -36,14 +36,17 @@
     var COMMIT_IDLE_MS = 1000;
     var commitTimer = null;
     var commitPending = false;
-    var commitInFlight = false;
-    var inFlightQueuedOther = false;
-    // A confirmed or unconfirmed save holds the queue until its read catches up.
-    var pendingSave = null;
+    // The Case save queue has one state. Only saving and recovering own
+    // a request. The estimate block is independent of the queue.
+    // idle       -> saving on a new body and key
+    // saving     -> idle on a normal answer, recovering on a missing answer or redraw
+    // recovering -> idle after the receipt and one Case read, gave-up if inconclusive
+    // gave-up    -> recovering for one fresh read before the next send
+    // stopped    -> signed out or denied. No later read or send from this page
+    // read       -> editing ended. Drop pending work until Edit draws a new session
+    var saveState = { phase: record.getAttribute('data-case-editing') === 'true' ? 'idle' : 'read' };
     var blockedEstimate = false;
-    var preserveRecoveryEdits = false;
-    var recoveryCatchUp = null;
-    var recoveryQueued = false;
+    var SAVE_POST_TIMEOUT_MS = 30000;
     var acknowledgedEstimate = null;
     var SAVE_RECOVERY_WAITS_MS = [250, 750, 1500];
     var SAVE_RECOVERY_TIMEOUT_MS = 3000;
@@ -588,8 +591,33 @@
     function compositeOf(control) {
         return control.closest ? control.closest(COMPOSITE) : null;
     }
+    function saving() {
+        return saveState.phase === 'saving' || saveState.phase === 'recovering';
+    }
     function queueBusy() {
-        return submitting || pendingSave !== null || commitTimer !== null || commitPending || recoveryQueued || recoveryCatchUp !== null;
+        return submitting || saving() || commitTimer !== null || commitPending || saveState.phase === 'gave-up';
+    }
+    function clearCommitTimer() {
+        if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; }
+    }
+    function endSaveSession(phase) {
+        saveState = { phase: phase };
+        clearCommitTimer();
+        commitPending = false;
+        catchUpWanted = false;
+        redrawWanted = false;
+        abandonWaiters();
+        stopHeartbeat();
+        if (phase === 'read') {
+            blockedEstimate = false;
+            acknowledgedEstimate = null;
+            setCommitStatus(null);
+        } else {
+            stopEditWatch();
+            var message = 'The action is unavailable or no longer permitted.';
+            setCommitStatus('refused', message);
+            showActionError(message);
+        }
     }
     function scheduleCommit() {
         if (commitTimer !== null) { window.clearTimeout(commitTimer); }
@@ -602,11 +630,11 @@
     // not run. Only a commit the operator asked for (Ctrl S, an action or a
     // link that waits on it) points at the value; an idle leaves focus alone.
     function commitNow(explicit) {
-        if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; }
+        clearCommitTimer();
         var form = caseForm();
-        if (!form || record.getAttribute('data-case-editing') !== 'true') { settleQueue(); return; }
-        if (submitting || pendingSave) { commitPending = true; return; }
-        if (recoveryCatchUp) { commitPending = true; recoveryQueued = false; settleQueue(); return; }
+        if (!form || saveState.phase === 'stopped' || saveState.phase === 'read') { return; }
+        if (submitting || saving()) { commitPending = true; setCommitStatus('saving'); return; }
+        if (saveState.phase === 'gave-up') { commitPending = true; resumeSave(); return; }
         var invalid = Array.prototype.find.call(form.elements, function (control) {
             return control.willValidate && !control.validity.valid
                 && !(blockedEstimate && control.closest('#section-estimate'));
@@ -627,17 +655,23 @@
     // abandons it (its abandon, when given, undoes what it began), and the
     // change stays on the page.
     function afterCommit(next, abandon) {
+        if (saveState.phase === 'stopped') {
+            if (abandon) { abandon(); }
+            return;
+        }
         if (!queueBusy()) { next(); return; }
         commitWaiters.push({ run: next, abandon: abandon });
-        if (recoveryCatchUp) {
-            if (recoveryQueued) { commitPending = true; recoveryQueued = false; }
-            catchUpWanted = true;
-            settleQueue();
-        } else if (commitTimer !== null) { commitNow(true); }
+        if (commitTimer !== null) { commitNow(true); }
+        else if (saveState.phase === 'gave-up') { resumeSave(); }
     }
     function settleQueue() {
-        if (submitting || pendingSave) { return; }
-        if (recoveryCatchUp && (catchUpWanted || commitPending)) { refreshRecovery(); return; }
+        if (submitting || saving() || saveState.phase === 'stopped') { return; }
+        if (saveState.phase === 'gave-up') {
+            // Only a queued send can start another read. Reaching the bound
+            // by itself must not immediately start another round.
+            if (commitPending) { resumeSave(); }
+            return;
+        }
         if (commitPending) { commitPending = false; commitNow(); return; }
         if (commitTimer !== null) { return; }
         if (catchUpWanted) { catchUp(); return; }
@@ -672,16 +706,16 @@
             : control.checked ? control : null;
         return !!chosen && chosen.hasAttribute('data-typed-choice');
     }
+    function canQueueEdit(control) {
+        return editorFor(control) && saveState.phase !== 'stopped' && saveState.phase !== 'read'
+            && !(blockedEstimate && control.closest('#section-estimate'));
+    }
+    function noteQueuedEdit(control) {
+        if (saving() && !control.closest('#section-estimate')) { saveState.queuedOther = true; }
+    }
     document.addEventListener('change', function (event) {
         var control = event.target;
-        if (!editorFor(control)) { return; }
-        if (!control.closest('#section-estimate')) {
-            if (commitInFlight) { inFlightQueuedOther = true; }
-            if (pendingSave) { pendingSave.queuedOther = true; }
-        }
-        if (blockedEstimate) { setCommitStatus('refused', 'The server could not confirm the action.'); }
-        else if (pendingSave || recoveryCatchUp) { setCommitStatus('saving'); }
-        if (blockedEstimate && control.closest('#section-estimate')) { return; }
+        if (!canQueueEdit(control)) { return; }
         // A pick from the Mileage source list and a change of unit change the
         // mileage as typing does: a save that lands after it must not take
         // the boxes as what it sent.
@@ -689,6 +723,7 @@
             mileageRevision += 1;
         }
         if (typedChoice(control)) { return; }
+        noteQueuedEdit(control);
         if (compositeOf(control)) { scheduleCommit(); return; }
         // A simple cell commits as it is left. A value the browser cannot
         // accept is said so there and then, and nothing is sent.
@@ -702,14 +737,7 @@
     });
     document.addEventListener('input', function (event) {
         var control = event.target;
-        if (!editorFor(control)) { return; }
-        if (!control.closest('#section-estimate')) {
-            if (commitInFlight) { inFlightQueuedOther = true; }
-            if (pendingSave) { pendingSave.queuedOther = true; }
-        }
-        if (blockedEstimate) { setCommitStatus('refused', 'The server could not confirm the action.'); }
-        else if (pendingSave || recoveryCatchUp) { setCommitStatus('saving'); }
-        if (blockedEstimate && control.closest('#section-estimate')) { return; }
+        if (!canQueueEdit(control)) { return; }
         if (event.isTrusted && control.name === 'vehicleMileage') {
             mileageRevision += 1;
             var mileageFlag = caseForm().elements.namedItem('mileageTyped');
@@ -718,6 +746,7 @@
         // A press on a radio is an input too, and a composite's would wait
         // out the idle and then save.
         if (typedChoice(control)) { return; }
+        noteQueuedEdit(control);
         // Typing waits for the cell to be left; a script's fill (the damage
         // plan, a bank wording, a slider's figure) and a composite's typing
         // commit after the idle.
@@ -780,7 +809,7 @@
         if (!section || !form || !body.has('estimateName')) { return null; }
         var names = [];
         section.querySelectorAll('input, select, textarea').forEach(function (control) {
-            if (control.form === form && control.name && control.name !== 'lineId'
+            if (control.form === form && control.name && control.name !== 'lineId' && control.name !== 'estimateId'
                 && names.indexOf(control.name) < 0) { names.push(control.name); }
         });
         names.sort();
@@ -806,7 +835,10 @@
     }
 
     function omitBlockedEstimate(form, body) {
-        if (!blockedEstimate || form.getAttribute('id') !== 'case-edit-form') { return; }
+        // During a receipt check a leaving beacon has no mapping either.
+        var awaitingMap = saveState.phase === 'recovering' && !saveState.ack
+            && saveState.command && saveState.command.estimateMappingOwed;
+        if ((!blockedEstimate && !awaitingMap) || form.getAttribute('id') !== 'case-edit-form') { return; }
         document.querySelectorAll('#section-estimate input, #section-estimate select, #section-estimate textarea').forEach(function (control) {
             if (control.form === form && control.name) { body.delete(control.name); }
         });
@@ -816,7 +848,8 @@
     // the change goes by beacon, and the lease lapses by server time.
     // The beacon takes its own key and the same lease guard as a save.
     window.addEventListener('pagehide', function () {
-        if (commitTimer === null && !commitPending && !commitInFlight && !recoveryQueued) { return; }
+        if (saveState.phase === 'stopped' || saveState.phase === 'read') { return; }
+        if (commitTimer === null && !commitPending && !saveState.deferred && saveState.phase !== 'saving') { return; }
         var form = caseForm();
         if (form && typeof navigator.sendBeacon === 'function') {
             var body = new FormData(form);
@@ -830,11 +863,11 @@
     });
     // The ribbon's status word: what the last commit did.
     function setCommitStatus(kind, text) {
-        var form = kind === 'saved' ? caseForm() : null;
-        var heldEdit = form && sendingState(form).some(function (state) { return unsentControl(state.control); });
-        if (kind === 'saved' && (blockedEstimate || commitPending || commitTimer !== null || recoveryQueued || heldEdit)) {
+        if (kind === 'saved' && blockedEstimate) {
             kind = 'refused';
             text = 'The server could not confirm the action.';
+        } else if (kind === 'saved' && (commitPending || commitTimer !== null)) {
+            kind = 'saving';
         }
         commitStatus = kind ? { kind: kind, text: text } : null;
         paintCommitStatus();
@@ -881,7 +914,7 @@
     function bindHeartbeat() {
         stopHeartbeat();
         var form = record.querySelector('[data-case-heartbeat]');
-        if (!form) {
+        if (!form || saveState.phase === 'read' || saveState.phase === 'stopped') {
             return;
         }
         var seconds = parseInt(form.getAttribute('data-heartbeat-seconds'), 10);
@@ -892,16 +925,17 @@
         // Editing never expires while the page is open: a beat keeps the
         // lease, and picks up one that lapsed while nobody claimed it.
         function beat() {
-            if (!heartbeat || generation !== heartbeatGeneration || pendingSave) {
+            if (!heartbeat || generation !== heartbeatGeneration || saving() || saveState.phase === 'stopped'
+                || saveState.phase === 'gave-up') {
                 return;
             }
-            fetch(form.getAttribute('action') || window.location.href, {
+            boundedFetch(form.getAttribute('action') || window.location.href, {
                 method: 'POST',
                 body: new FormData(form),
                 credentials: 'same-origin',
                 redirect: 'manual'
-            }).then(function (response) {
-                if (generation !== heartbeatGeneration) {
+            }, SAVE_POST_TIMEOUT_MS, function (response) {
+                if (generation !== heartbeatGeneration || saving()) {
                     return;
                 }
                 // A redirect answer is the sign-in page: the session has
@@ -1498,6 +1532,7 @@
         });
     }
     function requestCatchUp() {
+        if (saveState.phase === 'stopped' || saveState.phase === 'gave-up') { return; }
         catchUpWanted = true;
         if (!queueBusy()) { settleQueue(); }
     }
@@ -1634,10 +1669,10 @@
         // catch up never opens one again.
         var current = new URL(window.location.href);
         current.searchParams.delete('dialog');
-        fetch(current.toString(), {
+        boundedFetch(current.toString(), {
             credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' }
-        }).then(function (response) {
-            if (!response.ok || !samePage(response.url || window.location.href)) { throw new Error('catch up: ' + response.status); }
+        }, SAVE_RECOVERY_TIMEOUT_MS, function (response) {
+            requireRecoveryResponse(response, current.toString());
             return response.text();
         }).then(function (html) {
             // A change made while this read was in flight waits to be sent,
@@ -1646,14 +1681,20 @@
             // would send the page as it was. The commit goes first and the
             // page catches up after it.
             if (commitTimer !== null || commitPending) {
+                var incoming = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-case-record]');
+                if (incoming && incoming.getAttribute('data-case-editing') === 'false') {
+                    swap(html, null, null, { catchUp: true });
+                    return;
+                }
                 if (afterSave) { redrawWanted = true; } else { catchUpWanted = true; }
                 return;
             }
             // The control the operator is in now, not when the read began:
             // they may have moved on while it was in flight.
             var focused = focusedControl();
-            if (swap(html, null, null, { catchUp: true, afterSave: afterSave, preserveSections: preserveRecoveryEdits })) { refocus(focused); }
-        }).catch(function () {
+            if (swap(html, null, null, { catchUp: true, afterSave: afterSave })) { refocus(focused); }
+        }).catch(function (error) {
+            if (error.unavailable) { endSaveSession('stopped'); }
             // The next beat or commit catches up again.
         }).finally(function () {
             submitting = false;
@@ -1690,9 +1731,9 @@
 
     // The toasts the notices now on the page ask for: what was done, work not
     // yet finished, and a refusal the server rendered.
-    function announceNotices() {
+    function announceNotices(carriedBank) {
         var confirmation = document.querySelector('[data-case-notices] [data-confirmation]');
-        if (confirmation && typeof window.pegasusToast === 'function') {
+        if (confirmation && confirmation !== carriedBank && typeof window.pegasusToast === 'function') {
             var text = confirmation.querySelector('span');
             if (text) { window.pegasusToast(text.textContent.trim()); }
         }
@@ -1705,7 +1746,7 @@
         // Only a refusal the server rendered into the swapped-in notices;
         // showActionError has already toasted its own [data-inplace-error].
         var alertNotice = document.querySelector('[data-case-notices] [role="alert"]:not([data-inplace-error])');
-        if (alertNotice && typeof window.pegasusToast === 'function') {
+        if (alertNotice && alertNotice !== carriedBank && typeof window.pegasusToast === 'function') {
             var alertText = alertNotice.textContent.trim();
             if (alertText) { window.pegasusToast(alertText, 'danger'); }
         }
@@ -1734,10 +1775,49 @@
         Array.prototype.forEach.call(parsed.querySelectorAll(owned), function (input) {
             var current = form.elements.namedItem(input.name);
             if (current && current.hasAttribute && current.hasAttribute('data-carry-forward')
-                && !(blockedEstimate && current.closest('#section-estimate'))) {
+                && !(blockedEstimate && (current.closest('#section-estimate')
+                    || current.matches('[data-estimate-written], [data-estimate-line-ids]')))) {
                 current.value = input.value;
                 // A section that draws from what was carried redraws now.
                 current.dispatchEvent(new CustomEvent('pegasus:carried-forward', { bubbles: true, detail: detail }));
+            }
+        });
+    }
+    function acknowledgeFields(command) {
+        markSent(command.sent);
+        if (command.mileageRevision === mileageRevision) {
+            var mileageForm = caseForm();
+            var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
+            if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+            if (mileageForm) {
+                var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
+                var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
+                var openedMileage = mileageForm.elements.namedItem('mileageOpened');
+                var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
+                if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
+                if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                // The Mileage source cell describes what was saved: the
+                // figure it opened on and the word it read, so editing
+                // back to an earlier figure reads Custom.
+                var sourceCell = mileageBox && mileageBox.closest('[data-section="vehicle"]')
+                    ? mileageBox.closest('[data-section="vehicle"]').querySelector('[data-mileage-source]') : null;
+                var sourceRead = sourceCell ? sourceCell.querySelector('.fv') : null;
+                if (sourceCell && sourceRead) {
+                    sourceCell.setAttribute('data-mileage-opened', mileageBox.value);
+                    sourceCell.setAttribute('data-source-word', sourceRead.classList.contains('empty') ? '' : sourceRead.textContent);
+                }
+            }
+        }
+        if (command.wording && command.wording.panel.isConnected) {
+            command.wording.panel.pegasusWording.landed(command.wording.state);
+        }
+        // The commit has carried what it carried: a card of a section that
+        // was not drawn afresh no longer holds the ask it sent. A box a
+        // fill set after the commit was sent still holds its own ask.
+        (command.sent || []).forEach(function (state) {
+            var box = state.control;
+            if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
+                box.value = '';
             }
         });
     }
@@ -1758,6 +1838,7 @@
             }
         }
         var incomingVersion = incoming.getAttribute('data-case-version');
+        if (Number(incomingVersion) < Number(record.getAttribute('data-case-version'))) { return false; }
         var commit = null;
         try { commit = JSON.parse(incoming.getAttribute('data-editor-commit') || 'null'); } catch (_) { /* An unrecognised response cannot confirm a commit. */ }
         var confirmed = command && commit && commit.editor === command.editor
@@ -1806,33 +1887,7 @@
             carryForward(parsed, command);
             rememberEstimateRows(document.querySelector('[data-estimate-grid-body]'), command.estimateRows || []);
             rememberEstimate(command);
-            markSent(command.sent);
-            if (command.mileageRevision === mileageRevision) {
-                var mileageForm = caseForm();
-                var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
-                if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
-                if (mileageForm) {
-                    var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
-                    var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
-                    var openedMileage = mileageForm.elements.namedItem('mileageOpened');
-                    var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
-                    if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
-                    if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
-                    // The Mileage source cell describes what was saved: the
-                    // figure it opened on and the word it read, so editing
-                    // back to an earlier figure reads Custom.
-                    var sourceCell = mileageBox && mileageBox.closest('[data-section="vehicle"]')
-                        ? mileageBox.closest('[data-section="vehicle"]').querySelector('[data-mileage-source]') : null;
-                    var sourceRead = sourceCell ? sourceCell.querySelector('.fv') : null;
-                    if (sourceCell && sourceRead) {
-                        sourceCell.setAttribute('data-mileage-opened', mileageBox.value);
-                        sourceCell.setAttribute('data-source-word', sourceRead.classList.contains('empty') ? '' : sourceRead.textContent);
-                    }
-                }
-            }
-            if (command.wording && command.wording.panel.isConnected) {
-                command.wording.panel.pegasusWording.landed(command.wording.state);
-            }
+            acknowledgeFields(command);
             // The staged crops and rotations this commit carried are recorded
             // now: Files is drawn afresh from the response, with what the
             // operator has open in it carried across. One staged since the
@@ -1872,6 +1927,7 @@
         // applied, nor a version it has moved past.
         if (commitRefused) { carryForward(parsed); }
         var openDialog = document.querySelector('[data-case-dialogs] [data-dialog]:not([hidden])');
+        var bank = null;
         swapRoots.forEach(function (selector) {
             if (keepSections && (selector === '#case-main' || selector === '[data-case-viewer-host]')) { return; }
             if (commitRefused && selector !== '[data-case-notices]' && selector !== '[data-case-aside]') { return; }
@@ -1899,13 +1955,24 @@
                     }
                 });
             }
+            if (selector === '[data-case-notices]' && (catchingUp || commitRefused || (commitLanded && !command.bank))) {
+                bank = current.querySelector('[data-bank-notice]');
+                if (bank) { next.appendChild(bank); }
+            }
             current.replaceWith(next);
-            if (selector === '#case-main') { blockedEstimate = false; preserveRecoveryEdits = false; acknowledgedEstimate = null; recoveryCatchUp = null; recoveryQueued = false; }
+            if (selector === '#case-main') {
+                blockedEstimate = false;
+                acknowledgedEstimate = null;
+                saveState = { phase: 'idle' };
+            }
         });
         if (commitLanded) {
             // The ribbon's status word says it; the notice would say it again.
             var confirmation = document.querySelector('[data-case-notices] [data-confirmation]');
-            if (confirmation) { confirmation.remove(); }
+            if (command.bank) {
+                var bankNotice = confirmation || document.querySelector('[data-case-notices] [role="alert"]');
+                if (bankNotice) { bankNotice.setAttribute('data-bank-notice', ''); }
+            } else if (confirmation && !confirmation.hasAttribute('data-bank-notice')) { confirmation.remove(); }
         }
         var lazyRedrawn = [];
         if (catchingUp && !editingEnded) {
@@ -1980,16 +2047,6 @@
         // The whole record drawn afresh leaves no section to follow a save.
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
-            preserveRecoveryEdits = false;
-            // The commit has carried what it carried: a card of a section that
-            // was not drawn afresh no longer holds the ask it sent. A box a
-            // fill set after the commit was sent still holds its own ask.
-            (command.sent || []).forEach(function (state) {
-                var box = state.control;
-                if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
-                    box.value = '';
-                }
-            });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;
@@ -2009,7 +2066,7 @@
             // the Case, and the ribbon's authority, catch up next.
             catchUpWanted = true;
         } else if (incoming.getAttribute('data-case-editing') !== 'true') {
-            setCommitStatus(null);
+            endSaveSession('read');
         }
         bindHeartbeat();
         bindEditWatch();
@@ -2018,7 +2075,7 @@
             mountApproaching();
             spy();
         }
-        announceNotices();
+        announceNotices(bank);
         document.dispatchEvent(new CustomEvent('pegasus:case-swapped'));
         return true;
     }
@@ -2068,6 +2125,7 @@
                 if (!dialog.hidden && typeof dialog.pegasusClose === 'function') { dialog.pegasusClose(); }
                 dialog.remove();
             });
+            if (blockedEstimate) { setCommitStatus(null); }
             section.replaceWith.apply(section, incoming);
             blockedEstimate = false;
             bindMounted(main);
@@ -2112,17 +2170,29 @@
     function holder(form, submitter) {
         return submitter && submitter.hasAttribute('data-busy-solo') ? submitter : form;
     }
-    function recoveryFetch(url, options, format) {
+    // The deadline covers the body as well as the headers.
+    async function boundedFetch(url, options, limit, read) {
         var controller = new AbortController();
-        var timeout = window.setTimeout(function () { controller.abort(); }, SAVE_RECOVERY_TIMEOUT_MS);
-        options.signal = controller.signal;
-        return fetch(url, options).then(function (response) {
-            requireRecoveryResponse(response, url);
-            return format === 'json' ? response.json() : response.text();
-        }).finally(function () { window.clearTimeout(timeout); });
+        var timeout = window.setTimeout(function () { controller.abort(); }, limit);
+        try {
+            options.signal = controller.signal;
+            var response = await fetch(url, options);
+            return await read(response);
+        } finally {
+            window.clearTimeout(timeout);
+        }
     }
-    function showBlockedEstimate() {
-        preserveRecoveryEdits = preserveRecoveryEdits || commitPending || commitTimer !== null;
+    function requireRecoveryResponse(response, address) {
+        if (response.redirected || !samePage(response.url || address)
+            || response.status === 401 || response.status === 403 || response.status === 404) {
+            var denied = new Error('The action is unavailable or no longer permitted.');
+            denied.unavailable = true;
+            throw denied;
+        }
+        if (!response.ok) { throw new Error('The server could not confirm the action.'); }
+    }
+    function showBlockedEstimate(pending) {
+        if (blockedEstimate || !pending.command.estimateMappingOwed) { return; }
         blockedEstimate = true;
         var section = sectionFor('estimate');
         if (section && !section.querySelector('[data-estimate-unconfirmed]')) {
@@ -2132,24 +2202,19 @@
             notice.textContent = 'The server could not confirm the action.';
             section.insertBefore(notice, section.firstChild);
         }
-        if (commitTimer !== null) {
-            window.clearTimeout(commitTimer); commitTimer = null;
-            commitPending = true;
-        }
-        if (pendingSave && !pendingSave.queuedOther) { commitPending = false; }
+        // A queued edit elsewhere still goes through the normal queue.
+        if (!pending.queuedOther) { clearCommitTimer(); commitPending = false; }
         abandonWaiters();
     }
     // A direct acknowledgement is authority already received, even if every
     // subsequent page read fails. Do not overwrite a newer page or lease.
     function applyAcknowledgement(pending) {
         var ack = pending.ack;
-        if (!ack || pending.applied || ack.recovered || !ack.editing || !ack.leaseToken
-            || Number(record.getAttribute('data-case-version')) > ack.version) { return; }
-        pending.applied = true;
+        if (Number(record.getAttribute('data-case-version')) > ack.version) { return; }
         Array.prototype.forEach.call(document.querySelectorAll('form'), function (form) {
             var lease = form.querySelector('[name="editLeaseToken"]');
             var version = form.querySelector('[name="expectedVersion"], [name="expectedCaseVersion"]');
-            if (lease && lease.value === pending.command.editLeaseToken
+            if (ack.editing && ack.leaseToken && lease && lease.value === pending.command.editLeaseToken
                 && (!version || version.value === pending.command.expectedVersion)) {
                 lease.value = ack.leaseToken;
                 if (version) { version.value = String(ack.version); }
@@ -2159,6 +2224,7 @@
         var form = caseForm();
         var key = form && form.elements.namedItem('operationKey');
         if (key && ack.nextOperationKey) { key.value = ack.nextOperationKey; }
+        if (blockedEstimate) { return; }
         [['[data-estimate-written]', ack.writtenEstimateId], ['[data-estimate-line-ids]', ack.estimateLineIdentities]].forEach(function (item) {
             var carrier = document.querySelector(item[0]);
             if (!carrier || typeof item[1] !== 'string') { return; }
@@ -2169,215 +2235,174 @@
         rememberEstimateRows(document.querySelector('[data-estimate-grid-body]'), pending.command.estimateRows || []);
         rememberEstimate(pending.command);
     }
-    function stopRecovery(pending, unavailable) {
-        if (pendingSave !== pending) { return; }
-        preserveRecoveryEdits = true;
-        if (commitTimer !== null) { window.clearTimeout(commitTimer); commitTimer = null; commitPending = true; }
-        catchUpWanted = true;
-        recoveryCatchUp = pending;
-        redrawWanted = false;
-        abandonWaiters();
-        applyAcknowledgement(pending);
-        if (pending.estimate && (!pending.ack || pending.ack.recovered)) { showBlockedEstimate(); }
-        pendingSave = null;
-        var form = caseForm();
-        var key = form && form.elements.namedItem('operationKey');
-        if (key && !(pending.ack && pending.ack.nextOperationKey)) {
-            var replacement = pending.nextOperationKey || freshSaveKey();
-            if (replacement) { key.value = replacement; }
+    // The receipt has no lease or estimate row map. Never replay the
+    // original POST. No event yet can also mean it has not taken its lock.
+    async function readReceipt(pending) {
+        var receipt = new FormData();
+        receipt.set('__RequestVerificationToken', pending.token);
+        receipt.set('operationKey', pending.command.operationKey);
+        var receiptUrl = new URL(window.location.href);
+        receiptUrl.searchParams.set('handler', 'SaveReceipt');
+        for (var attempt = 0; ; attempt++) {
+            try {
+                var answer = await boundedFetch(receiptUrl.toString(), {
+                    method: 'POST', body: receipt, credentials: 'same-origin'
+                }, SAVE_RECOVERY_TIMEOUT_MS, function (response) {
+                    requireRecoveryResponse(response, receiptUrl.toString());
+                    return response.json();
+                });
+                if (answer.operationKey !== pending.command.operationKey) { throw new Error('receipt'); }
+                if (answer.version === null) {
+                    if (pending.refusalHtml) { return null; }
+                    pending.nextOperationKey = answer.nextOperationKey;
+                    throw new Error('receipt pending');
+                }
+                if (!Number.isInteger(answer.version) || answer.version <= Number(pending.command.expectedVersion)) {
+                    throw new Error('receipt');
+                }
+                return answer;
+            } catch (error) {
+                if (error.unavailable || attempt >= SAVE_RECOVERY_WAITS_MS.length) { throw error; }
+                await new Promise(function (resolve) { window.setTimeout(resolve, SAVE_RECOVERY_WAITS_MS[attempt]); });
+            }
         }
-        if (pending.ack) {
-            setCommitStatus('saved', clockNow());
-        } else if (pending.refusalHtml && swap(pending.refusalHtml, pending.command, pending.preferred)) {
-            // The server's refusal is more useful than the recovery failure.
-        } else {
-            var message = unavailable ? 'The action is unavailable or no longer permitted.'
-                : 'The server could not confirm the action.';
-            setCommitStatus('refused', message);
-            showActionError(message);
-        }
-        settleQueue();
     }
-    function refreshRecovery() {
-        var pending = recoveryCatchUp;
-        if (!pending || submitting) { return; }
-        submitting = true;
-        catchUpWanted = false;
+    function recoverPreparations(pending, parsed) {
+        var files = parsed.getElementById('section-files');
+        if (!files || files.hasAttribute('data-lazy')) { throw new Error('files'); }
+        var form = caseForm();
+        var staged = Array.prototype.slice.call(form.querySelectorAll('[data-preparation-hidden]'));
+        // A later edit rebuilds the hidden controls. Drop only a confirmed
+        // snapshot that still owns every control. Otherwise take the new
+        // baseline while retaining the operator's latest crop and rotation.
+        if (pending.ack && staged.every(function (input) {
+            return pending.preparation.controls.indexOf(input) >= 0;
+        })) {
+            form.__pegasusPreparationStaged = null;
+            staged.forEach(function (input) { input.remove(); });
+            var current = sectionFor('files');
+            if (current) { current.replaceWith(files.cloneNode(true)); bindMounted(sectionFor('files')); }
+        } else if (window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
+            files.querySelectorAll('[data-preparation-card]').forEach(function (tile) {
+                window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile,
+                    pending.ack ? pending.preparation.snapshot : null);
+            });
+        }
+    }
+    // One read after confirmation, or one before a later send after giving
+    // up. An ended session is a successful read, never a reason to retry.
+    async function readSavePage(pending) {
         var address = new URL(window.location.href);
         address.searchParams.delete('dialog');
-        if (pending.preparation) { address.searchParams.set('section', 'files'); }
-        recoveryFetch(address.toString(), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' } }, 'text')
-            .then(function (html) {
-                var parsed = new DOMParser().parseFromString(html, 'text/html');
-                var incoming = parsed.querySelector('[data-case-record]');
-                var incomingVersion = incoming ? Number(incoming.getAttribute('data-case-version')) : NaN;
-                if (!incoming || !Number.isFinite(incomingVersion)
-                    || incomingVersion < Number(record.getAttribute('data-case-version'))
-                    || (pending.ack && incomingVersion < pending.ack.version)) { throw new Error('stale read'); }
-                if (incoming.getAttribute('data-case-editing') !== 'true') { throw new Error('editing ended'); }
-                if (pending.preparation) {
-                    var files = parsed.getElementById('section-files');
-                    if (!files || files.hasAttribute('data-lazy')) { throw new Error('files'); }
-                    if (window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
-                        Array.prototype.forEach.call(files.querySelectorAll('[data-preparation-card]'), function (tile) {
-                            window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile,
-                                pending.ack ? pending.command.preparation : null);
-                        });
-                    }
-                }
-                var focused = focusedControl();
-                if (!swap(html, null, null, { catchUp: true, preserveSections: true })) { throw new Error('catch up'); }
-                refocus(focused);
-                recoveryCatchUp = null;
-                recoveryQueued = false;
-            }).catch(function () {
-                // Stay usable without a retry loop; a later edit or action can
-                // ask again, but nothing is sent on stale photo or lease data.
-                recoveryQueued = recoveryQueued || commitPending;
-                commitPending = false;
-                abandonWaiters();
-                setCommitStatus('refused', 'The server could not confirm the action.');
-                showActionError('The server could not confirm the action.');
-            }).finally(function () {
-                submitting = false;
-                if (!recoveryCatchUp) { settleQueue(); }
-            });
-    }
-    function retrySaveRead(pending, error) {
-        if (pendingSave !== pending) { return; }
-        if (error && error.unavailable) { stopRecovery(pending, true); return; }
-        var attempt = pending.attempts || 0;
-        if (attempt >= SAVE_RECOVERY_WAITS_MS.length) { stopRecovery(pending, false); return; }
-        pending.attempts = attempt + 1;
-        window.setTimeout(function () { reconcileSave(pending); }, SAVE_RECOVERY_WAITS_MS[attempt]);
-    }
-    function requireRecoveryResponse(response, address) {
-        if (response.redirected || !samePage(response.url || address)
-            || response.status === 401 || response.status === 403 || response.status === 404) {
-            var denied = new Error('unavailable');
-            denied.unavailable = true;
-            throw denied;
+        var form = caseForm();
+        if (!pending.preparation && form && form.querySelector('[data-preparation-hidden]')) {
+            pending.preparation = { controls: [], snapshot: null };
         }
-        if (!response.ok) { throw new Error('recovery'); }
-        return response;
+        if (pending.preparation) { address.searchParams.set('section', 'files'); }
+        var html = await boundedFetch(address.toString(), {
+            credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' }
+        }, SAVE_RECOVERY_TIMEOUT_MS, function (response) {
+            requireRecoveryResponse(response, address.toString());
+            return response.text();
+        });
+        var parsed = new DOMParser().parseFromString(html, 'text/html');
+        var incoming = parsed.querySelector('[data-case-record]');
+        var incomingVersion = incoming ? Number(incoming.getAttribute('data-case-version')) : NaN;
+        if (!Number.isInteger(incomingVersion) || incomingVersion < Number(record.getAttribute('data-case-version'))
+            || (pending.ack && incomingVersion < pending.ack.version)) { throw new Error('stale read'); }
+        var editing = incoming.getAttribute('data-case-editing') === 'true';
+        var focused = focusedControl();
+        if (editing && pending.preparation) { recoverPreparations(pending, parsed); }
+        catchUpWanted = false;
+        redrawWanted = false;
+        if (!swap(html, null, null, {
+            catchUp: true, preserveSections: !pending.ack || commitPending || commitTimer !== null
+        })) { throw new Error('catch up'); }
+        refocus(focused);
+        if (!editing) { return; } // swap entered read mode and abandoned the queue.
+        saveState = { phase: 'idle' };
+        if (pending.ack) { setCommitStatus('saved', clockNow()); }
     }
-
-    // The receipt never carries a lease. A page read restores the existing
-    // session, or shows that it has ended, before another command can run.
-    function reconcileSave(pending) {
-        if (pendingSave !== pending) { return; }
-        if (!pending.ack) {
-            var receipt = new FormData();
-            receipt.set('__RequestVerificationToken', pending.body.get('__RequestVerificationToken'));
-            receipt.set('operationKey', pending.command.operationKey);
-            var receiptUrl = new URL(window.location.href);
-            receiptUrl.searchParams.set('handler', 'SaveReceipt');
-            recoveryFetch(receiptUrl.toString(), { method: 'POST', body: receipt, credentials: 'same-origin' }, 'json')
-                .then(function (answer) {
-                    if (answer.operationKey !== pending.command.operationKey) { throw new Error('receipt'); }
-                    if (answer.version === null && pending.refusalHtml) {
-                        if (!swap(pending.refusalHtml, pending.command, pending.preferred)) { throw new Error('receipt'); }
-                        pendingSave = null;
-                        settleQueue();
+    function giveUpSave(pending, beforeSend) {
+        abandonWaiters();
+        catchUpWanted = false;
+        redrawWanted = false;
+        if (commitTimer !== null) { clearCommitTimer(); commitPending = true; }
+        // The one pre-send read failed. Keep the edit for a later change,
+        // but do not let settleQueue immediately ask for the same read.
+        // Keep the version floor and photo baseline needed by that read.
+        // Release the command, form snapshot, receipt token and any waiters.
+        saveState = {
+            phase: 'gave-up', ack: pending.ack && { version: pending.ack.version },
+            preparation: pending.preparation, deferred: beforeSend && commitPending, readFailed: beforeSend
+        };
+        if (beforeSend) { commitPending = false; }
+        var key = caseForm() && caseForm().elements.namedItem('operationKey');
+        if (key && pending.nextOperationKey) { key.value = pending.nextOperationKey; }
+        if (pending.ack && !saveState.deferred) {
+            setCommitStatus('saved', clockNow());
+        } else {
+            setCommitStatus('refused', 'The server could not confirm the action.');
+            showActionError('The server could not confirm the action.');
+        }
+    }
+    async function recoverSave(pending, beforeSend) {
+        pending.phase = 'recovering';
+        try {
+            if (!beforeSend) {
+                if (!pending.ack) {
+                    pending.ack = await readReceipt(pending);
+                    if (!pending.ack) {
+                        drawRefusal(pending);
                         return;
                     }
-                    if (answer.version === null) {
-                        // A save can still be in its pre-transaction reads.
-                        // No event yet does not prove the request has ended.
-                        pending.nextOperationKey = answer.nextOperationKey;
-                        throw new Error('receipt pending');
-                    }
-                    if (!Number.isInteger(answer.version) || answer.version <= Number(pending.command.expectedVersion)) { throw new Error('receipt'); }
-                    pending.attempts = 0;
-                    pending.ack = { editor: pending.command.editor, operationKey: answer.operationKey,
-                        expectedVersion: pending.command.expectedVersion, version: answer.version, recovered: true };
-                    markSent(pending.command.sent);
-                    (pending.command.sent || []).forEach(function (state) {
-                        var box = state.control;
-                        if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) { box.value = ''; }
-                    });
-                    if (pending.command.wording && pending.command.wording.panel.isConnected) {
-                        pending.command.wording.panel.pegasusWording.landed(pending.command.wording.state);
-                    }
-                    if (pending.command.mileageRevision === mileageRevision) {
-                        var mileageForm = caseForm();
-                        var typed = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
-                        var mileage = mileageForm ? mileageForm.elements.namedItem('vehicleMileage') : null;
-                        var unit = mileageForm ? mileageForm.elements.namedItem('vehicleMileageUnit') : null;
-                        var opened = mileageForm ? mileageForm.elements.namedItem('mileageOpened') : null;
-                        var openedUnit = mileageForm ? mileageForm.elements.namedItem('mileageUnitOpened') : null;
-                        if (typed) { typed.value = 'false'; }
-                        if (mileage && opened) { opened.value = mileage.value; }
-                        if (unit && openedUnit) { openedUnit.value = unit.value; }
-                    }
-                    setCommitStatus('saved', clockNow());
-                    reconcileSave(pending);
-                }).catch(function (error) { retrySaveRead(pending, error); });
-            return;
-        }
-        var address = new URL(window.location.href);
-        address.searchParams.delete('dialog');
-        if (pending.preparation) { address.searchParams.set('section', 'files'); }
-        recoveryFetch(address.toString(), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch', 'Accept': 'text/html' } }, 'text')
-            .then(function (html) {
-                var parsed = new DOMParser().parseFromString(html, 'text/html');
-                var incoming = parsed.querySelector('[data-case-record]');
-                if (!incoming) { throw new Error('catch up'); }
-                var editing = incoming.getAttribute('data-case-editing') === 'true';
-                var incomingVersion = Number(incoming.getAttribute('data-case-version'));
-                if (!Number.isFinite(incomingVersion) || incomingVersion < Number(pending.ack.version)
-                    || incomingVersion < Number(record.getAttribute('data-case-version'))) { throw new Error('stale read'); }
-                if (pending.preparation && editing) {
-                    var files = parsed.getElementById('section-files');
-                    if (!files || files.hasAttribute('data-lazy')) { throw new Error('files'); }
-                }
-                // A lost response cannot reconstruct the posted row-to-id
-                // mapping: keep dependent edits on screen and stop the queue.
-                var estimatePending = pending.ack.recovered && pending.estimate;
-                if (estimatePending) { showBlockedEstimate(); }
-                if (editing && !estimatePending && !pending.ack.recovered && pending.ack.editing) {
-                    incoming.setAttribute('data-editor-commit', JSON.stringify(pending.ack));
-                    var ids = parsed.querySelector('[data-estimate-line-ids]');
-                    var written = parsed.querySelector('[data-estimate-written]');
-                    if (ids && typeof pending.ack.estimateLineIdentities === 'string') { ids.setAttribute('value', pending.ack.estimateLineIdentities); }
-                    if (written && pending.ack.writtenEstimateId) { written.setAttribute('value', pending.ack.writtenEstimateId); }
-                    var nextKey = parsed.querySelector('#case-edit-form [name="operationKey"]');
-                    if (nextKey) { nextKey.setAttribute('value', pending.ack.nextOperationKey); }
-                    if (!swap(parsed.documentElement.outerHTML, pending.command, null)) { throw new Error('catch up'); }
+                    showBlockedEstimate(pending);
                 } else {
-                    // The normal commit swap settles preparations; a recovered
-                    // receipt uses the same Files baselines before the queue moves.
-                    if (pending.preparation && editing) {
-                        var preparedForm = caseForm();
-                        var preparedFiles = parsed.getElementById('section-files');
-                        var staged = preparedForm ? Array.prototype.slice.call(preparedForm.querySelectorAll('[data-preparation-hidden]')) : [];
-                        var sentStaged = (pending.command.sent || []).filter(function (state) { return staged.indexOf(state.control) >= 0; }).length;
-                        if (sentStaged < staged.length) {
-                            if (window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
-                                Array.prototype.forEach.call(preparedFiles.querySelectorAll('[data-preparation-card]'), function (tile) {
-                                    window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile, pending.command.preparation);
-                                });
-                            }
-                        } else if (preparedForm) {
-                            preparedForm.__pegasusPreparationStaged = null;
-                            staged.forEach(function (input) { input.remove(); });
-                            var currentFiles = sectionFor('files');
-                            if (currentFiles) { currentFiles.replaceWith(preparedFiles.cloneNode(true)); bindMounted(sectionFor('files')); }
-                        }
-                    }
-                    var focused = focusedControl();
-                    if (!swap(parsed.documentElement.outerHTML, null, null,
-                        { catchUp: true, preserveSections: !!(commitPending || commitTimer !== null || estimatePending) })) { throw new Error('catch up'); }
-                    refocus(focused);
+                    applyAcknowledgement(pending);
                 }
-                if (!editing) { abandonWaiters(); commitPending = false; }
-                pendingSave = null;
-                if (!redrawWanted) { catchUpWanted = false; }
-                if (estimatePending) {
-                    setCommitStatus('saved', clockNow());
-                } else if (pending.ack.bankError) { showActionError(pending.ack.bankError); }
-                settleQueue();
-            }).catch(function (error) { retrySaveRead(pending, error); });
+                acknowledgeFields(pending.command);
+                setCommitStatus('saved', clockNow());
+                if (pending.ack.bankError) {
+                    showActionError(pending.ack.bankError);
+                    var bank = document.querySelector('[data-case-notices] [data-inplace-error]:not([data-bank-notice])');
+                    if (bank) {
+                        var previous = document.querySelector('[data-case-notices] [data-bank-notice]');
+                        if (previous) { previous.remove(); }
+                        bank.setAttribute('data-bank-notice', '');
+                    }
+                } else if (pending.ack.bankStatus && typeof window.pegasusToast === 'function') {
+                    window.pegasusToast(pending.ack.bankStatus);
+                }
+            }
+            await readSavePage(pending);
+        } catch (error) {
+            if (saveState !== pending) { return; }
+            if (error.unavailable) { endSaveSession('stopped'); }
+            else if (!pending.ack && pending.refusalHtml) { drawRefusal(pending); }
+            else {
+                if (!beforeSend && !pending.ack) { showBlockedEstimate(pending); }
+                giveUpSave(pending, beforeSend);
+            }
+        }
+    }
+    function drawRefusal(pending) {
+        saveState = { phase: 'idle' };
+        if (!swap(pending.refusalHtml, pending.command, pending.preferred)) {
+            abandonWaiters();
+            setCommitStatus('refused', 'The server could not confirm the action.');
+        }
+    }
+    // Never invoked just because an earlier round ended. The ordinary
+    // queue owns the waiting edit and builds a fresh body after this read.
+    function resumeSave() {
+        if (submitting || saveState.phase !== 'gave-up') { return; }
+        if (saveState.deferred) { commitPending = true; }
+        if (commitPending) { setCommitStatus('saving'); }
+        submitting = true;
+        recoverSave(saveState, true).finally(function () {
+            submitting = false;
+            settleQueue();
+        });
     }
 
     function confirmsSave(html, command) {
@@ -2424,9 +2449,11 @@
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
             body.set('mileageScriptRan', 'true');
-            commitInFlight = true;
-            inFlightQueuedOther = false;
+            clearCommitTimer();
+            saveState = { phase: 'saving', command: command, token: body.get('__RequestVerificationToken'),
+                preferred: preferred, queuedOther: false, ack: null };
             command.mileageRevision = mileageRevision;
+            command.bank = body.has('saveUnroadworthyReason');
             setCommitStatus('saving');
             // Wording left out of the commit was not sent, so a landed commit
             // does not mark it sent: its section still holds it, and no catch
@@ -2444,6 +2471,10 @@
                 : [];
             command.estimateSnapshot = estimateSnapshot(body);
             command.estimateMappingOwed = estimateMappingOwed(body, estimateGrid, command.estimateRows);
+            var photoControls = Array.prototype.slice.call(form.querySelectorAll('[data-preparation-hidden]'));
+            if (photoControls.length || body.has('preparationEdits[0].OccurrenceId')) {
+                saveState.preparation = { controls: photoControls, snapshot: command.preparation };
+            }
         }
         var done = false;
         var saveConflict = false;
@@ -2483,8 +2514,9 @@
                 importStatus.textContent = importStatus.dataset.importingText || 'Importing estimate…';
             }
         }
-        return fetch(action, request).then(function (response) {
+        function readAnswer(response) {
             saveConflict = response.headers.get('X-Pegasus-Save-Conflict') === 'true';
+            if (isCommit) { requireRecoveryResponse(response, action); }
             var landed = response.url || action;
             if (!samePage(landed)) {
                 if (commitPending || commitTimer !== null) { throw new Error('The action left the Case before its result was confirmed.'); }
@@ -2497,38 +2529,29 @@
             if (!response.ok) { throw new Error('The server could not confirm the action.'); }
             return isCommit && (response.headers.get('Content-Type') || '').includes('application/json')
                 ? response.json() : response.text();
-        }).then(function (html) {
+        }
+        var answer = isCommit ? boundedFetch(action, request, SAVE_POST_TIMEOUT_MS, readAnswer)
+            : fetch(action, request).then(readAnswer);
+        return answer.then(function (html) {
             if (isCommit && html && typeof html === 'object') {
                 if (html.editor !== command.editor || html.operationKey !== command.operationKey
                     || String(html.expectedVersion) !== command.expectedVersion || !Number.isInteger(html.version)
                     || html.version <= Number(command.expectedVersion)) {
                     throw new Error('The server could not confirm the action.');
                 }
-                pendingSave = { command: command, body: body, ack: html, queuedOther: inFlightQueuedOther,
-                    estimate: command.estimateMappingOwed, preparation: body.has('preparationEdits[0].OccurrenceId')
-                        || (command.sent || []).some(function (state) { return state.control.hasAttribute && state.control.hasAttribute('data-preparation-hidden'); }) };
-                markSent(command.sent);
-                applyAcknowledgement(pendingSave);
-                setCommitStatus('saved', clockNow());
-                if (html.bankError) { showActionError(html.bankError); }
-                else if (html.bankStatus && typeof window.pegasusToast === 'function') { window.pegasusToast(html.bankStatus); }
-                reconcileSave(pendingSave);
+                saveState.ack = html;
                 done = true;
-                return;
+                return recoverSave(saveState, false);
             }
-            if (html === null) {
-                return;
-            }
-            // A failure after the transaction can still render a refusal.
-            // Check the receipt before treating that HTML as a refused save.
+            if (html === null) { return; }
+            // A post-commit failure can answer with a refusal page. An
+            // explicit operation conflict is definitive and never probed.
             if (isCommit && !saveConflict && !confirmsSave(html, command)) {
-                pendingSave = { command: command, body: body, ack: null, queuedOther: inFlightQueuedOther, refusalHtml: html, preferred: preferred,
-                    estimate: command.estimateMappingOwed, preparation: (command.sent || []).some(function (state) {
-                        return state.control.hasAttribute && state.control.hasAttribute('data-preparation-hidden');
-                    }) };
-                reconcileSave(pendingSave);
-                done = true;
-                return;
+                var refusal = new DOMParser().parseFromString(html, 'text/html');
+                if (refusal.querySelector('[data-case-record]') && refusal.querySelector('[data-case-notices] [role="alert"]')) {
+                    saveState.refusalHtml = html;
+                }
+                return recoverSave(saveState, false);
             }
             var drawn = pin
                 ? swap(html, command, preferred, { takeConfirmation: function (words) { pin.words = words; } })
@@ -2536,34 +2559,25 @@
             if (!drawn) {
                 throw new Error('The server did not return the Case.');
             }
+            if (isCommit && saveState.phase === 'saving') { saveState = { phase: 'idle' }; }
             done = true;
             if (pin) { pinLanded(pin); }
             if (editKey && editFocus) { focusControl(editKey, editFocus); }
             if (form.hasAttribute('data-glass-close-form')) { return refreshGlassControls(); }
         }).catch(function (error) {
             done = false;
-            if (isCommit && !saveConflict && error.message !== 'The action is unavailable or no longer permitted.') {
-                pendingSave = { command: command, body: body, ack: null, queuedOther: inFlightQueuedOther,
-                    estimate: command.estimateMappingOwed, preparation: (command.sent || []).some(function (state) {
-                        return state.control.hasAttribute && state.control.hasAttribute('data-preparation-hidden');
-                    }) };
-                setCommitStatus('refused', 'The server could not confirm the action.');
-                showActionError('The server could not confirm the action.');
-                reconcileSave(pendingSave);
+            if (isCommit) {
+                if (error.unavailable) { endSaveSession('stopped'); return; }
+                if (!saveConflict && saveState.phase === 'saving') { return recoverSave(saveState, false); }
+                saveState = { phase: 'idle' };
+                abandonWaiters();
+                setCommitStatus('refused', error.message);
+                showActionError(error.message);
                 return;
             }
             var failure = isImport
                 ? error.message + ' Import completion was not confirmed. Reload the Case before retrying. If the source was already stored, it will be reused.'
-                : isCommit
-                    ? error.message + ' Your last change was not saved; it is still on the page.'
-                    : error.message + ' Your last change is still on the page.';
-            if (isCommit) {
-                setCommitStatus('refused', error.message);
-                abandonWaiters();
-                // Whether it landed or not, the page reads the Case's
-                // authority again; the change stays on the page unsent.
-                catchUpWanted = true;
-            }
+                : error.message + ' Your last change is still on the page.';
             showActionError(failure);
         }).finally(function () {
             form.removeAttribute('aria-busy');
@@ -2580,7 +2594,6 @@
                 importStatus.hidden = true;
                 importStatus.textContent = '';
             }
-            if (isCommit) { commitInFlight = false; }
             submitting = false;
             settleQueue();
         });
@@ -2588,7 +2601,7 @@
     function showActionError(message) {
         var notices = document.querySelector('[data-case-notices]');
         if (!notices) { return; }
-        var error = notices.querySelector('[data-inplace-error]');
+        var error = notices.querySelector('[data-inplace-error]:not([data-bank-notice])');
         if (!error) {
             error = document.createElement('p');
             error.setAttribute('data-inplace-error', '');
@@ -2800,7 +2813,7 @@
             // The frame's submit queue lets an import follow a commit; an
             // import or another action already on its way refuses it.
             function canAccept() {
-                return !(submitting && !commitInFlight) && form.dataset.inplaceSubmitting !== 'true';
+                return !(submitting && !saving()) && form.dataset.inplaceSubmitting !== 'true';
             }
             function clearDrag() {
                 depth = 0;
@@ -3097,7 +3110,12 @@
         }
         event.preventDefault();
         var isCommit = !!editorLabels[form.getAttribute('id')];
+        if (saveState.phase === 'stopped' || (isCommit && saveState.phase === 'read')) {
+            resetRefresh(form);
+            return;
+        }
         if (holder(form, submitter).dataset.inplaceSubmitting === 'true') {
+            if (isCommit && saving()) { commitPending = true; }
             return;
         }
         var name = submitter ? submitter.name : '';
@@ -3158,13 +3176,13 @@
             // flight (F5 bypasses the disabled button) stays busy until its
             // own response lands.
             if (isCommit) { commitPending = true; }
-            else if (commitInFlight && !form.hasAttribute('data-refresh-form')) { busy(form, submitter); afterCommit(proceed, abandon); }
+            else if (saving() && !form.hasAttribute('data-refresh-form')) { busy(form, submitter); afterCommit(proceed, abandon); }
             else { resetRefresh(form); }
             return;
         }
         // Every other post (an action, Done, a refresh) follows the change
         // not yet sent, so it reads the Case as the operator has it.
-        if (isCommit && recoveryCatchUp) { commitNow(true); }
+        if (isCommit && saveState.phase === 'gave-up') { commitNow(true); }
         else if (isCommit) { proceed(); } else { busy(form, submitter); afterCommit(proceed, abandon); }
     });
     // A note's pin form drawn again may now ask the opposite: another person
@@ -3246,6 +3264,7 @@
             || link.hasAttribute('target') || link.hasAttribute('download') || link.hasAttribute('data-section-link')
             || link.getAttribute('data-section-jump') || link.hasAttribute('data-evidence-item')
             || link.getAttribute('href').startsWith('#')) { return; }
+        if (saveState.phase === 'stopped') { return; }
         if (link.matches('[data-estimate-tab], [data-estimate-new]')) {
             // A change not yet sent lands first, then the spec is redrawn.
             event.preventDefault();
@@ -3258,6 +3277,8 @@
             });
             return;
         }
+        // A failed pre-send read must not strand a plain link forever.
+        if (saveState.phase === 'gave-up' && saveState.readFailed) { return; }
         if (!queueBusy()) {
             releaseOnLeaving(link);
             return;
