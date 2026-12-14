@@ -49,10 +49,6 @@ public sealed class GlassGuideValuationProviderTests
         Assert.Equal(0, mva.Count("GET /pdf-print/"));
     }
 
-    /// <summary>
-    /// Glass's looks the VIN up from the plate when the vehicle is stocked;
-    /// the stocked vehicle's details page names it (operator, 7 October 2026).
-    /// </summary>
     [Theory]
     [InlineData("N/C: {code}<br>N/C: {code}")]
     [InlineData("N/C: &nbsp;{code}")]
@@ -69,6 +65,10 @@ public sealed class GlassGuideValuationProviderTests
         Assert.Equal(1, harness.Mva.Count("GET /three-phase-vehicle/get-values/vehicle/1/source/vrm/"));
     }
 
+    /// <summary>
+    /// Glass's looks the VIN up from the plate when the vehicle is stocked;
+    /// the stocked vehicle's details page names it (operator, 7 October 2026).
+    /// </summary>
     [Fact]
     public async Task TheQuoteCarriesTheVinTheStockedVehicleNames()
     {
