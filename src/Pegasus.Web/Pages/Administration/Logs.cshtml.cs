@@ -18,7 +18,7 @@ namespace Pegasus.Web.Pages.Administration;
 /// in a row drawer. Administrators only.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
-public sealed class LogsModel(
+public sealed partial class LogsModel(
     ListActionLogs listActionLogs,
     TimeProvider timeProvider,
     ListCaseReferences listCaseReferences,
@@ -28,7 +28,8 @@ public sealed class LogsModel(
     IListIntakeLog listIntakeLog,
     IReevaluateIntake reevaluateIntake,
     IRetryIntakeOcr retryIntakeOcr,
-    IAllocateIntake allocateIntake) : AdministrationPageModel
+    IAllocateIntake allocateIntake,
+    ILogger<LogsModel> logger) : AdministrationPageModel
 {
     private const string SecurityArea = "Security";
     private const string AiJobArea = "ai_job";
@@ -68,6 +69,7 @@ public sealed class LogsModel(
     [BindProperty(SupportsGet = true)] public string? Sort { get; set; }
     public bool OldestFirst { get; private set; }
     public ActionLogPage Result { get; private set; } = new([], false);
+    public bool ActionLogUnavailable { get; private set; }
     public int CurrentPage { get; private set; } = 1;
     public IReadOnlyList<(Guid Id, string UserName)> People { get; private set; } = [];
     public string? AutomationActorSubjectId { get; private set; }
@@ -105,7 +107,17 @@ public sealed class LogsModel(
             return await LoadIntakeLogAsync(actor, cancellationToken);
         }
 
-        await LoadPeopleAsync(cancellationToken);
+        try
+        {
+            await LoadPeopleAsync(cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            ActionLogUnavailable = true;
+            LogActionLogUnavailable(logger, exception.GetType().Name);
+            return Page();
+        }
         var to = To is { } localTo ? Pegasus.Core.LondonCalendar.ToUtc(localTo) : timeProvider.GetUtcNow();
         var from = From is { } localFrom ? Pegasus.Core.LondonCalendar.ToUtc(localFrom) : to.AddDays(-31);
         From = Pegasus.Core.LondonCalendar.TimeAt(from);
@@ -137,8 +149,18 @@ public sealed class LogsModel(
         {
             ModelState.AddModelError(nameof(page), "Choose a valid page.");
         }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            ActionLogUnavailable = true;
+            Result = new([], false);
+            LogActionLogUnavailable(logger, exception.GetType().Name);
+        }
         return Page();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Action log read is unavailable ({FailureType}).")]
+    private static partial void LogActionLogUnavailable(ILogger logger, string failureType);
 
     private static string? Trim(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

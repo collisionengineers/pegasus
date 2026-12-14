@@ -179,7 +179,11 @@
                         <a class="btn" asp-page="/Administration/Logs">Clear</a>
                     </div>
                 </form>
-                @if (Model.Result.Rows.Count > 0)
+                @if (Model.ActionLogUnavailable)
+                {
+                    <div class="notice notice--warning" role="status"><span>@OperatorLabels.WorkCentre.ActivityUnavailable</span></div>
+                }
+                else if (Model.Result.Rows.Count > 0)
                 {
                     <div class="table-wrap">
                         <table class="table table--compact">
@@ -215,7 +219,7 @@
                         </table>
                     </div>
                 }
-                @if (Model.CurrentPage > 1 || Model.Result.HasMore)
+                @if (!Model.ActionLogUnavailable && (Model.CurrentPage > 1 || Model.Result.HasMore))
                 {
                     <nav class="pagination" aria-label="Action log pages">
                         @if (Model.CurrentPage > 1)
@@ -229,7 +233,7 @@
                         }
                     </nav>
                 }
-                @if (Model.Result.Rows.Count == 0)
+                @if (!Model.ActionLogUnavailable && Model.Result.Rows.Count == 0)
                 {
                     <p class="muted section-gap" role="status">No actions match these filters.</p>
                 }

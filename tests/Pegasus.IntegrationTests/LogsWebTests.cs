@@ -39,6 +39,33 @@ public sealed class LogsWebTests
     public void AnActionCodeReadsAsWords(string code, string expected) =>
         Assert.Equal(expected, OperatorLabels.ActionLogAction(code));
 
+    [Fact]
+    public async Task ATimeoutShowsTheExistingUnavailableNoticeAndKeepsTheFilters()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IActionLogQueries>();
+            services.AddSingleton<IActionLogQueries, TimedOutActionLogQueries>();
+        }));
+        using var client = CreateClient(factory);
+        var actor = DevelopmentOfflineIdentity.AdministratorId.ToString("D");
+        using var response = await client.GetAsync($"/Administration/Logs?Actor={actor}&Search=fixture-query&page=2");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains(OperatorLabels.WorkCentre.ActivityUnavailable, html, StringComparison.Ordinal);
+        Assert.Contains("value=\"fixture-query\"", html, StringComparison.Ordinal);
+        Assert.Matches($"<option value=\"{actor}\" selected=\"selected\">", html);
+        Assert.DoesNotContain("No actions match these filters.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Action log pages\"", html, StringComparison.Ordinal);
+    }
+
+    private sealed class TimedOutActionLogQueries : IActionLogQueries
+    {
+        public Task<ActionLogPage> ListAsync(ActionLogFilter filter, CancellationToken cancellationToken) =>
+            Task.FromException<ActionLogPage>(new TimeoutException("fixture timeout"));
+    }
+
     [Theory]
     [InlineData("succeeded", "Succeeded")]
     [InlineData("Denied", "Denied")]

@@ -1170,6 +1170,16 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => new { item.AggregateType, item.AggregateId, item.OccurredAtUtc });
             entity.HasIndex(item => new { item.AggregateType, item.CorrelationId });
             entity.HasIndex(item => item.OccurredAtUtc);
+            entity.HasIndex(item => new { item.ActorSubjectId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                // Built online: every staff action writes this table, and the
+                // index is created on production while Pegasus is serving.
+                .IsCreatedOnline()
+                .IncludeProperties(item => new
+                {
+                    item.AggregateType, item.AggregateId, item.EventKind,
+                    item.ActorKind, item.Outcome, item.CorrelationId
+                });
         });
 
         builder.Entity<SecurityEventEntity>(entity =>

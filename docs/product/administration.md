@@ -469,6 +469,8 @@ The one view over permanent history and the security log.
   Result, From and To. The period defaults to the last 31 days and runs to
   366; an invalid one shows "Choose a valid date range." Newest first, with
   a toggle. From, To and Time use London office time in whole minutes.
+- If the Action logs cannot be read, the page shows “Activity is unavailable.”
+  instead of an empty result, with the filters still available.
 - Actors are named: staff by username, with a connector's calls in the area
   **Connector** and Pegasus Desktop's in **Pegasus Desktop**, a deleted account
   as **Former staff**, the Automation client as AI with its registered name,

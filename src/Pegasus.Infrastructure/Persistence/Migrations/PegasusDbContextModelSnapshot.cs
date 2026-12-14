@@ -435,6 +435,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("AggregateType", "CorrelationId");
 
+                    b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true)
+                        .HasAnnotation("SqlServer:Online", true);
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id"), new[] { "AggregateType", "AggregateId", "EventKind", "ActorKind", "Outcome", "CorrelationId" });
+
                     b.HasIndex("AggregateType", "AggregateId", "OccurredAtUtc");
 
                     b.ToTable("ActionHistory", (string)null);
