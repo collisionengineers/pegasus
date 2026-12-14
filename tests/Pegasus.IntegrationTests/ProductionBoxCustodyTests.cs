@@ -1741,6 +1741,32 @@ public sealed class ProductionBoxCustodyTests
         Assert.Equal(third, box.IdAt("QDOS31001/003 photo 3.jpg"));
     }
 
+    [Fact]
+    public async Task AStrayBoxFileRejectsTheFolderBeforeAnyMoveAndDoesNotHideAnEarlierRequest()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var bytes = Encoding.UTF8.GetBytes("image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(bytes), CreateClient(box));
+        var source = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        var destination = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        var photo = await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "photo.jpg"), 1, "photo", default);
+        await custody.RetainImageCaseAssetAsync(source, ImagePhoto(bytes, "stray.jpg"), 2, "stray", default);
+        var files = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { photo.RemoteId },
+            new HashSet<string>(StringComparer.Ordinal));
+        var lease = new CustodyEffectLeaseGuard(_ => Task.FromResult(true));
+        var before = box.MutationCount;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            custody.MergeImageCaseContentsAsync(source, destination, "fold", files, lease, default));
+        Assert.Empty(files.Unproved);
+        files.Moving(photo.RemoteId);
+        await custody.LocateImageCaseFilesAsync(source, destination, files, default);
+        Assert.Contains(photo.RemoteId, files.AtSource);
+        Assert.Empty(files.Unproved);
+        Assert.Equal(before, box.MutationCount);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1772,6 +1798,7 @@ public sealed class ProductionBoxCustodyTests
         if (!beforeDeployment)
         {
             Assert.Contains(first, original.AtDestination);
+            Assert.Contains(second, original.Unproved);
         }
         box.RestoreFileMetadata("AB12CDE-01/002 photo 2.jpg");
         var retry = new ImageCaseFold(new HashSet<string>(StringComparer.Ordinal) { second },
@@ -1784,6 +1811,11 @@ public sealed class ProductionBoxCustodyTests
         Assert.Equal(mutations, box.MutationCount);
         Assert.Contains(first, retry.AtDestination);
         Assert.Contains(second, retry.AtDestination);
+        retry.Moving(second);
+        await custody.LocateImageCaseFilesAsync(source, destination, retry, default);
+        Assert.Empty(retry.Unproved);
+        Assert.Contains(second, retry.AtDestination);
+        Assert.Equal(mutations, box.MutationCount);
     }
 
     [Fact]
@@ -2456,6 +2488,7 @@ public sealed class ProductionBoxCustodyTests
             {
                 var parent = path["/2.0/folders/".Length..^"/items".Length];
                 var entries = nodes.Values.Where(node => node.ParentId == parent)
+                    .OrderBy(node => node.Name, StringComparer.Ordinal)
                     .Select(node => new
                     {
                         id = node.Id,

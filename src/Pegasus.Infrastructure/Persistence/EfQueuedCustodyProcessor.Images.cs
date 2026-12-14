@@ -77,24 +77,31 @@ internal sealed partial class EfQueuedCustodyProcessor
             throw new InvalidDataException("The stored assets do not have distinct file identities.");
         }
         var waiting = decisions.Waiting.Count > 0;
+        var files = new ImageCaseFold(move, keep);
         if (!waiting)
         {
             // Persist the exact move request before effects. A worker that
             // dies in Box leaves the identity for the next fold to prove.
             foreach (var claim in decisions.Rows.Values.Where(row => row.OwnsHash && row.VersionId == null))
             {
-                var fileId = assets[claim.IntakeAssetId!.Value].BoxFileId;
+                var fileId = assets[claim.IntakeAssetId!.Value].BoxFileId!;
                 var fingerprint = CaseOperationReplay.Hash($"{payload.CaseId:N}:{fileId}");
                 if (claim.RequestFingerprint is not null && claim.RequestFingerprint != fingerprint)
                 {
                     throw new InvalidDataException("The image fold changed during custody.");
+                }
+                if (claim.RequestFingerprint is not null)
+                {
+                    // A previous attempt may have stopped inside Box.
+                    // Never infer that it did nothing from this attempt.
+                    files.Moving(fileId);
                 }
                 claim.RequestFingerprint = fingerprint;
             }
             await context.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        return (new(move, keep), waiting);
+        return (files, waiting);
     }
 
     private static IQueryable<IntakeAssetEntity> FoldAssets(PegasusDbContext context,
@@ -109,17 +116,88 @@ internal sealed partial class EfQueuedCustodyProcessor
         return context.IntakeAssets.Where(asset => asset.BoxParentFolderId == source).Concat(recorded);
     }
 
+    private static async Task LocateUnprovedAsync(ICaseCustody custody, CaseCustodyRoot imageRoot,
+        CaseCustodyRoot caseRoot, ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        if (files.Unproved.Count != 0)
+        {
+            try
+            {
+                await custody.LocateImageCaseFilesAsync(imageRoot, caseRoot, files, cancellationToken);
+            }
+            catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception)
+                || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                // Keep the original failure. The expiry sweep retries only
+                // the missing proof, never the move.
+            }
+        }
+    }
+
+    // A worker can lose a move's reply and its lease. Once the work is
+    // terminal, revisit only the outstanding file identities. Do all remote
+    // reads outside the transaction and recheck the work and both roots inside.
+    internal static async Task ResolveFailedImageMovesAsync(IDbContextFactory<PegasusDbContext> factory,
+        ICaseCustody custody, DateTimeOffset now, int maximumItems, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var failed = await db.ExternalWorkItems.Where(work =>
+                work.Kind == ExternalWorkKinds.MergeImageCaseCustody && work.State == ExternalWorkStatePersistence.Failed
+                && work.ImageIntakeId != null && work.CaseId != null
+                && db.Set<CaseImageFilingEntity>().Any(row => row.CaseId == work.CaseId && row.OwnsHash
+                    && row.VersionId == null && row.RequestFingerprint != null
+                    && row.OperationKey.StartsWith(work.OperationKey + ":photograph:")))
+            .OrderBy(work => work.Id).Take(maximumItems)
+            .Select(work => new { work.Id, work.ImageIntakeId, work.OperationKey, work.CaseId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var work in failed)
+        {
+            var payload = await LoadImageMergePayloadAsync(db, work.ImageIntakeId!.Value, work.OperationKey, cancellationToken);
+            if (payload.CaseId != work.CaseId || payload.ImageCustodyRootRemoteId is not { } source
+                || payload.CaseCustodyRootRemoteId is not { } destination)
+            {
+                continue;
+            }
+            var prefix = work.OperationKey + ":photograph:";
+            var ids = await (
+                from row in db.Set<CaseImageFilingEntity>()
+                join asset in db.IntakeAssets on row.IntakeAssetId equals asset.Id
+                where row.CaseId == payload.CaseId && row.OwnsHash && row.VersionId == null
+                    && row.RequestFingerprint != null && row.OperationKey.StartsWith(prefix)
+                    && asset.BoxParentFolderId == source && asset.BoxFileId != null
+                select asset.BoxFileId!).ToArrayAsync(cancellationToken);
+            var files = new ImageCaseFold(ids.ToHashSet(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+            foreach (var id in ids)
+            {
+                files.Moving(id);
+            }
+            await LocateUnprovedAsync(custody, new(payload.ImageIntakeId, source, payload.ImageReference),
+                new(payload.CaseId, destination, payload.CaseRootReference), files, cancellationToken);
+            if (files.AtSource.Count != 0 || files.AtDestination.Count != 0)
+            {
+                await StoreConcurrencyRetry.ExecuteAsync(token =>
+                    RecordPartialFoldAsync(factory, work.Id, null, payload, files, () => now, token), cancellationToken);
+            }
+        }
+    }
+
     // Save a partial proof as a batch, even when the next file failed.
     // Confirm only photographs proved in the Case folder. An unknown
-    // location retains the request until another fold proves its parent.
-    private async Task RecordPartialFoldAsync(Guid workId, string leaseToken, ImageMergePayload payload,
-        ImageCaseFold files, CancellationToken cancellationToken)
+    // location retains the request until a retry or the sweep proves its parent.
+    private static async Task RecordPartialFoldAsync(IDbContextFactory<PegasusDbContext> factory,
+        Guid workId, string? leaseToken, ImageMergePayload payload, ImageCaseFold files, Func<DateTimeOffset> utcNow,
+        CancellationToken cancellationToken)
     {
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        await using var context = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, payload.CaseId, cancellationToken);
-        var now = timeProvider.GetUtcNow();
-        if (await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken) is not { } work)
+        var now = utcNow();
+        var work = leaseToken is not null
+            ? await TakeCompletableWorkAsync(context, workId, leaseToken, now, cancellationToken)
+            : await context.ExternalWorkItems.SingleOrDefaultAsync(item => item.Id == workId
+                && item.State == ExternalWorkStatePersistence.Failed && item.CaseId == payload.CaseId
+                && item.ImageIntakeId == payload.ImageIntakeId, cancellationToken);
+        if (work is null)
         {
             return;
         }
@@ -140,21 +218,37 @@ internal sealed partial class EfQueuedCustodyProcessor
                 && row.VersionId == null && asset.BoxParentFolderId == payload.ImageCustodyRootRemoteId
             select new { Filing = row, Asset = asset }).ToArrayAsync(cancellationToken);
         var moved = new List<IntakeAssetEntity>();
+        var unused = new List<CaseImageFilingEntity>();
         foreach (var claim in claims)
         {
             var id = claim.Asset.BoxFileId!;
-            if (files.AtSource.Contains(id))
+            if (!files.Move.Contains(id) || claim.Filing.RequestFingerprint != CaseOperationReplay.Hash($"{payload.CaseId:N}:{id}"))
             {
-                claim.Filing.RequestFingerprint = null;
+                continue;
             }
-            else if (files.AtDestination.Contains(id) && files.Move.Contains(id))
+            if (files.AtDestination.Contains(id))
             {
                 moved.Add(claim.Asset);
+            }
+            else if (!files.Unproved.Contains(id))
+            {
+                // Never attempted, or still in the source. On a live
+                // attempt failure settlement decides whether to release.
+                claim.Filing.RequestFingerprint = null;
+                if (leaseToken is null)
+                {
+                    unused.Add(claim.Filing);
+                }
             }
         }
         if (moved.Count != 0)
         {
             await RecordFoldedFilesAsync(context, intake, destination, work.OperationKey, moved, now, cancellationToken);
+        }
+        if (unused.Count != 0)
+        {
+            await EfDocumentCustodyStore.ReleaseAsync(context, payload.CaseId, [.. unused],
+                unused.Select(row => row.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase), now, cancellationToken);
         }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

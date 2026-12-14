@@ -5,6 +5,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -528,7 +529,7 @@ public sealed class CaseFilingReplayListingTests
             Database = database;
             Factory = factory;
             Commands = commands;
-            Store = new EfCaseFilingReplayStore(factory);
+            Store = new EfCaseFilingReplayStore(factory, new UnavailableCaseCustody());
             GroupStore = new EfIntakeSubmissionGroupStore(factory);
         }
 

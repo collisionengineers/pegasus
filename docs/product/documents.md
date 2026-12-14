@@ -283,8 +283,11 @@ screenshots, photo link paperwork and the documents photographs came from.
   changed. Earlier image versions and pictures staff removed still count.
   A pending copy counts while Pegasus keeps its bytes for filing on this
   Case. Pending mail that has moved to another Case no longer counts here.
-  If another linked arrival had the same picture, Pegasus files the oldest
-  such copy still linked here. A failed version does not count.
+  Pegasus then files the oldest eligible copy still linked here. A receipt
+  that has used up its filing attempts stays out. A hand add, a completed
+  Vehicle images merge and the instruction that created the Case do not run
+  again when the pending copy goes away. Staff can add the picture again.
+  A failed version does not count.
 - **Take snapshot** in the viewer still files the frame staff chose.
   **Change type** to Image creates no new filing. Both count in later
   checks. Changing a picture away from Image leaves its bytes on the Case.

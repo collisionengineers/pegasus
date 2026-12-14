@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -17,7 +18,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// reads no clock of its own.
 /// </summary>
 internal sealed class EfCaseFilingReplayStore(
-    IDbContextFactory<PegasusDbContext> contextFactory) : ICaseFilingReplayStore
+    IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody) : ICaseFilingReplayStore
 {
     internal const string ReplayFailedEventType = "replay_failed";
     internal const string ReplayExhaustedEventType = "replay_exhausted";
@@ -71,6 +72,8 @@ internal sealed class EfCaseFilingReplayStore(
             await transaction.CommitAsync(cancellationToken);
             context.ChangeTracker.Clear();
         }
+        await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
+            contextFactory, custody, now, maximumItems, cancellationToken);
     }
 
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(

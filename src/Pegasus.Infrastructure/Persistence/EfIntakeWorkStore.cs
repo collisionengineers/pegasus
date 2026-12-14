@@ -1279,16 +1279,19 @@ public sealed class EfIntakeWorkStore(
             .Select(item => new
             {
                 Work = item,
-                Unused = context.Set<CaseImageFilingEntity>().FirstOrDefault(row =>
+                UnusedCaseId = context.Set<CaseImageFilingEntity>().Where(row =>
                     row.StagedReceiptId == item.StagedReceiptId && row.OwnsHash && row.VersionId == null
                     && !context.IntakeManualAssociations.Any(link => link.IntakeReceiptId == item.ProcessedReceiptId
                         && link.IsActive && link.CaseId == row.CaseId))
+                    .Select(row => (Guid?)row.CaseId).FirstOrDefault()
             }).SingleOrDefaultAsync(cancellationToken)
             ?? throw new InvalidOperationException("The intake work item lease was lost before its state could be persisted.");
         update(current.Work);
-        if (current.Unused is not null)
+        if (current.UnusedCaseId is { } caseId)
         {
-            await ReleaseUnusedRosterAsync(context, current.Unused, current.Work.CompletedAtUtc!.Value, cancellationToken);
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+            await ReleaseUnusedRosterAsync(context, caseId, current.Work.StagedReceiptId,
+                current.Work.CompletedAtUtc!.Value, cancellationToken);
         }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1306,28 +1309,47 @@ public sealed class EfIntakeWorkStore(
                 Destination = context.IntakeManualAssociations
                     .Where(link => link.IntakeReceiptId == row.ProcessedReceiptId && link.IsActive)
                     .Select(link => (Guid?)link.CaseId).FirstOrDefault(),
-                Unused = context.Set<CaseImageFilingEntity>().FirstOrDefault(filing =>
+                UnusedCaseId = context.Set<CaseImageFilingEntity>().Where(filing =>
                     filing.StagedReceiptId == stageId && filing.OwnsHash && filing.VersionId == null)
+                    .Select(filing => (Guid?)filing.CaseId).FirstOrDefault()
             }).SingleOrDefaultAsync(cancellationToken);
         if (work is null)
         {
             return;
         }
+        // A declared upload can have moved. Take both destinations in
+        // the same order even for two uploads moving in opposite directions.
+        if (work.UnusedCaseId is { } declared && declared != work.Destination)
+        {
+            if (work.Destination is { } target && target.CompareTo(declared) < 0)
+            {
+                await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, target, cancellationToken);
+            }
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, declared, cancellationToken);
+        }
         if (work.ProcessedReceiptId is { } receiptId && work.Destination is { } caseId)
         {
             await EfDocumentCustodyStore.ReleaseReceiptAsync(context, caseId, receiptId, now, cancellationToken);
         }
-        if (work.Unused is { } unused && unused.CaseId != work.Destination)
+        if (work.UnusedCaseId is { } unused && unused != work.Destination)
         {
-            await ReleaseUnusedRosterAsync(context, unused, now, cancellationToken);
+            await ReleaseUnusedRosterAsync(context, unused, stageId, now, cancellationToken);
         }
     }
 
-    private static async Task ReleaseUnusedRosterAsync(PegasusDbContext context, CaseImageFilingEntity unused,
+    private static async Task ReleaseUnusedRosterAsync(PegasusDbContext context, Guid caseId, Guid stageId,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, unused.CaseId, cancellationToken);
-        await EfDocumentCustodyStore.ReleaseAsync(context, unused.CaseId, [unused], [unused.Sha256], now, cancellationToken);
+        // The probe can precede a version binding or a link. Only track
+        // owners still unbound and unused under the destination lock.
+        var unused = await context.Set<CaseImageFilingEntity>().Where(row =>
+            row.CaseId == caseId && row.StagedReceiptId == stageId && row.OwnsHash && row.VersionId == null
+            && !context.IntakeWorkItems.Any(work => work.StagedReceiptId == stageId
+                && context.IntakeManualAssociations.Any(link => link.IntakeReceiptId == work.ProcessedReceiptId
+                    && link.IsActive && link.CaseId == caseId)))
+            .ToArrayAsync(cancellationToken);
+        await EfDocumentCustodyStore.ReleaseAsync(context, caseId, unused,
+            unused.Select(row => row.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase), now, cancellationToken);
     }
 
     private sealed record SettlementIdentity(

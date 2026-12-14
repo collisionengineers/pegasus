@@ -85,10 +85,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
         // A real preparation records each second arrival and closes its plan.
         // Neither is offered to the normal receipt sweep again.
         var factory = InterceptedFactory(database);
-        var plans = new EfIntakeMutationStore(factory);
         var bytes = "picture"u8.ToArray();
-        async Task<Guid> ArriveAsync()
+        async Task<Guid> ArriveAsync(DateTimeOffset at)
         {
+            var plans = new EfIntakeMutationStore(factory, new FixedClock(at));
             var next = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, bytes);
             await using var stream = next.Content;
             var nextId = next.IntakeReceiptId!.Value;
@@ -103,12 +103,27 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 && row.EventType == EfCaseFilingReplayStore.PromotionCompletedEventType));
             return file;
         }
-        var first = await ArriveAsync();
-        var second = await ArriveAsync();
+        // An earlier link recorded a skip, then ran out of attempts
+        // before it could prepare a plan. It cannot accept the handover.
+        var expired = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, bytes);
+        await using var expiredContent = expired.Content;
+        var ended = expired.IntakeReceiptId!.Value;
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
+        {
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, caseId,
+                [new(expired.OperationKey, DocumentSemanticRole.Image, "image/jpeg", expired.Sha256,
+                    Guid.ParseExact(expired.OccurrenceIdentity, "N"))], now.AddSeconds(1), default, existingOnly: true);
+            await transaction.CommitAsync();
+        }
+        await new EfCaseFilingReplayStore(factory, new UnavailableCaseCustody()).RecordAsync(new(
+            new(ended, caseId, now, 1, 0, 4, now, 0, 0, 0), CaseFilingReplayEvent.Exhausted,
+            5, "intake_processing_failure", now.AddSeconds(2)), default);
+        var first = await ArriveAsync(now.AddSeconds(3));
+        var second = await ArriveAsync(now.AddSeconds(4));
         await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
         {
             var association = await db.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receipt);
-            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, DateTimeOffset.UtcNow, default,
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(db, caseId, receipt, now.AddSeconds(5), default,
                 withdrawing: true);
             association.CaseId = elsewhere;
             association.Version++;
@@ -121,7 +136,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.NotNull(replacement.VersionId);
         Assert.Null(decisionsAfter.Single(row => row.IntakeAssetId == second).ReleasedAtUtc);
         var store = new IdentifiedContentStore();
-        var sweep = new ReconcilePendingArtifactCustody(factory, store, new CountingArtifactStore(bytes), PastInlineFilingGrace());
+        var clock = new FixedClock(now.AddMinutes(1) + PendingCustodyRetryPolicy.InlineFilingGrace);
+        var sweep = new ReconcilePendingArtifactCustody(factory, store, new CountingArtifactStore(bytes), clock);
         Assert.Equal(1, (await sweep.ExecuteAsync(10, default)).Confirmed);
         Assert.Equal(0, (await sweep.ExecuteAsync(10, default)).Confirmed);
         Assert.Equal(1, store.WriteCount);

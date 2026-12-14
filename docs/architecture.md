@@ -345,14 +345,19 @@ Where a change belongs:
   save. When another filing has reserved the picture but has no version,
   an interactive writer waits up to three seconds between attempts in
   total. Queued work retries. A folder move waits before moving any file.
-  The move request identifies each Box file. After a partial move, the
-  worker binds files proved on the Case and keeps unresolved requests
-  until a retry proves their location. A retry checks both folders by id.
-  Terminal failure releases unused claims, as does expiry of the automatic
-  filing window. When staff withdraw a pending receipt, the oldest linked
-  arrival skipped for its picture takes the claim in the same transaction.
-  Its retained bytes enter pending custody even if its plan already
-  completed. Automatic discard stays terminal. **Why.** A retry can finish
+  After a failed move the worker checks both folders by file id. A file
+  proved on the Case gets a version. Terminal failure releases claims for
+  files still at source and moves never attempted. Only unresolved move
+  requests stay reserved. The filing expiry sweep checks their locations
+  again without moving them. It also releases unused claims when the
+  automatic filing window closes. **Why.** A failed folder check must
+  leave later arrivals free to file without duplicating a completed move.
+- **Decision.** When staff withdraw a pending receipt, the oldest eligible
+  linked arrival skipped for its picture takes the claim in the same
+  transaction. An exhausted link cannot take it. The successor's retained
+  bytes enter pending custody even after plan completion. A returning link
+  reuses its pending version. An open plan proves the full set before
+  completing. Automatic discard stays terminal. **Why.** A retry can finish
   interrupted work without losing a picture or reviving a withdrawn filing.
 - **Decision.** Box is reached through its SDK as a JWT app; reads stream;
   a write goes only into a folder proved for the work and checks the parent

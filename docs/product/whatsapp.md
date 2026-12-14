@@ -486,9 +486,11 @@ what they made.
   merge. The Case tab checks that Case. The WhatsApp page checks each
   linked Case for the filing dialogue. A selection leaves those pictures
   out silently. A folder move alone or a failed version does not count.
-  Removing a filed picture leaves the filing in place for this check.
-  This badge uses recorded ownership from the duplicate check onwards.
-  Older files still count when Pegasus checks an incoming picture.
+  A removed picture still shows as filed and is not offered again.
+  Staff can [override on Upload](intake.md#duplicate-pictures-on-upload)
+  to bring it back.
+  The badge also covers pictures already on the Case before this check
+  began. Pegasus reads those files without changing them.
   When a file is added, its identity is kept on the link, so a message is
   filed once and asking again adds nothing. On a Case with no Box folder
   yet, the file is recorded on the Case

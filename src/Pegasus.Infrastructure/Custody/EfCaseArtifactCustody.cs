@@ -709,6 +709,17 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             return;
         }
+        // Mail can return, defer to a second pending receipt, then regain
+        // custody when that receipt leaves. Reuse its original occurrence,
+        // including one recorded before the first reservation was made.
+        var keys = arrivals.Select(item => AutomaticCaseEvidencePromotionOperationKey.For(
+            caseId, item.Asset.IntakeReceiptId, item.Asset.Id)).ToArray();
+        var existing = await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>()
+            join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId && keys.Contains(occurrence.OperationKey)
+            select new { Occurrence = occurrence, Version = version }).AsTracking()
+            .ToDictionaryAsync(item => item.Occurrence.OperationKey, cancellationToken);
         var ordinal = await EfDocumentCustodyStore.NextDocumentOrdinalAsync(db, caseId, cancellationToken);
         var (preparations, tags, captures) = await EfPreCaseImagePreparationStore.LoadForAssetsAsync(
             db, arrivals.Select(item => item.Asset.Id).ToArray(), cancellationToken);
@@ -723,6 +734,17 @@ internal sealed partial class EfCaseArtifactCustody(
                 caseId, asset.IntakeReceiptId, asset.Id.ToString("N"), key, asset.FileName,
                 asset.MediaType, asset.ContentLength, asset.ContentHash, Stream.Null,
                 DocumentSemanticRole.Image, DocumentSource.Intake);
+            if (existing.TryGetValue(key, out var prior))
+            {
+                RequireReplay(prior.Occurrence, prior.Version, request);
+                if (prior.Version.CustodyStatus != DocumentCustodyStatus.Pending || prior.Version.IsLogicallyRemoved)
+                {
+                    throw new IntakeOperationConflictException();
+                }
+                prior.Version.PendingContentStorageKey ??= asset.StorageKey;
+                filing.VersionId = prior.Version.Id;
+                continue;
+            }
             var (document, version, occurrence) = NewPending(caseId, request, asset.StorageKey, ordinal++, now);
             filing.VersionId = version.Id;
             db.AddRange(document, version, occurrence);
@@ -1285,7 +1307,8 @@ internal sealed partial class EfCaseArtifactCustody(
         CancellationToken cancellationToken,
         long? associationVersion = null,
         IDocumentContentStore? contentStore = null,
-        CaseArtifactFilingProof[]? proofs = null)
+        CaseArtifactFilingProof[]? proofs = null,
+        string? reopenedImageKey = null)
     {
         // Every caller has already found the promotion target current inside
         // the same serializable confirmation, so it is not asked again here.
@@ -1332,10 +1355,16 @@ internal sealed partial class EfCaseArtifactCustody(
             plan = ordinary.Plan;
         }
         // A completion counts only as this receipt's on this Case.
-        if (history.Any(item => item.OperationKey == completionKey
-                && item.IntakeReceiptId == receiptId && item.CaseId == caseId))
+        var completed = history.Any(item => item.OperationKey == completionKey
+            && item.IntakeReceiptId == receiptId && item.CaseId == caseId);
+        if (completed && reopenedImageKey is null)
         {
             return true;
+        }
+        if (!completed && reopenedImageKey is not null && associationVersion is not null)
+        {
+            // Only the linked mail replay can supply all the Box proofs.
+            return false;
         }
 
         if (plan is null || plan.IntakeReceiptId != receiptId || plan.CaseId != caseId
@@ -1343,16 +1372,17 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             return false;
         }
-        var promotionPlan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson);
-        var assetIds = promotionPlan?.AssetIds?.ToArray() ?? [];
-        if ((assetIds.Length == 0 && promotionPlan?.SkippedAssetIds is not { Count: > 0 })
+        var promotionPlan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson)
+            ?? throw new InvalidDataException("The automatic Case evidence plan is invalid.");
+        var assetIds = promotionPlan.AssetIds?.ToArray() ?? [];
+        if ((assetIds.Length == 0 && promotionPlan.SkippedAssetIds is not { Count: > 0 })
             || assetIds.Distinct().Count() != assetIds.Length)
         {
             throw new InvalidDataException("The automatic Case evidence plan is invalid.");
         }
         // A plan is immutable. Its original list may predate the reservation
         // or a later relink. Use today's decisions for the remaining proofs.
-        if (assetIds.Length != 0 && (promotionPlan!.SkippedAssetIds is null || promotionPlan.WaitingForImages
+        if (!completed && assetIds.Length != 0 && (promotionPlan.SkippedAssetIds is null || promotionPlan.WaitingForImages
             || plan.ExpectedIntakeVersion != receiptVersion))
         {
             var skips = await db.Set<CaseImageFilingEntity>()
@@ -1366,6 +1396,26 @@ internal sealed partial class EfCaseArtifactCustody(
                 var types = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
                     .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
                 promotionPlan = promotionPlan with { HasSelectedPhotographs = types.Any(InstructionEvidenceImages.IsImage) };
+            }
+        }
+        // A withdrawal can admit several pictures after this plan was
+        // written. A completed plan already proved its original files.
+        // An open plan must prove the entire set, including the new ones.
+        if (completed)
+        {
+            assetIds = [];
+        }
+        if (promotionPlan.SkippedAssetIds is { Count: > 0 } omitted)
+        {
+            var reopened = await db.Set<CaseImageFilingEntity>()
+                .Where(row => row.CaseId == caseId && row.OwnsHash && row.IntakeAssetId.HasValue
+                    && omitted.Contains(row.IntakeAssetId.Value)
+                    && (row.OperationKey.StartsWith("case-intake:") || row.OperationKey.StartsWith("upload:")))
+                .Select(row => row.IntakeAssetId!.Value).ToArrayAsync(cancellationToken);
+            if (reopened.Length != 0)
+            {
+                assetIds = [.. assetIds.Union(reopened)];
+                promotionPlan = promotionPlan with { HasSelectedPhotographs = true };
             }
         }
         var keys = assetIds.Select(assetId =>
@@ -1384,6 +1434,15 @@ internal sealed partial class EfCaseArtifactCustody(
         if (confirmed != keys.Length)
         {
             return false;
+        }
+        if (completed)
+        {
+            if (reopenedImageKey is not null && keys.Contains(reopenedImageKey) && !promotionPlan.DefersCaseImageCompletion)
+            {
+                await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(db, caseId,
+                    ActionActor.SystemWorker("intake-processing"), reopenedImageKey, nowUtc, cancellationToken);
+            }
+            return true;
         }
         if (associationVersion is not null)
         {
@@ -1433,7 +1492,7 @@ internal sealed partial class EfCaseArtifactCustody(
         var workflow = await db.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        if (!promotionPlan!.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
+        if (!promotionPlan.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
             || (associationVersion is not null && workflow.Case.ImagesComplete))
         {
             // Nothing on the Case changes here, so the row records the version
@@ -2160,17 +2219,14 @@ public sealed partial class ReconcilePendingArtifactCustody
                             candidate.Occurrence.SourceOccurrenceIdentity,
                             write.RemoteId, write.BoxVersionId,
                             candidate.Case.CustodyRootRemoteId!, cancellationToken);
-                        if (completedPromotion.ReopenedImage && filed is { SemanticRole: DocumentSemanticRole.Image })
-                        {
-                            await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(update,
-                                candidate.Case.Id, ActionActor.SystemWorker("intake-processing"),
-                                filed.OperationKey, confirmedAt, cancellationToken);
-                        }
-                        if (completedPromotion.PlanAssociationVersion is null)
+                        var reopenedImageKey = completedPromotion.ReopenedImage
+                            && filed is { SemanticRole: DocumentSemanticRole.Image } ? filed.OperationKey : null;
+                        if (completedPromotion.PlanAssociationVersion is null || reopenedImageKey is not null)
                         {
                             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                                 update, candidate.Case.Id, completedPromotion.ReceiptId,
-                                completedPromotion.ExpectedCaseVersion, confirmedAt, cancellationToken);
+                                completedPromotion.ExpectedCaseVersion, confirmedAt, cancellationToken,
+                                completedPromotion.PlanAssociationVersion, reopenedImageKey: reopenedImageKey);
                         }
                     }
                     else if (filed is { SemanticRole: DocumentSemanticRole.Image,

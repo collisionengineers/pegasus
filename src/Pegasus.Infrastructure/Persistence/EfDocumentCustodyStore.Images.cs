@@ -29,19 +29,23 @@ internal sealed partial class EfDocumentCustodyStore
     // versionless claimant finish without holding any lock, rechecking the
     // entire command (including authority) for at most three seconds of waiting.
     internal static async Task<T> AwaitImageClaimAsync<T>(Func<CancellationToken, Task<T>> attempt,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
-        for (var retry = 1; ; retry++)
+        delay ??= Task.Delay;
+        for (var retry = 1; retry <= 3; retry++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 return await attempt(cancellationToken);
             }
-            catch (CaseImagePendingException) when (retry <= 3)
+            catch (CaseImagePendingException)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(500 * retry), cancellationToken);
+                await delay(TimeSpan.FromMilliseconds(500 * retry), cancellationToken);
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
+        return await attempt(cancellationToken);
     }
 
     /// <summary>
@@ -155,6 +159,8 @@ internal sealed partial class EfDocumentCustodyStore
             abandoned.Select(row => row.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase), now, cancellationToken);
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA1305:Specify IFormatProvider",
+        Justification = "SQL Server converts the association version in the replay key predicate.")]
     internal static async Task ReleaseAsync(PegasusDbContext context, Guid caseId,
         CaseImageFilingEntity[] abandoned, HashSet<string> hashes, DateTimeOffset now, CancellationToken cancellationToken,
         Guid? departingReceipt = null)
@@ -170,6 +176,13 @@ internal sealed partial class EfDocumentCustodyStore
             row.CaseId == caseId && !row.OwnsHash && row.ReleasedAtUtc == null && row.OverriddenAtUtc == null
             && !row.OperationKey.StartsWith("discard:")
             && hashes.Contains(row.Sha256)
+            // A return can reuse a live pending occurrence only. Never
+            // revive a removed or failed version when another link leaves.
+            && !(from occurrence in context.Set<DocumentOccurrenceEntity>()
+                 join version in context.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+                 where occurrence.CaseId == caseId && occurrence.OperationKey == row.OperationKey
+                     && (version.IsLogicallyRemoved || version.CustodyStatus == DocumentCustodyStatus.Failed)
+                 select occurrence.Id).Any()
             && !context.Set<CaseImageFilingEntity>().Any(owner => owner.CaseId == caseId
                 && owner.Sha256 == row.Sha256 && owner.OwnsHash && !leaving.Contains(owner.Id))
             && !context.Set<CaseDocumentEntity>().Any(document =>
@@ -195,6 +208,10 @@ internal sealed partial class EfDocumentCustodyStore
                 join link in context.IntakeManualAssociations on asset.IntakeReceiptId equals link.IntakeReceiptId
                 where ids.Contains(asset.Id) && link.IsActive && link.CaseId == caseId
                     && asset.IntakeReceiptId != departingReceipt
+                    && !context.IntakeMutationHistory.Any(history =>
+                        history.IntakeReceiptId == asset.IntakeReceiptId && history.CaseId == caseId
+                        && history.EventType == EfCaseFilingReplayStore.ReplayExhaustedEventType
+                        && history.OperationKey.EndsWith(":" + link.Version.ToString()))
                 select new
                 {
                     Asset = asset,
@@ -236,6 +253,9 @@ internal sealed partial class EfDocumentCustodyStore
 
         void Release(CaseImageFilingEntity filing)
         {
+            // A withdrawn pending occurrence keeps its version. Free its
+            // unique binding so a later link can resume that same version.
+            filing.VersionId = null;
             filing.OwnsHash = false;
             filing.ReleasedAtUtc = now;
             filing.OperationKey = $"released:{filing.Id:N}";
@@ -273,11 +293,56 @@ internal sealed partial class EfDocumentCustodyStore
         }
     }
 
+    internal sealed record HeldImage(Guid CaseId, string Sha256);
+
+    // Both conversation pages ask about exact Case/hash pairs. A promise
+    // to move a file has no version and cannot appear as a filed picture.
+    internal static Task<HeldImage[]> HeldImagesAsync(PegasusDbContext db, HeldImage[] wanted,
+        CancellationToken cancellationToken) =>
+        db.Database.SqlQueryRaw<HeldImage>(HeldImagesSql,
+            new SqlParameter("@pictures", SqlDbType.NVarChar, -1) { Value = JsonSerializer.Serialize(wanted) })
+            .ToArrayAsync(cancellationToken);
+
     // Read from the Case's own documents and their versions. The occurrence
     // operation names the receipt of automatic evidence, including versions
     // made before reservations. Its 32-character receipt id starts at 46.
     // A kept pending copy still counts unless its receipt left this Case.
-    private const string ReserveCaseImagesSql = """
+    private const string StoredImagePredicateSql = """
+          AND (v.IsCurrent = 1 OR v.IsLogicallyRemoved = 1 OR EXISTS (
+              SELECT 1 FROM dbo.DocumentOccurrences AS photo
+              WHERE photo.CaseId = d.CaseId AND photo.DocumentId = d.Id AND photo.SemanticRole = N'Image'))
+          AND (v.CustodyStatus = N'Confirmed' OR
+              (v.CustodyStatus = N'Pending' AND v.PendingContentStorageKey IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM dbo.DocumentOccurrences AS o
+                  WHERE o.CaseId = d.CaseId AND o.VersionId = v.Id AND o.OperationKey LIKE N'case-intake:%'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM dbo.IntakeManualAssociations AS a
+                        WHERE a.CaseId = d.CaseId AND a.IsActive = 1 AND a.IntakeReceiptId =
+                            TRY_CONVERT(uniqueidentifier, STUFF(STUFF(STUFF(STUFF(
+                                SUBSTRING(o.OperationKey, 46, 32), 21, 0, '-'), 17, 0, '-'), 13, 0, '-'), 9, 0, '-'))))))
+        """;
+
+    private const string HeldImagesSql = $"""
+        DECLARE @wanted TABLE (CaseId uniqueidentifier, Sha256 nchar(64), PRIMARY KEY (CaseId, Sha256));
+        INSERT @wanted SELECT CaseId, Sha256 FROM OPENJSON(@pictures)
+        WITH (CaseId uniqueidentifier, Sha256 nchar(64));
+
+        SELECT w.CaseId, w.Sha256
+        FROM @wanted AS w
+        JOIN dbo.CaseDocuments AS d ON d.CaseId = w.CaseId
+        JOIN dbo.DocumentVersions AS v ON v.DocumentId = d.Id
+        WHERE v.Sha256 = w.Sha256
+        {StoredImagePredicateSql}
+        UNION
+        SELECT w.CaseId, w.Sha256
+        FROM @wanted AS w
+        JOIN dbo.[CaseImageFilings] AS f ON f.CaseId = w.CaseId AND f.Sha256 = w.Sha256
+        JOIN dbo.DocumentVersions AS v ON v.Id = f.VersionId
+        WHERE f.OwnsHash = 1 AND (v.CustodyStatus = N'Confirmed'
+            OR (v.CustodyStatus = N'Pending' AND v.PendingContentStorageKey IS NOT NULL));
+        """;
+
+    private const string ReserveCaseImagesSql = $"""
         DECLARE @incoming TABLE (
             OperationKey nvarchar(256) PRIMARY KEY, Sha256 nchar(64) NOT NULL,
             IntakeAssetId uniqueidentifier NULL, StagedReceiptId uniqueidentifier NULL, Ordinal int NOT NULL);
@@ -293,18 +358,7 @@ internal sealed partial class EfDocumentCustodyStore
         FROM dbo.CaseDocuments AS d
         JOIN dbo.DocumentVersions AS v ON v.DocumentId = d.Id
         WHERE d.CaseId = @caseId AND v.Sha256 IN (SELECT Sha256 FROM @incoming)
-          AND (v.IsCurrent = 1 OR v.IsLogicallyRemoved = 1 OR EXISTS (
-              SELECT 1 FROM dbo.DocumentOccurrences AS photo
-              WHERE photo.CaseId = @caseId AND photo.DocumentId = d.Id AND photo.SemanticRole = N'Image'))
-          AND (v.CustodyStatus = N'Confirmed' OR
-              (v.CustodyStatus = N'Pending' AND v.PendingContentStorageKey IS NOT NULL AND NOT EXISTS (
-                  SELECT 1 FROM dbo.DocumentOccurrences AS o
-                  WHERE o.CaseId = @caseId AND o.VersionId = v.Id AND o.OperationKey LIKE N'case-intake:%'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM dbo.IntakeManualAssociations AS a
-                        WHERE a.CaseId = @caseId AND a.IsActive = 1 AND a.IntakeReceiptId =
-                            TRY_CONVERT(uniqueidentifier, STUFF(STUFF(STUFF(STUFF(
-                                SUBSTRING(o.OperationKey, 46, 32), 21, 0, '-'), 17, 0, '-'), 13, 0, '-'), 9, 0, '-'))))));
+        {StoredImagePredicateSql};
 
         -- Failed custody is no proof of a copy. Free the unique key before
         -- choosing a successor, including for operations from an older build.

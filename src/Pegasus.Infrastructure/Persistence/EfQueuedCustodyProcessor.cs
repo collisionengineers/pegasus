@@ -1598,8 +1598,10 @@ internal sealed partial class EfQueuedCustodyProcessor(
         }
         catch
         {
+            await LocateUnprovedAsync(caseCustody, imageRoot, caseRoot, files, CancellationToken.None);
             await StoreConcurrencyRetry.ExecuteAsync(
-                token => RecordPartialFoldAsync(workId, leaseToken, payload, files, token), CancellationToken.None);
+                token => RecordPartialFoldAsync(dbContextFactory, workId, leaseToken, payload, files,
+                    timeProvider.GetUtcNow, token), CancellationToken.None);
             throw;
         }
     }

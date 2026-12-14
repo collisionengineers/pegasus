@@ -98,19 +98,28 @@ public sealed partial class DocumentCustodyDurabilityTests
     public async Task AnInteractiveClaimWaitEndsWithARetryableRefusalAndHonoursCancellation()
     {
         var calls = 0;
+        var waits = new List<TimeSpan>();
         Task<int> Busy(CancellationToken token)
         {
             calls++;
+            Assert.InRange(calls, 1, 4);
             throw new CaseImagePendingException();
         }
+        Task Delay(TimeSpan wait, CancellationToken token)
+        {
+            waits.Add(wait);
+            return Task.CompletedTask;
+        }
         var refused = await Assert.ThrowsAsync<CaseImagePendingException>(() =>
-            EfDocumentCustodyStore.AwaitImageClaimAsync(Busy, default).WaitAsync(TimeSpan.FromSeconds(8)));
+            EfDocumentCustodyStore.AwaitImageClaimAsync(Busy, default, Delay));
         Assert.Equal(4, calls);
+        Assert.Equal([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1500)], waits);
         Assert.Contains("retryable", refused.Message, StringComparison.Ordinal);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             EfDocumentCustodyStore.AwaitImageClaimAsync(Busy, cancelled.Token));
+        Assert.Equal(4, calls);
     }
 
     [Fact]

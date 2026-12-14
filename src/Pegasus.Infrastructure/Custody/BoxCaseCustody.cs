@@ -2616,6 +2616,23 @@ internal sealed partial class BoxCaseCustody(
             cancellationToken);
     }
 
+    public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        // The destination can prove a move even if the emptied source
+        // folder no longer exists. No file name is evidence of a move.
+        foreach (var root in new[] { caseRoot, imageRoot })
+        {
+            if (files.Unproved.Count == 0)
+            {
+                return;
+            }
+            var proof = await ProveRootAsync(root, cancellationToken);
+            var children = await client.ListChildrenAsync(proof.Id, cancellationToken);
+            files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
+        }
+    }
+
     public async Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,

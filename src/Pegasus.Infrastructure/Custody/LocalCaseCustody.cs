@@ -161,6 +161,23 @@ internal sealed class LocalCaseCustody(
         return new(root.CaseId, relativeId, expectedHash, expectedHash, expectedHash);
     }
 
+    public async Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken)
+    {
+        await ValidateRootAsync(caseRoot, cancellationToken);
+        var destination = Path.Combine(Resolve(caseRoot.RemoteId), "images");
+        var source = Resolve(imageRoot.RemoteId);
+        if (Directory.Exists(source))
+        {
+            await ValidateRootAsync(imageRoot, cancellationToken);
+        }
+        var requested = files.Unproved.ToArray();
+        files.Locate(requested.Where(id => Directory.Exists(Path.Combine(destination, Path.GetFileName(id)))
+            || Directory.Exists(Path.Combine(destination, $"{imageRoot.Reference} {Path.GetFileName(id)}"))), inCase: true);
+        files.Locate(requested.Where(id => Directory.Exists(Path.Combine(source, "images", Path.GetFileName(id)))),
+            inCase: false);
+    }
+
     public Task MergeImageCaseContentsAsync(
         CaseCustodyRoot imageRoot,
         CaseCustodyRoot caseRoot,

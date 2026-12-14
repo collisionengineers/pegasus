@@ -90,7 +90,45 @@ public sealed class ImageCaseCustodyIntegrationTests
     }
 
     [Fact]
-    public async Task AFailedFoldBindsTheMovedFileAndTheRetryFilesOnlyTheRemainder()
+    public async Task AStrayFileStopsTheFoldButLeavesNoClaimBlockingAHandAddOrASecondMerge()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+        await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+        var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], "IMG26019", imagesComplete: false);
+        var failed = await LinkAndMergeAsync(services, record, receipts, caseId);
+        var folder = Path.Combine(factory.ArtifactDirectory, "custody", "cases", record.Id.ToString("N"), "images");
+        Directory.CreateDirectory(Path.Combine(folder, "unexpected"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => processor.ExecuteAsync(failed, default));
+        await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal("failed", await db.ExternalWorkItems.Where(row => row.Id == failed).Select(row => row.State).SingleAsync());
+        Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+            && !row.OwnsHash && row.ReleasedAtUtc != null && row.RequestFingerprint == null));
+        Assert.Equal(3, Directory.GetDirectories(folder).Length);
+
+        var bytes = Photograph(0);
+        await using var content = new MemoryStream(bytes);
+        var added = await services.GetRequiredService<ICaseArtifactCustody>().RetainAsync(new(StaffActor(),
+            caseId, null, "later", "later", "later.png", "image/png", bytes.Length,
+            Convert.ToHexStringLower(SHA256.HashData(bytes)), content, DocumentSemanticRole.Image, DocumentSource.StaffUpload), default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, added.Disposition);
+        var (next, members) = await RegisterPhotographsAsync(factory, client, services, ["later.png", "another.png"]);
+        await processor.ExecuteAsync(await WorkIdAsync(services, next.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+        var merge = await LinkAndMergeAsync(services, next, members, caseId);
+        await processor.ExecuteAsync(merge, default);
+        Assert.Equal("completed", await db.ExternalWorkItems.Where(row => row.Id == merge).Select(row => row.State).SingleAsync());
+        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == caseId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedFoldBindsTheMovedFileAndTheRetryFilesOnlyTheRemainder(bool lostReplies)
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
@@ -105,11 +143,24 @@ public sealed class ImageCaseCustodyIntegrationTests
         var workId = await LinkAndMergeAsync(services, record, receipts, caseId);
         var failing = new EfQueuedCustodyProcessor(contexts, services.GetRequiredService<IExternalWorkStore>(),
             new CustodyWithAnArrivingEditor(services.GetRequiredService<ICaseCustody>(),
-                () => throw new InvalidDataException("Stopped between moves."), stopBetweenMoves: true),
+                () => throw new InvalidDataException("Stopped between moves."), stopBetweenMoves: true, lostReplies: lostReplies),
             services.GetRequiredService<TimeProvider>());
         await Assert.ThrowsAsync<InvalidDataException>(() => failing.ExecuteAsync(workId, default));
         await using var db = await contexts.CreateDbContextAsync();
         Assert.Equal("failed", (await db.ExternalWorkItems.AsNoTracking().SingleAsync(row => row.Id == workId)).State);
+        if (lostReplies)
+        {
+            // Neither file could be located at failure. The sweep can now
+            // read both parents and must bind only the one that moved.
+            Assert.Equal(2, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+                && row.OwnsHash && row.RequestFingerprint != null && row.VersionId == null));
+            var sweep = services.GetRequiredService<ICaseFilingReplayStore>();
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            await sweep.ReleaseExpiredImagesAsync(now.AddHours(-2), now, 10, default);
+            await sweep.ReleaseExpiredImagesAsync(now.AddHours(-2), now, 10, default);
+            Assert.Equal(1, await db.Set<CaseImageFilingEntity>().CountAsync(row => row.CaseId == caseId
+                && row.ReleasedAtUtc != null));
+        }
         var owner = await db.Set<CaseImageFilingEntity>().AsNoTracking().SingleAsync(row => row.CaseId == caseId && row.OwnsHash);
         Assert.NotNull(owner.VersionId);
         Assert.Equal(root, (await db.IntakeAssets.AsNoTracking().SingleAsync(file => file.Id == owner.IntakeAssetId)).BoxParentFolderId);
@@ -2282,7 +2333,7 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// Case while the fold's files move.
     /// </summary>
     private sealed class CustodyWithAnArrivingEditor(ICaseCustody inner, Func<Task> editorArrives,
-        bool stopBetweenMoves = false) : ICaseCustody
+        bool stopBetweenMoves = false, bool lostReplies = false) : ICaseCustody
     {
         public Task<CaseCustodyRoot> CreateCaseRootAsync(
             Guid caseId,
@@ -2325,7 +2376,14 @@ public sealed class ImageCaseCustodyIntegrationTests
                     new HashSet<string>(StringComparer.Ordinal) { ids[1] });
             }
             await inner.MergeImageCaseContentsAsync(imageRoot, caseRoot, operationKey, plan, leaseGuard, cancellationToken);
-            if (stopBetweenMoves)
+            if (lostReplies)
+            {
+                foreach (var id in files.Move)
+                {
+                    files.Moving(id);
+                }
+            }
+            else if (stopBetweenMoves)
             {
                 files.Observe(plan.AtSource, plan.AtDestination);
             }

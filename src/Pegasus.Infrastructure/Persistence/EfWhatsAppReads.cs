@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Documents;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
@@ -13,7 +12,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// What the Case page and the WhatsApp page read of the retained messages.
 /// Every read is one page of at most 100 messages, newest first, and one
 /// more read for the Case chips of that page. Kept pictures without a
-/// direct filing share one owner lookup across the page.
+/// direct filing share one custody lookup across the page.
 /// </summary>
 internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppReads
 {
@@ -1106,22 +1105,13 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 && message.StagedBlobSha256 != null && InstructionEvidenceImages.IsImage(message.MimeType?.Trim()))
             .ToDictionary(message => message.Id, message => message.StagedBlobSha256!.ToLowerInvariant());
         var wanted = standing.Where(link => link.PromotedCaseDocumentId == null && pictures.ContainsKey(link.MessageId))
-            .Select(link => (link.CaseId, Hash: pictures[link.MessageId])).Distinct().ToArray();
+            .Select(link => new EfDocumentCustodyStore.HeldImage(link.CaseId, pictures[link.MessageId]))
+            .Distinct().ToArray();
         var held = new HashSet<(Guid CaseId, string Hash)>();
         if (wanted.Length > 0)
         {
-            var cases = wanted.Select(pair => pair.CaseId).Distinct().ToArray();
-            var hashes = wanted.Select(pair => pair.Hash).Distinct(StringComparer.Ordinal).ToArray();
-            // An unbound request, even one from a merged record, is no
-            // evidence of custody. A failed version is not a filing either.
-            var owners = await (
-                from filing in context.Set<CaseImageFilingEntity>()
-                join version in context.Set<DocumentVersionEntity>() on filing.VersionId equals version.Id
-                where filing.OwnsHash && cases.Contains(filing.CaseId) && hashes.Contains(filing.Sha256)
-                    && (version.CustodyStatus == DocumentCustodyStatus.Confirmed
-                        || version.CustodyStatus == DocumentCustodyStatus.Pending && version.PendingContentStorageKey != null)
-                select new { filing.CaseId, filing.Sha256 }).ToArrayAsync(cancellationToken);
-            held.UnionWith(owners.Select(owner => (owner.CaseId, owner.Sha256.ToLowerInvariant())));
+            var matches = await EfDocumentCustodyStore.HeldImagesAsync(context, wanted, cancellationToken);
+            held.UnionWith(matches.Select(item => (item.CaseId, item.Sha256.ToLowerInvariant())));
         }
         var chips = standing.ToLookup(
                 item => item.MessageId,

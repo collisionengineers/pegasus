@@ -4605,7 +4605,7 @@ public sealed class WhatsAppPagesWebTests
         var article = Regex.Match(page, $"<article[^>]*data-wa-message=\"{mergedMsgId:D}\"[^>]*>.*?</article>",
             RegexOptions.Singleline | RegexOptions.CultureInvariant).Value;
         Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, article, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-wa-prepare-file", article, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-msg-file", article, StringComparison.Ordinal);
         Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(article), StringComparison.Ordinal);
 
         var single = await services.GetRequiredService<FileWhatsAppMediaToCase>().ExecuteAsync(
@@ -4649,8 +4649,22 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains(OperatorLabels.WhatsApp.ReadyToFile, MessageCardHtml(failed, mergedMsgId), StringComparison.Ordinal);
         await copy.ExecuteUpdateAsync(set => set.SetProperty(row => row.CustodyStatus, DocumentCustodyStatus.Confirmed)
             .SetProperty(row => row.IsLogicallyRemoved, true).SetProperty(row => row.IsCurrent, false));
+        // A pre-migration merge has no decision rows. Neither removal
+        // nor the lack of a row should offer staff a second filing.
+        await db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId && row.Sha256 == hash)
+            .ExecuteDeleteAsync();
+        counter.Reset();
         var removed = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?handler=WhatsAppTab&mode=linked");
         Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, MessageCardHtml(removed, mergedMsgId), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-wa-file=", MessageCardHtml(removed, mergedMsgId), StringComparison.Ordinal);
+        Assert.Equal(1, counter.CountMatching(sql => sql.Contains("[CaseImageFilings]", StringComparison.Ordinal)));
+        await copy.ExecuteUpdateAsync(set => set.SetProperty(row => row.IsLogicallyRemoved, false)
+            .SetProperty(row => row.IsCurrent, true));
+        var historical = await IntakeWebDriver.GetHtmlAsync(client, $"/WhatsApp?chatId={chatId:D}");
+        var historicalCard = Regex.Match(historical, $"<article[^>]*data-wa-message=\"{mergedMsgId:D}\"[^>]*>.*?</article>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant).Value;
+        Assert.Contains(OperatorLabels.WhatsApp.FiledInImages, historicalCard, StringComparison.Ordinal);
+        Assert.Contains($"\"filedCases\":[\"{caseId:D}\"]", WebUtility.HtmlDecode(historicalCard), StringComparison.Ordinal);
     }
 
     private static string MessageCardHtml(string html, Guid messageId)

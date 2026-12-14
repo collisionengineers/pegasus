@@ -2015,12 +2015,18 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FailedMailPendingPhotographsResumeUnderANewLinkToTheSameCase(bool beforeReservations)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task FailedMailPendingPhotographsResumeUnderANewLinkToTheSameCase(
+        bool beforeReservations, bool withdrawSuccessor, bool arriveWhileUnlinked)
     {
         using var factory = new IntakeWebApplicationFactory();
         var (receiptId, _) = await SeedTerminalMailAsync(factory);
+        var otherReceiptId = withdrawSuccessor ? (await SeedTerminalMailAsync(factory)).ReceiptId : Guid.Empty;
         var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
         await LinkAsync(factory.Services, receiptId, caseId);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -2039,9 +2045,38 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             // Simulate the database immediately after the additive migration.
             await db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId).ExecuteDeleteAsync();
         }
+        if (withdrawSuccessor && !arriveWhileUnlinked)
+        {
+            // B's photographs are passed over for A's pending copies.
+            await LinkAsync(factory.Services, otherReceiptId, caseId);
+            await ReplayWithBox(services, box).ExecuteAsync(50);
+            Assert.Equal(4, await photos.CountAsync());
+        }
         await UnlinkAsync(factory.Services, receiptId, caseId);
+        if (arriveWhileUnlinked)
+        {
+            // B can also arrive independently while A is away.
+            await LinkAsync(factory.Services, otherReceiptId, caseId);
+            await ReplayWithBox(services, box).ExecuteAsync(50);
+        }
+        if (withdrawSuccessor)
+        {
+            Assert.Equal(4, await photos.CountAsync(item => !ids.Contains(item.VersionId)));
+        }
         await LinkAsync(factory.Services, receiptId, caseId);
         await ReplayWithBox(services, box).ExecuteAsync(50);
+        if (withdrawSuccessor)
+        {
+            // A now defers to B. Removing B must hand the same four
+            // versions back to A without recreating any occurrence.
+            var claims = db.Set<CaseImageFilingEntity>().Where(row => row.CaseId == caseId
+                && row.ReleasedAtUtc == null);
+            Assert.Equal(4, await claims.CountAsync(row => !row.OwnsHash));
+            await UnlinkAsync(factory.Services, otherReceiptId, caseId);
+            Assert.Equal(4, await claims.CountAsync(row => row.OwnsHash && row.VersionId != null
+                && ids.Contains(row.VersionId.Value)));
+            Assert.Equal(8, await photos.CountAsync());
+        }
         Assert.False(await db.Set<CaseImageFilingEntity>().AnyAsync(row => row.CaseId == caseId
             && row.ReleasedAtUtc == null && !row.OwnsHash));
         await db.Cases.Where(row => row.Id == caseId).ExecuteUpdateAsync(set =>
@@ -2051,9 +2086,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), BoxStore(box),
             services.GetRequiredService<IIntakeArtifactStore>(), services.GetRequiredService<TimeProvider>());
         Assert.Equal(6, (await reconcile.ExecuteAsync(50, default)).Confirmed);
+        if (withdrawSuccessor)
+        {
+            Assert.False(await db.Cases.AnyAsync(row => row.Id == caseId && row.ImagesComplete));
+        }
         Assert.Equal(1, (await ReplayWithBox(services, box).ExecuteAsync(50)).Filed);
         Assert.Equal(4, await photos.CountAsync(item => ids.Contains(item.VersionId)));
-        await AssertSingleOccurrenceSetAsync(factory, caseId);
+        Assert.Equal(withdrawSuccessor ? 12 : 6,
+            await db.Set<DocumentOccurrenceEntity>().CountAsync(value => value.CaseId == caseId));
         Assert.Equal(6, box.FileCount);
     }
 

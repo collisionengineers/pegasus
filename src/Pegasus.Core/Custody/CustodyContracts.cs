@@ -17,8 +17,10 @@ public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<strin
 {
     private readonly HashSet<string> atSource = new(StringComparer.Ordinal);
     private readonly HashSet<string> atDestination = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unproved = new(StringComparer.Ordinal);
     public IReadOnlySet<string> AtSource => atSource;
     public IReadOnlySet<string> AtDestination => atDestination;
+    public IReadOnlySet<string> Unproved => unproved;
 
     // A retry can start after any move, including a move made before
     // reservations existed. The file identity decides where it is now.
@@ -32,15 +34,42 @@ public sealed record ImageCaseFold(IReadOnlySet<string> Move, IReadOnlySet<strin
             || atSource.Any(id => !Move.Contains(id) && !Keep.Contains(id))
             || atSource.Count + atDestination.Count != Move.Count + Keep.Count)
         {
+            // A stray file prevents any more moves. It does not undo a
+            // prior move proved by the same id on the Case alone.
+            atDestination.ExceptWith(atSource);
+            unproved.ExceptWith(atDestination);
             atSource.Clear();
-            atDestination.Clear();
             throw new InvalidDataException("The image fold could not account for its retained files.");
         }
+        unproved.Clear();
     }
 
     // Losing the response to a move proves neither location.
-    public void Moving(string id) => atSource.Remove(id);
-    public void Moved(string id) => atDestination.Add(id);
+    public void Moving(string id)
+    {
+        atSource.Remove(id);
+        atDestination.Remove(id);
+        unproved.Add(id);
+    }
+
+    public void Moved(string id)
+    {
+        unproved.Remove(id);
+        atDestination.Add(id);
+    }
+
+    // A read after a failed move can prove some files even when the
+    // folder also contains an unexpected file that prevents a merge.
+    public void Locate(IEnumerable<string> ids, bool inCase)
+    {
+        foreach (var id in ids)
+        {
+            if (unproved.Remove(id))
+            {
+                (inCase ? atDestination : atSource).Add(id);
+            }
+        }
+    }
 }
 
 public sealed record IntakeSourceCustodyReference(
@@ -87,6 +116,10 @@ public sealed class CustodyProcessingLeaseLostException()
 /// </summary>
 public interface ICaseCustody
 {
+    /// <summary>Read only. An adapter without a proof leaves the request outstanding.</summary>
+    Task LocateImageCaseFilesAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
+        ImageCaseFold files, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<CaseCustodyRoot> CreateCaseRootAsync(
         Guid caseId,
         string caseReference,
