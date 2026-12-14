@@ -7,6 +7,8 @@ namespace Pegasus.Web;
 
 internal static partial class GraphMailWebhook
 {
+    public const string Path = "/hooks/microsoft-graph/mail";
+
     private const int MaximumNotifications = 100;
 
     // Graph hangs up on a slow answer and resends only minutes later, so a batch
