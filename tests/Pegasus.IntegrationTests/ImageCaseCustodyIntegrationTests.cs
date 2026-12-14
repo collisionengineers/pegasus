@@ -403,14 +403,19 @@ public sealed class ImageCaseCustodyIntegrationTests
 
         // A confirmed missing target found during the fold parks the work,
         // returns its attempt and leaves the source images intact.
-        var missingCustody = new FailingCustody(() => new CaseFolderMissingException(caseRootRemoteId));
+        using var shutdown = new CancellationTokenSource();
+        var missingCustody = new FailingCustody(() =>
+        {
+            shutdown.Cancel();
+            return new CaseFolderMissingException(caseRootRemoteId);
+        });
         var folderHold = new EfCaseFolderHold(contextFactory, () => missingCustody,
             services.GetRequiredService<TimeProvider>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<EfCaseFolderHold>.Instance);
         var heldProcessor = new EfQueuedCustodyProcessor(contextFactory,
             services.GetRequiredService<IExternalWorkStore>(), missingCustody,
             services.GetRequiredService<TimeProvider>(), caseFolderHold: folderHold);
-        await heldProcessor.ExecuteAsync(mergeWorkId, CancellationToken.None);
+        await heldProcessor.ExecuteAsync(mergeWorkId, shutdown.Token);
         await using (var heldDb = await contextFactory.CreateDbContextAsync())
         {
             var parked = await heldDb.ExternalWorkItems.SingleAsync(item => item.Id == mergeWorkId);

@@ -646,9 +646,11 @@ internal sealed partial class BoxContentClient(
     public async Task<BoxItem> CreateFolderAsync(
         string parentId,
         string name,
+        string? recordedCaseFolderId,
         CancellationToken cancellationToken)
     {
-        await EnsureDescendantAsync(parentId, cancellationToken);
+        await WalkToRootAsync(parentId, isFile: false, captureItem: false, provedAncestor: null,
+            recordedCaseFolderId: recordedCaseFolderId, cancellationToken: cancellationToken);
         using var content = JsonContent.Create(new { name, parent = new { id = parentId } });
         using var response = await SendAsync(HttpMethod.Post, new Uri(options.BaseUri, "folders"), content, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
@@ -2952,7 +2954,7 @@ internal sealed partial class BoxCaseCustody(
         if (staging is null)
         {
             await RequireLeaseAsync(leaseGuard, cancellationToken);
-            staging = await client.CreateFolderAsync(parentId, stagingName, cancellationToken);
+            staging = await client.CreateFolderAsync(parentId, stagingName, null, cancellationToken);
             // Creating staging is the only point where the final name could
             // have been taken since the listing, so ask Box again only here.
             finalConflict = await client.FindChildAsync(parentId, finalName, "folder", cancellationToken);

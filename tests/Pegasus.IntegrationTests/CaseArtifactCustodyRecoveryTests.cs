@@ -3554,6 +3554,32 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Fact]
+    public async Task HoldLogsItsEntryAndLiftButNotTheRepeatedMetric()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var clock = new FolderHoldClock(DateTimeOffset.UtcNow);
+        var logger = new FolderHoldLogger();
+        var signal = new FolderHoldSignal();
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), clock, logger, signal);
+        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
+        await hold.PublishActiveAsync(default);
+        await hold.PublishActiveAsync(default);
+        Assert.Single(logger.Messages);
+        Assert.Equal(3, signal.Cases.Count);
+        await using var db = await database.CreateContextAsync();
+        var key = EfCaseFolderHold.OperationKey(caseId);
+        var row = await db.ExternalWorkItems.SingleAsync(item => item.OperationKey == key);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await hold.ExecuteAsync(row.Id, default);
+        Assert.Equal(2, logger.Messages.Count);
+        Assert.Contains("placed", logger.Messages[0], StringComparison.Ordinal);
+        Assert.Contains("lifted", logger.Messages[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ArchiveReadinessSeesAnActiveHoldAndNotACompletedHold()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -3712,6 +3738,71 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Fact]
+    public async Task FirstMarketResearchSubmissionRetainsItsFilesWhenTheCaseFolderIsMissing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var handler = new ProductionBoxCustodyTests.DelegateHandler(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/405543781910", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"405543781910","type":"folder","trashed_at":null}""", Encoding.UTF8, "application/json")
+                }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        var client = ProductionBoxCustodyTests.CreateClient(handler);
+        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
+            NullLogger<EfCaseFolderHold>.Instance);
+        var content = new BoxDocumentContentStore(client, hold);
+        var artifacts = new MemoryArtifactStore();
+        var record = new MarketResearchRecord(MarketResearchSubmissionPolicy.SchemaVersion, null, null, null,
+            null, 42000, null, null, null,
+            [new MarketResearchRecordAdvert(1, "search", null, null, null, null, null, 9800m, null,
+                "Close match.", true, 90, null, ["advert-1.jpg"], null)],
+            new MarketResearchRecordValue(1, null, null, null, null, null, 9900m, "average", null), "pack.pdf");
+        var command = new SubmitMarketResearchCommand(caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
+            "mcp:missing-research", MarketResearchReview.Accepted, new DateOnly(2031, 5, 1), record,
+            [new(Guid.NewGuid(), "report.pdf", "application/pdf", MarketResearchFileKind.Report),
+             new(Guid.NewGuid(), "pack.pdf", "application/pdf", MarketResearchFileKind.EvidencePack),
+             new(Guid.NewGuid(), "advert-1.jpg", "image/jpeg", MarketResearchFileKind.Screenshot)], "staff:test");
+        var recordJson = MarketResearchSubmissionPolicy.RecordJson(record);
+        var submission = await new EfMarketResearchSubmissionStore(factory, content, TimeProvider.System,
+            quarantineArtifactStore: artifacts, caseFolderHold: hold).SubmitAsync(
+            new(command, MarketResearchSubmissionPolicy.InputHash(command, recordJson), recordJson,
+                ["report"u8.ToArray(), "pack"u8.ToArray(), "screenshot"u8.ToArray()]), default);
+        Assert.Equal(3, submission.Files.Count);
+        Assert.True(await hold.IsHeldAsync(caseId, default));
+        Assert.Equal(2, handler.Uris.Count);
+        await using var db = await database.CreateContextAsync();
+        var versions = await db.Set<DocumentVersionEntity>().ToListAsync();
+        Assert.Equal(3, versions.Count);
+        Assert.All(versions, version =>
+        {
+            Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+            Assert.NotNull(version.PendingContentStorageKey);
+        });
+        // A second outage when only the pack remains pending must place the
+        // hold again without writing a reconciliation failure or attempt.
+        foreach (var version in versions.Where(version => version.FileName != "pack.pdf"))
+            version.CustodyStatus = DocumentCustodyStatus.Confirmed;
+        var holdKey = EfCaseFolderHold.OperationKey(caseId);
+        var held = await db.ExternalWorkItems.SingleAsync(item => item.OperationKey == holdKey);
+        held.State = "completed";
+        await db.SaveChangesAsync();
+        var clock = new FolderHoldClock(DateTimeOffset.UtcNow.AddMinutes(3));
+        var reconcile = new ReconcilePendingArtifactCustody(factory, content, artifacts, clock, null, null, hold);
+        var retry = await reconcile.ExecuteAsync(1, default);
+        Assert.Equal(1, retry.Candidates);
+        Assert.Equal(1, retry.Retained);
+        Assert.Equal(0, retry.Failures);
+        Assert.True(await hold.IsHeldAsync(caseId, default));
+        await using var verify = await database.CreateContextAsync();
+        Assert.Empty(await verify.Set<ActionHistoryEntity>()
+            .Where(item => item.EventKind == "ArtifactCustodyReconciliationAttempt").ToArrayAsync());
+    }
+
+    [Fact]
     public async Task HeldArtifactsDoNotConsumeTheBatchOrRetryUntilTheFolderReturns()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -3788,6 +3879,15 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, files, StringComparison.Ordinal);
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.CaseFolderFilingPaused, health, StringComparison.Ordinal);
         Assert.DoesNotContain("status--red status--plain\" data-custody-chip", files, StringComparison.Ordinal);
+    }
+
+    private sealed class FolderHoldLogger : ILogger<EfCaseFolderHold>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private sealed class FolderHoldClock(DateTimeOffset now) : TimeProvider

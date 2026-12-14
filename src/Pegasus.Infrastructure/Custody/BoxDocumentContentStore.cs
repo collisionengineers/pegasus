@@ -534,6 +534,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client, EfCaseFol
         var folder = await client.CreateFolderAsync(
             caseRootRemoteId,
             CustodyNames.SafeName(name),
+            caseRootRemoteId,
             cancellationToken);
         return folder.Id;
     }

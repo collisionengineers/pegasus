@@ -69,6 +69,7 @@ public sealed partial class EfCaseFolderHold(
         }
         var key = OperationKey(caseId);
         var work = await db.ExternalWorkItems.SingleOrDefaultAsync(item => item.OperationKey == key, cancellationToken);
+        var entering = work is null || work.State == "completed";
         if (work is null)
         {
             work = new ExternalWorkItemEntity
@@ -92,6 +93,7 @@ public sealed partial class EfCaseFolderHold(
         }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (entering) LogHoldPlaced(logger, caseId);
         PublishActive(caseId);
         return true;
     }
@@ -165,12 +167,15 @@ public sealed partial class EfCaseFolderHold(
                 .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DueAtUtc, timeProvider.GetUtcNow()), cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        if (changed != 0 && !restored && owner is not null) PublishActive(owner.Id);
+        if (changed != 0 && owner is not null)
+        {
+            if (restored) LogHoldLifted(logger, owner.Id);
+            else PublishActive(owner.Id);
+        }
     }
 
     private void PublishActive(Guid caseId)
     {
-        LogActiveHold(logger, caseId);
         try { signal?.Active(caseId); }
         catch (Exception exception) { LogSignalFailure(logger, caseId, exception.GetType().Name); }
     }
@@ -178,8 +183,11 @@ public sealed partial class EfCaseFolderHold(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Case folder alert signal for {CaseId} could not be published ({ErrorType}).")]
     private static partial void LogSignalFailure(ILogger logger, Guid caseId, string errorType);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "CaseFolderHoldActive {CaseId}")]
-    private static partial void LogActiveHold(ILogger logger, Guid caseId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Case folder filing hold placed for {CaseId}.")]
+    private static partial void LogHoldPlaced(ILogger logger, Guid caseId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Case folder filing hold lifted for {CaseId}.")]
+    private static partial void LogHoldLifted(ILogger logger, Guid caseId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Case folder proof for {CaseId} was inconclusive or still missing ({ErrorType}).")]
     private static partial void LogRecheckFailure(ILogger logger, Guid caseId, string errorType);

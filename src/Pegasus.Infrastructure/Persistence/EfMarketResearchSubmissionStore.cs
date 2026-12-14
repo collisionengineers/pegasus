@@ -92,6 +92,8 @@ internal sealed class EfMarketResearchSubmissionStore(
         // it is no Case field edit and the Case is not moved.
         CaseMutationGuard.RequireOpen(workflow, command.Actor);
         var subfolders = await SubfoldersAsync(workflow.Case, command.Files, filingAvailable, cancellationToken);
+        if (filingAvailable && caseFolderHold is not null)
+            filingAvailable = await caseFolderHold.MayFileAsync(command.CaseId, cancellationToken);
         var now = Now();
         List<EfDocumentCustodyStore.PendingDocumentAdd> written = [];
         MarketResearchSubmission submission;
@@ -318,10 +320,16 @@ internal sealed class EfMarketResearchSubmissionStore(
         if (filingAvailable && subfolders.Any(subfolder => subfolder is not null)
             && string.IsNullOrWhiteSpace(caseEntity.MarketResearchCustodyRemoteId))
         {
-            caseEntity.MarketResearchCustodyRemoteId = await contentStore.EnsureCaseSubfolderAsync(
-                caseRoot,
-                CaseCustodyFolders.MarketResearch,
-                cancellationToken);
+            try
+            {
+                caseEntity.MarketResearchCustodyRemoteId = await contentStore.EnsureCaseSubfolderAsync(
+                    caseRoot, CaseCustodyFolders.MarketResearch, cancellationToken);
+            }
+            catch (CaseFolderMissingException exception) when (caseFolderHold is not null)
+            {
+                if (!await caseFolderHold.HoldAsync(caseEntity.Id, exception.FolderId, CancellationToken.None)) throw;
+                // The document store sees the hold and retains the bytes as pending.
+            }
         }
 
         return subfolders;

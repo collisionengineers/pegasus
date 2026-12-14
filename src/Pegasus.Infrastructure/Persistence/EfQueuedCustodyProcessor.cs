@@ -276,13 +276,13 @@ internal sealed class EfQueuedCustodyProcessor(
         }
         catch (CaseFolderMissingException exception) when (caseFolderHold is not null && payloadCaseId is not null)
         {
-            if (!await caseFolderHold.HoldAsync(payloadCaseId.GetValueOrDefault(), exception.FolderId, cancellationToken))
+            if (!await caseFolderHold.HoldAsync(payloadCaseId.GetValueOrDefault(), exception.FolderId, CancellationToken.None))
             {
                 await workStore.FailProcessingAsync(workId, leaseToken, timeProvider.GetUtcNow(),
                     GetFailureCode(exception), GetFailureReason(exception), CancellationToken.None);
                 throw;
             }
-            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+            await using var context = await dbContextFactory.CreateDbContextAsync(CancellationToken.None);
             await context.ExternalWorkItems.Where(value => value.Id == workId
                     && value.State == "processing" && value.LeaseToken == leaseToken)
                 .ExecuteUpdateAsync(setters => setters
@@ -290,7 +290,7 @@ internal sealed class EfQueuedCustodyProcessor(
                     .SetProperty(value => value.DueAtUtc, EfCaseFolderHold.ParkedUntil)
                     .SetProperty(value => value.AttemptCount, value => value.AttemptCount - 1)
                     .SetProperty(value => value.LeaseToken, (string?)null)
-                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null), CancellationToken.None);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

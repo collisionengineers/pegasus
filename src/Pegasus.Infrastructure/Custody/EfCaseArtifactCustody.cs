@@ -2108,6 +2108,12 @@ public sealed partial class ReconcilePendingArtifactCustody
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception exception)
             {
+                if (exception is CaseFolderMissingException missing && caseFolderHold is not null
+                    && await caseFolderHold.HoldAsync(candidate.Case.Id, missing.FolderId, CancellationToken.None))
+                {
+                    retained++;
+                    continue;
+                }
                 // The sweep swallows the failure, so this line is the only place that says why.
                 LogAttemptFailed(
                     logger, candidate.Version.Id, exception.GetType().Name, exception.Message);

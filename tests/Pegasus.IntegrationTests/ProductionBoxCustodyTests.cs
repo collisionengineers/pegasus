@@ -739,7 +739,7 @@ public sealed class ProductionBoxCustodyTests
         switch (occupant)
         {
             case "folder":
-                await CreateClient(box).CreateFolderAsync(root.RemoteId, "001 photo one.jpg", default);
+                await CreateClient(box).CreateFolderAsync(root.RemoteId, "001 photo one.jpg", null, default);
                 break;
             default:
                 await custody.RetainImageCaseAssetAsync(
@@ -1989,7 +1989,7 @@ public sealed class ProductionBoxCustodyTests
         var caseRoot = await custody.CreateCaseRootAsync(
             Guid.Parse("40213243-5465-7687-98a9-bacbdcedfe12"),
             "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
-        await CreateClient(box).CreateFolderAsync(imageRoot.RemoteId, "Nested", default);
+        await CreateClient(box).CreateFolderAsync(imageRoot.RemoteId, "Nested", null, default);
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default));

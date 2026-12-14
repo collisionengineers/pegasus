@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -10,8 +11,8 @@ using Pegasus.Infrastructure.Persistence;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The Case-filing replay's page against SQL Server: one statement for the
-/// page and one grouped read of its plans, eligibility decided in SQL as
+/// The Case-filing replay's page against SQL Server: one read of held Cases,
+/// one statement for the page and one grouped read of its plans, eligibility decided in SQL as
 /// <see cref="CaseFilingTargetRule"/> decides it, the pipeline's associations
 /// windowed from the cutoff Core passes in, and the replay history it records.
 /// (#1498, #1499).
@@ -46,6 +47,46 @@ public sealed class CaseFilingReplayListingTests
     }
 
     [Fact]
+    public async Task HeldCaseReplayWaitsWithoutSpendingAttemptsOrTakingAPageSlot()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var heldCase = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var otherCase = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var now = DateTimeOffset.UtcNow;
+        var held = await harness.AddReceiptAsync(heldCase, ActorKind.Staff, now.AddMinutes(-10));
+        var other = await harness.AddReceiptAsync(otherCase, ActorKind.Staff, now.AddMinutes(-5));
+        var initial = Assert.Single(await harness.ListAsync(), item => item.ReceiptId == held.ReceiptId);
+        await harness.Store.RecordAsync(new(initial, CaseFilingReplayEvent.Failed, 1, "custody_dependency_failure", now), default);
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(), WorkId = heldCase, Kind = ExternalWorkKinds.CaseFolderHold,
+                OperationKey = EfCaseFolderHold.OperationKey(heldCase), State = "pending", DueAtUtc = now
+            });
+            await db.SaveChangesAsync();
+        }
+        var page = await harness.ListAsync(1);
+        Assert.Equal(other.ReceiptId, Assert.Single(page).ReceiptId);
+        var promotion = new ScriptedPromotionStore(null);
+        var swept = await harness.Sweep(promotion).ExecuteAsync(1);
+        Assert.Equal(1, swept.Candidates);
+        Assert.Equal(1, promotion.Calls);
+        var holdKey = EfCaseFolderHold.OperationKey(heldCase);
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.IntakeReceiptId == held.ReceiptId
+                && item.EventType == EfCaseFilingReplayStore.ReplayFailedEventType));
+            Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == held.ReceiptId
+                && item.EventType == EfCaseFilingReplayStore.ReplayExhaustedEventType));
+            await db.ExternalWorkItems.Where(item => item.OperationKey == holdKey)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, "completed"));
+        }
+        var resumed = Assert.Single(await harness.ListAsync(), item => item.ReceiptId == held.ReceiptId);
+        Assert.Equal(1, resumed.FailedAttempts);
+    }
+
+    [Fact]
     public async Task TheGroupListingReturnsGroupMembersOnly()
     {
         await using var harness = await Harness.CreateAsync();
@@ -65,8 +106,8 @@ public sealed class CaseFilingReplayListingTests
     /// <summary>
     /// A pipeline association to a Case it may no longer file on, or to a
     /// Triage Case, and any association to an archived Case, is neither listed
-    /// nor evaluated one by one: the page is one statement however many there
-    /// are (OO-1465-T5). With Engineer (ReportPreparation) is a state the
+    /// nor evaluated one by one: the page uses a bounded number of statements
+    /// regardless of how many there are (OO-1465-T5). With Engineer (ReportPreparation) is a state the
     /// pipeline files into, so it is listed.
     /// </summary>
     [Theory]
@@ -101,13 +142,12 @@ public sealed class CaseFilingReplayListingTests
         var listed = await harness.ListAsync();
 
         Assert.Equal([withEngineer.ReceiptId], listed.Select(item => item.ReceiptId));
-        // The page, then the one grouped plan read only when a listed pair has
-        // a plan; this one has none.
-        Assert.True(harness.Commands.Count == 1, harness.Commands.Describe());
+        // The held Case set and the page; this page has no plan to read.
+        Assert.True(harness.Commands.Count == 2, harness.Commands.Describe());
     }
 
     [Fact]
-    public async Task APageIsTwoStatementsWhateverTheBacklog()
+    public async Task APageIsThreeStatementsWhateverTheBacklog()
     {
         await using var harness = await Harness.CreateAsync();
         var linkedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-10);
@@ -130,7 +170,7 @@ public sealed class CaseFilingReplayListingTests
             Assert.Equal(1, item.RecordedOccurrences);
             Assert.Equal(1, item.PendingOccurrences);
         });
-        Assert.True(harness.Commands.Count <= 2, harness.Commands.Describe());
+        Assert.True(harness.Commands.Count <= 3, harness.Commands.Describe());
         // The work items are joined on the receipt. A cross join compares
         // every association with every work item (#2641).
         Assert.True(
