@@ -1159,6 +1159,7 @@ try {
     Assert-True ($result.ExitCode -ne 0) $case 'should fail when post-smoke clear fails.' $result.Diagnostic
     Assert-True ((Get-CallCount $result.Calls 'sql countdown-clear*') -eq 4) $case 'did not retry the post-smoke clear four times.' $result.Diagnostic
     Assert-True ($result.Output.Contains('ACTION REQUIRED') -and $result.Output.Contains('-ClearMaintenance -ReleaseId') -and $result.Output.Contains('Promotion of main was NOT run')) $case 'did not warn loudly about failed post-smoke clear.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Maintenance clear FAILED')) $case 'did not print the failed Maintenance clear record row.' $result.Diagnostic
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted main despite failed maintenance clear.' $result.Diagnostic
     $failedClearRecord = Get-Content -Raw -LiteralPath $sharedRecordPath | ConvertFrom-Json
     Assert-True ($null -ne $failedClearRecord.PSObject.Properties['Maintenance clear'] -and ([string]$failedClearRecord.'Maintenance clear').Contains('FAILED')) $case 'did not record Maintenance clear failure in release-record.json.' $result.Diagnostic
@@ -1488,6 +1489,7 @@ try {
     Assert-True ((& git -C $fixture.Bare rev-parse dev).Trim() -eq $releaseSha) $case 'moved dev.' $result.Diagnostic
     Assert-Order -Result $result -Case $case -Patterns @('sql countdown-acquire', 'sql countdown-wait', 'az webapp deploy*--restart true*', 'az functionapp deployment source config-zip*--name pegasus-prod-worker-252ow37gij*', 'sql countdown-clear*')
     Assert-True (-not $result.Output.Contains('_maintenanceReleaseId')) $case 'leaked internal maintenance id into printed record.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Maintenance clear cleared at ')) $case 'did not print the Maintenance clear record row.' $result.Diagnostic
     & git -C $fixture.Bare update-ref refs/heads/main $fixture.MainSha
     & git -C $fixture.Bare update-ref -d "refs/tags/v$releaseVersion"
     & git -C $fixture.Work tag -d "v$releaseVersion" | Out-Null
@@ -1524,6 +1526,7 @@ try {
     Assert-NoCall -Result $result -Case $case -Patterns @('sql countdown-acquire', 'sql countdown-wait')
     Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern "sql countdown-clear $persistedMaintenanceId") -ge 0) $case 'did not clear the maintenance id persisted by the first run.' $result.Diagnostic
     Assert-True (-not $result.Output.Contains('_maintenanceReleaseId')) $case 'leaked internal maintenance id into printed record.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Maintenance clear cleared at ')) $case 'did not print the Maintenance clear record row.' $result.Diagnostic
     Assert-True ($result.Output.Contains('read back from the earlier run of this release')) $case 'did not read the earlier run''s record back (#1945).' $result.Diagnostic
     # ConvertTo-SingleLine collapses the table's pipes to spaces.
     foreach ($row in 'Containment classifier, Worker and Web stopped and read back at',

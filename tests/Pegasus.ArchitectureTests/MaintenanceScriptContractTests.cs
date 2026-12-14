@@ -59,10 +59,14 @@ public sealed class MaintenanceScriptContractTests
         Assert.Contains("card.className = 'auth-card';", site, StringComparison.Ordinal);
         Assert.Contains("document.body.replaceChildren.apply(document.body, kept);", site, StringComparison.Ordinal);
         Assert.Contains("root.getAttribute('data-maintenance-return')", site, StringComparison.Ordinal);
+        var safeReturnStart = site.IndexOf("function safeReturnUrl(", StringComparison.Ordinal);
         var returnStart = site.IndexOf("function returnToPage()", StringComparison.Ordinal);
         var returnEnd = site.IndexOf("function enterMaintenance()", returnStart, StringComparison.Ordinal);
-        Assert.True(returnStart >= 0 && returnEnd > returnStart, "site.js lacks returnToPage().");
-        var returnBody = site[returnStart..returnEnd];
+        Assert.True(safeReturnStart >= 0 && returnStart > safeReturnStart && returnEnd > returnStart, "site.js lacks safeReturnUrl() / returnToPage().");
+        var returnBody = site[safeReturnStart..returnEnd];
+        Assert.Contains("raw.charAt(0) !== '/'", returnBody, StringComparison.Ordinal);
+        Assert.Contains("raw.charAt(1) === '/' || raw.charAt(1) === '\\\\'", returnBody, StringComparison.Ordinal);
+        Assert.Contains("window.location.hash", returnBody, StringComparison.Ordinal);
         Assert.Contains("window.location.replace(target);", returnBody, StringComparison.Ordinal);
         Assert.DoesNotContain("window.location.reload()", returnBody, StringComparison.Ordinal);
 
@@ -70,10 +74,12 @@ public sealed class MaintenanceScriptContractTests
         Assert.Contains("pastKnownDeadline = !!(id && (performance.now() >= deadline || Date.now() >= wallDeadline));", site, StringComparison.Ordinal);
 
         // During maintenance, Azure's stopped-site 403 must keep polling, not stop.
-        var maintenanceBranchStart = site.IndexOf("if (inMaintenance) {", StringComparison.Ordinal);
-        Assert.True(maintenanceBranchStart >= 0, "site.js lacks the inMaintenance poll branch.");
-        var maintenanceBranchEnd = site.IndexOf("if (response.status === 401 || response.status === 403", maintenanceBranchStart, StringComparison.Ordinal);
-        Assert.True(maintenanceBranchEnd > maintenanceBranchStart, "site.js lacks the non-maintenance auth-stop check.");
+        var pollStart = site.IndexOf("function poll()", StringComparison.Ordinal);
+        Assert.True(pollStart >= 0, "site.js lacks poll().");
+        var maintenanceBranchStart = site.IndexOf("if (inMaintenance) {", pollStart, StringComparison.Ordinal);
+        Assert.True(maintenanceBranchStart > pollStart, "site.js lacks the inMaintenance poll branch.");
+        var maintenanceBranchEnd = site.IndexOf("if (pastKnownDeadline &&", maintenanceBranchStart, StringComparison.Ordinal);
+        Assert.True(maintenanceBranchEnd > maintenanceBranchStart, "site.js lacks the pastKnownDeadline check after inMaintenance.");
         var maintenanceBranch = site[maintenanceBranchStart..maintenanceBranchEnd];
         Assert.Contains("response.status === 204", maintenanceBranch, StringComparison.Ordinal);
         Assert.Contains("returnToPage();", maintenanceBranch, StringComparison.Ordinal);

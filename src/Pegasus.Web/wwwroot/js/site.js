@@ -4304,13 +4304,22 @@ window.pegasusPreferences = (function () {
             navigator.sendBeacon = function () { return false; };
         }
     }
+    function safeReturnUrl(raw) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.charAt(0) !== '/') { return '/'; }
+        if (raw.length > 1 && (raw.charAt(1) === '/' || raw.charAt(1) === '\\')) { return '/'; }
+        if (/[\r\n]/.test(raw)) { return '/'; }
+        return raw;
+    }
     function returnToPage() {
         stopped = true;
         window.clearTimeout(timer);
         window.clearInterval(interval);
         // Navigate via GET (never location.reload()) so a page originally
-        // redrawn from a POST never prompts to resubmit its form.
-        var target = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search);
+        // redrawn from a POST never prompts to resubmit its form. Accept only
+        // a same-origin path (a single '/' followed by a non-slash, non-backslash
+        // character, or '/'), keeping the page's own #hash on a GET return.
+        var raw = root.getAttribute('data-maintenance-return') || (window.location.pathname + window.location.search + window.location.hash);
+        var target = safeReturnUrl(raw);
         window.location.replace(target);
     }
     function enterMaintenance() {

@@ -180,7 +180,8 @@ countdown, the resumed run recognises its own persisted schedule id in
 `release-record.json` even while the old Web is still `Running`, skips any
 second countdown, and clears the schedule with retries and read-back once the
 full smoke passes (refusing to promote `main` silently if the clear fails). A
-release running past the 60-minute ceiling loses the page before its smoke.
+release running past the 60-minute ceiling loses the page before its smoke;
+resuming keeps the original ceiling and does not extend it.
 
 ## 3. The approved run
 

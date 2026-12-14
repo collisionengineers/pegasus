@@ -423,6 +423,41 @@ public sealed class ShutdownStatusWebTests
     }
 
     [Fact]
+    public void BuildSafeGetReturnUrlRejectsOffOriginAndProtocolRelativePaths()
+    {
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl(null));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl(""));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("//evil.example/x"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/\\evil.example/x"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("https://evil.example/x"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("javascript:alert(1)"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/1\r\nLocation: https://evil.example"));
+        Assert.Equal("/", MaintenanceGate.SanitizeLocalReturnUrl("/"));
+        Assert.Equal("/Cases/123?tab=files#valuation", MaintenanceGate.SanitizeLocalReturnUrl("/Cases/123?tab=files#valuation"));
+
+        var craftedPath = new DefaultHttpContext();
+        craftedPath.Request.Scheme = "https";
+        craftedPath.Request.Host = new HostString("pegasus.test");
+        craftedPath.Request.Path = new PathString("//evil.example/x");
+        craftedPath.Request.QueryString = new QueryString("?q=1");
+        Assert.Equal("/", MaintenanceGate.BuildSafeGetReturnUrl(craftedPath.Request));
+
+        var craftedReferer = new DefaultHttpContext();
+        craftedReferer.Request.Scheme = "https";
+        craftedReferer.Request.Host = new HostString("pegasus.test");
+        craftedReferer.Request.Path = new PathString("/Cases/42");
+        craftedReferer.Request.Headers.Referer = "https://pegasus.test//evil.example/x";
+        Assert.Equal("/Cases/42", MaintenanceGate.BuildSafeGetReturnUrl(craftedReferer.Request));
+
+        var craftedRefererOnPostOnly = new DefaultHttpContext();
+        craftedRefererOnPostOnly.Request.Scheme = "https";
+        craftedRefererOnPostOnly.Request.Host = new HostString("pegasus.test");
+        craftedRefererOnPostOnly.Request.Path = new PathString("//evil.example/x");
+        craftedRefererOnPostOnly.Request.Headers.Referer = "https://pegasus.test//evil.example/y";
+        Assert.Equal("/", MaintenanceGate.BuildSafeGetReturnUrl(craftedRefererOnPostOnly.Request));
+    }
+
+    [Fact]
     public async Task AnonymousPollReturnsUnauthorizedWithoutRedirect()
     {
         using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);

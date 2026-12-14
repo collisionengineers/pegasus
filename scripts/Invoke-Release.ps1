@@ -2035,11 +2035,12 @@ switch ($PSCmdlet.ParameterSetName) {
                 try {
                     Clear-ShutdownCountdown -Values $countdownValues -ReleaseId ([guid]$maintenanceReleaseId)
                     Remove-RecordValue '_maintenanceReleaseId'
-                    Remove-RecordValue 'Maintenance clear'
+                    Set-RecordValue 'Maintenance clear' ("cleared at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
                 }
                 catch {
                     $clearFailure = $_.Exception.Message
                     Set-RecordValue 'Maintenance clear' "FAILED (ReleaseId $maintenanceReleaseId; page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end — run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId)"
+                    Write-Host "| Maintenance clear | $($script:record['Maintenance clear']) |"
                     Write-Warning "ACTION REQUIRED — run first: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"
                     Write-Warning "Full smoke passed, but clearing dbo.ShutdownSchedule failed ($clearFailure). The Down for maintenance page may still be showing for up to $maintenanceSafetyCeilingMinutes minutes past countdown end. Promotion of main was NOT run."
                     throw "Full smoke passed, but clearing the maintenance schedule ($maintenanceReleaseId) failed: $clearFailure. Run: pwsh ./scripts/Invoke-Release.ps1 -ClearMaintenance -ReleaseId $maintenanceReleaseId"

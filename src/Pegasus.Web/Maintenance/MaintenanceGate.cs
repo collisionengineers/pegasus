@@ -108,16 +108,26 @@ internal static class MaintenanceGate
         "/Documents/Export"
     ];
 
+    internal static bool IsSafeLocalReturnUrl(string? candidate) =>
+        !string.IsNullOrEmpty(candidate)
+        && candidate[0] == '/'
+        && (candidate.Length == 1 || (candidate[1] != '/' && candidate[1] != '\\'))
+        && !candidate.Contains('\r', StringComparison.Ordinal)
+        && !candidate.Contains('\n', StringComparison.Ordinal);
+
+    internal static string SanitizeLocalReturnUrl(string? candidate) =>
+        IsSafeLocalReturnUrl(candidate) ? candidate! : "/";
+
     internal static string BuildSafeGetReturnUrl(HttpRequest request)
     {
         if (TrySameOriginRefererPathAndQuery(request, out var refererTarget))
         {
-            return refererTarget;
+            return SanitizeLocalReturnUrl(refererTarget);
         }
 
-        return NormalizeSafeGetPathAndQuery(
+        return SanitizeLocalReturnUrl(NormalizeSafeGetPathAndQuery(
             request.PathBase.Add(request.Path).ToUriComponent(),
-            request.QueryString.HasValue ? request.QueryString.Value : null);
+            request.QueryString.HasValue ? request.QueryString.Value : null));
     }
 
     private static bool TrySameOriginRefererPathAndQuery(HttpRequest request, out string target)
@@ -138,6 +148,11 @@ internal static class MaintenanceGate
             return false;
         }
 
+        if (!IsSafeLocalReturnUrl(uri.AbsolutePath))
+        {
+            return false;
+        }
+
         var normalized = NormalizeSafeGetPathAndQuery(uri.AbsolutePath, uri.Query);
         if (string.IsNullOrEmpty(normalized))
         {
@@ -150,7 +165,12 @@ internal static class MaintenanceGate
 
     private static string NormalizeSafeGetPathAndQuery(string? rawPath, string? rawQuery)
     {
-        var path = string.IsNullOrEmpty(rawPath) ? "/" : rawPath;
+        if (!IsSafeLocalReturnUrl(rawPath))
+        {
+            return "/";
+        }
+
+        var path = rawPath!;
         if (path.Equals("/Account/SignOut", StringComparison.OrdinalIgnoreCase))
         {
             return "/";
@@ -158,7 +178,7 @@ internal static class MaintenanceGate
 
         if (TryFallbackFromPostOnlyCaseSubPath(path, out var casePath))
         {
-            return casePath;
+            return SanitizeLocalReturnUrl(casePath);
         }
 
         if (string.IsNullOrEmpty(rawQuery))
@@ -181,7 +201,7 @@ internal static class MaintenanceGate
             }
         }
 
-        return kept.Count == 0 ? path : QueryHelpers.AddQueryString(path, kept);
+        return SanitizeLocalReturnUrl(kept.Count == 0 ? path : QueryHelpers.AddQueryString(path, kept));
     }
 
     private static bool TryFallbackFromPostOnlyCaseSubPath(string path, out string casePath)
@@ -233,7 +253,7 @@ internal static class MaintenanceGate
             if (!string.IsNullOrEmpty(returnUrl))
             {
                 htmlAttributes.Append(" data-maintenance-return=\"");
-                htmlAttributes.Append(WebUtility.HtmlEncode(returnUrl));
+                htmlAttributes.Append(WebUtility.HtmlEncode(SanitizeLocalReturnUrl(returnUrl)));
                 htmlAttributes.Append('"');
             }
         }

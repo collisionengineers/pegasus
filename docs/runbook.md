@@ -141,7 +141,8 @@ tabs waking during the stopped window) remain covered through all three, and
 silence all other background requests until the release clears; navless
 windows (Glass's windows, pop-out images) and a tab hidden through the entire
 lead-in and countdown do not swap at zero. A release running longer than the
-60-minute ceiling loses the maintenance page before its smoke finishes. The
+60-minute ceiling loses the maintenance page before its smoke finishes (a
+resumed run keeps the original ceiling and does not extend it). The
 first release carrying the server gate cannot show the server page before its
 own restart.
 
