@@ -1221,6 +1221,15 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
             item => item.Name == "report.artifact");
         Assert.False(artifactTiming.Success);
+        var freeze = Assert.Single(channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>(),
+            item => item.Name == "report.freeze" && item.Context.Operation.ParentId == artifactTiming.Id);
+        foreach (var name in new[] { "report.freeze.lookup", "report.freeze.inputs", "report.freeze.lock",
+            "report.freeze.replay", "report.freeze.sources", "report.freeze.signatory", "report.freeze.record" })
+        {
+            var child = Assert.Single(channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>(),
+                item => item.Name == name && item.Context.Operation.ParentId == freeze.Id);
+            Assert.Equal("AssessmentReport", child.Properties["artifact.kind"]);
+        }
 
         Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
         var pendingArtifact = Assert.Single(pending.Generation!.Artifacts);
@@ -1250,6 +1259,12 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         Assert.Equal(CaseReportGenerationOutcome.Generated, confirmed.Outcome);
         Assert.Equal(pending.Generation.Id, confirmed.Generation!.Id);
+        var timings = channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
+            .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()).ToArray();
+        var confirmation = Assert.Single(timings, item => item.Name == "report.confirm");
+        var confirmationLock = Assert.Single(timings, item => item.Name == "report.confirm.lock");
+        Assert.Equal(confirmation.Id, confirmationLock.Context.Operation.ParentId);
+        Assert.Equal("AssessmentReport", confirmationLock.Properties["artifact.kind"]);
         var settled = Assert.Single(confirmed.Generation.Artifacts);
         Assert.Equal(pendingArtifact.Id, settled.Id);
         Assert.Equal(CaseReportArtifactStatus.Confirmed, settled.Status);

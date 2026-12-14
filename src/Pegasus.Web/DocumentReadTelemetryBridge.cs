@@ -75,7 +75,12 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
 
     private static bool IsReportDependency(string name) => name is
         "report.artifact" or "report.gate.wait" or "report.photos.prepare" or "report.pdf.generate"
-        or "report.estimate.render" or "report.custody.stage" or "report.custody.box";
+        or "report.estimate.render" or "report.custody.stage" or "report.custody.box"
+        or "report.freeze.lookup" or "report.freeze.record"
+        or "report.freeze" or "report.freeze.inputs" or "report.freeze.lock" or "report.freeze.replay"
+        or "report.freeze.sources" or "report.freeze.signatory" or "report.custody.lookup" or "report.compose"
+        or "report.custody.record" or "report.custody.confirm" or "report.custody.lock" or "report.custody.publish"
+        or "report.confirm" or "report.confirm.lock" or "report.batch.dispose";
 
     private void TrackReportDependency(Activity activity)
     {
