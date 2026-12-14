@@ -46,6 +46,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 });
 
             migrationBuilder.CreateIndex(
+                name: "IX_ImageIntakes_MergedIntoCaseId",
+                table: "ImageIntakes",
+                column: "MergedIntoCaseId",
+                filter: "[MergedIntoCaseId] IS NOT NULL")
+                .Annotation("SqlServer:Include", new[] { "ImageIntakeReference", "SubmissionGroupId", "OriginReceiptId", "SourceChannel", "LifecycleState" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_IntakeRecordNotes_ImageIntakeId_OccurredAtUtc_Id",
                 table: "IntakeRecordNotes",
                 columns: new[] { "ImageIntakeId", "OccurredAtUtc", "Id" },
@@ -86,6 +93,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
         {
             migrationBuilder.DropTable(
                 name: "IntakeRecordNotes");
+
+            migrationBuilder.DropIndex(
+                name: "IX_ImageIntakes_MergedIntoCaseId",
+                table: "ImageIntakes");
         }
     }
 }

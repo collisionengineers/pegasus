@@ -4613,6 +4613,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("ImageIntakeReference")
                         .IsUnique();
 
+                    b.HasIndex("MergedIntoCaseId")
+                        .HasFilter("[MergedIntoCaseId] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MergedIntoCaseId"), new[] { "ImageIntakeReference", "SubmissionGroupId", "OriginReceiptId", "SourceChannel", "LifecycleState" });
+
                     b.HasIndex("OriginReceiptId")
                         .IsUnique();
 
