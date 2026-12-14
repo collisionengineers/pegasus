@@ -3122,6 +3122,201 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     [Fact]
+    public async Task AProcessingAutomaticValuationRecoversOnceAfterItsLeaseThenEnds()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-stale-recovery-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        var firstClaim = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
+        Assert.NotNull(firstClaim);
+        Assert.False(string.IsNullOrWhiteSpace(firstClaim.LeaseToken));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var inFlight = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("processing", inFlight.State);
+            Assert.Equal(firstClaim.LeaseToken, inFlight.LeaseToken);
+            Assert.Equal(now + AutomaticRequestPolicy.ProcessingLeaseDuration, inFlight.LeaseExpiresAtUtc);
+        }
+
+        // Before the 10-minute lease expires, recovery leaves the active row alone.
+        var beforeExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration - TimeSpan.FromMinutes(1);
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                beforeExpiry,
+                beforeExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                beforeExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        // Once the lease expires, recovery moves the first ask back to Pending once and fences the stale claim.
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var retryDue = afterExpiry + AutomaticRequestPolicy.AskAgainAfter;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                retryDue,
+                CancellationToken.None));
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                retryDue,
+                CancellationToken.None));
+        Assert.False(await store.CompleteAutomaticAsync(
+            request, AutomaticRequestPhase.Processing, firstClaim,
+            AutomaticRequestOutcome.Recorded, null, afterExpiry, CancellationToken.None));
+        Assert.False(await store.AskAgainAutomaticAsync(firstClaim, retryDue, CancellationToken.None));
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var recovered = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("pending", recovered.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), recovered.FailureCode);
+            Assert.Equal(caseId, recovered.WorkId);
+            Assert.Equal(retryDue, recovered.DueAtUtc);
+            Assert.Equal(0, recovered.AttemptCount);
+            Assert.Null(recovered.LeaseToken);
+            Assert.Null(recovered.LeaseExpiresAtUtc);
+        }
+
+        // Simulate a second crash during the retry: after its lease expires, recovery ends it as Unavailable (no 3rd ask).
+        var retryRequest = Assert.Single(await store.ListDueAutomaticAsync(retryDue, 10, CancellationToken.None));
+        var secondClaim = await store.BeginAutomaticAsync(retryRequest, retryDue, CancellationToken.None);
+        Assert.NotNull(secondClaim);
+        Assert.True(secondClaim.AskedBefore);
+
+        var afterSecondExpiry = retryDue + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterSecondExpiry,
+                afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+        Assert.Equal(
+            0,
+            await store.RecoverStaleProcessingAsync(
+                afterSecondExpiry,
+                afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+        Assert.Empty(await store.ListDueAutomaticAsync(afterSecondExpiry.AddHours(1), 10, CancellationToken.None));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var settled = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("completed", settled.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), settled.FailureCode);
+            Assert.Null(settled.LeaseToken);
+            Assert.Null(settled.LeaseExpiresAtUtc);
+            Assert.Equal(afterSecondExpiry, settled.CompletedAtUtc);
+        }
+    }
+
+    [Fact]
+    public async Task TwoWebInstancesRacingRecoveryRecoverEachStaleRowExactlyOnce()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-race-recovery-case");
+        var storeA = new EfAutomaticRequestStore(harness.Factory);
+        var storeB = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await storeA.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.NotNull(await storeA.BeginAutomaticAsync(request, now, CancellationToken.None));
+
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var retryDue = afterExpiry + AutomaticRequestPolicy.AskAgainAfter;
+        var firstRaceA = storeA.RecoverStaleProcessingAsync(
+            afterExpiry, afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration, retryDue, CancellationToken.None);
+        var firstRaceB = storeB.RecoverStaleProcessingAsync(
+            afterExpiry, afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration, retryDue, CancellationToken.None);
+        var firstCounts = await Task.WhenAll(firstRaceA, firstRaceB);
+
+        Assert.Equal(1, firstCounts[0] + firstCounts[1]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var row = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("pending", row.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), row.FailureCode);
+            Assert.Equal(0, row.AttemptCount);
+            Assert.Null(row.LeaseToken);
+            Assert.Null(row.LeaseExpiresAtUtc);
+        }
+
+        // Second race on the retry's expired lease: exactly one instance settles it Completed.
+        var retryRequest = Assert.Single(await storeA.ListDueAutomaticAsync(retryDue, 10, CancellationToken.None));
+        Assert.NotNull(await storeB.BeginAutomaticAsync(retryRequest, retryDue, CancellationToken.None));
+        var afterSecondExpiry = retryDue + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        var secondRaceA = storeA.RecoverStaleProcessingAsync(
+            afterSecondExpiry,
+            afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+            afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+            CancellationToken.None);
+        var secondRaceB = storeB.RecoverStaleProcessingAsync(
+            afterSecondExpiry,
+            afterSecondExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+            afterSecondExpiry + AutomaticRequestPolicy.AskAgainAfter,
+            CancellationToken.None);
+        var secondCounts = await Task.WhenAll(secondRaceA, secondRaceB);
+
+        Assert.Equal(1, secondCounts[0] + secondCounts[1]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var settled = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("completed", settled.State);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), settled.FailureCode);
+        }
+    }
+
+    [Fact]
+    public async Task AStaleProcessingHistoryCheckSettlesAsUnavailableAndIsNeverAskedTwice()
+    {
+        await using var harness = await Harness.CreateAsync();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        IAutomaticRequestControl control = new EfSendToAiControlStore(harness.Factory, harness.Clock, cache);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        await control.SetEnabledAsync(
+            AutomaticRequestKind.VehicleHistoryCheck, true, administrator, reason: null, "enable-history-check-recovery", CancellationToken.None);
+
+        var accepted = await harness.AcceptAsync("automatic-history-stale-recovery-case");
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var due = await store.ListDueAutomaticAsync(now, 10, CancellationToken.None);
+        var historyRequest = Assert.Single(due, item => item.Kind == AutomaticRequestKind.VehicleHistoryCheck);
+        Assert.NotNull(await store.BeginAutomaticAsync(historyRequest, now, CancellationToken.None));
+
+        var afterExpiry = now + AutomaticRequestPolicy.ProcessingLeaseDuration;
+        Assert.Equal(
+            1,
+            await store.RecoverStaleProcessingAsync(
+                afterExpiry,
+                afterExpiry - AutomaticRequestPolicy.ProcessingLeaseDuration,
+                afterExpiry + AutomaticRequestPolicy.AskAgainAfter,
+                CancellationToken.None));
+
+        var remainingDue = await store.ListDueAutomaticAsync(afterExpiry.AddHours(1), 10, CancellationToken.None);
+        Assert.DoesNotContain(remainingDue, item => item.Kind == AutomaticRequestKind.VehicleHistoryCheck);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var row = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == historyRequest.WorkItemId);
+        Assert.Equal("completed", row.State);
+        Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), row.FailureCode);
+        Assert.Null(row.LeaseToken);
+        Assert.Null(row.LeaseExpiresAtUtc);
+        Assert.Equal(afterExpiry, row.CompletedAtUtc);
+    }
+
+    [Fact]
     public async Task AStaleFirstPassCannotClaimOrRescheduleTheSingleGlassRetry()
     {
         await using var harness = await Harness.CreateAsync();

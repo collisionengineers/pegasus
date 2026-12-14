@@ -1145,9 +1145,10 @@ public sealed class FetchGuideValuationTests
     }
 
     [Fact]
-    public async Task AnUnexpectedReadFailureBeforeProviderAccessIsNotAskedAgain()
+    public async Task AnUnexpectedReadFailureBeforeProviderAccessAsksOnceMoreThenSucceeds()
     {
         var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(Now);
         var provider = new CountingProvider();
         var store = new RecordingAutomaticStore(Open());
         var failure = new InvalidOperationException("Case data read failed.");
@@ -1156,24 +1157,28 @@ public sealed class FetchGuideValuationTests
             afterTheFirstRead: Valued(caseId, "KY12CAB", 69000),
             failOnRead: 3,
             readFailure: failure);
-        var runner = Automatic(provider, caseData, store);
+        var runner = Automatic(provider, caseData, store, clock: clock);
 
-        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
 
-        Assert.Same(failure, thrown);
+        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
         Assert.Equal(0, provider.Calls);
-        Assert.Equal(["begin"], store.Steps);
         Assert.Equal(
-            AutomaticRequestOutcome.NotRecorded,
-            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
-        Assert.Equal(0, provider.Calls);
+            ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}"],
+            store.Steps);
+
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, second);
+        Assert.Equal(1, provider.Calls);
     }
 
     [Fact]
-    public async Task AQuoteWithoutACommittedAnswerIsNotAskedAgainAutomatically()
+    public async Task AQuoteWithoutACommittedAnswerAsksOnceMoreAndNeverAThirdTime()
     {
         var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(Now);
         var provider = new CountingProvider();
         var store = new RecordingAutomaticStore(Open());
         var ledger = new MemoryLedger { MarkAnsweredFailure = new InvalidOperationException("Answer write failed.") };
@@ -1181,46 +1186,100 @@ public sealed class FetchGuideValuationTests
             provider,
             new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
             store,
-            ledger: ledger);
+            ledger: ledger,
+            clock: clock);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
-
+        // Attempt 1: provider answers, MarkAnsweredAsync throws before the answer is recorded.
+        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
         Assert.Equal(1, provider.Calls);
         Assert.Empty(ledger.Answered);
         Assert.Equal(
-            AutomaticRequestOutcome.NotRecorded,
-            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+            ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}"],
+            store.Steps);
+
+        // Attempt 2 after ClaimDuration: lapsed Asking claim is taken over for the one retry;
+        // a second failure ends the request as Unavailable, and a third pass never asks again.
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        Assert.Equal(2, provider.Calls);
+        Assert.Empty(ledger.Answered);
+        Assert.Equal(
+            ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}", "begin", "complete:Unavailable"],
+            store.Steps);
+
+        var third = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.NotRecorded, third);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData(AutomaticRequestKind.GlassesValuation, ValuationSource.Glasses)]
+    [InlineData(AutomaticRequestKind.BregoValuation, ValuationSource.Brego)]
+    [InlineData(AutomaticRequestKind.CazanaValuation, ValuationSource.Cazana)]
+    [InlineData(AutomaticRequestKind.CapValuation, ValuationSource.Cap)]
+    public async Task AnUnexpectedFailureOnAnyAutomaticValuationAsksOnceMoreThenEndsUnavailable(
+        AutomaticRequestKind kind,
+        ValuationSource source)
+    {
+        var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(Now);
+        var provider = new CountingProvider(new InvalidOperationException("Unexpected provider fault."), source);
+        var store = new RecordingAutomaticStore(Open());
+        var runner = Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), store, clock: clock);
+
+        var first = await runner.ExecuteAsync(new(WorkItem, caseId, kind), default);
+        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
         Assert.Equal(1, provider.Calls);
+
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, kind), default);
+        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(
+            ["begin", $"ask-again:{Now + AutomaticRequestPolicy.ProcessingLeaseDuration:O}", "begin", "complete:Unavailable"],
+            store.Steps);
+
+        var third = await runner.ExecuteAsync(new(WorkItem, caseId, kind), default);
+        Assert.Equal(AutomaticRequestOutcome.NotRecorded, third);
+        Assert.Equal(2, provider.Calls);
     }
 
     [Fact]
-    public async Task ProviderCancellationIsRethrownAndDoesNotMakeTheAskRetryable()
+    public async Task HostShutdownCancellationIsRethrownAndLeavesRowProcessingForRestartRecovery()
     {
         var caseId = Guid.NewGuid();
-        var cancellation = new OperationCanceledException("Provider cancellation.");
+        var clock = new FixedAutomaticClock(Now);
+        using var cts = new CancellationTokenSource();
+        var cancellation = new OperationCanceledException("Host shutting down.", cts.Token);
         var provider = new CountingProvider(cancellation);
         var store = new RecordingAutomaticStore(Open());
         var runner = Automatic(
             provider,
             new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
-            store);
+            store,
+            clock: clock);
 
+        cts.Cancel();
         var thrown = await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), cts.Token));
 
         Assert.Same(cancellation, thrown);
         Assert.Equal(1, provider.Calls);
-        Assert.Equal(
-            AutomaticRequestOutcome.NotRecorded,
-            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
-        Assert.Equal(1, provider.Calls);
+        Assert.Equal(["begin"], store.Steps);
+        Assert.Equal(0, await runner.RecoverStaleProcessingAsync(default));
+
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        Assert.Equal(1, await runner.RecoverStaleProcessingAsync(default));
+        Assert.Equal(0, await runner.RecoverStaleProcessingAsync(default));
     }
 
     [Fact]
-    public async Task ACommittedAnswerWithFailedFollowUpIsNotAskedAgainAutomatically()
+    public async Task ACommittedAnswerWithFailedFollowUpIsNeverPaidTwice()
     {
         var caseId = Guid.NewGuid();
+        var clock = new FixedAutomaticClock(Now);
         var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
         var store = new RecordingAutomaticStore(Open());
         var ledger = new MemoryLedger();
@@ -1229,17 +1288,19 @@ public sealed class FetchGuideValuationTests
             new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
             store,
             schedule: new ThrowingSchedule(),
-            ledger: ledger);
+            ledger: ledger,
+            clock: clock);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
-
+        var first = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
         Assert.Equal(1, provider.Calls);
         Assert.Single(ledger.Answered);
         Assert.Empty(store.Recorded);
-        Assert.Equal(
-            AutomaticRequestOutcome.NotRecorded,
-            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        // On the retry pass, the committed Answered ledger row blocks any second provider call.
+        clock.Advance(AutomaticRequestPolicy.ProcessingLeaseDuration);
+        var second = await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        Assert.Equal(AutomaticRequestOutcome.NotNeeded, second);
         Assert.Equal(1, provider.Calls);
     }
 
@@ -1328,21 +1389,24 @@ public sealed class FetchGuideValuationTests
         RecordingAutomaticStore store,
         bool enabled = true,
         IScheduleGuideValuationReport? schedule = null,
-        MemoryLedger? ledger = null) =>
+        MemoryLedger? ledger = null,
+        TimeProvider? clock = null) =>
         AutomaticRequestDoubles.Runner(
-            Fetch([provider], caseData, schedule ?? new RecordingSchedule(), new RecordingVins(), ledger),
+            Fetch([provider], caseData, schedule ?? new RecordingSchedule(), new RecordingVins(), ledger, clock),
             caseData,
             store,
             Now,
-            enabled);
+            enabled,
+            clock: clock);
 
     private static FetchGuideValuation Fetch(
         IEnumerable<IGuideValuationProvider> providers,
         ICaseDataQueries caseData,
         IScheduleGuideValuationReport schedule,
         IFillGlassVin vins,
-        MemoryLedger? ledger = null) =>
-        new(providers, caseData, schedule, vins, ledger ?? new MemoryLedger(), new FixedClock(Now));
+        MemoryLedger? ledger = null,
+        TimeProvider? clock = null) =>
+        new(providers, caseData, schedule, vins, ledger ?? new MemoryLedger(), clock ?? new FixedClock(Now));
 
     private static FetchGuideValuationRequest Request(ValuationSource source) => new(
         Guid.NewGuid(),

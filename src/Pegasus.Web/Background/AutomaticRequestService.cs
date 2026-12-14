@@ -51,8 +51,14 @@ public sealed partial class AutomaticRequestService(
         try
         {
             await using var listScope = scopes.CreateAsyncScope();
-            due = await listScope.ServiceProvider.GetRequiredService<RunAutomaticRequest>()
-                .ListDueAsync(stoppingToken);
+            var runner = listScope.ServiceProvider.GetRequiredService<RunAutomaticRequest>();
+            var recovered = await runner.RecoverStaleProcessingAsync(stoppingToken);
+            if (recovered > 0)
+            {
+                LogRecovered(logger, recovered);
+            }
+
+            due = await runner.ListDueAsync(stoppingToken);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
@@ -84,6 +90,11 @@ public sealed partial class AutomaticRequestService(
         Message = "The automatic {Kind} for case {CaseId} ended {Outcome}")]
     private static partial void LogOutcome(
         ILogger logger, AutomaticRequestKind kind, Guid caseId, AutomaticRequestOutcome outcome);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Recovered {Count} stale automatic request(s) from processing")]
+    private static partial void LogRecovered(ILogger logger, int count);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

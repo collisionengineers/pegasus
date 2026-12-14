@@ -762,11 +762,21 @@ beside the automatic lookup: one per source per Case, ever.
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
 - The provider is asked once; whatever it answers settles the request. The
-  one exception is Glass's could not answer: that request is asked once more
-  2 minutes later, and whatever the second ask answers settles it ("Retry
-  'unavailable' once", "2 minutes", operator, 8 December 2026). A vehicle the
-  provider cannot value is not asked again, and Brego, Cazana, CAP and
-  Experian are asked once. The ask again waits on the request as any wait
+  one exception on a normal provider refusal is Glass's could not answer: that
+  request is asked once more 2 minutes later, and whatever the second ask
+  answers settles it ("Retry 'unavailable' once", "2 minutes", operator, 8
+  December 2026). A vehicle the provider cannot value is not asked again, and
+  Brego, Cazana, CAP and Experian are asked once on a normal unavailable
+  answer. On an unexpected failure after an automatic valuation has begun, or
+  when a host restart leaves one in processing past its ten-minute lease, the
+  request is asked once more and then settled as unavailable ("Ask once more,
+  then end", operator, 11 December 2026): any answer already committed to the
+  fetch ledger prevents a second paid call, an in-process unexpected failure
+  waits the ten-minute claim duration before asking again so any live asking
+  claim has lapsed, and a second failure or restart settles it as unavailable
+  with no third ask. An automatic Experian history check that fails
+  unexpectedly or expires in processing after ten minutes settles as
+  unavailable with no second ask. The ask again waits on the request as any wait
   does, is marked on it so it is made only once, and spends none of the ten
   checks for the Case's files. A vehicle it cannot value, or a provider that
   cannot answer, records no card. The provider's typed reason for not valuing

@@ -24,7 +24,8 @@ internal static class AutomaticRequestDoubles
         DateTimeOffset now,
         bool enabled = true,
         RunVehicleHistoryCheck? historyCheck = null,
-        ScriptedCaseLeases? leases = null) =>
+        ScriptedCaseLeases? leases = null,
+        TimeProvider? clock = null) =>
         new(
             fetch,
             historyCheck ?? new RunVehicleHistoryCheck([], caseData, new SaveAssessment(new UnusedAssessmentStore())),
@@ -34,7 +35,7 @@ internal static class AutomaticRequestDoubles
             caseData,
             store,
             new FixedAutomaticSwitch(enabled),
-            new FixedAutomaticClock(now));
+            clock ?? new FixedAutomaticClock(now));
 
     public static AutomaticRequestTarget Open() =>
         new(IsOpen: true, HoldsAnswer: false, EditLeaseExpiresAtUtc: null, AcceptsAssessment: true);
@@ -48,6 +49,9 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     private bool pending = true;
     private bool processing;
     private Guid? begunWork;
+    private string? activeLeaseToken;
+    private DateTimeOffset? leaseExpiresAtUtc;
+    private AutomaticRequestKind? begunKind;
 
     public List<string> Steps { get; } = [];
 
@@ -97,9 +101,12 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         pending = false;
         processing = true;
         begunWork = current.AskedBeforeOn ?? BegunWork;
+        begunKind = request.Kind;
+        activeLeaseToken = Guid.NewGuid().ToString("N");
+        leaseExpiresAtUtc = nowUtc + AutomaticRequestPolicy.ProcessingLeaseDuration;
         var claim = new AutomaticRequestClaim(
             request.WorkItemId, begunWork.Value, current.AskedBeforeOn is not null,
-            request.FailureCode, nowUtc, request.AttemptCount + 1);
+            request.FailureCode, nowUtc, request.AttemptCount + 1, activeLeaseToken);
         return Task.FromResult<AutomaticRequestClaim?>(claim);
     }
 
@@ -108,7 +115,7 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
     {
         Steps.Add($"ask-again:{dueAtUtc:O}");
-        if (!processing || begunWork != claim.WorkId || claim.AskedBefore)
+        if (!processing || begunWork != claim.WorkId || claim.AskedBefore || activeLeaseToken != claim.LeaseToken)
         {
             return Task.FromResult(false);
         }
@@ -117,7 +124,41 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         processing = false;
         pending = true;
         begunWork = null;
+        activeLeaseToken = null;
+        leaseExpiresAtUtc = null;
         return Task.FromResult(true);
+    }
+
+    public Task<int> RecoverStaleProcessingAsync(
+        DateTimeOffset nowUtc,
+        DateTimeOffset staleBeforeUtc,
+        DateTimeOffset askAgainDueAtUtc,
+        CancellationToken cancellationToken)
+    {
+        if (!processing || leaseExpiresAtUtc is null || leaseExpiresAtUtc > nowUtc)
+        {
+            return Task.FromResult(0);
+        }
+
+        var isValuation = begunKind is { } kind && AutomaticRequestPolicy.Source(kind) is not null;
+        if (!isValuation || current.AskedBeforeOn is not null)
+        {
+            Steps.Add("recover:complete:Unavailable");
+            processing = false;
+            pending = false;
+            activeLeaseToken = null;
+            leaseExpiresAtUtc = null;
+            return Task.FromResult(1);
+        }
+
+        Steps.Add($"recover:ask-again:{askAgainDueAtUtc:O}");
+        current = current with { AskedBeforeOn = begunWork };
+        processing = false;
+        pending = true;
+        begunWork = null;
+        activeLeaseToken = null;
+        leaseExpiresAtUtc = null;
+        return Task.FromResult(1);
     }
 
     public Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
@@ -145,7 +186,8 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
             : expectedPhase == AutomaticRequestPhase.Processing
                 && processing
                 && claim?.WorkId == begunWork
-                && claim?.AskedBefore == (current.AskedBeforeOn is not null);
+                && claim?.AskedBefore == (current.AskedBeforeOn is not null)
+                && claim?.LeaseToken == activeLeaseToken;
         if (!phaseMatches)
         {
             return Task.FromResult(false);
@@ -153,6 +195,8 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 
         pending = false;
         processing = false;
+        activeLeaseToken = null;
+        leaseExpiresAtUtc = null;
         return Task.FromResult(true);
     }
 
@@ -276,5 +320,9 @@ internal sealed class NoGuideValuations : IFetchGuideValuation
 
 internal sealed class FixedAutomaticClock(DateTimeOffset now) : TimeProvider
 {
-    public override DateTimeOffset GetUtcNow() => now;
+    private DateTimeOffset current = now;
+
+    public override DateTimeOffset GetUtcNow() => current;
+
+    public void Advance(TimeSpan delta) => current += delta;
 }

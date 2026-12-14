@@ -61,7 +61,8 @@ public sealed record AutomaticRequestClaim(
     bool AskedBefore,
     string? FailureCode = null,
     DateTimeOffset DueAtUtc = default,
-    int AttemptCount = 0);
+    int AttemptCount = 0,
+    string? LeaseToken = null);
 
 /// <summary>
 /// What the Case is as its automatic request finds it: whether it is open,
@@ -196,6 +197,22 @@ public interface IAutomaticRequestStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Recovers automatic requests stranded in <c>processing</c> after a host
+    /// crash, restart or unhandled failure whose processing lease has expired
+    /// (or legacy rows with no lease past <paramref name="staleBeforeUtc"/>):
+    /// an automatic valuation on its first ask is moved back to <c>pending</c>
+    /// due at <paramref name="askAgainDueAtUtc"/> marked as asked before; a
+    /// valuation already asked before, and any history check (asked once only),
+    /// is settled as <see cref="AutomaticRequestOutcome.Unavailable"/>. Returns
+    /// the number of rows recovered.
+    /// </summary>
+    Task<int> RecoverStaleProcessingAsync(
+        DateTimeOffset nowUtc,
+        DateTimeOffset staleBeforeUtc,
+        DateTimeOffset askAgainDueAtUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Records a valuation's card on the work the request began on
     /// (<paramref name="workId"/>) in one transaction while the Case is open
     /// and that work holds no card of the source; false, with nothing written,
@@ -301,6 +318,30 @@ public static class AutomaticRequestPolicy
     /// ("2 minutes", operator, 8 December 2026).
     /// </summary>
     public static readonly TimeSpan AskAgainAfter = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long an automatic request may hold <c>processing</c> before recovery
+    /// treats it as abandoned after a crash or restart, and how long an
+    /// unexpected failure waits before asking once more: reuses
+    /// <see cref="GuideValuationFetchPolicy.ClaimDuration"/> (ten minutes) so
+    /// recovery never races an in-flight provider call and any live
+    /// <c>Asking</c> fetch-ledger claim has lapsed before the one retry runs.
+    /// </summary>
+    public static readonly TimeSpan ProcessingLeaseDuration = GuideValuationFetchPolicy.ClaimDuration;
+
+    /// <summary>
+    /// Whether an automatic request that failed unexpectedly after beginning is
+    /// asked once more rather than settled: any automatic valuation on its first
+    /// ask ("Ask once more, then end", operator, 11 December 2026). The history
+    /// check is never asked twice.
+    /// </summary>
+    public static bool AsksAgainAfterUnexpectedFailure(
+        AutomaticRequestKind kind,
+        AutomaticRequestClaim claim)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        return Source(kind) is not null && !claim.AskedBefore;
+    }
 
     /// <summary>
     /// Whether an answered ask is asked once more rather than settled: the
@@ -478,6 +519,16 @@ public sealed class RunAutomaticRequest(
     private readonly TimeProvider _timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
+    public Task<int> RecoverStaleProcessingAsync(CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        return _store.RecoverStaleProcessingAsync(
+            now,
+            now - AutomaticRequestPolicy.ProcessingLeaseDuration,
+            now + AutomaticRequestPolicy.AskAgainAfter,
+            cancellationToken);
+    }
+
     public Task<IReadOnlyList<AutomaticRequest>> ListDueAsync(CancellationToken cancellationToken) =>
         _store.ListDueAutomaticAsync(_timeProvider.GetUtcNow(), BatchSize, cancellationToken);
 
@@ -533,24 +584,61 @@ public sealed class RunAutomaticRequest(
             return AutomaticRequestOutcome.NotRecorded;
         }
 
-        // Beginning pinned the work the request is for, which is not always the
-        // one readiness was read on: its own facts decide whether it can be asked.
-        var begunData = await _caseData.GetAsync(
-            request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
-        if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
+        AutomaticRequestOutcome outcome;
+        GuideValuationNotValuedReason? notValuedReason;
+        var unexpectedFailure = false;
+        try
         {
-            // Processing is never picked again, so the request ends as it does
-            // for a Case with no accepted mileage and is never an unhandled throw.
-            return await CompleteBegunAsync(
-                request,
-                claim,
-                AutomaticRequestOutcome.Waiting,
-                null,
-                cancellationToken);
+            // Beginning pinned the work the request is for, which is not always the
+            // one readiness was read on: its own facts decide whether it can be asked.
+            var begunData = await _caseData.GetAsync(
+                request.CaseId, WorkSelectorOf(request.CaseId, claim.WorkId), cancellationToken);
+            if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
+            {
+                // Processing is never picked again, so the request ends as it does
+                // for a Case with no accepted mileage and is never an unhandled throw.
+                return await CompleteBegunAsync(
+                    request,
+                    claim,
+                    AutomaticRequestOutcome.Waiting,
+                    null,
+                    cancellationToken);
+            }
+
+            (outcome, notValuedReason) = await AskAsync(
+                request, valuationSource, claim.WorkId, begunData.Version, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Operator, 11 December 2026 ("Ask once more, then end"): an
+            // unexpected failure after Begin never leaves the row stuck in
+            // Processing. Host shutdown cancellation is not caught here so an
+            // interrupted request waits for its ten-minute lease to expire
+            // before restart recovery runs.
+            unexpectedFailure = true;
+            outcome = AutomaticRequestOutcome.Unavailable;
+            notValuedReason = null;
         }
 
-        var (outcome, notValuedReason) = await AskAsync(
-            request, valuationSource, claim.WorkId, begunData.Version, cancellationToken);
+        if (unexpectedFailure)
+        {
+            if (AutomaticRequestPolicy.AsksAgainAfterUnexpectedFailure(request.Kind, claim))
+            {
+                if (!await _store.AskAgainAutomaticAsync(
+                    claim,
+                    _timeProvider.GetUtcNow() + AutomaticRequestPolicy.ProcessingLeaseDuration,
+                    CancellationToken.None))
+                {
+                    return AutomaticRequestOutcome.NotRecorded;
+                }
+
+                return AutomaticRequestOutcome.Waiting;
+            }
+
+            return await CompleteBegunAsync(
+                request, claim, AutomaticRequestOutcome.Unavailable, null, CancellationToken.None);
+        }
+
         // AskAsync answers Unavailable only when the provider could not answer:
         // a provider not connected was settled above, unasked.
         if (AutomaticRequestPolicy.AsksAgain(request.Kind, outcome, claim))
@@ -683,8 +771,19 @@ public sealed class RunAutomaticRequest(
                 return AutomaticRequestOutcome.NotRecorded;
             }
 
-            var outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
-            return await CompleteBegunAsync(request, requestClaim, outcome, null, cancellationToken);
+            AutomaticRequestOutcome outcome;
+            try
+            {
+                outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A paid history check is asked once only; settle as Unavailable
+                // rather than stranding the row in Processing.
+                outcome = AutomaticRequestOutcome.Unavailable;
+            }
+
+            return await CompleteBegunAsync(request, requestClaim, outcome, null, CancellationToken.None);
         }
         finally
         {
