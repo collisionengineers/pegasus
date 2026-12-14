@@ -2988,6 +2988,37 @@ public sealed class MailWorkspaceWebTests
         Assert.Contains($"data-mail-row=\"{dismissedId:D}\"", await GetHtmlAsync(client, "/Inbox"), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task SearchingDismissedFindsAndRestoresAnOlderMessage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var id = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await contextFactory.CreateDbContextAsync();
+            var message = await context.RetainedMailboxMessages.SingleAsync(item => item.Id == id);
+            message.DismissedAtUtc = NowUtc.AddDays(-31);
+            message.DismissedBySubjectId = "staff";
+            await context.SaveChangesAsync();
+        }
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var ordinary = await GetHtmlAsync(client, "/Inbox?folder=dismissed");
+        Assert.DoesNotContain($"data-mail-row=\"{id:D}\"", ordinary, StringComparison.OrdinalIgnoreCase);
+        var searched = await GetHtmlAsync(client, "/Inbox?folder=dismissed&search=estimate.pdf");
+        Assert.Contains($"data-mail-row=\"{id:D}\"", searched, StringComparison.OrdinalIgnoreCase);
+        var restoreForm = RowActionForm(searched, "restore", id);
+        using var response = await client.PostAsync(WebUtility.HtmlDecode(FormAction(restoreForm)),
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = FormInput(searched, "__RequestVerificationToken"),
+                ["id"] = id.ToString("D"),
+                ["operationKey"] = FormInput(restoreForm, "operationKey")
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Contains($"data-mail-row=\"{id:D}\"", await GetHtmlAsync(client, "/Inbox"), StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Ticked rows (operator, 15 October 2026): the row's own Dismiss, and
     /// Restore from the Dismissed scope, once per ticked message, each with its
