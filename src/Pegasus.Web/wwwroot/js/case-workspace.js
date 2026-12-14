@@ -2087,10 +2087,11 @@
         return true;
     }
 
+    // The server routes an address without regard to case.
     function samePage(url) {
         try {
             var target = new URL(url, window.location.href);
-            return target.pathname.replace(/\/+$/, '') === window.location.pathname.replace(/\/+$/, '');
+            return target.pathname.replace(/\/+$/, '').toLowerCase() === window.location.pathname.replace(/\/+$/, '').toLowerCase();
         } catch (_) {
             return false;
         }

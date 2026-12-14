@@ -2310,6 +2310,21 @@ try {
         assert.equal(await evaluate("document.querySelector('#reference').value"), 'landed');
     });
 
+    // The server routes an address without regard to case, so a Case opened at /CASE answers from /case.
+    await scenario('Cause E: a Case opened at an address in another letter case saves and stays in editing', async () => {
+        const marker = 'fixture=' + ++navigation;
+        await send('Page.navigate', { url: origin + '/CASE?' + marker + '&editing=1' });
+        await waitFor(`location.search.indexOf('${marker}') >= 0 && window.fixtureReady === true`);
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'first'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 1 && at().version === '2'");
+        assert.equal(await evaluate("document.querySelector('[data-lease-line]').classList.contains('is-refused')"), false);
+        await evaluate("var box = document.querySelector('#reference'); box.value = 'second'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+        await waitFor("trace.filter(function (entry) { return entry.save; }).length === 2 && at().version === '3'");
+        assert.equal(await evaluate("location.pathname"), '/CASE');
+        assert.equal(await evaluate("trace.filter(function (entry) { return entry.receipt; }).length"), 0);
+        assert.match(await evaluate("document.querySelector('[data-lease-line]').textContent"), /Saved/);
+    });
+
     await scenario('Cause E: receipt failures stop after bounded retries', async () => {
         await open('editing=1');
         await evaluate("failing.receipt = true; window.saveNeverArrived = true; var box = document.querySelector('#reference'); box.value = 'kept'; box.dispatchEvent(new Event('change', { bubbles: true }));");
