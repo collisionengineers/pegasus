@@ -85,7 +85,7 @@ public sealed partial class DetailsModel(
         : EvidenceImages.Count + RetainedFiles.Count;
     public override bool IsOpen => Item.State == UnidentifiedState.Open;
 
-    /// <summary>The dialog to open on load: a no-script search round trip or a refused post keeps its dialog open.</summary>
+    /// <summary>The dialog to open on load: a no-script search round trip keeps its dialog open.</summary>
     [BindProperty(SupportsGet = true, Name = "dialog")]
     public string? OpenDialog { get; set; }
 
@@ -284,7 +284,9 @@ public sealed partial class DetailsModel(
         {
             LogCommandFailed(logger, "link_case", id, exception);
             ErrorMessage = "The material was not linked because the Case or the item changed, someone is editing the Case, or the link is not permitted.";
-            return RedirectToPage(new { id, dialog = LinkDialog, caseQuery = CaseQuery });
+            // Return with every dialogue closed so the page alert is readable
+            // at once, matching Case, Triage and Vehicle images action dialogues.
+            return RedirectToPage(new { id });
         }
     }
 
@@ -298,7 +300,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "register_images",
-            RegisterDialog,
             async (actor, context) =>
             {
                 var record = await intakeActions.RegisterItemImagesAsync(
@@ -320,7 +321,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "open_triage",
-            TriageDialog,
             async (actor, context) =>
             {
                 if (!context.CanOpenTriage || context.Receipt is not { } receipt)
@@ -345,7 +345,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "send_to_ai",
-            null,
             async (actor, context) =>
             {
                 if (context.Item.State != UnidentifiedState.Open)
@@ -385,7 +384,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "close",
-            CloseDialog,
             async (actor, context) =>
             {
                 await closeUnidentified.ExecuteAsync(
@@ -405,7 +403,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "reopen",
-            ReopenDialog,
             async (actor, context) =>
             {
                 await reopenUnidentified.ExecuteAsync(
@@ -425,7 +422,6 @@ public sealed partial class DetailsModel(
         ExecuteAsync(
             id,
             "dismiss_reading",
-            null,
             async (actor, context) =>
             {
                 await dismissReading.ExecuteAsync(
@@ -572,7 +568,6 @@ public sealed partial class DetailsModel(
     private async Task<IActionResult> ExecuteAsync(
         Guid id,
         string commandName,
-        string? dialog,
         Func<Pegasus.Core.Identity.ActionActor, UnidentifiedItemContext, Task<string>> execute,
         CancellationToken cancellationToken)
     {
@@ -590,7 +585,7 @@ public sealed partial class DetailsModel(
             }
 
             StatusMessage = await execute(actor, context);
-            return dialog is null ? ReturnToItem(id, commandName) : RedirectToPage(new { id });
+            return ReturnToItem(id, commandName);
         }
         catch (StaffAuthorizationException)
         {
@@ -605,7 +600,9 @@ public sealed partial class DetailsModel(
                 SendToAiRefusedException refused => refused.Message,
                 _ => OperatorLabels.ActionNotApplied
             };
-            return dialog is null ? ReturnToItem(id, commandName) : RedirectToPage(new { id, dialog });
+            // Return with every dialogue closed so the page alert is readable
+            // at once, matching Case, Triage and Vehicle images action dialogues.
+            return ReturnToItem(id, commandName);
         }
     }
 
