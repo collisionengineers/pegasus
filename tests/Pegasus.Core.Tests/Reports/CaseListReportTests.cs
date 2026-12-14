@@ -26,11 +26,27 @@ public sealed class CaseListReportTests
         Assert.Contains("engineer.assigned", keys);
         Assert.Contains(CaseListColumns.SignOffEngineer, keys);
         Assert.Equal(
-            ["case.reference", "report", "case.audit_reference", "case.principal", "case.type", "case.received", "case.stage", "sent", "resends"],
+            ["case.reference", "report", "case.audit_reference", "case.principal", "case.type", "case.created", "case.received", "case.stage", "sent", "resends"],
             CaseListColumns.DefaultKeys);
         Assert.Equal(
             Enum.GetValues<CaseListColumnGroup>(),
             CaseListColumns.All.Select(column => column.Group).Distinct());
+    }
+
+    [Fact]
+    public async Task CreatedAndInstructedDatesHaveDistinctValuesAndStableSelection()
+    {
+        var columns = CaseListColumns.Resolve(["case.received", "case.created"]);
+        Assert.Collection(columns,
+            column => { Assert.Equal("case.created", column.Key); Assert.Equal("Created date", column.Title); Assert.Equal(WorkbookColumnKind.Date, column.Kind); },
+            column => { Assert.Equal("case.received", column.Key); Assert.Equal("Instructed date", column.Title); Assert.Equal(WorkbookColumnKind.Date, column.Kind); });
+        var row = Assert.Single(await RowsAsync(Record(CaseType.Inspection) with
+        {
+            CreatedDate = new DateOnly(2026, 9, 1), ReceivedDate = new DateOnly(2026, 9, 8)
+        }));
+        Assert.Equal(new DateOnly(2026, 9, 1), Cell("case.created", row));
+        Assert.Equal(new DateOnly(2026, 9, 8), Cell("case.received", row));
+        Assert.Equal("case.received", Assert.Single(CaseListColumns.Resolve(["case.received"])).Key);
     }
 
     [Fact]
@@ -340,12 +356,12 @@ public sealed class CaseListReportTests
     }
 
     [Fact]
-    public async Task RowsAreNewestReceivedFirstThenByReferenceEachCasesInspectionBeforeItsAudit()
+    public async Task RowsAreNewestCreatedFirstThenByReferenceEachCasesInspectionBeforeItsAudit()
     {
         var rows = await RowsAsync(
             Record(CaseType.Inspection) with { CaseId = Guid.NewGuid(), Reference = "QDOS26003" },
             Record(CaseType.InspectionAndAudit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26002", AuditReference = "a.QDOS26002" },
-            Record(CaseType.Audit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26004", ReceivedDate = new DateOnly(2026, 9, 2) });
+            Record(CaseType.Audit) with { CaseId = Guid.NewGuid(), Reference = "QDOS26004", CreatedDate = new DateOnly(2026, 9, 2), ReceivedDate = new DateOnly(2026, 8, 1) });
 
         Assert.Equal(["QDOS26004", "QDOS26002", "QDOS26002", "QDOS26003"], rows.Select(row => row.Record.Reference));
         Assert.Equal(
@@ -365,14 +381,14 @@ public sealed class CaseListReportTests
                 FirstSentByKind = ActorKind.Automation,
                 FirstSentBySubjectId = "automation"
             }) with { Reference = "QDOS26002", ReceivedDate = new DateOnly(2026, 9, 1) },
-            Record(CaseType.Inspection) with { CaseId = Guid.NewGuid(), Reference = "QDOS26003", ReceivedDate = new DateOnly(2026, 9, 2) }
+            Record(CaseType.Inspection) with { CaseId = Guid.NewGuid(), Reference = "QDOS26003", CreatedDate = new DateOnly(2026, 9, 2) }
         };
 
         var result = await new GetCaseList(new Queries(records), new Accounts()).ExecuteAsync(
             new(Administrator(), null, null, false, ["case.reference", "engineer.assigned", CaseListColumns.SignOffEngineer, "sent_by", "sent"]),
             default);
 
-        // Newest received first.
+        // Newest Created date first.
         Assert.Equal(["QDOS26003", "QDOS26002"], result.Rows.Select(row => row.Record.Reference));
         var sent = result.Rows[1];
         Assert.Equal("engineer", sent.AssignedEngineer);
@@ -472,7 +488,7 @@ public sealed class CaseListReportTests
 
         var csv = WorkbookSheetCsv.Write(sheet);
         Assert.Equal(
-            "Case/PO,Report,Received date,Claimant name,Agreed fee,Engineer's Value,Images\r\n"
+            "Case/PO,Report,Instructed date,Claimant name,Agreed fee,Engineer's Value,Images\r\n"
             + "QDOS26001,Inspection,2026-09-01,\"'=HYPERLINK(\"\"x\"\")\",180.00,1250.50,0\r\n"
             + "QDOS26001,Audit,2026-09-01,,95.00,,N/A\r\n",
             csv);
@@ -505,6 +521,7 @@ public sealed class CaseListReportTests
         type == CaseType.InspectionAndAudit ? "a.QDOS26001" : null,
         "QDOS",
         type,
+        new DateOnly(2026, 9, 1),
         new DateOnly(2026, 9, 1),
         state,
         triageState,

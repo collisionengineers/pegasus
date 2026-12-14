@@ -281,8 +281,8 @@ public sealed partial class ReportsModel(
             var result = await getCaseList.ExecuteAsync(
                 new(
                     actor,
-                    input.AllTime ? null : input.ReceivedFrom,
-                    input.AllTime ? null : input.ReceivedTo,
+                    input.AllTime ? null : input.CreatedFrom,
+                    input.AllTime ? null : input.CreatedTo,
                     input.IncludeTriage,
                     input.Columns),
                 cancellationToken);
@@ -404,8 +404,8 @@ public sealed partial class ReportsModel(
         var preset = SelectedPreset;
         CaseList = new()
         {
-            ReceivedFrom = today.AddDays(-31),
-            ReceivedTo = today,
+            CreatedFrom = today.AddDays(-31),
+            CreatedTo = today,
             Columns = [.. preset?.ColumnKeys ?? CaseListColumns.DefaultKeys],
             PresetId = preset?.Id,
             ExpectedVersion = preset?.Version ?? 0,
@@ -414,7 +414,7 @@ public sealed partial class ReportsModel(
     }
 
     private static string CaseListFileName(CaseListResult result, string extension) =>
-        result.ReceivedFrom is { } from && result.ReceivedTo is { } to
+        result.CreatedFrom is { } from && result.CreatedTo is { } to
             ? $"case-list-{from:yyyy-MM-dd}-{to:yyyy-MM-dd}.{extension}"
             : $"case-list-all-time.{extension}";
 
@@ -665,8 +665,8 @@ public sealed partial class ReportsModel(
 /// </summary>
 public sealed record CaseListInput
 {
-    public DateOnly? ReceivedFrom { get; init; }
-    public DateOnly? ReceivedTo { get; init; }
+    public DateOnly? CreatedFrom { get; init; }
+    public DateOnly? CreatedTo { get; init; }
     public bool AllTime { get; init; }
     public bool IncludeTriage { get; init; }
     public string[] Columns { get; init; } = [];

@@ -137,11 +137,58 @@ public sealed class CaseListPersistenceTests
         Assert.Contains(withTriage, record => record.CaseId == triage && record.TriageState is not null && record.State is null);
 
         var june = await queries.GetAsync(
-            Everything with { ReceivedFrom = new DateOnly(2031, 6, 1), ReceivedTo = new DateOnly(2031, 6, 10) },
+            Everything with { CreatedFrom = new DateOnly(2031, 6, 1), CreatedTo = new DateOnly(2031, 6, 10) },
             CancellationToken.None);
         Assert.Equal(new[] { inspection, audit, inspectionAndAudit }.Order(), june.Select(record => record.CaseId).Order());
         Assert.DoesNotContain(june, record => record.CaseId == outside);
         Assert.Equal(3, june.Count);
+    }
+
+    [Fact]
+    public async Task CreatedDateUsesArrivalOrManualCreationAndTheFilterIgnoresStaffCorrections()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        Guid corrected, manual, unchanged, lateUtc;
+        var correctedDate = Received.AddDays(12);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            corrected = AddCase(context, principal, 1, "inspection", Received.AddDays(2));
+            manual = AddCase(context, principal, 2, "inspection", Received.AddDays(4));
+            unchanged = AddCase(context, principal, 3, "inspection", Received.AddDays(2));
+            lateUtc = AddCase(context, principal, 4, "inspection", Received.AddDays(2));
+            var lateSnapshot = CaseData(lateUtc, "EF56 GHI");
+            lateSnapshot.OriginReceivedAtUtc = new DateTimeOffset(2031, 6, 9, 23, 30, 0, TimeSpan.Zero);
+            context.CaseDataSnapshots.AddRange(CaseData(corrected, "AB12 CDE"), CaseData(unchanged, "CD34 EFG"), lateSnapshot);
+            context.Cases.Local.Single(item => item.Id == corrected).CorrectedReceivedAtUtc = correctedDate;
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var query = scope.ServiceProvider.GetRequiredService<ICaseListQueries>();
+        var all = await query.GetAsync(Everything, default);
+        var edited = Assert.Single(all, item => item.CaseId == corrected);
+        Assert.Equal(new DateOnly(2031, 6, 10), edited.CreatedDate);
+        Assert.Equal(new DateOnly(2031, 6, 22), edited.ReceivedDate);
+        var noReceipt = Assert.Single(all, item => item.CaseId == manual);
+        Assert.Equal(new DateOnly(2031, 6, 14), noReceipt.CreatedDate);
+        Assert.Equal(noReceipt.CreatedDate, noReceipt.ReceivedDate);
+        var original = Assert.Single(all, item => item.CaseId == unchanged);
+        Assert.Equal(original.CreatedDate, original.ReceivedDate);
+        Assert.Equal(new DateOnly(2031, 6, 10), original.CreatedDate);
+        Assert.Equal(new DateOnly(2031, 6, 10), Assert.Single(all, item => item.CaseId == lateUtc).CreatedDate);
+        var arrival = await query.GetAsync(Everything with
+        {
+            CreatedFrom = new DateOnly(2031, 6, 10), CreatedTo = new DateOnly(2031, 6, 10)
+        }, default);
+        Assert.Contains(arrival, item => item.CaseId == corrected);
+        Assert.Contains(arrival, item => item.CaseId == unchanged);
+        Assert.Contains(arrival, item => item.CaseId == lateUtc);
+        Assert.DoesNotContain(arrival, item => item.CaseId == manual);
+        var editedDay = await query.GetAsync(Everything with
+        {
+            CreatedFrom = new DateOnly(2031, 6, 22), CreatedTo = new DateOnly(2031, 6, 22)
+        }, default);
+        Assert.DoesNotContain(editedDay, item => item.CaseId == corrected);
     }
 
     /// <summary>

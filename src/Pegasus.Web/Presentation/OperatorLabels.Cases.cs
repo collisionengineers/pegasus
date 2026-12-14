@@ -23,8 +23,8 @@ public static partial class OperatorLabels
     public static class CaseList
     {
         public const string Title = "Case list";
-        public const string ReceivedFrom = "Received from";
-        public const string ReceivedTo = "Received to";
+        public const string CreatedFrom = "Created from";
+        public const string CreatedTo = "Created to";
         public const string AllTime = "All time";
         public const string IncludeTriage = "Include Triage Cases";
         public const string Preset = "Preset";

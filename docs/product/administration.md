@@ -582,18 +582,21 @@ the same way ([work-centre](work-centre.md)).
 
 One row per report, open or closed, as a CSV or a one-sheet workbook.
 
-- Filtered by the Case's received date (from and to) or **All time**; half
+- Filtered by the Case's **Created date** (from and to) or **All time**; half
   a period is refused. Triage Cases are left out unless **Include Triage
   Cases** is ticked. Columns are ticked in groups (Case, Outcomes,
   Engineers, Claim and vehicle, Money, Parties and activity), Case ticked by
   default, and come out in the list's own order. No column or an unknown
   one is refused; a failed read refuses the download.
+- **Created date** is the London date the instruction arrived, or the Case's
+  creation date for a Case made by hand. **Instructed date** is the editable
+  Received date on the Case; changing it does not change Created date.
 - An Inspection + Audit Case has two rows, Inspection then Audit, named by
   **Report**; the Audit's row is listed before Create audit, its report
   cells blank. A standalone Audit Case has one Audit row before Create audit
   and two Audit rows afterwards, its primary Audit then its `ap.` second
-  Audit. The Case's own facts (Case/PO, Principal, Case type, Received date,
-  Stage, Assigned engineer) are on each row; **Audit reference** is on the
+  Audit. The Case's own facts (Case/PO, Principal, Case type, Created date,
+  Instructed date, Stage, Assigned engineer) are on each row; **Audit reference** is on the
   created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
   paired standalone Audit); each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit

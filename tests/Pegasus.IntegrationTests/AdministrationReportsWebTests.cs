@@ -485,6 +485,11 @@ public sealed class AdministrationReportsWebTests
         // One row per report: the Case group names the row's report, its
         // first send and its re-sends; each measure is one column.
         Assert.Contains("value=\"report\" checked=\"checked\"", html, StringComparison.Ordinal);
+        Assert.Contains("value=\"case.created\" checked=\"checked\"", html, StringComparison.Ordinal);
+        Assert.Contains("Created date", html, StringComparison.Ordinal);
+        Assert.Contains("Instructed date", html, StringComparison.Ordinal);
+        Assert.Contains("Created from", html, StringComparison.Ordinal);
+        Assert.Contains("Created to", html, StringComparison.Ordinal);
         Assert.Contains("value=\"sent\" checked=\"checked\"", html, StringComparison.Ordinal);
         Assert.Contains("value=\"resends\" checked=\"checked\"", html, StringComparison.Ordinal);
         Assert.Contains("value=\"agreed_fee\"", html, StringComparison.Ordinal);
@@ -503,14 +508,14 @@ public sealed class AdministrationReportsWebTests
         var token = CaseWebTestSupport.AntiforgeryValue(await client.GetStringAsync($"{Page}?tab=case-list"));
 
         using var csv = await client.PostAsync($"{Page}?handler=CaseListCsv", CaseListForm(
-            token, ("AllTime", "true"), ("Columns", "resends"), ("Columns", "case.type"), ("Columns", "report"), ("Columns", "case.reference")));
+            token, ("AllTime", "true"), ("Columns", "resends"), ("Columns", "case.type"), ("Columns", "case.received"), ("Columns", "case.created"), ("Columns", "report"), ("Columns", "case.reference")));
 
         Assert.Equal(HttpStatusCode.OK, csv.StatusCode);
         Assert.Equal("case-list-all-time.csv", csv.Content.Headers.ContentDisposition!.FileName!.Trim('"'));
-        Assert.StartsWith("Case/PO,Report,Case type,Re-sends\r\n", await csv.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.StartsWith("Case/PO,Report,Case type,Created date,Instructed date,Re-sends\r\n", await csv.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         using var workbook = await client.PostAsync($"{Page}?handler=CaseListWorkbook", CaseListForm(
-            token, ("ReceivedFrom", "2031-04-01"), ("ReceivedTo", "2031-04-30"), ("Columns", "case.received")));
+            token, ("CreatedFrom", "2031-04-01"), ("CreatedTo", "2031-04-30"), ("Columns", "case.received")));
 
         Assert.Equal(HttpStatusCode.OK, workbook.StatusCode);
         Assert.Equal("case-list-2031-04-01-2031-04-30.xlsx", workbook.Content.Headers.ContentDisposition!.FileName!.Trim('"'));
@@ -538,7 +543,7 @@ public sealed class AdministrationReportsWebTests
         Assert.Equal("Choose at least one column.", await scripted.Content.ReadAsStringAsync());
 
         using var plain = await client.PostAsync($"{Page}?handler=CaseListCsv", CaseListForm(
-            token, ("ReceivedFrom", "2031-04-01"), ("Columns", "case.reference")));
+            token, ("CreatedFrom", "2031-04-01"), ("Columns", "case.reference")));
 
         Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
         var html = await plain.Content.ReadAsStringAsync();

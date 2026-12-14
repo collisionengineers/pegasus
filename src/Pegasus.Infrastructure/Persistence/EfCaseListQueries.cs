@@ -39,7 +39,8 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 @case.AuditReference,
                 @case.Principal.Code,
                 @case.Type,
-                @case.CorrectedReceivedAtUtc ?? (snapshot == null ? null : snapshot.OriginReceivedAtUtc),
+                snapshot == null ? null : snapshot.OriginReceivedAtUtc,
+                @case.CorrectedReceivedAtUtc,
                 @case.CreatedAtUtc,
                 workflow == null ? null : workflow.State,
                 triage == null ? null : triage.State,
@@ -86,8 +87,9 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
                 row.AuditReference,
                 row.PrincipalCode,
                 type,
-                // CaseDataPolicy.ReceivedDate: staff's date, else the origin receipt, else the Case's creation.
-                LondonCalendar.DateAt(row.OriginReceivedAtUtc ?? row.CreatedAtUtc),
+                // Received remains the staff correction when present; Created is the original receipt or manual creation.
+                CaseDataPolicy.ReceivedDate(row.CorrectedReceivedAtUtc ?? row.OriginReceivedAtUtc, row.CreatedAtUtc),
+                CaseDataPolicy.ReceivedDate(row.OriginReceivedAtUtc, row.CreatedAtUtc),
                 row.WorkflowState is null ? null : Enum.Parse<CaseLifecycleState>(row.WorkflowState),
                 row.TriageState is null ? null : EfTriageStore.ParseState(row.TriageState),
                 row.AssignedEngineerId,
@@ -108,19 +110,18 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
         {
             cases = cases.Where(@case => @case.Type != CaseTypeCodes.Triage);
         }
-        if (query.ReceivedFrom is { } from && query.ReceivedTo is { } to)
+        if (query.CreatedFrom is { } from && query.CreatedTo is { } to)
         {
             var start = LondonCalendar.StartOfDay(from);
             var end = LondonCalendar.StartOfDay(to.AddDays(1));
             cases =
                 from @case in cases
-                let received = @case.CorrectedReceivedAtUtc
-                    ?? db.CaseDataSnapshots
+                let created = db.CaseDataSnapshots
                         .Where(snapshot => snapshot.WorkId == @case.Id)
                         .Select(snapshot => snapshot.OriginReceivedAtUtc)
                         .FirstOrDefault()
                     ?? @case.CreatedAtUtc
-                where received >= start && received < end
+                where created >= start && created < end
                 select @case;
         }
 
@@ -376,6 +377,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
         string PrincipalCode,
         string Type,
         DateTimeOffset? OriginReceivedAtUtc,
+        DateTimeOffset? CorrectedReceivedAtUtc,
         DateTimeOffset CreatedAtUtc,
         string? WorkflowState,
         string? TriageState,
