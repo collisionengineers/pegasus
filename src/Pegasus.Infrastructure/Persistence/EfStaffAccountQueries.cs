@@ -203,7 +203,17 @@ public sealed class EfStaffAccountQueries(
     /// </summary>
     internal static async Task<IReadOnlyList<SignOffEngineerProfile>> ListSignOffEngineersAsync(
         PegasusDbContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        (await ReadSignOffEngineersAsync(context, null, cancellationToken)).Profiles;
+
+    /// <summary>
+    /// Freeze must resolve the Engineer again under the lock and check the
+    /// signature it projected. Read both together, bringing back bytes for
+    /// that account alone. An ordinary list never requests any bytes.
+    /// </summary>
+    internal static async Task<(IReadOnlyList<SignOffEngineerProfile> Profiles, byte[]? Signature)>
+        ReadSignOffEngineersAsync(
+            PegasusDbContext context, Guid? signatureFor, CancellationToken cancellationToken)
     {
         var candidates = await (
             from user in context.Users.AsNoTracking()
@@ -216,11 +226,12 @@ public sealed class EfStaffAccountQueries(
                 user.Id,
                 user.SignOffPrintedName,
                 user.SignOffQualifications,
-                user.IsDefaultSignOffEngineer
+                user.IsDefaultSignOffEngineer,
+                Signature = signatureFor != null && user.Id == signatureFor ? user.SignOffSignature : null,
             })
             .ToListAsync(cancellationToken);
 
-        return candidates
+        var profiles = candidates
             .Select(user => new SignOffEngineerProfile(
                 user.Id,
                 user.SignOffPrintedName ?? throw new InvalidOperationException(
@@ -228,6 +239,7 @@ public sealed class EfStaffAccountQueries(
                 user.SignOffQualifications,
                 user.IsDefaultSignOffEngineer))
             .ToArray();
+        return (profiles, candidates.SingleOrDefault(user => user.Id == signatureFor)?.Signature);
     }
 
     /// <summary>

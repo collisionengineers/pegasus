@@ -1091,6 +1091,17 @@ public interface IIntakeQuarantineArtifactStore
         long contentLength,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Store a complete seekable stream from its start. The caller owns it
+    /// exclusively and keeps the bytes unchanged for this call. The store
+    /// still measures and hashes the content and leaves the stream open.
+    /// </summary>
+    Task<IntakeQuarantineArtifact> StoreStagedStreamAsync(
+        Stream content,
+        long contentLength,
+        CancellationToken cancellationToken) =>
+        StoreStreamAsync(content, contentLength, cancellationToken);
+
     Task VerifyAsync(
         IntakeQuarantineArtifact artifact,
         CancellationToken cancellationToken);

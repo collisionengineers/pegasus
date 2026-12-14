@@ -103,11 +103,14 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(1, inputs.CaseVersion);
     }
 
-    [Fact]
-    public async Task FreezeRejectsSignatoryChangedAfterItsInputsWereRead()
+    [Theory]
+    [InlineData("name")]
+    [InlineData("signature")]
+    [InlineData("disabled")]
+    public async Task FreezeRejectsSignatoryChangedAfterItsInputsWereRead(string change)
     {
         await using var harness = await Harness.CreateIsolatedAsync();
-        await harness.ChangeSignatoryAsync("name");
+        await harness.ChangeSignatoryAsync(change);
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Store.FreezeAsync(
             new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
@@ -881,22 +884,12 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// The statements a report and its fee note send together through the
-    /// real projection source on a warm staff cache: a ceiling, not a total
-    /// (engineering, Simplicity). By the reads they make, about 52: the
-    /// report's projection 5 (the workflow, its works, the confirmed
-    /// documents, the guides, the wording; its staff reads are kept and its
-    /// closing version read is skipped), its freeze 17 (two replay reads, the
-    /// lock, the workflow, the work, the source census, the file name, the
-    /// sent count, the sign-off list and signature compared under the lock,
-    /// the hash lookup, the supersede, up to three saves and the record), each
-    /// confirmation 9 (the lock, the generation, the artifact, its siblings,
-    /// the ready check, up to two saves and the record) and the fee note's
-    /// freeze 12; both composes read the kept signature. Set at 56 until the
-    /// first CI run's <see cref="SqlStatementCounter.Describe"/> states the
-    /// measured count.
+    /// A ceiling for the real projection on a warm staff cache. From 56
+    /// remove one signature read, one companion check and one repeated
+    /// artifact read per confirmation. CI measures the actual statement
+    /// count, which also includes the provider's save batches.
     /// </summary>
-    private const int GenerateWithFeeNoteCommands = 56;
+    private const int GenerateWithFeeNoteCommands = 52;
 
     /// <summary>
     /// A report and its fee note generated in one custody batch, as the Case
@@ -938,14 +931,25 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             Status: CaseReportArtifactStatus.Confirmed,
         });
         Assert.True(counter.Count <= GenerateWithFeeNoteCommands, counter.Describe());
-        // The sign-off list names the printed name; the signature read alone does not.
-        Assert.True(
-            counter.CountMentioning("[SignOffSignature]", without: "[SignOffPrintedName]") <= 1,
-            counter.Describe());
-        Assert.True(counter.CountContaining("[SignOffPrintedName]") <= 1, counter.Describe());
+        // The locked check selects the projected Engineer's signature
+        // conditionally, alongside the eligible profiles, in one statement.
+        Assert.Equal(0, counter.CountMentioning("[SignOffSignature]", without: "[SignOffPrintedName]"));
+        Assert.Equal(1, counter.CountContaining("[SignOffPrintedName]", "[SignOffSignature]", "CASE", "WHEN"));
         Assert.True(
             counter.CountContaining("[DocumentOccurrences]", "[CaseDocuments]", "[GeneratedCaseArtifacts]") <= 2,
             counter.Describe());
+
+        // Replay reads the snapshot once with its Principal rule and still
+        // returns the fee note filed since the original freeze.
+        counter.Reset();
+        var replay = await generate.ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, replay.Outcome);
+        var replayed = Assert.IsType<CaseReportGenerationRecord>(replay.Generation);
+        Assert.Equal(feeNote.Generation!.Artifacts, replayed.Artifacts);
+        Assert.Equal(report.Generation!.WorkKind, replayed.WorkKind);
+        Assert.Equal(report.Generation.SnapshotHash, replayed.SnapshotHash);
+        Assert.Equal(1, counter.CountMentioning("[SnapshotJson]"));
+        Assert.True(counter.Count <= 3, counter.Describe());
     }
 
     /// <summary>
