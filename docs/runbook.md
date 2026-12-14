@@ -1060,10 +1060,15 @@ decrypt new messages.
 Add the production task on one PC (run as its signed-in Windows account; the
 block prompts for that PC's production reader token with
 `Read-Host -AsSecureString` so the token is never pasted into the block text
-or PowerShell command history). Wrapped in `& { ... }` so pasting line by line
+or PowerShell command history, and refuses any token under 32 characters).
+Wrapped in `& { ... }` so pasting line by line
 stops the whole block on any error: it refuses if
 `PegasusWhatsAppSyncProduction` already exists or if the existing `app` or
-`ear_keys.dpapi` is missing, copies `app` and `ear_keys.dpapi` into
+`ear_keys.dpapi` is missing, copies `app` (removing
+`Register-WhatsAppSyncTask.ps1` from the production copy, because running it
+from there registers the default `PegasusWhatsAppSync` task with `-Force` and
+no `--data-dir` and would re-point the test task to production) and
+`ear_keys.dpapi` into
 `WhatsApp-Production`, registers the task **disabled** (`-Disable`), checks
 both the program path and the `--server` / `--data-dir` arguments, writes
 `bridge-token.txt` inside the `try` only after every check passes, and enables
@@ -1097,13 +1102,14 @@ the rollback block first to unregister it before retrying:
     $secureToken = Read-Host -Prompt 'Production reader token' -AsSecureString
     $token = (New-Object System.Net.NetworkCredential('', $secureToken)).Password
     $secureToken.Dispose()
-    if ([string]::IsNullOrWhiteSpace($token)) {
-        throw 'Production reader token cannot be empty.'
+    if ([string]::IsNullOrWhiteSpace($token) -or $token.Trim().Length -lt 32) {
+        throw 'Production reader token must be at least 32 characters (check that the full token was pasted).'
     }
     New-Item -ItemType Directory -Force -Path $prodDir | Out-Null
     $prodApp = Join-Path $prodDir 'app'
     if (Test-Path -LiteralPath $prodApp) { Remove-Item -LiteralPath $prodApp -Recurse -Force }
     Copy-Item -LiteralPath $testApp -Destination $prodApp -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $prodApp 'Register-WhatsAppSyncTask.ps1') -Force -ErrorAction SilentlyContinue
     $program = (Resolve-Path -LiteralPath (Join-Path $prodApp 'WhatsAppSync.exe')).ProviderPath
     Copy-Item -LiteralPath $testKey -Destination (Join-Path $prodDir 'ear_keys.dpapi') -Force
     if ($startFromNow) {
@@ -1165,9 +1171,11 @@ Wait 60 seconds and check:
   instance's **Administration › Health** still shows that PC's row current and
   receiving.
 
-Roll back production on one PC (disables, stops and unregisters
-`PegasusWhatsAppSyncProduction` only and removes both token files from
-`%LOCALAPPDATA%\Pegasus\WhatsApp-Production`, verifying neither remains; keeps
+Roll back production on one PC (disables and stops
+`PegasusWhatsAppSyncProduction` only, removes both token files from
+`%LOCALAPPDATA%\Pegasus\WhatsApp-Production` and verifies neither remains, then
+unregisters `PegasusWhatsAppSyncProduction` so a failed token deletion leaves
+the task disabled and lets rollback be run again; keeps
 `cursor.json.gz`, `pending-media.json`, `sync.log`, `ear_keys.dpapi` and `app`
 in place; the test task `PegasusWhatsAppSync` keeps running throughout):
 
@@ -1188,12 +1196,12 @@ in place; the test task `PegasusWhatsAppSync` keeps running throughout):
         }
         Start-Sleep -Milliseconds 500
     }
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     foreach ($f in 'bridge-token.txt', 'bridge-token.dpapi') {
         $p = Join-Path $prodDir $f
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
         if (Test-Path -LiteralPath $p) { throw "Token file still present after rollback: '$p'." }
     }
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     Get-ScheduledTask -TaskName PegasusWhatsAppSync |
         Select-Object TaskName, State, @{n='Exe';e={$_.Actions.Execute}}, @{n='Args';e={$_.Actions.Arguments}}
 }
@@ -1237,24 +1245,29 @@ which holds counts and outcomes only.
   disable and stop only that copy's task (`PegasusWhatsAppSync` or
   `PegasusWhatsAppSyncProduction`), wait until that task's `State` is no longer
   `Running` (do not wait on `Get-Process -Name WhatsAppSync` or `Wait-Process`,
-  which see both readers), replace only that copy's `app` folder, then enable
-  and start it again. The test update never touches `WhatsApp-Production` and
-  the production update never touches `WhatsApp`, so a new build can be proved
-  on the test reader first. Removing one copy unregisters only that copy's task
-  and deletes only that copy's folder. `Register-WhatsAppSyncTask.ps1 -Start`
-  waits on every `WhatsAppSync` process on the machine, so stop
-  `PegasusWhatsAppSyncProduction` first if re-registering the test task with
-  `-Start` (or omit `-Start` and run `Start-ScheduledTask -TaskName
-  PegasusWhatsAppSync`).
+  which see both readers), replace only that copy's `app` folder (for
+  `WhatsApp-Production\app`, delete `Register-WhatsAppSyncTask.ps1` afterwards
+  so it cannot be run from there and re-point `PegasusWhatsAppSync`), then
+  enable and start it again. The test update never touches `WhatsApp-Production`
+  and the production update never touches `WhatsApp`, so a new build can be
+  proved on the test reader first. Removing one copy unregisters only that
+  copy's task and deletes only that copy's folder.
+  `Register-WhatsAppSyncTask.ps1 -Start` waits on every `WhatsAppSync` process
+  on the machine, so if re-registering the test task with `-Start`, disable and
+  stop `PegasusWhatsAppSyncProduction` first (and enable and start it
+  afterwards, because a stop alone lasts only until the next five-minute
+  offer); or omit `-Start`, then stop `PegasusWhatsAppSync`, wait until its
+  `State` is no longer `Running`, and run
+  `Start-ScheduledTask -TaskName PegasusWhatsAppSync`.
 - **The key is each PC's own.** WhatsApp Desktop's key differs between PCs
   signed in to the same account: another PC's key file loads and decrypts
   nothing, and `check` counts every message as a decrypt failure. Capture it
   on the PC itself with the reader's `capture-key`, while WhatsApp Desktop is
   open with its window. `check` with that key reads healthy before the reader
   is registered. Whenever `capture-key` is re-run for the test folder, copy
-  `ear_keys.dpapi` to `WhatsApp-Production` again (stop
-  `PegasusWhatsAppSyncProduction`, copy, start), or production fails to decrypt
-  new messages.
+  `ear_keys.dpapi` to `WhatsApp-Production` again (disable and stop
+  `PegasusWhatsAppSyncProduction`, copy `ear_keys.dpapi`, then enable and start
+  it), or production fails to decrypt new messages.
 - **WhatsApp Desktop must be open, not only running.** After a restart
   Windows starts WhatsApp's background process (`WhatsApp.Root.exe` with
   `/nowindow`) without its window. That process holds no key and writes no
