@@ -231,20 +231,14 @@ public sealed partial class PhotoCaptureWebTests
 
         var html = await IntakeWebDriver.GetHtmlAsync(client, $"/PhotoCapture/Send/{caseId:D}?channel={activeChannel}");
         var radios = Regex.Matches(html, "<input\\s+type=\"radio\"\\s+name=\"Channel\"[^>]*>");
-        Assert.Equal(3, radios.Count);
-
-        foreach (Match radio in radios)
+        // Which channels are offered depends on the host; the link to copy always is.
+        Assert.InRange(radios.Count, 2, 3);
+        var focused = Assert.Single(radios, radio => radio.Value.Contains("data-dialog-initial-focus", StringComparison.Ordinal));
+        Assert.Contains("checked=\"checked\"", focused.Value, StringComparison.Ordinal);
+        Assert.Single(radios, radio => radio.Value.Contains("checked=\"checked\"", StringComparison.Ordinal));
+        if (radios.Any(radio => radio.Value.Contains($"value=\"{activeChannel}\"", StringComparison.Ordinal)))
         {
-            var tag = radio.Value;
-            if (tag.Contains($"value=\"{activeChannel}\"", StringComparison.Ordinal))
-            {
-                Assert.Contains("data-dialog-initial-focus", tag, StringComparison.Ordinal);
-                Assert.Contains("checked=\"checked\"", tag, StringComparison.Ordinal);
-            }
-            else
-            {
-                Assert.DoesNotContain("data-dialog-initial-focus", tag, StringComparison.Ordinal);
-            }
+            Assert.Contains($"value=\"{activeChannel}\"", focused.Value, StringComparison.Ordinal);
         }
     }
 
