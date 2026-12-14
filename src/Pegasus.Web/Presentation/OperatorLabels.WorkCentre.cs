@@ -33,7 +33,7 @@ public static partial class OperatorLabels
         public const string NeedsAttention = "Needs attention";
         public const string Office = "Office";
         public const string Mine = "Mine";
-        /// <summary>Find within Needs attention (v30 WB): the field's label and its placeholder.</summary>
+        /// <summary>The Work Centre filter's label and placeholder.</summary>
         public const string FindInWorkCentre = "Filter Work Centre items";
         public const string FindWorkCentrePlaceholder = "Filter by Case, VRM, claimant or action…";
         public const string FindPlaceholder = "Find in this work";

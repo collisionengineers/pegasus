@@ -1321,6 +1321,41 @@ public sealed class CaseViewsWebTests
         Assert.Empty(store.PageFrameQueries);
     }
 
+    [Fact]
+    public async Task APostNamingTheInspectionViewOfAStandaloneAuditChangesNeitherWork()
+    {
+        var store = PairedStandaloneAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<IUnlinkReportEvidence>(services, store);
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
+        });
+
+        using var refused = await workspace.PostAsync(
+            "Tasks?handler=UnlinkReportEvidence",
+            workspace.MutationForm(
+                "link-evidence",
+                "Report sent",
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
+                ("view", "inspection")));
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Empty(store.EvidenceUnlinks);
+
+        using var linked = await workspace.PostAsync(
+            "Tasks?handler=UnlinkReportEvidence",
+            workspace.MutationForm(
+                "link-evidence",
+                "Report sent",
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
+                ("view", "primary")));
+
+        Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
+        Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceUnlinks).Work);
+    }
+
     /// <summary>
     /// A PCH total-loss standalone Audit takes the exact Create audit Next
     /// action step with Send report beside it once its first report is stored
@@ -1531,6 +1566,33 @@ public sealed class CaseViewsWebTests
         Assert.NotNull(garageStep);
         Assert.False(garageStep.OpensCreateAudit);
         Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, garageStep.Label);
+    }
+
+    [Fact]
+    public async Task APostNamingAPrimaryViewForASecondCaseReachesNoHandler()
+    {
+        var store = PairedStandaloneAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<IUnlinkReportEvidence>(services, store);
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
+        });
+
+        using var refused = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}/Tasks?handler=UnlinkReportEvidence",
+            Form(
+                workspace.AntiforgeryToken,
+                ("id", Guid.NewGuid().ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "link-other-case"),
+                ("editLeaseToken", store.LeaseToken),
+                ("reason", "Report sent"),
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("declarationId", Guid.NewGuid().ToString("D")),
+                ("view", "primary")));
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Empty(store.EvidenceUnlinks);
     }
 
     [Fact]
