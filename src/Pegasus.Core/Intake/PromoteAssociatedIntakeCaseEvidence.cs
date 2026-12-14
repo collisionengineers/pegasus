@@ -79,21 +79,23 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         {
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
-        var selectedPhotographIds = InstructionEvidenceImages.Ordered(receipt.AssetRecords)
-            .Select(asset => asset.Id)
-            .ToHashSet();
-        var assets = SelectAssets(receipt, selectedPhotographIds, associationVersion is not null);
+        var assets = SelectAssets(receipt, associationVersion is not null);
         if (assets.Length == 0)
         {
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
 
+        // The first occurrence of a hash wins the reservation. Prefer the
+        // attachment over an embedded copy even when its asset id sorts
+        // later. Keep every placement for the decision and retain the
+        // receipt's own order for the actual writes and proofs below.
+        var pictures = InstructionEvidenceImages.Ordered(assets).Select(asset => asset.Id).ToArray();
         var preparation = await promotionStore.PrepareAsync(
             new(
                 receipt.Id,
                 caseId,
-                assets.Select(asset => asset.Id).ToArray(),
-                selectedPhotographIds.Count != 0,
+                pictures.Union(assets.Select(asset => asset.Id)).ToArray(),
+                pictures.Length != 0,
                 PhotoCapture.PhotoCaptureIntakeRules.DefersCaseImageCompletion(receipt.SourceIdentity.Channel),
                 associationVersion),
             cancellationToken);
@@ -251,10 +253,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         }
     }
 
-    private static IntakeAssetRecord[] SelectAssets(
-        IntakeReceipt receipt,
-        HashSet<Guid> selectedPhotographs,
-        bool includeInvalid)
+    private static IntakeAssetRecord[] SelectAssets(IntakeReceipt receipt, bool includeInvalid)
     {
         if (IntakeFileIdentity.SourceAsset(receipt) is null)
         {
@@ -265,8 +264,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 && asset.Disposition == IntakeAssetDisposition.Source
                 || asset.Kind == IntakeAssetKind.Attachment
                 && asset.Disposition == IntakeAssetDisposition.Attachment
-                && !InstructionEvidenceImages.IsImage(asset.MediaType)
-                || selectedPhotographs.Contains(asset.Id))
+                || InstructionEvidenceImages.IsImage(asset.MediaType))
             .Where(asset => includeInvalid || HasUsableMetadata(asset))
             .DistinctBy(asset => asset.Id)
             .ToArray();

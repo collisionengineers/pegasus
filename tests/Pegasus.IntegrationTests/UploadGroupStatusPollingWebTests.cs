@@ -320,14 +320,17 @@ public sealed class UploadGroupStatusPollingWebTests
             [("photo-1.png", "image/png", photoOne), ("photo-2.png", "image/png", photoTwo)],
             declaredCaseId: caseId);
         Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
-        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
-
+        // A declared upload redirects to the Case. Its submission token
+        // identifies the group independently of that destination.
+        Guid groupId;
         Guid duplicateStagedId;
         Guid secondStagedId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            var group = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
-                .GetAsync(groupId, CancellationToken.None))!;
+            var group = await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .FindAsync(IntakeSourceChannel.ManualUpload, groupForm.ExternalReceiptToken, CancellationToken.None);
+            Assert.NotNull(group);
+            groupId = group.Id;
             duplicateStagedId = group.Members.Single(member => member.SourceFileName == "photo-1.png").StagedReceiptId;
             secondStagedId = group.Members.Single(member => member.SourceFileName == "photo-2.png").StagedReceiptId;
             var processor = IntakeWebDriver.CreateProcessor(scope.ServiceProvider);
@@ -360,6 +363,12 @@ public sealed class UploadGroupStatusPollingWebTests
         var midHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
         Assert.Contains(OperatorLabels.DuplicateImageNotice, midHtml, StringComparison.Ordinal);
         Assert.Contains("data-upload-file-notice", midHtml, StringComparison.Ordinal);
+        // Check the command EF actually sends. The separate origin probes
+        // avoid the receipt-or-group join that needed a SQL worktable.
+        var offers = Assert.Single(counter.ReaderStatements, sql =>
+            sql.Contains("[CaseImageFilings]", StringComparison.Ordinal));
+        Assert.Contains("UNION ALL", offers, StringComparison.Ordinal);
+        Assert.Equal(2, offers.Split("[UnidentifiedItems]", StringSplitOptions.None).Length - 1);
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {

@@ -1694,8 +1694,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         {
             var embedded = await db.IntakeAssets.Where(item => item.IntakeReceiptId == receiptId
                 && item.MediaType == "image/jpeg").FirstAsync();
-            attachmentId = Guid.NewGuid();
+            // Receipt reads order by asset id. Make the invalid embedded
+            // placement come first every time, independent of random ids.
+            attachmentId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
             duplicateId = embedded.Id;
+            Assert.True(duplicateId.CompareTo(attachmentId) < 0);
             db.IntakeAssets.Add(new IntakeAssetEntity
             {
                 Id = attachmentId, IntakeReceiptId = receiptId, SourceLabel = "fixture attachment",

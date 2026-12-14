@@ -145,55 +145,67 @@ internal sealed class EfUploadImageReview(
         // Separate equality joins let each branch use its filtered index.
         // A staged choice ceases to be stage-only when preparation binds it.
         var filings = db.Set<CaseImageFilingEntity>().Where(row => !row.OwnsHash && row.ReleasedAtUtc == null);
+        // UNION ALL needs matching server-side columns. In particular the
+        // left join can have no source asset at all for a discarded stage.
         var processed =
             from entry in stages
             join asset in db.IntakeAssets on entry.stage.WorkItem!.ProcessedReceiptId equals asset.IntakeReceiptId
             join filing in filings on asset.Id equals filing.IntakeAssetId
             where filing.IntakeAssetId != null
-            select new { entry.stage, entry.GroupId, asset = (IntakeAssetEntity?)asset, filing };
+            select new
+            {
+                StageId = entry.stage.Id, entry.GroupId, ReceiptId = (Guid?)asset.IntakeReceiptId,
+                asset.FileName, asset.MediaType, asset.StorageKey, asset.ContentLength,
+                filing.Id, filing.CaseId, filing.IntakeAssetId, filing.OperationKey, filing.Sha256, filing.OverriddenAtUtc
+            };
         var staged =
             from entry in stages
             join filing in filings on entry.stage.Id equals filing.StagedReceiptId
             from asset in db.IntakeAssets.Where(file => entry.stage.WorkItem != null
                 && file.IntakeReceiptId == entry.stage.WorkItem.ProcessedReceiptId && file.Kind == "source").DefaultIfEmpty()
             where filing.StagedReceiptId != null && filing.IntakeAssetId == null
-            select new { entry.stage, entry.GroupId, asset = (IntakeAssetEntity?)asset, filing };
+            select new
+            {
+                StageId = entry.stage.Id, entry.GroupId, ReceiptId = (Guid?)asset.IntakeReceiptId,
+                FileName = asset.FileName ?? entry.stage.SourceFileName,
+                MediaType = asset.MediaType ?? entry.stage.MediaType,
+                StorageKey = asset.StorageKey ?? entry.stage.StorageKey,
+                ContentLength = (long?)asset.ContentLength ?? entry.stage.SourceLength,
+                filing.Id, filing.CaseId, filing.IntakeAssetId, filing.OperationKey, filing.Sha256, filing.OverriddenAtUtc
+            };
         return from match in processed.Concat(staged)
-               let stage = match.stage
-               let asset = match.asset
-               let filing = match.filing
-               join destination in db.Cases on filing.CaseId equals destination.Id
+               join destination in db.Cases on match.CaseId equals destination.Id
                from workflow in db.CaseWorkflows.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
                from triage in db.Triage.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
                where (workflow != null && workflow.ArchivedAtUtc == null || triage != null)
-                   && (filing.OperationKey.StartsWith("discard:")
+                   && (match.OperationKey.StartsWith("discard:")
                        && db.IntakeSubmissionGroups.Any(upload => upload.Id == match.GroupId
                            && upload.DiscardedAtUtc != null
                            && upload.DiscardOperationKey!.StartsWith("upload-superseded:"))
-                       || asset != null && !filing.OperationKey.StartsWith("discard:")
-                           && (filing.OperationKey.StartsWith("upload:") || filing.OperationKey.StartsWith("case-intake:"))
-                           && db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == asset.IntakeReceiptId
+                       || match.ReceiptId != null && !match.OperationKey.StartsWith("discard:")
+                           && (match.OperationKey.StartsWith("upload:") || match.OperationKey.StartsWith("case-intake:"))
+                           && db.IntakeManualAssociations.Any(link => link.IntakeReceiptId == match.ReceiptId
                                && link.CaseId == destination.Id && link.IsActive)
-                           && !automated.Any(link => link.IntakeReceiptId == asset.IntakeReceiptId)
+                           && !automated.Any(link => link.IntakeReceiptId == match.ReceiptId)
                            && !db.UnidentifiedItems.Any(item => item.OriginKind == nameof(UnidentifiedOriginKind.Receipt)
-                               && item.OriginId == asset.IntakeReceiptId)
+                               && item.OriginId == match.ReceiptId)
                            && !db.UnidentifiedItems.Any(item => item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup)
                                && item.OriginId == match.GroupId))
                select new Offer
                {
-                   FilingId = filing.Id,
-                   Overridden = filing.OverriddenAtUtc != null,
+                   FilingId = match.Id,
+                   Overridden = match.OverriddenAtUtc != null,
                    CaseId = destination.Id,
                    Reference = destination.Reference,
                    Version = workflow != null ? workflow.Version : triage.Version,
                    IsTriage = triage != null,
-                   StagedReceiptId = stage.Id,
-                   AssetId = filing.IntakeAssetId,
-                   FileName = asset != null ? asset.FileName : stage.SourceFileName,
-                   MediaType = asset != null ? asset.MediaType : stage.MediaType,
-                   Hash = filing.Sha256,
-                   StorageKey = asset != null ? asset.StorageKey : stage.StorageKey,
-                   ContentLength = asset != null ? asset.ContentLength : stage.SourceLength
+                   StagedReceiptId = match.StageId,
+                   AssetId = match.IntakeAssetId,
+                   FileName = match.FileName,
+                   MediaType = match.MediaType,
+                   Hash = match.Sha256,
+                   StorageKey = match.StorageKey,
+                   ContentLength = match.ContentLength
                };
     }
 }

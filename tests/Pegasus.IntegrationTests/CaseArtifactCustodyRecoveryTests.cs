@@ -38,7 +38,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     public async Task MovingPendingMailFilesTheOldestLinkedDuplicateEvenAfterItsPlanCompleted(bool tracked)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database);
+        var caseId = await SeedCaseAsync(database, withSnapshot: true);
         var elsewhere = await SeedCaseAsync(database, sequence: 2);
         var request = await AssociatedEvidenceRequestAsync(database, caseId, ActorKind.Staff, 0, "picture"u8.ToArray());
         await using var content = request.Content;
@@ -153,7 +153,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     public async Task ConcurrentDirectAndRetainedFilingWriteOnceAndWhatsAppOmitsSilently(bool directFirst)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database);
+        var caseId = await SeedCaseAsync(database, withSnapshot: true);
         await using var scope = database.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
@@ -2103,23 +2103,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
     public async Task TheStoredPlanKeepsAPhotoLinksHoldBackOnTheCasesImages(bool defers)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database);
-        await using (var seed = await database.CreateContextAsync())
-        {
-            // Completing the images re-evaluates readiness from the Case's data.
-            seed.Add(new CaseDataSnapshotEntity
-            {
-                WorkId = caseId,
-                CompletenessPolicyKey = "case_completeness",
-                CompletenessPolicyVersion = 1,
-                CompletenessPolicySatisfied = false,
-                AcceptedAtUtc = DateTimeOffset.UtcNow
-            });
-            await seed.SaveChangesAsync();
-        }
+        var caseId = await SeedCaseAsync(database, withSnapshot: true);
         var request = await AssociatedEvidenceRequestAsync(
             database, caseId, ActorKind.SystemWorker, expectedCaseVersion: 0,
-            "photo link evidence"u8.ToArray());
+            "photo link evidence"u8.ToArray(), photograph: true);
         var receiptId = request.IntakeReceiptId!.Value;
         await using var scope = database.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
@@ -2132,11 +2119,13 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 HasSelectedPhotographs: true,
                 DefersCaseImageCompletion: defers),
             default);
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
+        var reservation = Assert.Single(preparation.Reservations!);
+        Assert.Equal(Guid.ParseExact(request.OccurrenceIdentity, "N"), reservation.Key);
         var filed = await new EfCaseArtifactCustody(
                 factory, new SuccessfulContentStore(), new MemoryArtifactStore(), TimeProvider.System)
-            .RetainAsync(request, default);
+            .RetainAsync(request with { ImageReservationId = reservation.Value }, default);
 
-        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
         Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, filed.Disposition);
         await using var db = await database.CreateContextAsync();
         var plan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(
@@ -3648,7 +3637,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// A Case with its origin receipt: a workflow Case in Not ready, or a
     /// Triage Case, which has a Triage row and no workflow.
     /// </summary>
-    private static async Task<Guid> SeedCaseAsync(LocalDbTestDatabase database, bool triage = false, int sequence = 1)
+    private static async Task<Guid> SeedCaseAsync(
+        LocalDbTestDatabase database, bool triage = false, int sequence = 1, bool withSnapshot = false)
     {
         await using var db = await database.CreateContextAsync();
         var seeded = await SeededPrincipals.QdosAsync(db);
@@ -3713,6 +3703,18 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 CreatedAtUtc = DateTimeOffset.UtcNow,
                 ConcurrencyToken = Guid.NewGuid()
             });
+        if (withSnapshot)
+        {
+            // Image completion re-evaluates readiness from the primary work.
+            db.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = caseId,
+                CompletenessPolicyKey = "case_completeness",
+                CompletenessPolicyVersion = 1,
+                CompletenessPolicySatisfied = false,
+                AcceptedAtUtc = DateTimeOffset.UtcNow
+            });
+        }
         await db.SaveChangesAsync();
         return caseId;
     }
@@ -3731,8 +3733,11 @@ public sealed class CaseArtifactCustodyRecoveryTests
         ActorKind associatedBy,
         long expectedCaseVersion,
         byte[] content,
-        bool planned = false)
+        bool planned = false,
+        bool photograph = false)
     {
+        var fileName = photograph ? "photo.jpg" : "evidence.txt";
+        var mediaType = photograph ? "image/jpeg" : "text/plain";
         var receiptId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         var hash = Convert.ToHexStringLower(SHA256.HashData(content));
@@ -3742,8 +3747,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 new IntakeReceiptEntity
                 {
                     Id = receiptId,
-                    SourceFileName = "evidence.eml",
-                    MediaType = "message/rfc822",
+                    SourceFileName = photograph ? fileName : "evidence.eml",
+                    MediaType = photograph ? mediaType : "message/rfc822",
                     SourceLength = content.Length,
                     SourceHash = hash,
                     SourceChannel = "manual_upload",
@@ -3763,8 +3768,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
                     Id = assetId,
                     IntakeReceiptId = receiptId,
                     SourceLabel = "uploaded evidence.eml",
-                    FileName = "evidence.txt",
-                    MediaType = "text/plain",
+                    FileName = fileName,
+                    MediaType = mediaType,
                     Kind = "source",
                     Disposition = "source",
                     ContentLength = content.Length,
@@ -3813,11 +3818,12 @@ public sealed class CaseArtifactCustodyRecoveryTests
             receiptId,
             assetId.ToString("N"),
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
-            "evidence.txt",
-            "text/plain",
+            fileName,
+            mediaType,
             content.LongLength,
             hash,
             new MemoryStream(content, writable: false),
+            SemanticRole: photograph ? DocumentSemanticRole.Image : DocumentSemanticRole.OriginalSource,
             Source: DocumentSource.Intake,
             ExpectedCaseVersion: expectedCaseVersion,
             IsAutomaticIntakeEvidencePromotion: true);

@@ -117,7 +117,10 @@ public sealed class ImageCaseCustodyIntegrationTests
             caseId, null, "later", "later", "later.png", "image/png", bytes.Length,
             Convert.ToHexStringLower(SHA256.HashData(bytes)), content, DocumentSemanticRole.Image, DocumentSource.StaffUpload), default);
         Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, added.Disposition);
-        var (next, members) = await RegisterPhotographsAsync(factory, client, services, ["later.png", "another.png"]);
+        // Keep the hand add in this group, but give it a genuinely new
+        // sibling. An exact repeat of the first group settles at Upload.
+        var (next, members) = await RegisterPhotographsAsync(
+            factory, client, services, ["later.png", "another.png"], [0, 2]);
         await processor.ExecuteAsync(await WorkIdAsync(services, next.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
         var merge = await LinkAndMergeAsync(services, next, members, caseId);
         await processor.ExecuteAsync(merge, default);
@@ -194,9 +197,14 @@ public sealed class ImageCaseCustodyIntegrationTests
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        // These are independent records. Reusing both hashes would
+        // automatically settle the next upload against the first Case.
+        var photograph = 0;
         foreach (var reference in new[] { "IMG26020", "IMG26021" })
         {
-            var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+            var (record, receipts) = await RegisterPhotographsAsync(
+                factory, client, services, ["overview.png", "close-up.png"], [photograph, photograph + 1]);
+            photograph += 2;
             await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
             var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], reference, imagesComplete: false);
             await FailWithUnansweredMovesAsync(services, await LinkAndMergeAsync(services, record, receipts, caseId));
@@ -261,7 +269,9 @@ public sealed class ImageCaseCustodyIntegrationTests
             CancellationToken.None,
             new EfQueuedCustodyProcessor.FailedImageMoveCursor(),
             batchBudget: TimeSpan.FromSeconds(5),
-            checkLimit: TimeSpan.FromMilliseconds(50));
+            // The limit covers the two SQL reads before the adapter can
+            // locate the first file as well as its deliberately stalled read.
+            checkLimit: TimeSpan.FromSeconds(1));
 
         var failure = Assert.Single(failures);
         Assert.Equal(workId, failure.WorkId);
@@ -288,9 +298,14 @@ public sealed class ImageCaseCustodyIntegrationTests
         var services = scope.ServiceProvider;
         var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        // These are independent records. Reusing both hashes would
+        // automatically settle the next upload against the first Case.
+        var photograph = 0;
         foreach (var reference in new[] { "IMG26023", "IMG26024", "IMG26025" })
         {
-            var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+            var (record, receipts) = await RegisterPhotographsAsync(
+                factory, client, services, ["overview.png", "close-up.png"], [photograph, photograph + 1]);
+            photograph += 2;
             await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
             var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], reference, imagesComplete: false);
             await FailWithUnansweredMovesAsync(services, await LinkAndMergeAsync(services, record, receipts, caseId));
@@ -313,10 +328,13 @@ public sealed class ImageCaseCustodyIntegrationTests
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var failures = new List<Guid>();
 
-        // Run 1 exhausts its batch budget on the always-timing-out merges before reaching the third.
+        // The check includes the SQL reads that precede the simulated
+        // stall. Two stalls must exhaust the batch before the third merge.
+        var batchBudget = TimeSpan.FromMilliseconds(1600);
+        var checkLimit = TimeSpan.FromSeconds(1);
         await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
             contexts, custody, now, 10, (id, _) => failures.Add(id), CancellationToken.None,
-            cursor, batchBudget: TimeSpan.FromMilliseconds(160), checkLimit: TimeSpan.FromMilliseconds(100));
+            cursor, batchBudget, checkLimit);
         Assert.DoesNotContain(failed[2].ImageIntakeId!.Value, checkedOrder);
         Assert.Equal(2, await db.Set<CaseImageFilingEntity>().AsNoTracking().CountAsync(row =>
             row.CaseId == failed[2].CaseId && row.OwnsHash && row.RequestFingerprint != null));
@@ -326,7 +344,7 @@ public sealed class ImageCaseCustodyIntegrationTests
         {
             await EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
                 contexts, custody, now, 10, (id, _) => failures.Add(id), CancellationToken.None,
-                cursor, batchBudget: TimeSpan.FromMilliseconds(160), checkLimit: TimeSpan.FromMilliseconds(100));
+                cursor, batchBudget, checkLimit);
         }
 
         Assert.Contains(failed[2].ImageIntakeId!.Value, checkedOrder);
@@ -340,8 +358,10 @@ public sealed class ImageCaseCustodyIntegrationTests
 
     internal static async Task FailWithUnansweredMovesAsync(IServiceProvider services, Guid workId)
     {
+        // Let the real adapter prove the destination first. A failure
+        // resolving the root would leave no move request to reconcile.
         var failing = ProcessorWith(services, new FailingCustody(
-            () => new InvalidDataException("Move replies lost.")));
+            () => new InvalidDataException("Move replies lost."), services.GetRequiredService<ICaseCustody>()));
         await Assert.ThrowsAsync<InvalidDataException>(() => failing.ExecuteAsync(workId, default));
     }
 
@@ -1171,9 +1191,9 @@ public sealed class ImageCaseCustodyIntegrationTests
     }
 
     /// <summary>
-    /// A member of staff's save that commits between the fold's read and its
-    /// save wins the version race. The fold reads the Case again and files on
-    /// the same attempt, one version after the editor's save.
+    /// A staff save commits while the files move. Force the first completion
+    /// to use the earlier version so SQL rejects it. The fold must read the
+    /// Case again and file on the same work attempt, one version after the save.
     /// </summary>
     [Fact]
     public async Task AFoldThatLosesTheVersionRaceToAStaffSaveRetriesAndFiles()
@@ -1199,15 +1219,23 @@ public sealed class ImageCaseCustodyIntegrationTests
                 .SingleAsync();
         }
 
-        var raced = new StaffSaveDuringTheFoldsCompletion(contextFactory, caseId);
+        var saves = 0;
+        var custody = new CustodyWithAnArrivingEditor(services.GetRequiredService<ICaseCustody>(), async () =>
+        {
+            await using var staff = await contextFactory.CreateDbContextAsync();
+            saves += await staff.CaseWorkflows.Where(row => row.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, row => row.Version + 1));
+        });
+        var raced = new StaleFirstFoldCompletion(contextFactory, caseId, versionBeforeTheFold);
         await new EfQueuedCustodyProcessor(
                 raced,
                 services.GetRequiredService<IExternalWorkStore>(),
-                services.GetRequiredService<ICaseCustody>(),
+                custody,
                 services.GetRequiredService<TimeProvider>())
             .ExecuteAsync(mergeWorkId, CancellationToken.None);
 
-        Assert.Equal(1, raced.Saves);
+        Assert.Equal(1, saves);
+        Assert.Equal(2, raced.Completions);
         await AssertTheFoldFiledOnItsFirstAttemptAsync(contextFactory, mergeWorkId, record.Id, caseId);
         await using var after = await contextFactory.CreateDbContextAsync();
         Assert.Equal(
@@ -2145,16 +2173,16 @@ public sealed class ImageCaseCustodyIntegrationTests
     }
 
     /// <summary>
-    /// The database, with a member of staff whose save of the Case commits,
-    /// once, after the fold's completion has read the Case and before it saves.
+    /// Completion now holds the workflow update lock before reading the
+    /// version. A second connection cannot commit from inside SavingChanges.
+    /// Give the first UPDATE the version from before the real staff save.
     /// </summary>
-    private sealed class StaffSaveDuringTheFoldsCompletion(
+    private sealed class StaleFirstFoldCompletion(
         IDbContextFactory<PegasusDbContext> inner,
-        Guid caseId) : IDbContextFactory<PegasusDbContext>
+        Guid caseId,
+        long earlierVersion) : IDbContextFactory<PegasusDbContext>
     {
-        private int saves;
-
-        public int Saves => saves;
+        public int Completions { get; private set; }
 
         public PegasusDbContext CreateDbContext()
         {
@@ -2164,12 +2192,15 @@ public sealed class ImageCaseCustodyIntegrationTests
                 if (context.ChangeTracker.Entries<ExternalWorkItemEntity>().Any(entry =>
                         entry.State == EntityState.Modified
                         && entry.Entity.Kind == ExternalWorkKinds.MergeImageCaseCustody
-                        && entry.Entity.State == "completed")
-                    && Interlocked.Exchange(ref saves, 1) == 0)
+                        && entry.Entity.State == "completed"))
                 {
-                    using var staff = inner.CreateDbContext();
-                    staff.Database.ExecuteSqlInterpolated(
-                        $"UPDATE CaseWorkflows SET Version = Version + 1 WHERE CaseId = {caseId}");
+                    Completions++;
+                    if (Completions == 1)
+                    {
+                        var workflow = context.ChangeTracker.Entries<CaseWorkflowEntity>()
+                            .Single(entry => entry.Entity.CaseId == caseId);
+                        workflow.Property(row => row.Version).OriginalValue = earlierVersion;
+                    }
                 }
             };
             return context;
@@ -2303,14 +2334,15 @@ public sealed class ImageCaseCustodyIntegrationTests
         Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         HttpClient client,
         IServiceProvider services,
-        IReadOnlyList<string> fileNames)
+        IReadOnlyList<string> fileNames,
+        IReadOnlyList<int>? photographIndices = null)
     {
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var upload = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form.AntiforgeryToken,
             form.ExternalReceiptToken,
-            [.. fileNames.Select((name, index) => (name, "image/png", Photograph(index)))]);
+            [.. fileNames.Select((name, index) => (name, "image/png", Photograph(photographIndices?[index] ?? index)))]);
         var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
         var group = await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId);
         var memberReceiptIds = new List<Guid>();
@@ -2570,8 +2602,13 @@ public sealed class ImageCaseCustodyIntegrationTests
     /// One failing ICaseCustody fake; the constructed exception decides the
     /// persisted failure taxonomy under test.
     /// </summary>
-    private sealed class FailingCustody(Func<Exception> failure) : ICaseCustody
+    private sealed class FailingCustody(Func<Exception> failure, ICaseCustody? roots = null) : ICaseCustody
     {
+        public Task<CaseCustodyRoot> GetExistingCaseRootAsync(
+            Guid caseId, string caseReference, string remoteId, CancellationToken cancellationToken) =>
+            roots?.GetExistingCaseRootAsync(caseId, caseReference, remoteId, cancellationToken)
+                ?? Task.FromException<CaseCustodyRoot>(failure());
+
         public Task MergeImageCaseContentsAsync(CaseCustodyRoot imageRoot, CaseCustodyRoot caseRoot,
             string operationKey, ImageCaseFold files, CustodyEffectLeaseGuard leaseGuard, CancellationToken cancellationToken)
         {

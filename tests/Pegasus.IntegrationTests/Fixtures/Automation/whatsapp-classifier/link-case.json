@@ -13,5 +13,6 @@
       "messageId": "<guid:2>",
       "outcome": "linked"
     }
-  ]
+  ],
+  "imageAlreadyHeld": false
 }
