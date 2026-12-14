@@ -2046,8 +2046,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await using var after = await harness.Factory.CreateDbContextAsync();
         var read = await after.CaseDataSnapshots.AsNoTracking().SingleAsync(item => item.WorkId == harness.CaseId);
         Assert.Equal(recorded, read.CompletenessPolicySatisfied);
-        Assert.Equal(
-            recorded ? WorkflowProfile.PolicyKeyOf(WorkflowProfile.DefaultId) : "before", read.CompletenessPolicyKey);
+        var profileId = await after.Cases.Where(item => item.Id == harness.CaseId)
+            .Select(item => item.Principal.WorkflowProfileId).SingleAsync();
+        Assert.Equal(recorded ? WorkflowProfile.PolicyKeyOf(profileId) : "before", read.CompletenessPolicyKey);
     }
 
     [Fact]

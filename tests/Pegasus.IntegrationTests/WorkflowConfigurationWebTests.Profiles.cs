@@ -5,7 +5,7 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// Required before Review on Administration › Workflow configuration: a row
+/// Workflow profiles on Administration › Workflow configuration: a row
 /// for each workflow profile, its nine switches, its Principals and its own
 /// Save, and a last row that adds one.
 /// </summary>
@@ -27,12 +27,16 @@ public sealed partial class WorkflowConfigurationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
 
+        Assert.Contains(">Workflow profiles</h2>", html, StringComparison.Ordinal);
+        Assert.Contains(">Required before Review</th>", html, StringComparison.Ordinal);
+        Assert.Contains(">Create audit prompt</th>", html, StringComparison.Ordinal);
         var standing = ProfileRowHtml(html, DefaultKey);
         Assert.Contains("<span>Default</span>", standing, StringComparison.Ordinal);
         Assert.DoesNotContain("type=\"text\"", standing, StringComparison.Ordinal);
         Assert.DoesNotContain("handler=RemoveProfile", standing, StringComparison.Ordinal);
         Assert.Equal(ProfileSwitchNames, TickedOf(standing));
-        var principals = await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM Principals;");
+        var principals = await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM Principals WHERE WorkflowProfileId = '{DefaultKey}';");
         Assert.Matches($"<td data-profile-principals>{principals}</td>", standing);
 
         // Neither a renamed nor a removed Default is the page's post.
@@ -62,6 +66,8 @@ public sealed partial class WorkflowConfigurationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
         var defaults = ProfileFields(ProfileRowHtml(html, DefaultKey), html, "Requires.VehicleMileage");
+        Assert.Equal("never", defaults["createAuditPrompt"]);
+        defaults["createAuditPrompt"] = "on_total_loss";
         using (var saved = await PostProfileAsync(client, "SaveProfile", defaults))
         {
             Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
@@ -75,6 +81,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
         // Every switch off is a profile like any other.
         var added = ProfileFields(empty, html, ProfileSwitchNames);
+        Assert.Equal("on_total_loss", added["createAuditPrompt"]);
         added["profileName"] = "  Images by link  ";
         var key = added["profileId"];
         using (var saved = await PostProfileAsync(client, "SaveProfile", added))
@@ -90,6 +97,8 @@ public sealed partial class WorkflowConfigurationWebTests
         Assert.Contains("handler=RemoveProfile", row, StringComparison.Ordinal);
 
         var changed = ProfileFields(row, html);
+        Assert.Equal("on_total_loss", changed["createAuditPrompt"]);
+        changed["createAuditPrompt"] = "always";
         changed["profileName"] = "Images wanted";
         changed["Requires.Images"] = "true";
         using (var saved = await PostProfileAsync(client, "SaveProfile", changed))
@@ -101,6 +110,7 @@ public sealed partial class WorkflowConfigurationWebTests
         html = await GetPageAsync(client);
         row = ProfileRowHtml(html, key);
         Assert.Equal("Requires.Images", Assert.Single(TickedOf(row)));
+        Assert.Equal("always", ProfileFields(row, html)["createAuditPrompt"]);
 
         using (var removed = await PostProfileAsync(client, "RemoveProfile", ProfileFields(row, html)))
         {
@@ -121,6 +131,7 @@ public sealed partial class WorkflowConfigurationWebTests
         var html = await GetPageAsync(client);
         var fields = ProfileFields(ProfileRowHtml(html, "new"), html, "Requires.ClaimNumber");
         fields["profileName"] = name;
+        fields["createAuditPrompt"] = "always";
 
         using var refused = await PostProfileAsync(client, "SaveProfile", fields);
 
@@ -131,7 +142,8 @@ public sealed partial class WorkflowConfigurationWebTests
         Assert.Contains($"value=\"{name}\"", row, StringComparison.Ordinal);
         Assert.Contains("aria-invalid=\"true\"", row, StringComparison.Ordinal);
         Assert.Equal(ProfileSwitchNames.Where(item => item != "Requires.ClaimNumber"), TickedOf(row));
-        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WorkflowProfiles;"));
+        Assert.Equal("always", ProfileFields(row, page)["createAuditPrompt"]);
+        Assert.Equal(3, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WorkflowProfiles;"));
     }
 
     /// <summary>
@@ -149,6 +161,7 @@ public sealed partial class WorkflowConfigurationWebTests
         foreach (var (name, posted) in new (string, string?)[]
         {
             ("Requires.Images", null), ("Requires.Images", ""), ("Requires.Images", "perhaps"),
+            ("createAuditPrompt", null), ("createAuditPrompt", ""), ("createAuditPrompt", "sometimes"),
             ("profileVersion", null), ("profileVersion", ""), ("profileVersion", "first")
         })
         {
@@ -234,7 +247,8 @@ public sealed partial class WorkflowConfigurationWebTests
         var ticked = TickedOf(save).Except(off).ToHashSet(StringComparer.Ordinal);
         var fields = new Dictionary<string, string>
         {
-            ["__RequestVerificationToken"] = Field(html, "__RequestVerificationToken")
+            ["__RequestVerificationToken"] = Field(html, "__RequestVerificationToken"),
+            ["createAuditPrompt"] = Regex.Match(save, "<option value=\"([^\"]+)\" selected").Groups[1].Value
         };
         foreach (var name in new[] { "profileId", "profileVersion", "profileOperationKey", "profileName" })
         {

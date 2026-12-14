@@ -1243,7 +1243,7 @@ public sealed class CustodyOutboxIntegrationTests
         await using (var context = await services
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
         {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile =>
             {
                 WorkflowProfileTestData.AskForNothing(profile);
                 profile.RequireImages = true;
@@ -1558,7 +1558,7 @@ public sealed class CustodyOutboxIntegrationTests
     {
         await using var context = await services
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-        await WorkflowProfileTestData.ChangeDefaultAsync(context, change);
+        await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, change);
     }
 
     /// <summary>Fails the Case's first filing at the provider, or by giving its message up as poison.</summary>

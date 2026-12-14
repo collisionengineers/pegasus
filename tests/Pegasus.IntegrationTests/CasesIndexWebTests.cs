@@ -1071,7 +1071,7 @@ public sealed class CasesIndexWebTests
                         || item.FieldName == CaseDataFieldNames.VehicleMileageUnit))
                 .ToListAsync());
             await context.SaveChangesAsync();
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile =>
             {
                 profile.RequireClaimantName = false;
                 profile.RequireClaimNumber = false;
@@ -1158,7 +1158,7 @@ public sealed class CasesIndexWebTests
             factory, client, "QD21 CFG", "QUICK-DETAIL-03", CaseLifecycleState.NotReady);
         await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
         {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireImages = false);
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile => profile.RequireImages = false);
         }
         var step = Pegasus.Web.Presentation.OperatorLabels.CaseStage(CaseLifecycleState.NotReady);
 

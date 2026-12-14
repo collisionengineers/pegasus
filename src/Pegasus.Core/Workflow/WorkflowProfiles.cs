@@ -41,7 +41,8 @@ public sealed record WorkflowProfile(
     Guid Id,
     string Name,
     WorkflowProfileRequirements Requires,
-    int Version)
+    int Version,
+    CreateAuditPrompt Prompt = CreateAuditPrompt.Never)
 {
     public const int MaximumNameLength = 100;
 
@@ -78,7 +79,7 @@ public sealed record WorkflowProfileRequirements
 /// Creates or updates one profile. <see cref="ExpectedVersion"/> 0 creates the
 /// profile the caller has already minted an identity for, which is what makes
 /// a repeated create idempotent; any other value updates the profile at
-/// exactly that version. All nine switches are stated every time.
+/// exactly that version. Each save states the nine switches and the prompt.
 /// </summary>
 public sealed record SaveWorkflowProfileRequest(
     Guid ProfileId,
@@ -86,7 +87,8 @@ public sealed record SaveWorkflowProfileRequest(
     WorkflowProfileRequirements Requires,
     int ExpectedVersion,
     ActionActor Actor,
-    string OperationKey);
+    string OperationKey,
+    CreateAuditPrompt Prompt = CreateAuditPrompt.Never);
 
 /// <summary>Removes one profile that no Principal uses.</summary>
 public sealed record RemoveWorkflowProfileRequest(
@@ -159,6 +161,11 @@ public sealed class SaveWorkflowProfile(IWorkflowProfileStore store)
             throw new ArgumentException(
                 "A workflow profile identity and expected version are required.",
                 nameof(request));
+        }
+
+        if (!Enum.IsDefined(request.Prompt))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request));
         }
 
         var name = request.Name?.Trim() ?? string.Empty;

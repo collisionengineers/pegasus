@@ -60,10 +60,12 @@
 /* Every workflow profile a row and every item a column: the headings wrap so that a row ends in view. */
 .profile-table th { white-space: normal; text-transform: none; letter-spacing: 0; vertical-align: bottom; padding: 6px; }
 .profile-table td { padding: 6px; }
-.profile-table .profile-tick { text-align: center; }
+.profile-table .profile-group { text-align: center; border-bottom: 1px solid var(--line); }
+.profile-table .profile-audit select { width: 118px; min-width: 0; }
+.profile-table .profile-tick { text-align: center; padding-left: 3px; padding-right: 3px; }
 .profile-table .profile-tick input { width: 15px; height: 15px; min-width: 0; min-height: 0; padding: 0; accent-color: var(--red); }
-.profile-table .profile-name { width: 150px; }
-.profile-table .profile-name input { width: 100%; min-width: 130px; }
+.profile-table .profile-name { width: 126px; }
+.profile-table .profile-name input { width: 100%; min-width: 112px; }
 .profile-table input[aria-invalid="true"] { border-color: var(--danger); }
 .profile-table .preset-actions { width: 1%; white-space: nowrap; }
 .profile-table .row-actions form { margin: 0; }

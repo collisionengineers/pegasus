@@ -21,18 +21,22 @@
             @* Every workflow profile a row, every item a column, each row with its
                own Save; the last row adds one (v67 C1, D1, E). *@
             <section class="panel workflow-panels__wide" aria-labelledby="workflow-review-title">
-                <div class="panel-head"><h2 id="workflow-review-title">@Labels.RequiredBeforeReview</h2></div>
+                <div class="panel-head"><h2 id="workflow-review-title">@Labels.Profiles</h2></div>
                 <div class="table-wrap no-border"><table class="table table--compact profile-table" data-workflow-profiles>
-                    <caption class="sr-only">@Labels.RequiredBeforeReview</caption>
+                    <caption class="sr-only">@Labels.Profiles</caption>
                     <thead>
                         <tr>
-                            <th scope="col">@Labels.Profile</th>
+                            <th scope="col" rowspan="2">@Labels.Profile</th>
+                            <th scope="colgroup" colspan="@Pegasus.Web.Pages.Administration.ConfigurationModel.ProfileSwitches.Count" class="profile-group">@Labels.RequiredBeforeReview</th>
+                            <th scope="col" rowspan="2" class="profile-audit">@Labels.CreateAuditPrompt</th>
+                            <th scope="col" rowspan="2">@Labels.Principals</th>
+                            <th scope="col" rowspan="2" class="preset-actions"><span class="sr-only">@Labels.Actions</span></th>
+                        </tr>
+                        <tr>
                             @foreach (var item in Pegasus.Web.Pages.Administration.ConfigurationModel.ProfileSwitches)
                             {
                                 <th scope="col" class="profile-tick">@item.Label</th>
                             }
-                            <th scope="col">@Labels.Principals</th>
-                            <th scope="col" class="preset-actions"><span class="sr-only">@Labels.Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -61,6 +65,13 @@
                                     <input type="hidden" name="@item.Field" form="@saveFormId" value="false" />
                                 </td>
                             }
+                            <td class="profile-audit">
+                                <select name="createAuditPrompt" form="@saveFormId" aria-label="@($"{rowName}: {Labels.CreateAuditPrompt}")">
+                                    <option value="@CreateAuditPrompts.Always" selected="@(row.Profile.Prompt == CreateAuditPrompt.Always)">@Labels.Always</option>
+                                    <option value="@CreateAuditPrompts.OnTotalLoss" selected="@(row.Profile.Prompt == CreateAuditPrompt.OnTotalLoss)">@Labels.OnTotalLoss</option>
+                                    <option value="@CreateAuditPrompts.Never" selected="@(row.Profile.Prompt == CreateAuditPrompt.Never)">@Labels.Never</option>
+                                </select>
+                            </td>
                             <td data-profile-principals>@(row.IsNew ? string.Empty : row.Principals.ToString(System.Globalization.CultureInfo.InvariantCulture))</td>
                             <td class="preset-actions">
                                 <div class="row-actions">

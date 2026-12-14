@@ -52,13 +52,13 @@ public sealed class CaseDataCompletenessPersistenceTests
     [Fact]
     public async Task ASaveIsDecidedByTheProfileThePrincipalUsesNow()
     {
-        // Created Not ready for its mileage, under the Default's first version.
+        // Created Not ready for its mileage, under the first version of its profile.
         await using var harness = await CaseDataHarness.CreateAsync(mileage: null);
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal((1, false), await DecidedByAsync());
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile =>
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile =>
             {
                 profile.RequireImages = false;
                 profile.RequireVehicleMileage = false;
@@ -88,7 +88,9 @@ public sealed class CaseDataCompletenessPersistenceTests
             await using var context = await harness.Factory.CreateDbContextAsync();
             var snapshot = await context.CaseDataSnapshots.AsNoTracking()
                 .SingleAsync(item => item.WorkId == harness.CaseId);
-            Assert.Equal(WorkflowProfile.PolicyKeyOf(WorkflowProfile.DefaultId), snapshot.CompletenessPolicyKey);
+            var profileId = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.Principal.WorkflowProfileId).SingleAsync();
+            Assert.Equal(WorkflowProfile.PolicyKeyOf(profileId), snapshot.CompletenessPolicyKey);
             return (snapshot.CompletenessPolicyVersion, snapshot.CompletenessPolicySatisfied);
         }
     }
@@ -102,13 +104,13 @@ public sealed class CaseDataCompletenessPersistenceTests
     {
         await using var harness = await CaseDataHarness.CreateAsync(
             mileage: null,
-            beforeAcceptance: (context, _) => WorkflowProfileTestData.ChangeDefaultAsync(
+            beforeAcceptance: (context, _) => WorkflowProfileTestData.ChangeStartingProfilesAsync(
                 context, profile => profile.RequireVehicleMileage = false));
         var initial = await harness.GetRequiredDataAsync();
         Assert.Equal(CaseLifecycleState.Review, initial.State);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireVehicleMileage = true);
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile => profile.RequireVehicleMileage = true);
         }
 
         var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "edit-tighter-profile");

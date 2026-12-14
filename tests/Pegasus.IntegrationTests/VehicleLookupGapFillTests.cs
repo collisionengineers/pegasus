@@ -2232,7 +2232,7 @@ public sealed class VehicleLookupGapFillTests
         var caseId = await SeedCaseAsync(database);
         await using (var context = await database.CreateContextAsync())
         {
-            await WorkflowProfileTestData.ChangeDefaultAsync(context, profile => profile.RequireVehicleMileage = false);
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, profile => profile.RequireVehicleMileage = false);
             context.CaseDueWork.Add(new()
             {
                 CaseId = caseId,

@@ -66,6 +66,11 @@ public static partial class OperatorLabels
     /// </summary>
     public static class WorkflowConfiguration
     {
+        public const string Profiles = "Workflow profiles";
+        public const string CreateAuditPrompt = "Create audit prompt";
+        public const string Always = "Always";
+        public const string OnTotalLoss = "On Total loss";
+        public const string Never = "Never";
         public const string RequiredBeforeReview = "Required before Review";
         public const string CasePo = "Case/PO";
         public const string ChasingAndDueTargets = "Chasing and due targets";

@@ -15,7 +15,7 @@ public sealed partial class WorkflowConfigurationWebTests
     private const string Route = "/Administration/Configuration";
 
     private static readonly string[] WorkflowPanelHeadings =
-        ["Required before Review", "Case/PO", "Chasing and due targets", "Labour-rate cards"];
+        ["Workflow profiles", "Case/PO", "Chasing and due targets", "Labour-rate cards"];
 
     private static readonly string[] WorkflowPanelHandlers = ["SaveProfile", "SaveReference", "SaveTargets", "SaveCards"];
 
@@ -33,7 +33,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
     /// <summary>
     /// One panel per concern, each with its own Save (v50 A to E):
-    /// Required before Review, Case/PO, Chasing and due targets and the
+    /// Workflow profiles, Case/PO, Chasing and due targets and the
     /// labour-rate cards. The day boxes carry "days" after them rather than in
     /// their labels, and Send a photo link's settings are not on this page.
     /// </summary>

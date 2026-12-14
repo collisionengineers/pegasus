@@ -18,7 +18,7 @@ namespace Pegasus.Web.Pages.Administration;
 /// them and saves under the version the page was drawn with, so a save made
 /// after another Administrator's is still refused. Send a photo link's
 /// settings are on Administration › Photo links and are kept as stored.
-/// Required before Review is the table of workflow profiles: each row is a
+/// Workflow profiles lists the requirements and prompt. Each row is a
 /// record of its own, saved under its own version.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
@@ -85,11 +85,12 @@ public sealed class ConfigurationModel(
         postedProfile is { IsNew: true } added && Profiles.All(use => use.Profile.Id != added.Profile.Id)
             ? added
             : new(
-                new(
-                    Guid.NewGuid(),
-                    string.Empty,
-                    Profiles.Single(use => use.Profile.Id == WorkflowProfile.DefaultId).Profile.Requires,
-                    Version: 0),
+                Profiles.Single(use => use.Profile.Id == WorkflowProfile.DefaultId).Profile with
+                {
+                    Id = Guid.NewGuid(),
+                    Name = string.Empty,
+                    Version = 0
+                },
                 Principals: 0,
                 NewOperationKey())
     ];
@@ -182,6 +183,7 @@ public sealed class ConfigurationModel(
         string? profileName,
         int? profileVersion,
         string? profileOperationKey,
+        string? createAuditPrompt,
         [FromForm(Name = "Requires")] WorkflowProfileRequirements requires,
         CancellationToken cancellationToken)
     {
@@ -190,6 +192,8 @@ public sealed class ConfigurationModel(
         if (profileId == Guid.Empty
             || profileVersion is not >= 0
             || !IsOperationKeyValid(profileOperationKey)
+            || createAuditPrompt is not (CreateAuditPrompts.Never or CreateAuditPrompts.Always or CreateAuditPrompts.OnTotalLoss)
+            || Request.Form[nameof(createAuditPrompt)].Count != 1
             || profileName?.Trim().Length > WorkflowProfile.MaximumNameLength
             || ProfileSwitches.Any(item => !Request.Form.ContainsKey(item.Field)
                 || ModelState.GetFieldValidationState(item.Field) == ModelValidationState.Invalid))
@@ -198,13 +202,14 @@ public sealed class ConfigurationModel(
         }
 
         var version = profileVersion.Value;
+        var prompt = CreateAuditPrompts.Parse(createAuditPrompt);
 
         return ChangeProfilesAsync(
             actor => saveWorkflowProfile.ExecuteAsync(
-                new(profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!),
+                new(profileId, profileName ?? string.Empty, requires, version, actor, profileOperationKey!, prompt),
                 cancellationToken),
             error => postedProfile = new(
-                new(profileId, profileName ?? string.Empty, requires, version),
+                new(profileId, profileName ?? string.Empty, requires, version, prompt),
                 Principals: 0,
                 error == WorkflowProfileError.OperationConflict ? NewOperationKey() : profileOperationKey!,
                 NameRefused: error is WorkflowProfileError.NameMissing or WorkflowProfileError.DuplicateName),

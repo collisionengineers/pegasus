@@ -67,14 +67,16 @@ owns the rule.
 
 ### Workflow profile
 
-- What a Principal's Cases need to reach Review is its workflow profile,
-  chosen first in the contact's Cases section and saved by Save contact. The
+- A Principal's workflow profile sets its requirements before Review and
+  when Next action offers Create audit on an Inspection. Staff choose it
+  first in the contact's Cases section and save it with Save contact. The
   profiles themselves are set on Workflow configuration
   ([administration](administration.md#workflow-configuration)).
 - A new Principal starts on the Default profile; a successor code takes its
   predecessor's.
 - Unlike the settings below it is read live: a change reaches the Cases
-  already waiting at Not ready, and moves none back.
+  already waiting at Not ready, and moves none back. An open Inspection uses
+  the current prompt the next time staff see Next action.
 
 ### Inspection mode
 

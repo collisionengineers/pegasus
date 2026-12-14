@@ -2023,7 +2023,7 @@ public sealed class AutomationCaseLifecycleIngressTests
             await using var db = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
             (await db.Cases.SingleAsync(row => row.Id == caseId)).ImagesComplete = false;
-            await WorkflowProfileTestData.ChangeDefaultAsync(db, profile => profile.RequireImages = false);
+            await WorkflowProfileTestData.ChangeStartingProfilesAsync(db, profile => profile.RequireImages = false);
         }
 
         // Nothing moves before the garage's estimate is filed. It is filed

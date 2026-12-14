@@ -43,7 +43,7 @@ public sealed class WorkerReadinessSweepTests
         await ChangeAsync(factory, unstored, (_, snapshot) => snapshot.Work.Case.CustodyState = "failed");
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
 
-        await ChangeDefaultAsync(factory, profile => profile.RequireImages = false);
+        await ChangeStartingProfilesAsync(factory, profile => profile.RequireImages = false);
 
         // Only the one that may move takes a place in a page.
         Assert.Equal([held], await RelaxedCandidatesAsync(factory));
@@ -88,7 +88,7 @@ public sealed class WorkerReadinessSweepTests
                 $"UPDATE Cases SET PrincipalId = {principalId} WHERE Id = {cases[0]}");
         }
 
-        await ChangeDefaultAsync(factory, profile => profile.RequireImages = false);
+        await ChangeStartingProfilesAsync(factory, profile => profile.RequireImages = false);
         Assert.Equal(1, await MoveOnRelaxedAsync(factory));
         Assert.Equal([cases[1]], await InReviewAsync(factory, cases));
 
@@ -114,11 +114,11 @@ public sealed class WorkerReadinessSweepTests
         var selection = new AfterSelection();
         using var factory = CreateFactory(selection);
         var cases = await SeedWaitingCasesAsync(factory, 1);
-        await ChangeDefaultAsync(factory, profile => profile.RequireImages = false);
+        await ChangeStartingProfilesAsync(factory, profile => profile.RequireImages = false);
         selection.Act = () => opened
             ? ChangeAsync(factory, cases[0], (workflow, _) =>
                 workflow.EditLeaseExpiresAtUtc = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(5))
-            : ChangeDefaultAsync(factory, profile => profile.RequireImages = true);
+            : ChangeStartingProfilesAsync(factory, profile => profile.RequireImages = true);
 
         Assert.Equal(0, await MoveOnRelaxedAsync(factory));
 
@@ -172,7 +172,7 @@ public sealed class WorkerReadinessSweepTests
         Assert.Equal(0, await ReconcileGaragesAsync(factory));
         Assert.Equal([complete], await InReviewAsync(factory, cases));
 
-        await ChangeDefaultAsync(factory, profile => profile.RequireVehicleMileage = false);
+        await ChangeStartingProfilesAsync(factory, profile => profile.RequireVehicleMileage = false);
         Assert.Empty(await GarageCandidatesAsync(factory));
         Assert.Equal([shortOfMileage], await RelaxedCandidatesAsync(factory));
         Assert.Equal(0, await ReconcileGaragesAsync(factory));
@@ -249,11 +249,11 @@ public sealed class WorkerReadinessSweepTests
         await context.SaveChangesAsync();
     }
 
-    private static async Task ChangeDefaultAsync(
+    private static async Task ChangeStartingProfilesAsync(
         IntakeWebApplicationFactory factory, Action<WorkflowProfileEntity> change)
     {
         await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
-        await WorkflowProfileTestData.ChangeDefaultAsync(context, change);
+        await WorkflowProfileTestData.ChangeStartingProfilesAsync(context, change);
     }
 
     private static async Task<Guid[]> InReviewAsync(IntakeWebApplicationFactory factory, Guid[] cases)
