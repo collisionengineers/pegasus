@@ -2,16 +2,20 @@ using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Operations;
 
-public enum ClassifierSweepStartResult { Requested, Completed, Busy, Failed }
+public enum ClassifierSweepStartResult { Requested, AlreadyRequested, Failed }
 
 public interface IClassifierSweepStarter
 {
     bool IsConfigured { get; }
-    Task<ClassifierSweepStartResult> StartAsync(CancellationToken cancellationToken);
-    void RecordAttempt(string actor, ClassifierSweepStartResult result);
+    Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken);
 }
 
-public sealed class StartClassifierSweep(IClassifierSweepStarter starter)
+public interface IClassifierSweepLog
+{
+    void Requested(string actor, ClassifierSweepStartResult result);
+}
+
+public sealed class StartClassifierSweep(IClassifierSweepStarter starter, IClassifierSweepLog log, TimeProvider clock)
 {
     public bool IsConfigured => starter.IsConfigured;
 
@@ -19,8 +23,8 @@ public sealed class StartClassifierSweep(IClassifierSweepStarter starter)
     {
         ArgumentNullException.ThrowIfNull(actor);
         StaffAuthorization.Require(actor, StaffAccessRight.ManageStaffAccounts);
-        var result = await starter.StartAsync(cancellationToken);
-        starter.RecordAttempt(actor.SubjectId, result);
+        var result = await starter.StartAsync(actor.SubjectId, clock.GetUtcNow(), cancellationToken);
+        log.Requested(actor.SubjectId, result);
         return result;
     }
 }

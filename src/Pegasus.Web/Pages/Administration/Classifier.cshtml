@@ -27,7 +27,7 @@
         }
         @if (Model.CanStartSweep)
         {
-            <form method="post" asp-page-handler="StartSweep"><button class="btn" type="submit">@OperatorLabels.ClassifierRuns.StartSweep</button></form>
+            <form method="post" asp-page-handler="StartSweep" asp-route-From="@Model.From" asp-route-To="@Model.To" asp-route-Outcome="@Model.Outcome" asp-route-Acted="@Model.Acted" asp-route-Environment="@Model.Environment" asp-route-Sort="@Model.Sort" asp-route-pageNumber="@Model.CurrentPage"><button class="btn" type="submit">@OperatorLabels.ClassifierRuns.StartSweep</button></form>
         }
         @if (Model.DetailMessage is { } detailMessage)
         {

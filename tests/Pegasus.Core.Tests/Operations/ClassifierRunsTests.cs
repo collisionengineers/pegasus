@@ -17,23 +17,23 @@ public sealed class ClassifierRunsTests
     public async Task OnlyAnAdministratorCanStartASweepAndTheAttemptNamesTheActor()
     {
         var starter = new SweepStarter();
-        var useCase = new StartClassifierSweep(starter);
+        var useCase = new StartClassifierSweep(starter, starter, TimeProvider.System);
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         await Assert.ThrowsAsync<StaffAuthorizationException>(() => useCase.ExecuteAsync(staff, CancellationToken.None));
         Assert.Null(starter.Actor);
         var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
-        Assert.Equal(ClassifierSweepStartResult.Busy, await useCase.ExecuteAsync(administrator, CancellationToken.None));
+        Assert.Equal(ClassifierSweepStartResult.AlreadyRequested, await useCase.ExecuteAsync(administrator, CancellationToken.None));
         Assert.Equal(administrator.SubjectId, starter.Actor);
-        Assert.Equal(ClassifierSweepStartResult.Busy, starter.Result);
+        Assert.Equal(ClassifierSweepStartResult.AlreadyRequested, starter.Result);
     }
 
-    private sealed class SweepStarter : IClassifierSweepStarter
+    private sealed class SweepStarter : IClassifierSweepStarter, IClassifierSweepLog
     {
         public bool IsConfigured => true;
         public string? Actor { get; private set; }
         public ClassifierSweepStartResult Result { get; private set; }
-        public Task<ClassifierSweepStartResult> StartAsync(CancellationToken cancellationToken) => Task.FromResult(ClassifierSweepStartResult.Busy);
-        public void RecordAttempt(string actor, ClassifierSweepStartResult result) { Actor = actor; Result = result; }
+        public Task<ClassifierSweepStartResult> StartAsync(string actor, DateTimeOffset requestedAt, CancellationToken cancellationToken) => Task.FromResult(ClassifierSweepStartResult.AlreadyRequested);
+        public void Requested(string actor, ClassifierSweepStartResult result) { Actor = actor; Result = result; }
     }
 
     private static readonly DateTimeOffset Now = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);

@@ -95,7 +95,6 @@ export async function collectBatch(
   config: Pick<ClassifierConfig, "scanPages" | "batch">,
   pegasus: Pick<PegasusMail, "list" | "get" | "linkDestinations">,
   reviewed: ReviewedStore,
-  checkLease?: () => void,
 ): Promise<CollectedBatch> {
   const batch = new Map<string, Candidate>();
   let candidatesListed = 0;
@@ -107,7 +106,6 @@ export async function collectBatch(
       awaitingDecisionCount = listed.awaitingDecisionCount ?? 0;
     }
     for (const summary of listed.items) {
-      checkLease?.();
       if (!isCandidate(summary)) {
         continue;
       }
@@ -221,7 +219,6 @@ export async function runAgent(
   server: ReturnType<typeof createClassifierServer>,
   batchSize: number,
   log: Logger,
-  leaseSignal?: AbortSignal,
 ): Promise<AgentResult> {
   // The subprocess gets only what it needs to run: no Azure identity
   // endpoint, storage settings or Pegasus secret.
@@ -237,9 +234,6 @@ export async function runAgent(
   // End the run cleanly before the Functions host's 14-minute limit.
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), RunTimeLimitMs);
-  const abortForLease = () => abortController.abort();
-  leaseSignal?.addEventListener("abort", abortForLease, { once: true });
-  if (leaseSignal?.aborted) abortForLease();
   const result: AgentResult = { outcome: "no result", completed: false, costUsd: 0, turns: 0, summary: undefined };
   try {
     for await (const message of query({
@@ -284,13 +278,11 @@ export async function runAgent(
     }
   } finally {
     clearTimeout(timer);
-    leaseSignal?.removeEventListener("abort", abortForLease);
   }
   return result;
 }
 
-export async function runClassifier(log: Logger, lease?: { signal: AbortSignal; check(): void }): Promise<RunSummary> {
-  lease?.check();
+export async function runClassifier(log: Logger): Promise<RunSummary> {
   const config = readConfig();
   const reviewed: ReviewedStore = config.dryRun
     ? new MemoryReviewedStore()
@@ -320,7 +312,7 @@ export async function runClassifier(log: Logger, lease?: { signal: AbortSignal; 
       log);
     await recorder.open();
     try {
-      return await sweep(config, pegasus, reviewed, recorder, log, lease);
+      return await sweep(config, pegasus, reviewed, recorder, log);
     } catch (error) {
       await recorder.close(failedRun(error));
       throw error;
@@ -337,9 +329,8 @@ async function sweep(
   reviewed: ReviewedStore,
   recorder: RunRecorder,
   log: Logger,
-  lease?: { signal: AbortSignal; check(): void },
 ): Promise<RunSummary> {
-  const collected = await collectBatch(config, pegasus, reviewed, lease?.check);
+  const collected = await collectBatch(config, pegasus, reviewed);
   const { batch } = collected;
   const hidden = await checkHidden(collected, reviewed, log);
   const seen = { awaitingDecision: collected.awaitingDecisionCount, candidatesHidden: hidden.hidden, hiddenRuns: hidden.ticks };
@@ -353,10 +344,8 @@ async function sweep(
   log("eligible", { count: batch.size, dryRun: config.dryRun });
 
   const outcomes = newOutcomes();
-  lease?.check();
-  const server = createClassifierServer({ pegasus, batch, outcomes, dryRun: config.dryRun, log, checkLease: lease?.check });
-  const result = await runAgent(config, server, batch.size, log, lease?.signal);
-  lease?.check();
+  const server = createClassifierServer({ pegasus, batch, outcomes, dryRun: config.dryRun, log });
+  const result = await runAgent(config, server, batch.size, log);
   let { outcome } = result;
 
   // A completed run that decided nothing, with eligible mail and no refused

@@ -147,9 +147,9 @@ Assert-Text $classifierAppResource "minTlsVersion:\s*'1\.2'" 'The classifier Fun
 Assert-Text $classifierAppResource "keyVaultReferenceIdentity:\s*classifierIdentity\.id" 'The classifier must resolve Key Vault references through its own identity.'
 Assert-Text $classifierAppResource "name:\s*'APPLICATIONINSIGHTS_AUTHENTICATION_STRING'" 'The classifier must authenticate to Application Insights with its managed identity.'
 Assert-Text $classifierAppResource "PEGASUS_CLIENT_SECRET',\s*value:\s*'@Microsoft\.KeyVault\(SecretUri=\$\{automationMcpClientSecretUri\}\)'" 'The classifier must receive the Automation client secret only through its Key Vault reference.'
-Assert-Text $classifierBicep "resource\s+classifierLockContainer[\s\S]*?name:\s*'classifier-lock'" 'The classifier needs its private sweep lock container.'
-Assert-Text $classifierAppResource "CLASSIFIER_MANUAL_TRIGGER_SECRET',\s*value:\s*'@Microsoft\.KeyVault\(SecretUri=\$\{classifierManualTriggerSecretUri\}\)'" 'The classifier receives the manual trigger secret through Key Vault.'
-Assert-Text $webAppResource "ClassifierSweep__Secret',\s*value:\s*'@Microsoft\.KeyVault\(SecretUri=\$\{classifierManualTriggerSecretUri\}\)'" 'The Web receives the manual trigger secret through Key Vault.'
+Assert-Text $classifierBicep "resource\s+classifierRequestsContainer[\s\S]*?name:\s*'classifier-requests'" 'The classifier has a private request container.'
+Assert-Text $classifierBicep "resource\s+webClassifierRequestsWriter[\s\S]*?scope:\s*classifierRequestsContainer[\s\S]*?principalId:\s*webIdentityPrincipalId" 'The Web writer role is scoped to the request container.'
+Assert-Text $platformBicep "classifierActivation\s*==\s*'approved'[\s\S]*?ClassifierSweep__ContainerUri" 'Web gets the request container only when the classifier is approved.'
 Assert-Text $classifierAppResource "ANTHROPIC_API_KEY',\s*value:\s*'@Microsoft\.KeyVault\(SecretUri=\$\{anthropicApiKeySecretUri\}\)'" 'The classifier must receive the Anthropic API key only through its Key Vault reference.'
 Assert-Text $classifierBicep "resource\s+classifierAppScmBasicAuth[\s\S]*?name:\s*'scm'[\s\S]*?allow:\s*false" 'Classifier Kudu basic publishing credentials must stay disabled.'
 Assert-Text $classifierBicep "resource\s+classifierAppFtpBasicAuth[\s\S]*?name:\s*'ftp'[\s\S]*?allow:\s*false" 'Classifier FTP basic publishing credentials must stay disabled.'
@@ -347,7 +347,7 @@ if ($Mode -eq 'PreProvision') {
     # An empty or malformed secret URI still deploys, as an app setting the
     # platform can never resolve; the feature behind it then fails for ever.
     foreach ($key in @('GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI',
-        'ANTHROPIC_API_KEY_SECRET_URI', 'CLASSIFIER_MANUAL_TRIGGER_SECRET_URI')) {
+        'ANTHROPIC_API_KEY_SECRET_URI')) {
         $secretUri = $null
         if (-not [Uri]::TryCreate([string]$environmentValues[$key], [UriKind]::Absolute, [ref]$secretUri) -or
             $secretUri.Scheme -ne 'https' -or

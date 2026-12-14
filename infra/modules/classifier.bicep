@@ -9,6 +9,7 @@ param tags object
   'approved'
 ])
 param classifierActivation string
+param webIdentityPrincipalId string
 @allowed([
   'true'
   'false'
@@ -19,7 +20,6 @@ param classifierDryRun string = 'false'
 param webPublicOrigin string
 param applicationInsightsName string
 param automationMcpClientSecretUri string
-param classifierManualTriggerSecretUri string
 param anthropicApiKeySecretUri string
 
 // The same suffix platform.bicep derives in this resource group.
@@ -27,6 +27,7 @@ var suffix = take(uniqueString(subscription().subscriptionId, resourceGroup().id
 var prefix = 'pegasus-prod'
 var classifierStorageName = 'pegclass${suffix}'
 var classifierActivationApproved = classifierActivation == 'approved'
+var blobDataContributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
 var blobDataOwnerRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b')
 var tableDataContributorRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')
 var monitoringMetricsPublisherRole = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
@@ -72,10 +73,16 @@ resource classifierPackageContainer 'Microsoft.Storage/storageAccounts/blobServi
   properties: { publicAccess: 'None' }
 }
 
-resource classifierLockContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+resource classifierRequestsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: classifierBlobService
-  name: 'classifier-lock'
+  name: 'classifier-requests'
   properties: { publicAccess: 'None' }
+}
+
+resource webClassifierRequestsWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (classifierActivationApproved) {
+  name: guid(classifierRequestsContainer.id, webIdentityPrincipalId, blobDataContributorRole)
+  scope: classifierRequestsContainer
+  properties: { roleDefinitionId: blobDataContributorRole, principalId: webIdentityPrincipalId, principalType: 'ServicePrincipal' }
 }
 
 resource classifierTableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = {
@@ -152,7 +159,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
       }
       runtime: { name: 'node', version: '22' }
       scaleAndConcurrency: {
-        // One timer function; a single instance is all it ever needs.
+        // The classifier runs as one timer function.
         maximumInstanceCount: 1
         instanceMemoryMB: 2048
       }
@@ -171,18 +178,16 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'PEGASUS_MCP_URL', value: '${webPublicOrigin}mcp' }
         { name: 'PEGASUS_TOKEN_URL', value: '${webPublicOrigin}connect/token' }
         { name: 'PEGASUS_CLIENT_ID', value: 'pegasus-automation' }
-        { name: 'CLASSIFIER_MANUAL_TRIGGER_SECRET', value: '@Microsoft.KeyVault(SecretUri=${classifierManualTriggerSecretUri})' }
         { name: 'PEGASUS_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'ANTHROPIC_API_KEY', value: '@Microsoft.KeyVault(SecretUri=${anthropicApiKeySecretUri})' }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
-        { name: 'CLASSIFIER_CRON', value: '0 */15 * * * *' }
+        { name: 'CLASSIFIER_SWEEP_INTERVAL_MINUTES', value: '15' }
         { name: 'CLASSIFIER_DRY_RUN', value: classifierDryRun }
       ]
     }
   }
   dependsOn: [
     classifierStorageBlobOwner
-    classifierLockContainer
     classifierStorageTableContributor
     classifierTelemetryPublisher
     reviewedTable

@@ -50,12 +50,11 @@ public sealed class ClassifierModel(
         TempData["ClassifierSweepStatus"] = result switch
         {
             ClassifierSweepStartResult.Requested => OperatorLabels.ClassifierRuns.SweepRequested,
-            ClassifierSweepStartResult.Completed => OperatorLabels.ClassifierRuns.SweepCompleted,
-            ClassifierSweepStartResult.Busy => OperatorLabels.ClassifierRuns.SweepBusy,
+            ClassifierSweepStartResult.AlreadyRequested => OperatorLabels.ClassifierRuns.SweepBusy,
             _ => OperatorLabels.ClassifierRuns.SweepFailed
         };
-        TempData["ClassifierSweepFailure"] = result is ClassifierSweepStartResult.Busy or ClassifierSweepStartResult.Failed;
-        return RedirectToPage();
+        TempData["ClassifierSweepFailure"] = result is ClassifierSweepStartResult.AlreadyRequested or ClassifierSweepStartResult.Failed;
+        return Redirect(ListUrl());
     }
 
     public ClassifierRunsView? Listing { get; private set; }

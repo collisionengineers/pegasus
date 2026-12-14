@@ -101,8 +101,6 @@ function New-ValidPreProvisionEnvironment {
         GITHUB_PROBLEM_REPORT_REPOSITORY = 'example/private-problem-reports'
         EXPERIAN_BASE_URI = 'https://sandbox-uk-api.experian.com/ukci/automotive'
         EXPERIAN_TOKEN_URI = 'https://sandbox-uk-api.experian.com/oauth2/v1/token'
-        CLASSIFIER_MANUAL_TRIGGER_SECRET_URI =
-            'https://pegasusprodkv252ow37g.vault.azure.net/secrets/classifier-manual-trigger-secret/version-one'
         ANTHROPIC_API_KEY_SECRET_URI =
             'https://pegasusprodkv252ow37g.vault.azure.net/secrets/anthropic-api-key/version-one'
         AUTOMATION_MCP_SIGNING_CERTIFICATE_SECRET_URIS =
@@ -955,7 +953,7 @@ try {
 
     foreach ($key in 'BOX_HOLDING_FOLDER_ID', 'GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI',
         'GITHUB_PROBLEM_REPORT_REPOSITORY', 'EXPERIAN_BASE_URI', 'EXPERIAN_TOKEN_URI',
-        'ANTHROPIC_API_KEY_SECRET_URI', 'CLASSIFIER_MANUAL_TRIGGER_SECRET_URI',
+        'ANTHROPIC_API_KEY_SECRET_URI',
         'AUTOMATION_MCP_SIGNING_CERTIFICATE_SECRET_URIS',
         'AUTOMATION_MCP_ENCRYPTION_CERTIFICATE_SECRET_URIS') {
         foreach ($value in @($null, '', '   ')) {
@@ -970,7 +968,7 @@ try {
     }
 
     foreach ($key in 'GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI',
-        'ANTHROPIC_API_KEY_SECRET_URI', 'CLASSIFIER_MANUAL_TRIGGER_SECRET_URI') {
+        'ANTHROPIC_API_KEY_SECRET_URI') {
         foreach ($value in @(
             'http://pegasusprodkv252ow37g.vault.azure.net/secrets/a-secret/version-one',
             'https://pegasusprodkv252ow37g.vault.azure.net/secrets/a-secret',
@@ -1586,9 +1584,9 @@ try {
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-web-252ow37gij): 5 resolved.')) $case 'did not print exact Web resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-worker-252ow37gij): 2 resolved.')) $case 'did not print exact Worker resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-classifier-252ow37gij): 0 resolved.')) $case 'did not print exact Classifier 0 count.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 9 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 8 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-worker-252ow37gij / pegasus-prod-worker-id-252ow37gij): 7 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Worker template secret grants.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 3 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 2 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
 
     $sevenResolvedWorkerWithDuplicates = @(
         @{ name = 'Graph__ChangeNotificationClientState'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'graph-secret'; details = '' } },

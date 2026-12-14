@@ -79,7 +79,9 @@ public static class DependencyInjection
         services.AddScoped<RecordClassifierRun>();
         services.AddScoped<ListClassifierRuns>();
         services.AddScoped<StartClassifierSweep>();
-        services.AddHttpClient<IClassifierSweepStarter, HttpClassifierSweepStarter>();
+        services.AddScoped<IClassifierMarkerBlob, ClassifierMarkerBlob>();
+        services.AddScoped<IClassifierSweepStarter, BlobClassifierSweepStarter>();
+        services.AddScoped<IClassifierSweepLog, ClassifierSweepLog>();
         services.AddScoped<IV1ActivityReportQueries, EfV1ActivityReportQueries>();
         services.AddScoped<GetV1ActivityReport>();
         services.AddScoped<IMonthlyReportActivityQueries, EfMonthlyReportActivityQueries>();

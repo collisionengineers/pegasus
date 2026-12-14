@@ -896,16 +896,18 @@ categories are [mailbox](mailbox.md)'s. Source:
 
 **How it runs.**
 
-- A Functions timer runs one sweep every 15 minutes. Administrators can also
-  request a whole sweep on Administration › Mail classifier in production.
-  A shared, renewed storage lease refuses a manual start or skips a timer tick
-  while another sweep holds it. If storage cannot be reached, the timer runs
-  and logs the fault; a manual start is refused. A lost lease stops further
-  agent work while an in-flight e-mail can finish. The test instance's local
-  timer has no listener, so its page does not offer the control; the first
-  press is in the production release smoke. Activation and dry run are
-  deployment parameters; activation is off unless approved. Production runs
-  in write mode; dry run records what it would do and writes nothing.
+- A Functions timer wakes every minute. On quarter-hours it runs the same
+  sweep as before; an Administrator can also request a whole sweep from
+  Administration › Mail classifier in production. A request is consumed
+  before the sweep starts, so a request while one is running queues one
+  further sweep; another request is refused while that request is pending.
+  If request storage is unavailable, scheduled sweeps still run. A tick
+  without a request or scheduled sweep makes one storage read and no Pegasus
+  call. The test instance's local timer has no listener for requests, so its
+  page has no start control. The first press is in the production release
+  smoke. Activation and dry run are deployment parameters;
+  activation is off unless approved. Production runs in write mode; dry run
+  records what it would do and writes nothing.
 - It holds `automation.mail`, `automation.intake` and `automation.cases`
   only, by client credentials, and calls the Automation MCP like any
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail

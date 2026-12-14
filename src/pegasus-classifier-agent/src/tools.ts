@@ -279,7 +279,6 @@ export interface ClassifierToolOptions {
   outcomes: RunOutcomes;
   dryRun: boolean;
   log: Logger;
-  checkLease?: () => void;
 }
 
 /** The tools, without the server around them, so the tests can call each handler. */
@@ -436,7 +435,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     "list_eligible_emails",
     "Lists the e-mails this run acts on as fallback when Pegasus's fixed pipeline rules left them Unclassified or with no Case linked, headers only (pipeline carries what the fixed rules found as context, including isReplyContext; suggestedCases lists matching Cases and their stages). Read every listed e-mail with read_email before deciding it.",
     {},
-    async () => { options.checkLease?.(); return text([...batch.values()].map(header)); },
+    async () => text([...batch.values()].map(header)),
     { annotations: { readOnlyHint: true, openWorldHint: false } });
 
   const readEmail = tool(
@@ -444,7 +443,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     `Reads one listed e-mail: its headers and its body text, cut at ${BodyLimit} characters.`,
     { messageId: z.guid().describe("messageId from list_eligible_emails") },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -462,7 +460,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       attachmentOrdinal: z.number().int().min(0).describe("ordinal of the attachment in the e-mail's attachments list"),
     },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -501,7 +498,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     "Reads the registration Pegasus's own plate reader agreed on across a listed e-mail's photographs, as it recorded them when the e-mail arrived. state read: one registration; none: no plate was read; disagree: the photographs show more than one. You never read a plate from a photograph yourself.",
     { messageId: z.guid().describe("messageId from list_eligible_emails") },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -523,7 +519,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     "Read-only. Reads the Case a listed e-mail is linked to: its reference, type, Principal, stage (NotReady, Review, ReportPreparation = With Engineer, ReportSent = report sent and still editable, Held, or a Closed disposition), reportSent, hasOpenQuery (whether a Query record is currently open), and its registration, claimant and claim number. Read it before you decide a query or whenever the Case's stage matters. Nothing else of the Case is returned, and no other Case can be read.",
     { messageId: z.guid().describe("messageId from list_eligible_emails") },
     async (args) => {
-      options.checkLease?.();
       if (!batch.has(args.messageId)) {
         return text(NotListed, true);
       }
@@ -556,7 +551,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       reason: z.string().min(1).max(450),
     },
     async (args) => {
-      options.checkLease?.();
       if (args.category === "new-instruction" && !args.workType) {
         return text("new-instruction needs workType: Inspection, Audit or InspectionAndAudit.", true);
       }
@@ -625,7 +619,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       reason: z.string().min(1).max(450),
     },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       const destination = candidate?.destinations.find((item) => item.caseId === args.caseId)
         ?? candidate?.found?.find((item) => item.caseId === args.caseId);
@@ -689,7 +682,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("A Case reference, registration, claimant or claim number"),
     },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -778,7 +770,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       incidentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("yyyy-MM-dd"),
     },
     async (args) => {
-      options.checkLease?.();
       const read = await reread(args.messageId);
       if (typeof read === "string") {
         return text(read, true);
@@ -1031,7 +1022,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       reason: z.string().min(1).max(450),
     },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -1133,7 +1123,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       reason: z.string().min(1).max(450),
     },
     async (args) => {
-      options.checkLease?.();
       const candidate = batch.get(args.messageId);
       if (!candidate) {
         return text(NotListed, true);
@@ -1162,7 +1151,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
     "Opens a Query record (not a mail category and not a Case state) on a listed e-mail linked to a Case whose report is sent (ReportSent), when the fresh text is a question about, dispute (challenge) of, or amendment request for the delivered report or finding.",
     { messageId: z.guid().describe("messageId from list_eligible_emails") },
     async (args) => {
-      options.checkLease?.();
       const read = await reread(args.messageId);
       if (typeof read === "string") {
         return text(read, true);
@@ -1217,7 +1205,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("One term: the firm's own Case reference for the job, as named in the firm's earlier e-mail about it, or the reference, claim number or registration the e-mail itself names, or, as a last try, the claimant's full name"),
     },
     async (args) => {
-      options.checkLease?.();
       try {
         const result = await pegasus.searchOldSystemFolders(args.query, LookupLimit);
         if (result.state === "unavailable") {
@@ -1248,7 +1235,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("A case reference, registration, claimant or claim number"),
     },
     async (args) => {
-      options.checkLease?.();
       try {
         const result = await pegasus.searchMailboxes(args.query, LookupLimit);
         if (result.state === "unavailable") {

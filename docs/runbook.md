@@ -1062,6 +1062,8 @@ running classifier to be `Resolved`.
 | `AZURE_LOCATION`, `PEGASUS_WEB_LOCATION` | The primary region (default `uksouth`) and the Web plan's region (default the primary). |
 | `PEGASUS_WEB_ACTIVATION`, `PEGASUS_WORKER_ACTIVATION` | Fail-closed activation: `approved` creates the Web App, `approved-live-worker` turns the Worker's functions on. Default `disabled`. |
 | `PEGASUS_CLASSIFIER_ACTIVATION` | `approved` creates the classifier Function App (`infra/modules/classifier.bicep`). Default `disabled`. |
+| `ClassifierSweep__ContainerUri` | Derived by Bicep when the classifier is approved: the private request container in its storage account; the Web identity has Blob Data Contributor on that container. |
+| `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app setting derived by Bicep: `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
 | `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes every classifier tick log its proposals and change no mail; its run is still recorded. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
 | `PEGASUS_ALERT_EMAIL` | The address alerts and budget notices go to. No default. |
 | `PEGASUS_ALERT_EMAIL_SECOND` | The second alert address, outside Exchange. Default empty, which adds no second receiver. |

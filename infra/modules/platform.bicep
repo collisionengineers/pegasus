@@ -23,8 +23,8 @@ param gitHubProblemReportTokenSecretUri string
 @description('The owner/name repository that receives problem reports as issues.')
 param gitHubProblemReportRepository string
 param boxHoldingFolderId string
+param classifierActivation string
 param automationMcpClientSecretUri string
-param classifierManualTriggerSecretUri string
 param automationMcpSigningCertificateSecretUris string
 param automationMcpEncryptionCertificateSecretUris string
 var automationMcpSigningCertificateEnvironment = [for (uri, index) in split(automationMcpSigningCertificateSecretUris, ','): {
@@ -517,8 +517,6 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'TextMessages__From', value: photoLinkTextFrom }
         { name: 'AutomationMcp__ClientId', value: 'pegasus-automation' }
         { name: 'AutomationMcp__KeyVaultUri', value: keyVault.properties.vaultUri }
-        { name: 'ClassifierSweep__Endpoint', value: 'https://${prefix}-classifier-${suffix}.azurewebsites.net/api/manual-classify' }
-        { name: 'ClassifierSweep__Secret', value: '@Microsoft.KeyVault(SecretUri=${classifierManualTriggerSecretUri})' }
         { name: 'AutomationMcp__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'AutomationMcp__PublicOrigin', value: webPublicOrigin }
         { name: 'AutomationMcp__RedirectUris', value: automationMcpRedirectUris }
@@ -534,7 +532,9 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         // the database's, not settings.
         { name: 'Experian__BaseUri', value: experianBaseUri }
         { name: 'Experian__TokenUri', value: experianTokenUri }
-      ], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
+      ], classifierActivation == 'approved' ? [
+        { name: 'ClassifierSweep__ContainerUri', value: 'https://pegclass${suffix}.blob.core.windows.net/classifier-requests' }
+      ] : [], automationMcpSigningCertificateEnvironment, automationMcpEncryptionCertificateEnvironment)
     }
   }
   dependsOn: [webTelemetryPublisher, webIntakeQueueSender]
@@ -987,6 +987,7 @@ output webAppName string = webActivationApproved ? webApp!.name : ''
 output webAppHostName string = webActivationApproved ? webApp!.properties.defaultHostName : ''
 output webPublicOrigin string = webPublicOrigin
 output webPlanName string = webPlan.name
+output webIdentityPrincipalId string = webIdentity.properties.principalId
 output webIdentityName string = webIdentity.name
 output webIdentityClientId string = webIdentity.properties.clientId
 output workerAppName string = workerApp.name
