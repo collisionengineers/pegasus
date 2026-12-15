@@ -58,7 +58,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v3'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v4'"));
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Fact]
-    public async Task AQuotedReplyAnAlbumAndASendersBurstFollowTheMessagesAlreadyLinked()
+    public async Task AQuotedReplyFollowsTheLinkedMessageButSharingItsAlbumOrSenderDoesNot()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 21, registration: "CD56 EFG");
@@ -99,15 +99,55 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
 
         var summary = await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
 
-        Assert.Equal(new WhatsAppAssociationSummary(6, 5), summary);
+        Assert.Equal(new WhatsAppAssociationSummary(6, 3), summary);
         Assert.Equal("quoted_reply", Assert.Single(await LinksOfAsync(database, "m-reply")).LinkReason);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "m-burst")).LinkReason);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "m-album-2")).LinkReason);
+        Assert.Equal("vehicle_registration", Assert.Single(await LinksOfAsync(database, "m-1")).LinkReason);
+        Assert.Equal("vehicle_registration", Assert.Single(await LinksOfAsync(database, "m-album-1")).LinkReason);
+        Assert.Empty(await LinksOfAsync(database, "m-burst"));
+        Assert.Empty(await LinksOfAsync(database, "m-album-2"));
         Assert.Empty(await LinksOfAsync(database, "m-late"));
         await using var reading = await database.CreateContextAsync();
         Assert.All(
             await reading.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().ToListAsync(),
             item => Assert.Equal(caseId, item.CaseId));
+    }
+
+    [Fact]
+    public async Task ThreeVehiclesFromOneSenderLinkOnlyTheMiddleTextWhenOnlyItsRegistrationHasACase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var middle = await SeedCaseAsync(database, 1, registration: "AB12 CDE");
+        var messages = new List<WhatsAppMessageInput>();
+
+        // Each run lasts two seconds. The next run starts 20 and then
+        // 69 seconds after the previous run's final photograph.
+        AddRun("first", 0, 11, "XY34 ZZZ");
+        AddRun("middle", 22, 7, "AB12 CDE");
+        AddRun("third", 93, 11, "CD56 EFG");
+        await ApplyAsync(database, [.. messages]);
+
+        var sweep = SweepOf(database);
+        Assert.Equal(new WhatsAppAssociationSummary(32, 1), await sweep.ExecuteAsync(100, default));
+        // On a second pass all the earlier pictures can see the standing link.
+        Assert.Equal(new WhatsAppAssociationSummary(31, 0), await sweep.ExecuteAsync(100, default));
+        await using var db = await database.CreateContextAsync();
+        var link = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
+        Assert.Equal(await MessageIdAsync(database, "middle-text"), link.MessageId);
+        Assert.Equal(middle, link.CaseId);
+        Assert.Equal("vehicle_registration", link.LinkReason);
+
+        void AddRun(string name, int start, int pictures, string registration)
+        {
+            for (var i = 0; i < pictures; i++)
+            {
+                var sent = At.AddSeconds(start + 2 * i / (pictures - 1));
+                messages.Add(Message($"{name}-{i}", sent, null) with
+                {
+                    AuthorJid = Author, MessageType = "image", MimeType = "image/jpeg"
+                });
+            }
+            messages.Add(Message($"{name}-text", At.AddSeconds(start + 3), registration) with { AuthorJid = Author });
+        }
     }
 
     [Fact]
@@ -263,7 +303,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(new WhatsAppAssociationSummary(4, 0), tick1);
         Assert.Empty(await LinksOfAsync(database, "old-waiting"));
 
-        // A photo arrives first with no plate; Tick 2 tries it before its text arrives, so it cannot link yet.
+        // Tick 2 sees a photograph with no evidence of its own.
         await ApplyAtAsync(
             database,
             At.AddMinutes(10).AddSeconds(20),
@@ -284,14 +324,13 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(1, tick3.Linked);
         Assert.Equal(caseNow, Assert.Single(await LinksOfAsync(database, "plate-second")).CaseId);
 
-        // On Tick 4, photo-first is still within the 3-minute overlap, sees plate-second linked, and links as its sibling;
-        // meanwhile the circular pass reaches old-waiting after its Case was created.
+        // The photograph remains unlinked even after the nearby text has
+        // linked. The circular pass finds the older text's newly created Case.
         var caseLater = await SeedCaseAsync(database, 62, registration: "EF34 GHI");
         var tick4 = await new AssociateRetainedWhatsAppWithCase(store, cursor, new FixedTimeProvider(At.AddMinutes(13)))
             .ExecuteAsync(2, CancellationToken.None);
-        Assert.Equal(2, tick4.Linked);
-        Assert.Equal("burst_or_album_sibling", Assert.Single(await LinksOfAsync(database, "photo-first")).LinkReason);
-        Assert.Equal(caseNow, Assert.Single(await LinksOfAsync(database, "photo-first")).CaseId);
+        Assert.Equal(1, tick4.Linked);
+        Assert.Empty(await LinksOfAsync(database, "photo-first"));
         Assert.Equal(caseLater, Assert.Single(await LinksOfAsync(database, "old-waiting")).CaseId);
     }
 
@@ -314,7 +353,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal("whatsapp-association", link.LinkedByActor);
         Assert.Equal("image_on_case", link.LinkReason);
         Assert.Equal(WhatsAppCaseAssociationPolicy.PolicyKey, link.PolicyKey);
-        Assert.Equal(3, link.PolicyVersion);
+        Assert.Equal(4, link.PolicyVersion);
         var nearby = Assert.Single(await LinksOfAsync(database, "m-chatter"));
         Assert.Equal(caseId, nearby.CaseId);
         Assert.Equal("image_correspondence", nearby.LinkReason);
@@ -322,7 +361,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             2,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v3'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v4'"));
     }
 
     [Fact]
@@ -625,9 +664,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var target = await SeedCaseAsync(database, 63);
         await ApplyAsync(
             database,
-            // Three minutes apart: no two of these are siblings under the rule's 75 seconds, so each
-            // scenario stands on its own evidence once the sweep runs.
-            Message("ok", At, "thanks"),
+            // "standing" links to another Case ten seconds earlier. Its
+            // link cannot veto the guarded link of "ok" to the target.
+            Message("ok", At.AddMinutes(18).AddSeconds(10), "thanks"),
             Message("same", At.AddMinutes(3), "GH78 IJK is the car"),
             Message("elsewhere", At.AddMinutes(6), "MN12 OPQ please"),
             Message("decided", At.AddMinutes(9), "decided"),
@@ -754,8 +793,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var rulesCase = await SeedCaseAsync(database, 71, registration: "GH78 IJK");
         await ApplyAsync(
             database,
-            // Three minutes apart, so no message becomes a sibling of the one the rule links.
-            Message("chatter", At, "morning"),
+            // A standing link ten seconds earlier cannot block a mark.
+            Message("chatter", At.AddMinutes(18).AddSeconds(10), "morning"),
             Message("revoked", At.AddMinutes(3), "revoked") with { RevokedAtUtc = At.AddMinutes(4) },
             Message("ended", At.AddMinutes(6), "ended"),
             Message("rule", At.AddMinutes(9), "GH78 IJK thanks"),

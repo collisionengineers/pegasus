@@ -76,6 +76,16 @@ public sealed record LogicalDocumentVersionRead(
     Guid DocumentId, Guid VersionId, string ExpectedSha256, long ExpectedContentLength);
 
 /// <summary>
+/// The derived copies kept in the content cache beside one authorised
+/// version: read one by its variant name (<c>null</c> when none is held), or
+/// keep one, which throws when it could not be kept. The bytes are never the
+/// version's own content, and losing one only means it is made again.
+/// </summary>
+public sealed record VersionDerivedCopies(
+    Func<string, CancellationToken, Task<byte[]?>> ReadAsync,
+    Func<string, byte[], CancellationToken, Task> KeepAsync);
+
+/// <summary>
 /// One version whose lookups are done. <see cref="OpenAsync"/> reads its bytes,
 /// verified against the hash and length it was prepared with, and may be
 /// called each time the bytes are needed.
@@ -84,11 +94,20 @@ public sealed class PreparedLogicalDocumentRead
 {
     private readonly Func<CancellationToken, Task<LogicalDocumentContent>> open;
 
-    public PreparedLogicalDocumentRead(Func<CancellationToken, Task<LogicalDocumentContent>> open)
+    public PreparedLogicalDocumentRead(
+        Func<CancellationToken, Task<LogicalDocumentContent>> open,
+        VersionDerivedCopies? derivedCopies = null)
     {
         ArgumentNullException.ThrowIfNull(open);
         this.open = open;
+        DerivedCopies = derivedCopies;
     }
+
+    /// <summary>
+    /// The derived copies of this version, or <c>null</c> when the reader
+    /// keeps none or the version is not one it may serve.
+    /// </summary>
+    public VersionDerivedCopies? DerivedCopies { get; }
 
     public Task<LogicalDocumentContent> OpenAsync(CancellationToken cancellationToken) =>
         open(cancellationToken);
@@ -608,6 +627,15 @@ public sealed record ManagedDocumentContentRead(
 /// </summary>
 public interface IReadCachedDocumentVersions
 {
+    /// <summary>
+    /// The derived copies of versions of a Case the caller has already
+    /// authorised, by version. What is kept for all of them is looked up
+    /// together, on the first read. Empty when the reader keeps none.
+    /// </summary>
+    IReadOnlyDictionary<Guid, VersionDerivedCopies> DerivedCopiesOf(
+        ActionActor actor, IReadOnlyList<Guid> versionIds) =>
+        new Dictionary<Guid, VersionDerivedCopies>();
+
     /// <summary>
     /// The version's content, verified against its custody hash and length,
     /// exactly as <see cref="IDocumentContentStore.OpenReadVersionAsync"/>

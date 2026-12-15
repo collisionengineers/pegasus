@@ -435,6 +435,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("AggregateType", "CorrelationId");
 
+                    b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id")
+                        .IsDescending(false, true, true);
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ActorSubjectId", "OccurredAtUtc", "Id"), new[] { "AggregateType", "AggregateId", "EventKind", "ActorKind", "Outcome", "CorrelationId" });
+
                     b.HasIndex("AggregateType", "AggregateId", "OccurredAtUtc");
 
                     b.ToTable("ActionHistory", (string)null);
@@ -7372,6 +7377,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long?>("DefaultInspectionSourceVersion")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("FeeNoteBankDetails")
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<string>("FeeNoteVatNumber")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
@@ -7451,6 +7460,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("nvarchar(max)")
                         .HasDefaultValue("{\"everyCase\":[{\"kind\":\"ReplyAll\"},{\"kind\":\"Attach\",\"file\":\"FeeNoteSeparate\"}],\"rules\":[]}");
+
+                    b.Property<string>("SalvageMatrixJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("SecondAuditReportNameFirst")
                         .HasMaxLength(120)
@@ -8265,6 +8277,55 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_SentEmailEvidence_Version", "[Version] >= 0");
                         });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ScheduledMailEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ActorSubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("DueUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("MailboxId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("OperationKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseId");
+
+                    b.HasIndex("State", "DueUtc");
+
+                    b.HasIndex("ActorSubjectId", "MailboxId", "OperationKey")
+                        .IsUnique();
+
+                    b.ToTable("ScheduledMail", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.StaffMailSendOperationEntity", b =>

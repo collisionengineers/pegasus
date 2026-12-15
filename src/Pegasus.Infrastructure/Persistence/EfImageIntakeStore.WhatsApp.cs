@@ -33,7 +33,7 @@ public sealed partial class EfImageIntakeStore
                       join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
                       where message.RevokedAtUtc == null
                       select member;
-        var links = DestinationLinks(db);
+        var links = WhatsAppDestinationLinks.Query(db);
         var retryBefore = now - ReconcileLinkedWhatsAppBursts.RetryDelay;
         return await (
             from open in images.Concat(items)
@@ -70,16 +70,6 @@ public sealed partial class EfImageIntakeStore
                 open.ImageId, open.Version))
             .Take(maximumItems).ToArrayAsync(cancellationToken);
     }
-
-    // Neither a merge nor a neighbouring message can choose the
-    // destination for another picture. A sibling signal alongside
-    // evidence from the message itself is still a choice.
-    private static IQueryable<WhatsAppMessageCaseLinkEntity> DestinationLinks(PegasusDbContext db) =>
-        db.Set<WhatsAppMessageCaseLinkEntity>().Where(link => link.UnlinkedAtUtc == null
-            && (link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId
-                || (link.LinkReason != WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason
-                    && link.LinkReason != WhatsAppCaseAssociationPolicy.ImageOnCaseReason
-                    && link.LinkReason != WhatsAppCaseAssociationPolicy.BurstOrAlbumSiblingReason)));
 
     public async Task<Guid?> LinkBurstAsync(LinkedWhatsAppBurst burst, CancellationToken cancellationToken)
     {
@@ -166,7 +156,7 @@ public sealed partial class EfImageIntakeStore
         }
 
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
-        var links = (await DestinationLinks(db)
+        var links = (await WhatsAppDestinationLinks.Query(db)
             .Where(row => ids.Contains(row.MessageId))
             .Select(row => new { row.MessageId, row.CaseId }).ToArrayAsync(cancellationToken))
             .ToLookup(row => row.MessageId, row => row.CaseId);

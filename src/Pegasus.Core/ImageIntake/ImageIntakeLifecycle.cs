@@ -166,7 +166,8 @@ public static class ImageIntakeLifecycleRules
     }
     /// <summary>
     /// Image evidence material: at least one selected photograph, no
-    /// extracted instruction evidence and no recognised non-image document.
+    /// extracted instruction evidence, no instruction recognised in an e-mail
+    /// body that was not read and no recognised non-image document.
     /// The retained source can be an image, a PDF of photographs, or an email
     /// carrying photographs; it is preserved alongside the selected images and
     /// does not itself disqualify the route. A source carrying a recognised
@@ -182,6 +183,7 @@ public static class ImageIntakeLifecycleRules
         return receipt.InstructionDraft is null
             && receipt.Fields.Count == 0
             && !HasRecognizedNonImageDocument(receipt)
+            && !HasInstructionInBody(receipt)
             && InstructionEvidenceImages.HasSelectedPhotographs(receipt);
     }
 
@@ -265,13 +267,19 @@ public static class ImageIntakeLifecycleRules
         InstructionEvidenceImages.Select(MailedPhotographCandidates(receipt)).Count != 0;
 
     private static bool HasRecognizedNonImageDocument(IntakeReceipt receipt) =>
+        HasSystemSignal(receipt, IntakeEvidenceSignals.RecognizedNonImageDocument);
+
+    private static bool HasInstructionInBody(IntakeReceipt receipt) =>
+        HasSystemSignal(receipt, IntakeEvidenceSignals.InstructionInBody);
+
+    private static bool HasSystemSignal(IntakeReceipt receipt, string signal) =>
         receipt.Evidence.Any(item =>
             item is
             {
                 Source: IntakeEvidenceSource.SystemDefault,
-                Finding: IntakeEvidenceFinding.Information,
-                Signal: IntakeEvidenceSignals.RecognizedNonImageDocument
-            });
+                Finding: IntakeEvidenceFinding.Information
+            }
+            && item.Signal == signal);
 
     /// <summary>
     /// The narrower automatic route for image evidence. A photograph does not

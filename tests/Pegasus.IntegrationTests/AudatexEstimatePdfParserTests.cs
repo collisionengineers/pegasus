@@ -200,6 +200,50 @@ public sealed class AudatexEstimatePdfParserTests
     }
 
     [Fact]
+    public void CalculationBlockPaintMaterialCostsLandAsMaterialsWhenNoMaterialCostSection()
+    {
+        // A full report whose assessor set a fixed paint/material cost prints
+        // no MATERIAL COST section: the Calculation block's "Paint Material
+        // Costs" row carries the total, followed by a "Fixed" row.
+        var result = Parse(AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£499.22", FixedRow: true)));
+
+        Assert.Equal(6, result.Lines.Count);
+        Assert.Equal(499.22m, result.Lines[2].Materials);
+        Assert.Single(result.Lines, line => line.Materials is not null);
+        Assert.Equal(499.22m, result.SourceTotals!.Materials);
+    }
+
+    [Fact]
+    public void StandardCalculationBlockDoesNotChangeMaterials()
+    {
+        // Standard full reports print a MATERIAL COST section and label their
+        // Calculation row "Total Paint/Material"; materials still come from
+        // the MATERIAL COST row alone.
+        var result = Parse(AudatexEstimateFixture.Build(
+            paintMaterials: "£240.55",
+            calculationPaintMaterials: ("Total Paint/Material", "£240.55", FixedRow: false)));
+
+        Assert.Equal(6, result.Lines.Count);
+        Assert.Equal(240.55m, result.Lines[2].Materials);
+        Assert.Single(result.Lines, line => line.Materials is not null);
+        Assert.Equal(240.55m, result.SourceTotals!.Materials);
+    }
+
+    [Fact]
+    public void RejectsWhenBothMaterialCostSectionAndCalculationPaintMaterialCostsPrint()
+    {
+        var bytes = AudatexEstimateFixture.Build(
+            paintMaterials: "£240.55",
+            calculationPaintMaterials: ("Paint Material Costs", "£499.22", FixedRow: true));
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate prints more than one paint and material total, so nothing was imported.",
+            rejection.Message);
+    }
+
+    [Fact]
     public void RejectsWhenPartsDoNotAddUpToTheDocumentsOwnSubTotal()
     {
         var bytes = AudatexEstimateFixture.Build(partsSubTotal: "£999.99");

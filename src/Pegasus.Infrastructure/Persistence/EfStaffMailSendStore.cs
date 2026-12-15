@@ -45,6 +45,9 @@ internal sealed class EfStaffMailSendStore(
         // One lock orders these short preparation transactions before any
         // reads; it is released before attachment or provider work.
         await AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        if (command.Actor.Kind == ActorKind.Staff && await EfScheduledMailStore.ForCommand(db, command)
+            .AnyAsync(row => row.Id != command.ScheduleId, cancellationToken))
+            throw new ArgumentException("The send operation has expired. Reload the message and try again.");
         if (command.OriginalMessage is { } original)
         {
             var retained = await db.Set<RetainedMailboxMessageEntity>().AsNoTracking()
@@ -149,7 +152,7 @@ internal sealed class EfStaffMailSendStore(
             .ToHashSet();
     }
 
-    private static async Task AcquireTransactionLockAsync(
+    internal static async Task AcquireTransactionLockAsync(
         PegasusDbContext db,
         IDbContextTransaction transaction,
         string resource,

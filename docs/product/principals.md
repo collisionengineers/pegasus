@@ -54,6 +54,8 @@ code. When a change takes effect is stated with each setting.
 | Default fee (£) | this doc |
 | Notes on every Case | this doc |
 | Fee note VAT number | this doc |
+| Show bank details on fee note | this doc |
+| Salvage matrix | [findings-and-settlement](findings-and-settlement.md#settlement) |
 | Audit workflow | this doc |
 | Accepted e-mail identities (shown read only; released code, not stored) | this doc, [Mail routes](#mail-routes) |
 | Send from, report addressee and sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
@@ -128,6 +130,21 @@ owns the rule.
 - On the contact it is "Fee note VAT number" on the Report generation panel,
   saved by "Save report settings", with the hint "Empty: the standard
   number." and the standard number shown greyed in the empty box.
+
+### Show bank details on fee note
+
+- Whether this Principal's fee notes print Collision Engineers' bank details
+  in their Payment Details grid: Account Name, Bank, Sort Code, Account
+  Number, Payment Reference and Remittance Email. Off takes the whole grid
+  off, Payment Reference and Remittance Email included; the totals and the
+  terms stay (operator, 15 December 2026).
+- On for every Principal, existing and new, which is what every fee note has
+  printed. It passes to a successor code with the other settings, and each
+  report generation freezes it: a fee note already generated keeps the grid
+  it was issued with or without.
+- On the contact it is "Show bank details on fee note", a tick box after
+  "Fee note VAT number" on the Report generation panel, saved by "Save
+  report settings".
 
 ### Audit workflow
 

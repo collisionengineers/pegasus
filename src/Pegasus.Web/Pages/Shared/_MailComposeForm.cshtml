@@ -177,6 +177,16 @@
                     @Html.ValidationMessage(Model.AttachmentName)
                 </fieldset>
             }
+            @if (Model.OffersScheduling)
+            {
+                var timing = Context.Request.HasFormContentType ? Context.Request.Form["sendTiming"].ToString() : null;
+                var time = Context.Request.HasFormContentType ? Context.Request.Form["sendAt"].ToString() : null;
+                <div class="cluster" data-send-timing>
+                    <label class="choice"><input type="radio" name="sendTiming" value="now" checked="@(timing != "later")" /> Immediately</label>
+                    <label class="choice"><input type="radio" name="sendTiming" value="later" checked="@(timing == "later")" /> At a specific time</label>
+                    <label>UK time <input type="datetime-local" name="sendAt" value="@time" /></label>
+                </div>
+            }
             @if (Model.AfterAttachments is { } afterAttachments)
             {
                 @afterAttachments(null)

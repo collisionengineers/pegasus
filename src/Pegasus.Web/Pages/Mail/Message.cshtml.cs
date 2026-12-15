@@ -1971,26 +1971,32 @@ public sealed class MessageModel(
             detail.ConversationId);
         try
         {
-            var operation = await staffMailSend.SendAsync(
-                new(
-                    actor,
-                    sender!.Id,
-                    sender.Generation,
-                    StaffMailPurpose.GeneralCorrespondence,
-                    CorrespondenceCase!.Summary.CaseId,
-                    CorrespondenceCase.Workflow.Version,
-                    mode,
-                    original,
-                    to,
-                    cc,
-                    CorrespondenceSubject!.Trim(),
-                    CorrespondenceBody!.Trim(),
-                    attachments,
-                    CorrespondenceOperationKey!.Trim(),
-                    MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
-                    AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
-                    TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply)),
-                cancellationToken);
+            var command = new StaffMailSendCommand(
+                actor,
+                sender!.Id,
+                sender.Generation,
+                StaffMailPurpose.GeneralCorrespondence,
+                CorrespondenceCase!.Summary.CaseId,
+                CorrespondenceCase.Workflow.Version,
+                mode,
+                original,
+                to,
+                cc,
+                CorrespondenceSubject!.Trim(),
+                CorrespondenceBody!.Trim(),
+                attachments,
+                CorrespondenceOperationKey!.Trim(),
+                MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
+                AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
+                TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply));
+            if (MailTiming.Requested(Request, out var time))
+            {
+                await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
+                    .BookAsync(command, time, cancellationToken);
+                TempData["CaseStatus"] = "Email scheduled.";
+                return RedirectToPage("/Cases/Details", null, new { id = CorrespondenceCase!.Summary.CaseId, section = "files" }, "case-files-correspondence");
+            }
+            var operation = await staffMailSend.SendAsync(command, cancellationToken);
             CorrespondenceOperation = operation;
             if (operation.State == StaffMailState.Sent)
                 CorrespondenceNotice = "Correspondence sent.";

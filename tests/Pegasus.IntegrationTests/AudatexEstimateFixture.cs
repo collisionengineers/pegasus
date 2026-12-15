@@ -29,6 +29,9 @@ internal static class AudatexEstimateFixture
     /// prints as a later page's vehicle data does. Each heading prints its
     /// price per hour after its time basis unless that price is null. With
     /// no paint column heading the paint rows cannot be placed in columns.
+    /// A Calculation block prints when <paramref name="calculationPaintMaterials"/>
+    /// is given, mirroring either a fixed-cost report's "Paint Material Costs"
+    /// + "Fixed" rows or a standard report's "Total Paint/Material" row.
     /// </summary>
     internal static byte[] Build(
         string partsSubTotal = "£620.20",
@@ -50,7 +53,8 @@ internal static class AudatexEstimateFixture
         string? secondVin = null,
         string? labourPrice = "£80.00",
         string? paintPrice = "£80.00",
-        bool paintColumnHeading = true)
+        bool paintColumnHeading = true,
+        (string Label, string Amount, bool FixedRow)? calculationPaintMaterials = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -206,6 +210,23 @@ internal static class AudatexEstimateFixture
         Text(325, 414, "Total");
         Text(357, 414, "Extras");
         Text(501, 414, "£110.00");
+
+        if (calculationPaintMaterials is { } calcPaint)
+        {
+            Text(20, 390, "Calculation");
+            Text(20, 378, "Labour");
+            Text(159, 366, "Total Panel/Mechanical");
+            Text(490, 366, "£168.00");
+            Text(159, 354, "Total Paintwork");
+            Text(490, 354, "£129.60");
+            Text(20, 342, calcPaint.Label);
+            Text(490, 342, calcPaint.Amount);
+            if (calcPaint.FixedRow)
+            {
+                Text(20, 330, "Fixed");
+            }
+            Text(20, 318, "Assessment Notes");
+        }
 
         Text(20, 22, "Audatex System Using Manufacturer Times");
 

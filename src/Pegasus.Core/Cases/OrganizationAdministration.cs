@@ -1,4 +1,5 @@
-﻿using Pegasus.Core.Identity;
+﻿using Pegasus.Core.Assessment;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 
 namespace Pegasus.Core.Cases;
@@ -40,6 +41,7 @@ public sealed record PrincipalAdministrationSummary(
     Guid? DefaultInspectionSourceRecordId = null,
     long? DefaultInspectionSourceVersion = null,
     string? NotesOnEveryCase = null,
+    SalvageMatrix? SalvageMatrix = null,
     decimal DefaultFee = PrincipalDefaultFeePolicy.Standard,
     PrincipalReportNames? ReportNames = null,
     string? FeeNoteVatNumber = null,
@@ -49,7 +51,8 @@ public sealed record PrincipalAdministrationSummary(
     string? InvoicePaymentTerms = null,
     string? SendFromMailbox = null,
     bool ReportImages = true,
-    PrincipalReportAddressee? ReportAddressee = null)
+    PrincipalReportAddressee? ReportAddressee = null,
+    bool FeeNoteBankDetails = true)
 {
     /// <summary>The Principal's report sending rules; the defaults when none were named.</summary>
     public PrincipalReportAddressee ReportAddressee { get; init; } = ReportAddressee ?? PrincipalReportAddressee.Default;
@@ -95,8 +98,16 @@ public interface IOrganizationAdministrationStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replace the principal's report sending rules in place, as its report
+    /// Replace the principal's salvage matrix in place, as its report
     /// settings change in place.
+    /// </summary>
+    Task<Principal> UpdatePrincipalSalvageMatrixAsync(
+        UpdatePrincipalSalvageMatrixRequest request,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replace the principal's report sending rules in place, as its salvage
+    /// matrix changes in place.
     /// </summary>
     Task<Principal> UpdatePrincipalReportSendingAsync(
         UpdatePrincipalReportSendingRequest request,
@@ -141,6 +152,20 @@ public sealed class UpdatePrincipalReportSettings(IOrganizationAdministrationSto
         UpdatePrincipalReportSettingsRequest request,
         CancellationToken cancellationToken) =>
         _store.UpdatePrincipalReportSettingsAsync(
+            OrganizationAdministrationPolicy.Normalize(request),
+            cancellationToken);
+}
+
+public sealed class UpdatePrincipalSalvageMatrix(IOrganizationAdministrationStore store)
+    : IUpdatePrincipalSalvageMatrix
+{
+    private readonly IOrganizationAdministrationStore _store =
+        store ?? throw new ArgumentNullException(nameof(store));
+
+    public Task<Principal> ExecuteAsync(
+        UpdatePrincipalSalvageMatrixRequest request,
+        CancellationToken cancellationToken) =>
+        _store.UpdatePrincipalSalvageMatrixAsync(
             OrganizationAdministrationPolicy.Normalize(request),
             cancellationToken);
 }
@@ -215,6 +240,7 @@ public static class OrganizationAdministrationPolicy
                 0,
                 predecessor.InspectionMode,
                 predecessor.ReportSending,
+                SalvageMatrix: predecessor.SalvageMatrix,
                 DefaultFee: predecessor.DefaultFee,
                 SendFromMailbox: predecessor.SendFromMailbox,
                 ReportImages: predecessor.ReportImages,
@@ -224,7 +250,8 @@ public static class OrganizationAdministrationPolicy
                 PrincipalInvoice: predecessor.PrincipalInvoice,
                 InvoiceVatNumber: predecessor.InvoiceVatNumber,
                 InvoicePaymentTerms: predecessor.InvoicePaymentTerms,
-                ReportAddressee: predecessor.ReportAddressee));
+                ReportAddressee: predecessor.ReportAddressee,
+                FeeNoteBankDetails: predecessor.FeeNoteBankDetails));
     }
 
     public static void RequireUniquePrincipalCode(bool alreadyExists)
@@ -262,6 +289,24 @@ public static class OrganizationAdministrationPolicy
         };
     }
 
+    public static UpdatePrincipalSalvageMatrixRequest Normalize(
+        UpdatePrincipalSalvageMatrixRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RequireAdministrator(request.Actor);
+        RequireIdentifier(request.PrincipalId, nameof(request.PrincipalId));
+        RequireExpectedVersion(request.ExpectedVersion, nameof(request.ExpectedVersion));
+        RequireExpectedVersion(request.ExpectedContactVersion, nameof(request.ExpectedContactVersion));
+        return request with
+        {
+            OperationKey = NormalizeRequiredText(
+                request.OperationKey,
+                MaximumOperationKeyLength,
+                nameof(request.OperationKey)),
+            SalvageMatrix = SalvageMatrix.Normalize(request.SalvageMatrix?.Bands)
+        };
+    }
+
     public static UpdatePrincipalReportSendingRequest Normalize(
         UpdatePrincipalReportSendingRequest request)
     {
@@ -282,10 +327,10 @@ public static class OrganizationAdministrationPolicy
     }
 
     /// <summary>
-    /// Report images, the report names, the fee note VAT number, the Audit
-    /// workflow and the Principal's own invoice with its VAT number and
-    /// payment terms change, and nothing else does. The default fee is the
-    /// contact's Save's.
+    /// Report images, the report names, the fee note VAT number and bank
+    /// details, the Audit workflow and the Principal's own invoice with its VAT
+    /// number and payment terms change, and nothing else does. The default fee
+    /// is the contact's Save's.
     /// The code, the organization, its notes, the lineage and the allocation
     /// history are untouched. A Case already created keeps the Audit workflow
     /// it took.
@@ -299,7 +344,8 @@ public static class OrganizationAdministrationPolicy
         AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
         PrincipalInvoiceKind principalInvoice = PrincipalInvoiceKind.None,
         string? invoiceVatNumber = null,
-        string? invoicePaymentTerms = null)
+        string? invoicePaymentTerms = null,
+        bool feeNoteBankDetails = true)
     {
         ArgumentNullException.ThrowIfNull(current);
         RequireExpectedVersion(expectedVersion, nameof(expectedVersion));
@@ -330,7 +376,8 @@ public static class OrganizationAdministrationPolicy
             || current.AuditWorkflow != auditWorkflow
             || current.PrincipalInvoice != principalInvoice
             || !string.Equals(current.InvoiceVatNumber, invoiceVat, StringComparison.Ordinal)
-            || !string.Equals(current.InvoicePaymentTerms, invoiceTerms, StringComparison.Ordinal);
+            || !string.Equals(current.InvoicePaymentTerms, invoiceTerms, StringComparison.Ordinal)
+            || current.FeeNoteBankDetails != feeNoteBankDetails;
         return current with
         {
             ReportImages = reportImages,
@@ -340,7 +387,40 @@ public static class OrganizationAdministrationPolicy
             PrincipalInvoice = principalInvoice,
             InvoiceVatNumber = invoiceVat,
             InvoicePaymentTerms = invoiceTerms,
+            FeeNoteBankDetails = feeNoteBankDetails,
             Version = changed ? checked(current.Version + 1) : current.Version
+        };
+    }
+
+    /// <summary>
+    /// The salvage matrix changes, and nothing else does. A replaced
+    /// principal keeps its matrix as it keeps its other settings.
+    /// </summary>
+    public static Principal PlanPrincipalSalvageMatrixUpdate(
+        Principal current,
+        long expectedVersion,
+        SalvageMatrix? salvageMatrix)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        RequireExpectedVersion(expectedVersion, nameof(expectedVersion));
+        if (current.Version != expectedVersion)
+        {
+            throw new OrganizationAdministrationException(
+                OrganizationAdministrationError.StaleVersion);
+        }
+        if (!current.IsActive)
+        {
+            throw new OrganizationAdministrationException(
+                OrganizationAdministrationError.PrincipalInactive);
+        }
+
+        var normalized = SalvageMatrix.Normalize(salvageMatrix?.Bands);
+        return current with
+        {
+            SalvageMatrix = normalized,
+            Version = Equals(current.SalvageMatrix, normalized)
+                ? current.Version
+                : checked(current.Version + 1)
         };
     }
 

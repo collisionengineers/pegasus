@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Documents;
@@ -5,6 +6,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Reports;
 using SkiaSharp;
+using UglyToad.PdfPig;
 
 namespace Pegasus.IntegrationTests.Reports;
 
@@ -368,6 +370,232 @@ public sealed class ReportPhotoPreparationTests
             AssessmentReportRendererTests.ImagePages(artifact.Pdf)
                 .SelectMany(page => page)
                 .Select(image => image.PixelWidth));
+    }
+
+    /// <summary>
+    /// A render keeps the pictures it makes, each exactly what a preparation
+    /// of the source makes; the next render prints them in the same places
+    /// without opening an image, and an image with one picture missing is
+    /// opened once for that one.
+    /// </summary>
+    [Fact]
+    public async Task ARenderKeepsItsPicturesAndTheNextPrintsThemWithoutOpeningAnImage()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var kept = new ConcurrentDictionary<(int Photo, string Variant), byte[]>();
+        var opens = new ConcurrentQueue<int>();
+        byte[][] sources =
+        [
+            Quadrants(2600, 1950, SKEncodedImageFormat.Jpeg),
+            Quadrants(640, 480, SKEncodedImageFormat.Jpeg),
+            Quadrants(480, 640, SKEncodedImageFormat.Png),
+        ];
+        ReportImageEvidence Photo(int index, CaseAssetReportRole role) => new(
+            $"site-{index}.jpg",
+            "image/jpeg",
+            ReportImageContent.Opened(
+                _ =>
+                {
+                    opens.Enqueue(index);
+                    return Task.FromResult(sources[index]);
+                },
+                new VersionDerivedCopies(
+                    (variant, _) => Task.FromResult(kept.GetValueOrDefault((index, variant))),
+                    (variant, content, _) =>
+                    {
+                        kept[(index, variant)] = content;
+                        return Task.CompletedTask;
+                    })),
+            Convert.ToHexStringLower(SHA256.HashData(sources[index])),
+            role,
+            index);
+        var snapshot = AssessmentReportRendererTests.ReadySnapshot() with
+        {
+            Photos =
+            [
+                Photo(0, CaseAssetReportRole.Overview),
+                Photo(1, CaseAssetReportRole.Supporting),
+                Photo(2, CaseAssetReportRole.Supporting),
+            ],
+        };
+        Task<RenderedReportArtifact> Render() =>
+            renderer.RenderAsync(snapshot, CaseReportArtifactKind.AssessmentReport, CancellationToken.None);
+        (int, string) Entry(int index, float? slot) => (index, ReportPhotoPreparation.KeptVariant(
+            Convert.ToHexStringLower(SHA256.HashData(sources[index])),
+            CaseAssetRotation.None, CaseAssetCrop.Full, slot));
+
+        var cold = await Render();
+
+        Assert.Equal([0, 1, 2], opens.Order());
+        // The Overview's slot and page pictures, and one for each of the others.
+        Assert.Equal(4, kept.Count);
+        foreach (var (index, slot) in new (int, float?)[]
+            { (0, ReportChrome.LeadSlotHeight), (0, null), (1, null), (2, null) })
+        {
+            Assert.Equal(
+                ReportPhotoPreparation.Prepare(
+                    sources[index], "site", CaseAssetRotation.None, CaseAssetCrop.Full, slot, CancellationToken.None),
+                kept[Entry(index, slot)]);
+        }
+
+        opens.Clear();
+        var warm = await Render();
+
+        Assert.Empty(opens);
+        // Every picture of every page, page 1's slot included, byte for byte.
+        Assert.Equal(EmbeddedPictures(cold.Pdf), EmbeddedPictures(warm.Pdf));
+        Assert.Equal(cold.PageCount, warm.PageCount);
+
+        Assert.True(kept.TryRemove(Entry(0, ReportChrome.LeadSlotHeight), out _));
+        await Render();
+
+        Assert.Equal([0], opens.Order());
+        Assert.Equal(4, kept.Count);
+    }
+
+    /// <summary>
+    /// A kept picture that cannot be read or written never fails the report:
+    /// the image is opened as if nothing were kept, and after one failed write
+    /// the rest are left.
+    /// </summary>
+    [Fact]
+    public async Task AKeptPictureThatCannotBeReadOrWrittenNeverFailsTheReport()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var writes = 0;
+        var opens = 0;
+        var bytes = Quadrants(640, 480, SKEncodedImageFormat.Jpeg);
+        var copies = new VersionDerivedCopies(
+            (_, _) => Task.FromException<byte[]?>(new InvalidOperationException("The read failed.")),
+            (_, _, _) =>
+            {
+                Interlocked.Increment(ref writes);
+                return Task.FromException(new IOException("The write failed."));
+            });
+        ReportImageEvidence Photo(int index) => new(
+            $"site-{index}.jpg",
+            "image/jpeg",
+            ReportImageContent.Opened(
+                _ =>
+                {
+                    Interlocked.Increment(ref opens);
+                    return Task.FromResult(bytes);
+                },
+                copies),
+            Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            CaseAssetReportRole.Supporting,
+            index);
+        var snapshot = AssessmentReportRendererTests.ReadySnapshot() with
+        {
+            Photos = [Photo(1), Photo(2)],
+        };
+
+        var artifact = await renderer.RenderAsync(
+            snapshot, CaseReportArtifactKind.AssessmentReport, CancellationToken.None);
+
+        Assert.NotEmpty(artifact.Pdf);
+        Assert.Equal(2, opens);
+        Assert.Equal(1, writes);
+    }
+
+    /// <summary>
+    /// One writer at a time: a render that finishes while pictures are still
+    /// being written keeps none of its own, so the pictures held beyond a
+    /// render are never more than one report's.
+    /// </summary>
+    [Fact]
+    public async Task ARenderThatFindsTheWriterBusyKeepsNothing()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstWrites = 0;
+        var secondWrites = 0;
+        var bytes = Quadrants(640, 480, SKEncodedImageFormat.Jpeg);
+        AssessmentReportSnapshot Snapshot(Func<Task> write) => AssessmentReportRendererTests.ReadySnapshot() with
+        {
+            Photos =
+            [
+                new ReportImageEvidence(
+                    "site.jpg",
+                    "image/jpeg",
+                    ReportImageContent.Opened(
+                        _ => Task.FromResult(bytes),
+                        new VersionDerivedCopies(
+                            (_, _) => Task.FromResult<byte[]?>(null),
+                            (_, _, _) => write())),
+                    Convert.ToHexStringLower(SHA256.HashData(bytes)),
+                    CaseAssetReportRole.Supporting,
+                    1),
+            ],
+        };
+
+        await renderer.RenderAsync(
+            Snapshot(() =>
+            {
+                firstWrites++;
+                return release.Task;
+            }),
+            CaseReportArtifactKind.AssessmentReport,
+            CancellationToken.None);
+        await renderer.RenderAsync(
+            Snapshot(() =>
+            {
+                secondWrites++;
+                return Task.CompletedTask;
+            }),
+            CaseReportArtifactKind.AssessmentReport,
+            CancellationToken.None);
+
+        Assert.Equal(1, firstWrites);
+        Assert.Equal(0, secondWrites);
+        release.SetResult();
+    }
+
+    private static List<string> EmbeddedPictures(byte[] pdf)
+    {
+        using var document = PdfDocument.Open(pdf);
+        return document.GetPages()
+            .SelectMany(page => page.GetImages()
+                .Select(image => $"{page.Number}:{Convert.ToHexString(SHA256.HashData(image.RawMemory.Span))}"))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Another rotation, crop, size or content is another kept picture; the
+    /// same ones, however the numbers were written, name one.
+    /// </summary>
+    [Fact]
+    public void TheKeptPicturesNameHoldsEverythingThatChangesThePicture()
+    {
+        var sha = new string('a', 64);
+        static string Name(
+            string hash, CaseAssetRotation rotation, CaseAssetCrop crop, float? slot) =>
+            ReportPhotoPreparation.KeptVariant(hash, rotation, crop, slot);
+        var page = Name(sha, CaseAssetRotation.None, CaseAssetCrop.Full, null);
+        string[] names =
+        [
+            page,
+            Name(sha, CaseAssetRotation.Clockwise90, CaseAssetCrop.Full, null),
+            Name(sha, CaseAssetRotation.None, new CaseAssetCrop(0.1m, 0m, 0.5m, 1m), null),
+            Name(sha, CaseAssetRotation.None, CaseAssetCrop.Full, ReportChrome.LeadSlotHeight),
+            Name(new string('b', 64), CaseAssetRotation.None, CaseAssetCrop.Full, null),
+        ];
+
+        Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(names, name =>
+        {
+            Assert.StartsWith(ReportPhotoPreparation.KeptPrefix, name, StringComparison.Ordinal);
+            // The cache entry's column is 64 characters.
+            Assert.InRange(name.Length, 1, 64);
+        });
+        Assert.Equal(
+            page,
+            Name(
+                sha.ToUpperInvariant(), CaseAssetRotation.None,
+                new CaseAssetCrop(0.0000000m, 0.0000000m, 1.0000000m, 1.0000000m), null));
     }
 
     /// <summary>

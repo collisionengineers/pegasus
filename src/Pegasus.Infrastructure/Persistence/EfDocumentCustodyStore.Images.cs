@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -146,10 +147,70 @@ internal sealed partial class EfDocumentCustodyStore
         {
             return;
         }
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        await ReleaseUnboundWorkImagesAsync(context, work, caseId, now, cancellationToken);
+    }
+
+    // A source hold can outlive the copy lease. Also check deferred and
+    // interrupted copies when preparing dispatch, since the hold excludes
+    // them from dispatch and they cannot release their own claims.
+    internal static async Task ReleaseHeldTriageImagesAsync(
+        PegasusDbContext context, IDbContextFactory<PegasusDbContext> contextFactory, Guid? workId,
+        DateTimeOffset now, ILogger logger, CancellationToken cancellationToken)
+    {
+        var copies = await Parked(context).Where(work => context.Set<CaseImageFilingEntity>().Any(row =>
+                row.CaseId == work.CaseId && row.OwnsHash && row.VersionId == null
+                && row.OperationKey.StartsWith(Custody.EfTriageCaseFilesCopy.FileKeyStart
+                    + work.SourceCaseId!.Value.ToString().Replace("-", string.Empty) + ":")))
+            .ToArrayAsync(cancellationToken);
+        foreach (var copy in copies)
+        {
+            var target = copy.CaseId!.Value;
+            try
+            {
+                await StoreConcurrencyRetry.ExecuteAsync(async token =>
+                {
+                    await using var db = await contextFactory.CreateDbContextAsync(token);
+                    await using var transaction = await db.Database.BeginReadCommittedAsync(token);
+                    await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, target, token);
+                    if (await Parked(db).AnyAsync(work => work.Id == copy.Id && work.CaseId == target
+                        && work.SourceCaseId == copy.SourceCaseId, token))
+                    {
+                        await ReleaseUnboundWorkImagesAsync(db, copy, target, now, token);
+                        await db.SaveChangesAsync(token);
+                    }
+                    await transaction.CommitAsync(token);
+                }, cancellationToken);
+            }
+            catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+            {
+                // A later sweep can retry this copy without delaying other Cases.
+                LogCopyReleaseFailure(logger, copy.Id, target, exception.GetType().Name);
+            }
+        }
+
+        IQueryable<ExternalWorkItemEntity> Parked(PegasusDbContext db)
+        {
+            var holds = EfCaseFolderHold.Active(db);
+            return db.ExternalWorkItems.AsNoTracking().Where(work =>
+                work.Kind == ExternalWorkKinds.CopyTriageCaseFiles && work.CaseId != null && work.SourceCaseId != null
+                && (workId == null || work.Id == workId)
+                && work.State != ExternalWorkStatePersistence.Completed && work.State != ExternalWorkStatePersistence.Failed
+                && (work.State != ExternalWorkStatePersistence.Processing || work.LeaseExpiresAtUtc <= now)
+                && holds.Any(hold => hold.WorkId == work.SourceCaseId));
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Could not release image claims for Triage copy {WorkId} into Case {CaseId} ({ErrorType}).")]
+    private static partial void LogCopyReleaseFailure(ILogger logger, Guid workId, Guid caseId, string errorType);
+
+    private static async Task ReleaseUnboundWorkImagesAsync(PegasusDbContext context, ExternalWorkItemEntity work,
+        Guid caseId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
         var prefix = work.Kind == ExternalWorkKinds.CopyTriageCaseFiles && work.SourceCaseId is { } sourceId
             ? Custody.EfTriageCaseFilesCopy.FileKeyPrefix(sourceId)
             : work.OperationKey + ":";
-        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
         var abandoned = await context.Set<CaseImageFilingEntity>()
             .Where(row => row.CaseId == caseId && row.OwnsHash && row.VersionId == null
                 && row.OperationKey.StartsWith(prefix)

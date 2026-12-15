@@ -238,6 +238,16 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     {
         base.OnModelCreating(builder);
         V1FoundationModelConfiguration.Configure(builder);
+        builder.Entity<ScheduledMailEntity>(entity =>
+        {
+            entity.ToTable("ScheduledMail");
+            entity.Property(row => row.ActorSubjectId).HasMaxLength(200);
+            entity.Property(row => row.OperationKey).HasMaxLength(100);
+            entity.Property(row => row.State).HasConversion<string>().HasMaxLength(20);
+            entity.HasIndex(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).IsUnique();
+            entity.HasIndex(row => new { row.State, row.DueUtc });
+            entity.HasIndex(row => row.CaseId);
+        });
         // Registers the OpenIddict application/authorization/scope/token
         // entities backing the Automation Actor client-credentials ingress.
         builder.UseOpenIddict();
@@ -582,6 +592,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             // Every row is written with its value, so a Principal without
             // images keeps false; the default fills the rows that predate it.
             entity.Property(item => item.ReportImages)
+                .HasDefaultValue(true)
+                .ValueGeneratedNever();
+            // The fee note bank details tick is written the same way; the
+            // default gives every row that predates it the tick on (operator,
+            // 15 December 2026).
+            entity.Property(item => item.FeeNoteBankDetails)
                 .HasDefaultValue(true)
                 .ValueGeneratedNever();
             entity.Property(item => item.DefaultFee)
@@ -1170,6 +1186,13 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.HasIndex(item => new { item.AggregateType, item.AggregateId, item.OccurredAtUtc });
             entity.HasIndex(item => new { item.AggregateType, item.CorrelationId });
             entity.HasIndex(item => item.OccurredAtUtc);
+            entity.HasIndex(item => new { item.ActorSubjectId, item.OccurredAtUtc, item.Id })
+                .IsDescending(false, true, true)
+                .IncludeProperties(item => new
+                {
+                    item.AggregateType, item.AggregateId, item.EventKind,
+                    item.ActorKind, item.Outcome, item.CorrelationId
+                });
         });
 
         builder.Entity<SecurityEventEntity>(entity =>
@@ -1350,6 +1373,7 @@ internal sealed class PrincipalEntity
     public string? DefaultInspectionSourceKind { get; set; }
     public string? DefaultInspectionSourceRecordId { get; set; }
     public long? DefaultInspectionSourceVersion { get; set; }
+    public string? SalvageMatrixJson { get; set; }
     public decimal DefaultFee { get; set; } = Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard;
     public string ReportAddresseeMode { get; set; } = "PrincipalNameAndAddress";
     public string? ReportAddresseeLines { get; set; }
@@ -1372,6 +1396,9 @@ internal sealed class PrincipalEntity
     public string? SecondAuditReportNameResend { get; set; }
     // The VAT number its fee notes print; null is the standard number.
     public string? FeeNoteVatNumber { get; set; }
+    // Whether its fee notes print the Payment Details grid of Collision
+    // Engineers' bank details; off leaves the whole grid out.
+    public bool FeeNoteBankDetails { get; set; } = true;
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
     // The invoice Generate report also makes in its own name, and the

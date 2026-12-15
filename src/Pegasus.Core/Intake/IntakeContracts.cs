@@ -212,6 +212,13 @@ public static class IntakeEvidenceSignals
         "conflicting-instruction-selection";
 
     /// <summary>
+    /// The e-mail matches no accepted mail route, so no field was read, and a
+    /// Principal's instruction profile recognises its body. Its photographs
+    /// are not image-only material.
+    /// </summary>
+    public const string InstructionInBody = "instruction-in-body";
+
+    /// <summary>
     /// The reader could not complete the source within its safe limits. An
     /// incomplete read never enters image automation.
     /// </summary>
@@ -1090,6 +1097,17 @@ public interface IIntakeQuarantineArtifactStore
         Stream content,
         long contentLength,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Store a complete seekable stream from its start. The caller owns it
+    /// exclusively and keeps the bytes unchanged for this call. The store
+    /// still measures and hashes the content and leaves the stream open.
+    /// </summary>
+    Task<IntakeQuarantineArtifact> StoreStagedStreamAsync(
+        Stream content,
+        long contentLength,
+        CancellationToken cancellationToken) =>
+        StoreStreamAsync(content, contentLength, cancellationToken);
 
     Task VerifyAsync(
         IntakeQuarantineArtifact artifact,

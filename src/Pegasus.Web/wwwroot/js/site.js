@@ -4619,3 +4619,16 @@ window.pegasusPreferences = (function () {
     interval = window.setInterval(poll, inMaintenance ? maintenancePollMs : 60000);
     poll();
 }());
+
+// The composer can be mounted after page load, including in the Inbox dialog.
+document.addEventListener('input', function (event) {
+    var field = event.target;
+    if (!(field instanceof HTMLInputElement)) { return; }
+    var timing = field.closest('[data-send-timing]');
+    if (!timing) { return; }
+    if (field.name === 'sendAt') {
+        timing.querySelector('[value="later"]').checked = true;
+    } else if (field.value === 'now') {
+        timing.querySelector('[name="sendAt"]').value = '';
+    }
+});

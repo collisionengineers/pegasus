@@ -8,9 +8,6 @@ public enum WhatsAppAssociationSignal
     /// <summary>The message quotes one that is linked to a Case.</summary>
     QuotedReply,
 
-    /// <summary>Another message of the same album, or the same sender within 75 seconds, is linked to a Case.</summary>
-    BurstOrAlbumSibling,
-
     /// <summary>The message's text names a Case's reference or a claim reference.</summary>
     CaseOrClaimReference,
 
@@ -37,7 +34,6 @@ public enum WhatsAppAssociationSignal
 public sealed record WhatsAppAssociationEvidence(
     Guid MessageId,
     IReadOnlyList<Guid> QuotedReplyCaseIds,
-    IReadOnlyList<Guid> SiblingCaseIds,
     IReadOnlyList<Guid> ReferenceCaseIds,
     IReadOnlyList<Guid> RegistrationCaseIds,
     IReadOnlyList<Guid> ImageOnCaseCaseIds)
@@ -52,7 +48,6 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
     public string Reason => string.Join(',', Signals.Select(signal => signal switch
     {
         WhatsAppAssociationSignal.QuotedReply => "quoted_reply",
-        WhatsAppAssociationSignal.BurstOrAlbumSibling => WhatsAppCaseAssociationPolicy.BurstOrAlbumSiblingReason,
         WhatsAppAssociationSignal.CaseOrClaimReference => "case_or_claim_reference",
         WhatsAppAssociationSignal.VehicleRegistration => "vehicle_registration",
         WhatsAppAssociationSignal.ImageOnCase => WhatsAppCaseAssociationPolicy.ImageOnCaseReason,
@@ -69,21 +64,24 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
 public static class WhatsAppCaseAssociationPolicy
 {
     public const string SystemActorId = "whatsapp-association";
+
+    // An old link based on a neighbour alone needs staff confirmation
+    // before it can move a settled record.
     public const string BurstOrAlbumSiblingReason = "burst_or_album_sibling";
+
     public const string ImageOnCaseReason = "image_on_case";
     public const string ImageCorrespondenceReason = "image_correspondence";
 
     public const string PolicyKey = "whatsapp_case_association";
-    public const int PolicyVersion = 3;
+    public const int PolicyVersion = 4;
 
-    /// <summary>How far apart in time one sender's messages are still one burst.</summary>
+    /// <summary>The gap Image Intake uses to group one sender's photographs.</summary>
     public const int BurstSeconds = 75;
 
     /// <summary>
     /// How far back before <see cref="WhatsAppAssociationSweepCursor.LastRunUtc"/>
-    /// the recent pass looks, covering Web-to-Worker clock skew, batches that
-    /// commit after a run starts, and a burst image whose sibling text arrives
-    /// on the next minute's tick.
+    /// the recent pass looks, covering Web-to-Worker clock skew and batches
+    /// that commit after a run starts.
     /// </summary>
     public static readonly TimeSpan RecentWindowOverlap = TimeSpan.FromMinutes(3);
 
@@ -111,7 +109,6 @@ public static class WhatsAppCaseAssociationPolicy
         }
 
         Offer(WhatsAppAssociationSignal.QuotedReply, evidence.QuotedReplyCaseIds);
-        Offer(WhatsAppAssociationSignal.BurstOrAlbumSibling, evidence.SiblingCaseIds);
         Offer(WhatsAppAssociationSignal.CaseOrClaimReference, evidence.ReferenceCaseIds);
         Offer(WhatsAppAssociationSignal.VehicleRegistration, evidence.RegistrationCaseIds);
         if (offered.Count == 0)
@@ -162,11 +159,11 @@ public sealed record WhatsAppAssociationSummary(int Read, int Linked);
 public sealed record WhatsAppMergePass(IReadOnlySet<Guid> Handled, int Linked);
 
 /// <summary>
-/// Links retained WhatsApp messages to the one Case their text and their
-/// neighbours point at. It reads a message that has no Case link at all,
-/// never one staff unlinked (a link that was ended stays as a row), and
-/// never a revoked one. Each tick tries up to <c>maximumMessages</c> newest
-/// messages retained since <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
+/// Links retained WhatsApp messages through completed Vehicle images
+/// merges or the message's own text or quotation. It reads only unrevoked
+/// messages with no link in any state. An ended link stays as a row.
+/// Each tick tries up to <c>maximumMessages</c> newest messages retained
+/// since <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
 /// before <see cref="WhatsAppAssociationSweepCursor.LastRunUtc"/> (or the
 /// newest <c>maximumMessages</c> overall on the first tick after a restart),
 /// then reads up to <c>maximumMessages</c> oldest first and resumes where it
@@ -188,8 +185,7 @@ public sealed class AssociateRetainedWhatsAppWithCase(
             ? lastRun - WhatsAppCaseAssociationPolicy.RecentWindowOverlap
             : (DateTimeOffset?)null;
         var recent = await store.ListRetainedSinceAsync(sinceUtc, maximumMessages, cancellationToken);
-        // Within the newest slice, earlier messages go before the replies and
-        // burst siblings that follow them seconds later.
+        // Try a quoted message before the replies that follow it.
         linked += await LinkPageAsync(recent.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId));
 
         var page = await store.ListUnlinkedAsync(cursor.After, maximumMessages, cancellationToken);

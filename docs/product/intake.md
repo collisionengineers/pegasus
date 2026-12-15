@@ -669,9 +669,9 @@ time. Showing provenance never confirms a value.
   evidence, mail route, case acceptance, staff correction, vehicle lookup,
   Principal setting, Principal API or Photo link. A Confirmed value wins for
   current use; earlier values stay in history.
-- A value shows one source word (Extracted, AI, E-mail, Lookup, Principal,
-  Principal API, Automatic, Photo link, Triage); a value staff typed shows
-  none.
+- A value shows one source word (Extracted, AI, E-mail, Lookup, Matrix,
+  Principal, Principal API, Automatic, Photo link, Triage); a value staff
+  typed shows none.
 - `principal_code` names the Principal for matching and the Case export. An
   acceptance by staff or the Automation Actor with no mail route or API key
   to name the Principal records it Confirmed, source kind case acceptance.

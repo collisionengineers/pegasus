@@ -21,6 +21,21 @@ public sealed class InstructionExtractionPolicySelectorTests
     }
 
     [Fact]
+    public void ABodyIsRecognisedPerMessageAcrossItsCurrentAndQuotedParts()
+    {
+        var selector = new InstructionExtractionPolicySelector([Profile("QDOS", ["QDOS", "Registration:"])]);
+        var oneMessage = Readable("") with { Content =
+            [new(IntakeEvidenceSource.EmailBody, "message, message body", "QDOS"),
+             new(IntakeEvidenceSource.EmailBody, "message, quoted history", "Registration: AB12 CDE")] };
+        var twoMessages = Readable("") with { Content =
+            [new(IntakeEvidenceSource.EmailBody, "message, message body", "QDOS"),
+             new(IntakeEvidenceSource.EmailBody, "message, attached email 1, message body", "Registration: AB12 CDE")] };
+
+        Assert.True(selector.RecognisesInstructionInBody(oneMessage));
+        Assert.False(selector.RecognisesInstructionInBody(twoMessages));
+    }
+
+    [Fact]
     public void ASeparateReportCannotDisqualifyTheInstruction()
     {
         var selector = new InstructionExtractionPolicySelector(

@@ -18,7 +18,7 @@ namespace Pegasus.Web.Pages.Administration;
 /// in a row drawer. Administrators only.
 /// </summary>
 [Authorize(Policy = StaffRoleNames.Administrator)]
-public sealed class LogsModel(
+public sealed partial class LogsModel(
     ListActionLogs listActionLogs,
     TimeProvider timeProvider,
     ListCaseReferences listCaseReferences,
@@ -28,7 +28,8 @@ public sealed class LogsModel(
     IListIntakeLog listIntakeLog,
     IReevaluateIntake reevaluateIntake,
     IRetryIntakeOcr retryIntakeOcr,
-    IAllocateIntake allocateIntake) : AdministrationPageModel
+    IAllocateIntake allocateIntake,
+    ILogger<LogsModel> logger) : AdministrationPageModel
 {
     private const string SecurityArea = "Security";
     private const string AiJobArea = "ai_job";
@@ -68,6 +69,8 @@ public sealed class LogsModel(
     [BindProperty(SupportsGet = true)] public string? Sort { get; set; }
     public bool OldestFirst { get; private set; }
     public ActionLogPage Result { get; private set; } = new([], false);
+    public bool ActionLogUnavailable { get; private set; }
+    public bool PeopleUnavailable { get; private set; }
     public int CurrentPage { get; private set; } = 1;
     public IReadOnlyList<(Guid Id, string UserName)> People { get; private set; } = [];
     public string? AutomationActorSubjectId { get; private set; }
@@ -105,7 +108,18 @@ public sealed class LogsModel(
             return await LoadIntakeLogAsync(actor, cancellationToken);
         }
 
-        await LoadPeopleAsync(cancellationToken);
+        try
+        {
+            await LoadPeopleAsync(cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            ActionLogUnavailable = true;
+            PeopleUnavailable = true;
+            LogActionLogUnavailable(logger, "people", exception.GetType().Name, exception.Message);
+            return Page();
+        }
         var to = To is { } localTo ? Pegasus.Core.LondonCalendar.ToUtc(localTo) : timeProvider.GetUtcNow();
         var from = From is { } localFrom ? Pegasus.Core.LondonCalendar.ToUtc(localFrom) : to.AddDays(-31);
         From = Pegasus.Core.LondonCalendar.TimeAt(from);
@@ -122,23 +136,38 @@ public sealed class LogsModel(
             ModelState.AddModelError(string.Empty, OperatorLabels.IntakeLog.PeriodInvalid);
             return Page();
         }
+        var read = "record filter";
         try
         {
             var record = await ResolveRecordFilterAsync(actor, cancellationToken);
+            read = "action log";
             Result = await listActionLogs.ExecuteAsync(actor,
                 new(from, to, Trim(Search), Trim(Area), Trim(Actor), Trim(ResultFilter),
                     Trim(Operation), record, Trim(CorrelationId), OldestFirst,
                     CurrentPage, ActorType: SelectedActorKind()?.ToString()), cancellationToken);
+            read = "staff names";
             await ResolveStaffNamesAsync(cancellationToken);
+            read = "case references";
             await ResolveCaseReferencesAsync(actor, cancellationToken);
+            read = "AI job references";
             await ResolveAiJobReferencesAsync(cancellationToken);
         }
         catch (ArgumentOutOfRangeException)
         {
             ModelState.AddModelError(nameof(page), "Choose a valid page.");
         }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            ActionLogUnavailable = true;
+            Result = new([], false);
+            LogActionLogUnavailable(logger, read, exception.GetType().Name, exception.Message);
+        }
         return Page();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Action log read {Read} is unavailable: {FailureType}: {FailureMessage}")]
+    private static partial void LogActionLogUnavailable(ILogger logger, string read, string failureType, string failureMessage);
 
     private static string? Trim(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

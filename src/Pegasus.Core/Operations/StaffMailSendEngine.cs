@@ -371,6 +371,10 @@ public sealed class StaffMailSend(
             RequireSender(command.Actor);
             _ = await RequireMailboxAsync(command, cancellationToken);
             await beforeSubmit(cancellationToken);
+            if (command.CheckSchedule is { } check)
+            {
+                await check(cancellationToken);
+            }
             await RequireCurrentSenderAsync(command.Actor, cancellationToken);
             operation = await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
@@ -585,7 +589,7 @@ public sealed class StaffMailSend(
             operation.ObservedSentAtUtc, failureCode, cancellationToken);
     }
 
-    private static void Validate(StaffMailSendCommand command)
+    internal static void Validate(StaffMailSendCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
         RequireSender(command.Actor);
@@ -652,8 +656,7 @@ public sealed class StaffMailSend(
 
     /// <summary>
     /// Staff mail is sent by a casework actor: a member of staff or the
-    /// Automation Actor. The system worker and a Principal never
-    /// send it.
+    /// Automation Actor. A scheduled delivery keeps the staff actor.
     /// </summary>
     private static void RequireSender(ActionActor actor)
     {

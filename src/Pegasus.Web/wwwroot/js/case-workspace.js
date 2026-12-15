@@ -1874,6 +1874,13 @@
         var keepSections = commitLanded || commitRefused || catchingUp;
         // A redraw the operator did not ask for keeps what they have open.
         var held = keepSections ? openWork() : null;
+        // Active file-tab selections (e.g. Files -> Images) are carried across
+        // in-place swaps so a form or staged preparation commit does not snap
+        // back to Documents when window.location.hash points elsewhere.
+        var activeFileTabs = commitRefused ? [] : Array.prototype.map.call(
+            record.querySelectorAll('[data-file-tabs-wrap][id]'),
+            function (wrap) { return { id: wrap.id, tab: wrap.getAttribute('data-file-tabs-active') }; }
+        ).filter(function (savedTab) { return !!savedTab.tab; });
         var filesFocus = null;
         // The section a head Edit was pressed on keeps its place; any other
         // swap keeps the section at the reading line.
@@ -1921,6 +1928,13 @@
                     staged.forEach(function (input) { input.remove(); });
                     var files = sectionFor('files');
                     if (files && nextFiles) {
+                        // A dialog inside Files (e.g. Remove file) closes before
+                        // the section goes, so inertOutside does not stay stuck.
+                        files.querySelectorAll('[data-dialog]:not([hidden])').forEach(function (dialog) {
+                            if (typeof dialog.pegasusClose === 'function') {
+                                dialog.pegasusClose();
+                            }
+                        });
                         filesFocus = focusedControl();
                         files.replaceWith(nextFiles);
                         bindMounted(nextFiles);
@@ -2036,6 +2050,12 @@
         ['[data-case-dialogs]', '[data-case-viewer-host]', '[data-case-notices]', '[data-case-ribbon-facts]', '[data-case-ribbon-actions]', '#case-main', '[data-case-aside]'].forEach(function (selector) {
             var root = document.querySelector(selector);
             if (root) { bindMounted(root); }
+        });
+        activeFileTabs.forEach(function (savedTab) {
+            var host = document.getElementById(savedTab.id);
+            if (host && host.getAttribute('data-file-tabs-active') !== savedTab.tab) {
+                openSubTab(host, savedTab.tab);
+            }
         });
         putOpenWorkBack(held);
         refocus(filesFocus);
@@ -6574,6 +6594,92 @@
         fromField();
     }
 
+    // The Principal's salvage matrix (15 December 2026). While the salvage
+    // value follows it, a change of outcome, category or Engineer's Value
+    // fills the money field with the value times the band's percentage, or
+    // empties it when no band applies. A figure the Engineer sets (typed,
+    // slid or snapped) is their own and the matrix leaves it; emptying the
+    // field hands it back. The arithmetic is Core's SalvageMatrix, in pence;
+    // the save records the same figure under the matrix (the "Matrix" tag).
+    // The Engineer's Value box is the Valuation section's, so one listener,
+    // added once, refills whichever settlement binding is current.
+    var engineerValueBox = '[data-valuation-value="engineer"]';
+    var salvageMatrixRefill = null;
+    document.addEventListener('input', function (event) {
+        if (salvageMatrixRefill && event.target && event.target.matches && event.target.matches(engineerValueBox)) {
+            salvageMatrixRefill();
+        }
+    });
+
+    function bindSalvageMatrix(section) {
+        salvageMatrixRefill = null;
+        var share = section.querySelector('[data-salvage-share]');
+        var row = share ? share.closest('.dec') : null;
+        var field = row ? row.querySelector('input.fi') : null;
+        var bands = null;
+        try { bands = share ? JSON.parse(share.getAttribute('data-salvage-matrix') || 'null') : null; } catch (_) { bands = null; }
+        if (!field || !Array.isArray(bands)) {
+            return;
+        }
+        var following = share.getAttribute('data-salvage-matrix-follows') === 'true';
+        var outcome = control(section.querySelector('[data-decision="assessment.outcome"]'));
+        var category = control(section.querySelector('[data-decision="assessment.category"]'));
+        var settlementValue = section.querySelector('[data-decision-engineer-value]');
+
+        function pence(text) {
+            var amount = parseFloat(text);
+            return isFinite(amount) ? Math.round(amount * 100) : null;
+        }
+        function engineerValue() {
+            var box = document.querySelector(engineerValueBox);
+            return pence(box ? box.value
+                : settlementValue ? settlementValue.getAttribute('data-engineer-value') : null);
+        }
+        function figure() {
+            var value = engineerValue();
+            if (!outcome || outcome.value !== 'total_loss' || !category || value === null) {
+                return null;
+            }
+            for (var index = 0; index < bands.length; index++) {
+                var band = bands[index];
+                if (band.category === category.value && pence(band.from) <= value && value <= pence(band.to)) {
+                    var salvage = Math.floor((value * Math.round(band.percentage * 100) + 5000) / 10000);
+                    return (salvage / 100).toFixed(2);
+                }
+            }
+            return null;
+        }
+        function refill() {
+            if (!following || !field.isConnected) {
+                return;
+            }
+            var next = figure();
+            var text = next === null ? '' : next;
+            if (field.value === text) {
+                return;
+            }
+            field.value = text;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        // The row holds the money field and the slider: typing is the
+        // Engineer's own figure unless it empties the field, and sliding
+        // always is.
+        row.addEventListener('input', function (event) {
+            if (event.isTrusted) {
+                following = event.target === field && field.value === '';
+            }
+        });
+        share.addEventListener('click', function (event) {
+            if (event.target.closest('[data-salvage-snap]')) {
+                following = false;
+            }
+        });
+        if (outcome) { outcome.addEventListener('change', refill); }
+        if (category) { category.addEventListener('change', refill); }
+        salvageMatrixRefill = refill;
+    }
+
     // P15: a bank wording joins the typed reason.
     function bindReasonBank(section) {
         var bank = section.querySelector('[data-reason-bank]');
@@ -6611,6 +6717,7 @@
             var legal = control(section.querySelector('[data-decision="assessment.legal_status"]'));
             // The Decisions choices are selects; the v28 P29 radio group is gone (v36 item J).
             bindSalvageShare(section);
+            bindSalvageMatrix(section);
             bindReasonBank(section);
 
             function show(when, on) {

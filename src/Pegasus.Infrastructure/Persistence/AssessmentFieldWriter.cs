@@ -363,3 +363,101 @@ internal static class ValuationCommentaryFillWriter
         afterAssessment.Remove(existing.FieldPath);
     }
 }
+
+/// <summary>
+/// Fills the salvage value from the Principal's salvage matrix after a save
+/// (<see cref="SalvageMatrixFillPolicy"/>): the assessment command and the
+/// Case workspace save both run it once their own writes are applied, so the
+/// figure, its "Matrix" provenance and its history entry have one owner.
+/// </summary>
+internal static class SalvageMatrixFillWriter
+{
+    /// <summary>The salvage value row as the save found it, read before its writes.</summary>
+    public static (ActorKind? Kind, string? RecordedBy, string? Value) Before(
+        IEnumerable<CaseAssessmentFieldEntity> assessmentFields)
+    {
+        var row = assessmentFields.SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.SalvageValue);
+        return (AssessmentFieldWriter.RecordedByKind(row), row?.RecordedBy, row?.Value);
+    }
+
+    public static void Reconcile(
+        PegasusDbContext context,
+        Guid workId,
+        List<CaseAssessmentFieldEntity> assessmentFields,
+        string? principalSalvageMatrixJson,
+        (ActorKind? Kind, string? RecordedBy, string? Value) before,
+        Dictionary<string, object?> beforeFields,
+        Dictionary<string, object?> afterFields,
+        Dictionary<string, string?> afterAssessment,
+        DateTimeOffset now)
+    {
+        if (EfOrganizationAdministration.ReadSalvageMatrix(principalSalvageMatrixJson) is not { } matrix)
+        {
+            return;
+        }
+
+        const string path = AssessmentVocabulary.SalvageValue;
+        var row = assessmentFields.SingleOrDefault(item => item.FieldPath == path);
+        var figure = matrix.SalvageValueFor(afterAssessment);
+        if (!SalvageMatrixFillPolicy.StillTheMatrixs(
+                before.Kind,
+                before.RecordedBy,
+                changedBySave: !string.Equals(before.Value, row?.Value, StringComparison.Ordinal),
+                row?.Value,
+                figure))
+        {
+            return;
+        }
+
+        if (figure is null)
+        {
+            if (row is null)
+            {
+                return;
+            }
+            beforeFields.TryAdd(path, before.Value);
+            context.CaseAssessmentFields.Remove(row);
+            assessmentFields.Remove(row);
+            afterFields[path] = null;
+            afterAssessment.Remove(path);
+            return;
+        }
+
+        if (row is not null
+            && row.RecordedByKind == nameof(ActorKind.Automation)
+            && string.Equals(row.RecordedBy, SalvageMatrixFillPolicy.RecorderId, StringComparison.Ordinal)
+            && string.Equals(row.Value, figure, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        beforeFields.TryAdd(path, before.Value);
+        // A box this save emptied had its row deleted; the figure takes that
+        // tracked row back rather than tracking a second row under its key.
+        var emptied = row is null
+            ? context.ChangeTracker.Entries<CaseAssessmentFieldEntity>()
+                .SingleOrDefault(entry => entry.State == EntityState.Deleted
+                    && entry.Entity.WorkId == workId
+                    && entry.Entity.FieldPath == path)
+            : null;
+        var written = AssessmentFieldWriter.Write(
+            context,
+            workId,
+            row ?? emptied?.Entity,
+            path,
+            figure,
+            ActorKind.Automation,
+            SalvageMatrixFillPolicy.RecorderId,
+            now);
+        if (emptied is not null)
+        {
+            emptied.State = EntityState.Modified;
+        }
+        if (row is null)
+        {
+            assessmentFields.Add(written);
+        }
+        afterFields[path] = figure;
+        afterAssessment[path] = figure;
+    }
+}

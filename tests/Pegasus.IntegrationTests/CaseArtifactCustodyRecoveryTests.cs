@@ -495,6 +495,27 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.NotEqual("confirmed", stored.CustodyStatus);
     }
 
+    [Fact]
+    public async Task GeneratedContentMustPassQuarantineReadBackBeforeFiling()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var quarantine = new MemoryArtifactStore { RefuseVerification = true };
+        var destination = new SuccessfulContentStore();
+        var custody = new EfCaseArtifactCustody(factory, destination, quarantine, TimeProvider.System);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var request = ArtifactRequest(actor, caseId, "generated report"u8.ToArray());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => custody.RetainAsync(request, default));
+
+        Assert.Equal(1, quarantine.StagedStoreCount);
+        Assert.Equal(0, destination.WriteCount);
+        await using var db = await database.CreateContextAsync();
+        Assert.False(await db.Set<DocumentOccurrenceEntity>().AnyAsync(row => row.OperationKey == request.OperationKey));
+    }
+
     /// <summary>
     /// Bytes read from the intake store's own content-addressed copy keep that
     /// copy as the pending copy, so the quarantine store is not written again;
@@ -4721,6 +4742,17 @@ public sealed class CaseArtifactCustodyRecoveryTests
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ReadOnlyMemory<byte>> values = new();
         private int storeCount;
         public int StoreCount => storeCount;
+        private int stagedStoreCount;
+        public int StagedStoreCount => stagedStoreCount;
+        public bool RefuseVerification { get; init; }
+
+        public Task<IntakeQuarantineArtifact> StoreStagedStreamAsync(
+            Stream content, long contentLength, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref stagedStoreCount);
+            return StoreStreamAsync(content, contentLength, cancellationToken);
+        }
+
         public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref storeCount);
@@ -4762,7 +4794,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         public Task VerifyAsync(IntakeQuarantineArtifact artifact, CancellationToken cancellationToken)
         {
-            if (!values.TryGetValue(artifact.StorageKey, out var value)
+            if (RefuseVerification || !values.TryGetValue(artifact.StorageKey, out var value)
                 || value.Length != artifact.ContentLength
                 || !string.Equals(
                     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(value.Span)),
