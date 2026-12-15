@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Reports;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -23,6 +24,7 @@ internal sealed class ScheduledMailEntity
 
 internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory) : IScheduledMailStore
 {
+    private static readonly string[] AuthorizedRoleNames = ["USER", "ENGINEER", "ADMINISTRATOR"];
     // Persist the initiating staff identity only. The send engine verifies the
     // enabled account and casework rights again at each provider boundary.
     private sealed class StaffConverter : JsonConverter<ActionActor>
@@ -129,11 +131,16 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             || await db.Set<StaffMailSendOperationEntity>().AnyAsync(operation => operation.ActorSubjectId == row.ActorSubjectId
                 && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey, cancellationToken))
             return false;
-        var staffStore = new EfStaffMailSendStore(factory);
-        try { await staffStore.RequireCurrentStaffAsync(row.ActorSubjectId, cancellationToken); }
-        catch (UnauthorizedAccessException) { return false; }
-        var mailbox = await staffStore.GetAsync(row.MailboxId, cancellationToken);
-        if (mailbox is null || mailbox.Generation != item.Mail.ExpectedMailboxGeneration) return false;
+        if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty) return false;
+        if (!await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
+            .AnyAsync(user => db.UserRoles.Where(role => role.UserId == user.Id)
+                .Join(db.Roles, role => role.RoleId, role => role.Id, (_, role) => role.NormalizedName)
+                .Any(roleName => AuthorizedRoleNames.Contains(roleName!)), cancellationToken)) return false;
+        if (!await db.ApprovedMailboxes.AnyAsync(mailbox => mailbox.Id == row.MailboxId && mailbox.AllowOutgoing
+            && mailbox.ActivatedAtUtc != null && mailbox.MailboxIdentity != null && mailbox.SentFolderIdentity != null
+            && mailbox.MailboxGeneration == item.Mail.ExpectedMailboxGeneration, cancellationToken)) return false;
+        if (item.Report is { } report && !await ReportCurrentAsync(db, row.CaseId, report, cancellationToken)) return false;
+        if (item.Second is { } second && !await ReportCurrentAsync(db, row.CaseId, second, cancellationToken)) return false;
         if (item.Mail.OriginalMessage is { } original && !await db.Set<RetainedMailboxMessageEntity>().AnyAsync(message =>
             message.Id == original.RetainedMessageId && message.MailboxId == original.ApprovedMailboxId
             && message.ImmutableMessageId == original.ImmutableMessageId
@@ -158,6 +165,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         }
         return true;
     }
+
+    private static Task<bool> ReportCurrentAsync(PegasusDbContext db, Guid caseId,
+        ReportSendReadinessRequest report, CancellationToken cancellationToken) =>
+        db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
+            && generation.CaseId == caseId && generation.Version == report.ExpectedGenerationVersion
+            && generation.State == nameof(CaseReportGenerationState.Confirmed), cancellationToken);
 
     public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
         CancellationToken cancellationToken)
