@@ -383,6 +383,35 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     [Fact]
+    public async Task ScheduledReportHoldsWhenASelectedGeneratedCompanionStopsBeingConfirmed()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var companion = await harness.SeedCaseFileAsync(DocumentSemanticRole.Other);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            db.Set<GeneratedCaseArtifactEntity>().Add(new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(), GenerationId = harness.GenerationId, VersionId = companion.Attachment.VersionId,
+                Kind = nameof(CaseReportArtifactKind.RepairSpecification), Sha256 = companion.Attachment.Sha256,
+                State = nameof(CaseReportArtifactStatus.Confirmed), OperationKey = "companion-hold"
+            });
+            await db.SaveChangesAsync();
+        }
+        var request = report.Report with { Artifacts = [.. report.Report.Artifacts, companion.Attachment] };
+        var mail = report.Mail with { Attachments = [.. report.Mail.Attachments, companion.Attachment] };
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, mail, request);
+        var store = new EfScheduledMailStore(harness.Factory);
+        await store.BookAsync(item, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<GeneratedCaseArtifactEntity>().Where(row => row.GenerationId == harness.GenerationId
+                && row.Kind == nameof(CaseReportArtifactKind.RepairSpecification))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseReportArtifactStatus.Failed)));
+        Assert.Contains(ScheduledMailReasons.Report, await store.HoldReasonsAsync(item, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task SendRefusesAPendingSupersededOrStaleVersionGeneration()
     {
         await using var harness = await Harness.CreateAsync();

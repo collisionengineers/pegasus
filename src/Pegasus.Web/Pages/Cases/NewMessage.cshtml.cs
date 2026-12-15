@@ -209,7 +209,8 @@ public sealed class NewMessageModel(
                 Body!.Trim(),
                 selection.Attachments,
                 OperationKey);
-            if (MailTiming.Requested(Request, out _))
+            if (Request.HasFormContentType &&
+                (Request.Form["sendTiming"].ToString() is not ("" or "now") || Request.Form["sendAt"].ToString().Length != 0))
             {
                 throw new ArgumentException("The Case is closed.");
             }

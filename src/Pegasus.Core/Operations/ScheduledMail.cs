@@ -188,10 +188,11 @@ public sealed class DispatchScheduledMail(
             var operation = item.Report is null
                 ? await mail.SendAsync(command, cancellationToken)
                 : await reports.DispatchAsync(new(new(command, item.Report, item.Second), item.IsInitial), cancellationToken);
+            if (holds.Count == 0 && operation.State == StaffMailState.Failed
+                && operation.FailureCode?.StartsWith("graph_rejected_", StringComparison.Ordinal) != true)
+                holds = await store.HoldReasonsAsync(item, cancellationToken);
             if (!expired && holds.Count == 0 && item.Report is not null && operation.FailureCode == "report_not_ready")
                 holds = [ScheduledMailReasons.Report];
-            if (holds.Count == 0 && operation.FailureCode == "staff_send_authorization_lost")
-                holds = await store.HoldReasonsAsync(item, cancellationToken);
             return operation.State switch
             {
                 StaffMailState.Submitted or StaffMailState.Sent => (ScheduledMailState.Accepted, null, []),

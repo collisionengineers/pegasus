@@ -92,7 +92,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 throw new JsonException("Incomplete scheduled email.");
             return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version,
                 ReasonCode = row.ReasonCode, BookingEvidenceJson = row.BookingEvidenceJson,
-                HoldReasons = row.HoldReasonsJson is null ? [] : JsonSerializer.Deserialize<string[]>(row.HoldReasonsJson) ?? [] };
+                HoldReasons = ReadHoldReasons(row.HoldReasonsJson) };
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
@@ -105,6 +105,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, state, mail)
                 { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable };
         }
+    }
+
+    private static IReadOnlyList<string> ReadHoldReasons(string? json)
+    {
+        try { return json is null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? []; }
+        catch (JsonException) { return []; }
     }
 
     public async Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken)
@@ -195,7 +201,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         try
         {
             var booked = row.BookingEvidenceJson is null ? null : JsonSerializer.Deserialize<ScheduledBookingEvidence>(row.BookingEvidenceJson);
-            if (booked is null || booked.Rules is null || booked.Recipients is null)
+            if (booked is null || booked.Rules is null || booked.Recipients is null || booked.GeneratedArtifacts is null)
             {
                 if (!reasons.Contains(ScheduledMailReasons.Closed) && !reasons.Contains(ScheduledMailReasons.Held)
                     && !reasons.Contains(ScheduledMailReasons.Changed)) reasons.Add(ScheduledMailReasons.Changed);
@@ -204,7 +210,16 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             {
                 var current = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
                 if (!string.Equals(booked.Rules, current.Rules, StringComparison.Ordinal)) reasons.Add(ScheduledMailReasons.Rules);
-                if (booked.Recipients.Any(recipient => !current.Recipients.Contains(recipient))) reasons.Add(ScheduledMailReasons.Recipients);
+                if (!(reasons.Contains(ScheduledMailReasons.Original) && item.Mail.Purpose != StaffMailPurpose.CaseReport)
+                    && booked.Recipients.Any(recipient => !current.Recipients.Contains(recipient)))
+                    reasons.Add(ScheduledMailReasons.Recipients);
+                foreach (var artifact in booked.GeneratedArtifacts)
+                    if (!await db.Set<GeneratedCaseArtifactEntity>().AnyAsync(value => value.GenerationId == artifact.GenerationId
+                        && value.VersionId == artifact.VersionId && value.State == nameof(CaseReportArtifactStatus.Confirmed), cancellationToken))
+                    {
+                        if (!reasons.Contains(ScheduledMailReasons.Report)) reasons.Add(ScheduledMailReasons.Report);
+                        break;
+                    }
             }
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or InvalidDataException or NotSupportedException)

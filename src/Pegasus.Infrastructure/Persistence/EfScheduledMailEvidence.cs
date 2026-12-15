@@ -8,7 +8,9 @@ using Pegasus.Core.Reports;
 namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed record ScheduledRecipientEvidence(string Source, string Address);
-internal sealed record ScheduledBookingEvidence(string Rules, IReadOnlyList<ScheduledRecipientEvidence> Recipients);
+internal sealed record ScheduledGeneratedArtifact(Guid GenerationId, Guid VersionId);
+internal sealed record ScheduledBookingEvidence(string Rules, IReadOnlyList<ScheduledRecipientEvidence> Recipients,
+    IReadOnlyList<ScheduledGeneratedArtifact> GeneratedArtifacts);
 
 internal static class EfScheduledMailEvidence
 {
@@ -56,7 +58,7 @@ internal static class EfScheduledMailEvidence
                     JsonSerializer.Deserialize<string[]>(message.ToAddressesJson, WebJson) ?? [],
                     JsonSerializer.Deserialize<string[]>(message.CcAddressesJson, WebJson) ?? [],
                     message.ReplyToAddressesJson is null ? null : JsonSerializer.Deserialize<string[]>(message.ReplyToAddressesJson, WebJson),
-                    message.BodyPlainText, [], [], MailFolderScope.Inbox, null, null,
+                    message.BodyPlainText, [], [], EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope), null, null,
                     message.ImmutableMessageId, message.InternetMessageIdentity, message.ConversationIdentity);
                 var reply = item.Mail.ComposeMode == StaffMailComposeMode.Reply
                     ? StaffMailReplyRecipients.Reply(detail) : StaffMailReplyRecipients.ReplyAll(detail, ownAddress);
@@ -68,6 +70,14 @@ internal static class EfScheduledMailEvidence
         var matched = suggestions.Where(candidate => selected.Contains(candidate.Address.Trim()))
             .Select(candidate => new ScheduledRecipientEvidence(candidate.Source, candidate.Address.Trim().ToUpperInvariant()))
             .Distinct().OrderBy(candidate => candidate.Source, StringComparer.Ordinal).ThenBy(candidate => candidate.Address, StringComparer.Ordinal).ToArray();
-        return new(EfOrganizationAdministration.ToReportSendingJson(facts.Rules), matched);
+        var generationIds = new[] { item.Report?.GenerationId, item.Second?.GenerationId }.OfType<Guid>().ToArray();
+        var versionIds = item.Mail.Attachments.Where(attachment => attachment.VersionId.HasValue)
+            .Select(attachment => attachment.VersionId!.Value).ToArray();
+        var generated = await db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
+            .Where(artifact => generationIds.Contains(artifact.GenerationId) && artifact.VersionId != null
+                && versionIds.Contains(artifact.VersionId.Value))
+            .Select(artifact => new ScheduledGeneratedArtifact(artifact.GenerationId, artifact.VersionId!.Value))
+            .ToArrayAsync(cancellationToken);
+        return new(facts.Rules.Canonical(), matched, generated);
     }
 }
