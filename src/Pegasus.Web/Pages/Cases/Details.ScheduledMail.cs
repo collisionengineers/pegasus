@@ -6,6 +6,19 @@ namespace Pegasus.Web.Pages.Cases;
 
 public sealed partial class DetailsModel
 {
+    public async Task<IActionResult> OnPostCheckScheduledSentAsync(Guid id, Guid scheduleId, long version,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        try
+        {
+            if (!await PostService<ScheduleMail>().RequestCheckAsync(actor, id, scheduleId, version, cancellationToken))
+                TempData["CaseError"] = "The scheduled email has changed.";
+        }
+        catch (StaffAuthorizationException) { return Forbid(); }
+        return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
+    }
+
     public async Task<IActionResult> OnPostScheduledMailAsync(Guid id, Guid scheduleId, long version,
         string? change, string? sendAt, CancellationToken cancellationToken)
     {

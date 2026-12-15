@@ -28,6 +28,7 @@ public static class ScheduledMailPresentation
         ScheduledMailReasons.Staff => "The staff account is no longer available.",
         ScheduledMailReasons.Mailbox => "The mailbox has changed or is no longer available.",
         ScheduledMailReasons.Original => "The original message is no longer available.",
+        ScheduledMailReasons.OutcomeUnknown => "The send result is not yet known.",
         _ => null
     };
 }

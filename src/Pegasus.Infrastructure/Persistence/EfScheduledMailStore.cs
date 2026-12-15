@@ -27,6 +27,8 @@ internal sealed class ScheduledMailEntity
     public string? HoldReasonsJson { get; set; }
     public DateTimeOffset? BookedAtUtc { get; set; }
     public string? TidyEligibilityJson { get; set; }
+    public DateTimeOffset? CheckRequestedUtc { get; set; }
+    public DateTimeOffset? CheckNotBeforeUtc { get; set; }
 }
 
 internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory, TimeProvider? timeProvider = null) : IScheduledMailStore
@@ -102,7 +104,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 throw new JsonException("Incomplete scheduled email.");
             return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version,
                 ReasonCode = row.ReasonCode, BookingEvidenceJson = row.BookingEvidenceJson,
-                HoldReasons = ReadHoldReasons(row.HoldReasonsJson) };
+                HoldReasons = ReadHoldReasons(row.HoldReasonsJson), CanCheckSent = row.State == ScheduledMailState.Unknown };
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
@@ -113,7 +115,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             var state = row.State is ScheduledMailState.Dispatching or ScheduledMailState.Unknown
                 ? row.State : ScheduledMailState.Review;
             return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, state, mail)
-                { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable };
+                { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable, CanCheckSent = row.State == ScheduledMailState.Unknown };
         }
     }
 
@@ -180,6 +182,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && now - item.DueUtc >= ScheduledMail.Window ? ScheduledMailState.Unknown : item.State;
             var reasons = item.HoldReasons.ToList();
             if (item.ReasonCode is { } reason) reasons.Insert(0, reason);
+            if (state == ScheduledMailState.Unknown) reasons.Add(ScheduledMailReasons.OutcomeUnknown);
             return new ScheduledMailWorkRow(row.CaseId, row.CaseReference, item.Mail.Subject, row.Owner, row.DueUtc, state, reasons);
         }).ToArray();
         return new(items, total, rows.Count == 0 ? 0 : rows[0].FilteredCount, page);
@@ -341,6 +344,24 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
                 && artifact.State == nameof(CaseReportArtifactStatus.Confirmed) && artifact.VersionId != null
                 && versions.Contains(artifact.VersionId.Value)), cancellationToken);
+    }
+
+    public async Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().SingleOrDefaultAsync(item => item.Id == id && item.CaseId == caseId
+            && item.Version == version && item.State == ScheduledMailState.Unknown, cancellationToken);
+        if (row is null) return false;
+        if (row.CheckRequestedUtc is null && (row.CheckNotBeforeUtc is null || row.CheckNotBeforeUtc <= nowUtc))
+        {
+            row.CheckRequestedUtc = nowUtc;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
@@ -516,6 +537,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             schedule.State = state;
             schedule.ReasonCode = reason;
             schedule.HoldReasonsJson = reasonsJson;
+            if (state != ScheduledMailState.Unknown) schedule.CheckRequestedUtc = null;
             schedule.Version = checked(schedule.Version + 1);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
