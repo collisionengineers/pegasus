@@ -1667,7 +1667,7 @@ public sealed class CasesIndexWebTests
         // ImageIntakeSummary's AwaitingInstruction default, so a merged record
         // was listed as still awaiting its instruction.
         Assert.Contains("Merged into Instruction-initiated Case", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Awaiting definitive instruction", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Awaiting instruction", html, StringComparison.Ordinal);
     }
 
     [Fact]

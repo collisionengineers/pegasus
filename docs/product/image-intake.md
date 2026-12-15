@@ -438,7 +438,7 @@ reference"; the record's page is `/VehicleImages/{id}`.
 | Staff-closed | Closed by staff with a reason | Terminal |
 
 Lists and chips show these labels, with Staff-closed as "Closed"; the
-record page reads "Awaiting definitive instruction" and "Merged into
+record page reads "Awaiting instruction" and "Merged into
 Instruction-initiated Case".
 
 - Registration is the pipeline's automatic act (system worker) or a reasoned

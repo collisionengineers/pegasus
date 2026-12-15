@@ -122,7 +122,7 @@ public sealed class ImageIntakeWebTests
             .GetByOriginReceiptAsync(receiptId, CancellationToken.None);
         var imageIntakePage = await IntakeWebDriver.GetHtmlAsync(client, $"/VehicleImages/{detail!.Record.Id:D}");
         Assert.Contains("AB12CDE-01", imageIntakePage);
-        Assert.Contains("Awaiting definitive instruction", imageIntakePage);
+        Assert.Contains("Awaiting instruction", imageIntakePage);
         Assert.Equal($"/Cases?tab=unassigned&selected={detail.Record.Id:D}", BackToCasesHref(imageIntakePage));
         // The attach decision lives on the Cases list; the original file opens
         // through the kept source route.
@@ -998,6 +998,13 @@ public sealed class ImageIntakeWebTests
         Assert.DoesNotContain($"value=\"{retired:D}\"", edit.Html, StringComparison.Ordinal);
         // The empty option is a real selectable state, not a disabled prompt.
         Assert.Contains("<option value=\"\"", edit.Html, StringComparison.Ordinal);
+        // The close dialogue renders without a warning consequence line.
+        var closeDialogStart = edit.Html.IndexOf("id=\"image-intake-close-dialog\"", StringComparison.Ordinal);
+        Assert.True(closeDialogStart >= 0, "Expected the close dialogue in Edit mode.");
+        var closeDialogEnd = edit.Html.IndexOf("id=\"image-intake-close-dialog_reason\"", closeDialogStart, StringComparison.Ordinal);
+        Assert.True(closeDialogEnd > closeDialogStart, "Expected the close dialogue reason field.");
+        Assert.DoesNotContain("notice--warning", edit.Html[closeDialogStart..closeDialogEnd], StringComparison.Ordinal);
+        Assert.DoesNotContain("Use only when formal instructions will not arrive", edit.Html, StringComparison.Ordinal);
 
         await PostPrincipalAsync(factory, client, imageIntakeId, alpha, edit);
         AssertPrincipalFact(
