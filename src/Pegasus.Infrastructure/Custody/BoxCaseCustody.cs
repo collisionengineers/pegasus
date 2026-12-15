@@ -2709,7 +2709,10 @@ internal sealed partial class BoxCaseCustody(
             {
                 return;
             }
-            var proof = await ProveRootAsync(root, cancellationToken: cancellationToken);
+            // Recovery constructs fresh roots from the two stored ids. Only
+            // the destination belongs to the Case whose filing can be held.
+            var proof = await ProveRootAsync(root, recordedCaseFolderId: root == caseRoot ? caseRoot.RemoteId : null,
+                cancellationToken: cancellationToken);
             var (children, provenComplete) = await client.ListChildrenWithCompletenessAsync(proof.Id, cancellationToken);
             allListingsComplete &= provenComplete;
             files.Locate(children.Where(item => item.Type == "file").Select(item => item.Id), root == caseRoot);
