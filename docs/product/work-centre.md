@@ -32,9 +32,11 @@ shows a dismissible warning with time left; the next scheduled warning appears
 again. At the end of the countdown, open staff tabs replace the page with the
 Down for maintenance screen in the navless frame, and while the Web host is
 running, staff pages (including sign-in) answer with the same screen. Signed-in
-tabs poll until the release clears the schedule and return automatically to the
-page they were on; a signed-out sign-in page does not poll and returns on
-refresh. There is no working set of open records and no strip of record tabs;
+tabs tell staff "Pegasus is being updated. This page will return automatically
+when it is ready.", poll until the release clears the schedule and return
+automatically to the page they were on; a signed-out sign-in page tells staff
+"Pegasus is being updated. Refresh this page shortly to sign in.", does not
+poll and returns on refresh. There is no working set of open records and no strip of record tabs;
 Search and the command palette are how staff get back to a record.
 
 ### The rail

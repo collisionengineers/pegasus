@@ -775,15 +775,6 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
 .password-reveal{position:absolute;z-index:3;right:3px;top:3px;height:30px;min-width:54px;padding:0 8px;border:0;border-radius:var(--radius);background:transparent;color:var(--muted);font-size:11px;font-weight:600;cursor:pointer}
 .password-reveal:hover{background:var(--surface-3);color:var(--ink)}
 .password-reveal:focus-visible{outline-offset:0}
-/* Down for maintenance (MaintenanceGate.cs and site.js enterMaintenance):
-   the navless frame with a cool workspace ground and a single amber-accented
-   status panel so the heading stands framed rather than bare on white. */
-.external-shell--maintenance .auth-panel{background:var(--bg);padding:48px 40px 72px}
-.auth-card--maintenance{max-width:440px;padding:30px 32px;background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--amber);border-radius:var(--radius-lg);box-shadow:var(--shadow)}
-.auth-card--maintenance h1{margin:0;min-width:0;font-size:22px;font-weight:650;line-height:1.25;letter-spacing:-.025em;color:var(--ink);overflow-wrap:break-word}
-.maintenance-heading{display:flex;align-items:center;gap:14px;min-width:0}
-.maintenance-indicator{width:30px;height:30px;border-radius:50%;background:var(--amber-bg);border:1px solid var(--amber);display:grid;place-items:center;flex:none}
-.maintenance-indicator::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--amber)}
 @media(max-width:979px){
 .external-shell{grid-template-columns:1fr;grid-template-rows:auto 1fr}
 .auth-identity{padding:28px 40px;grid-template-columns:1fr auto;grid-template-rows:auto;align-items:center;gap:24px}
@@ -794,31 +785,71 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
 .auth-company{border:0;padding:0;width:auto;justify-self:end}
 .auth-panel{padding:48px 24px 100px}
 .auth-card{padding-bottom:0}
-.external-shell--maintenance .auth-panel{padding:40px 24px 64px}
-.auth-card--maintenance{padding:24px 28px}
 }
 @media(max-width:479px){
 .auth-identity{padding:24px;grid-template-columns:1fr;gap:16px}
 .auth-company{justify-self:start}
 .auth-panel{padding:36px 18px 84px}
-.external-shell--maintenance .auth-panel{padding:28px 18px 48px}
-.auth-card--maintenance{padding:22px 20px}
-.auth-card--maintenance h1{font-size:20px}
-.maintenance-heading{gap:12px}
-.maintenance-indicator{width:28px;height:28px}
 }
 @media(forced-colors:active){
 .auth-identity{border:1px solid CanvasText}
 .password-reveal{border:1px solid ButtonText}
 .auth-brand img{forced-color-adjust:none}
 .auth-brand span,.auth-company{color:CanvasText}
-.auth-card--maintenance{border:1px solid CanvasText;border-top-width:3px;box-shadow:none}
-.maintenance-indicator{border-color:CanvasText}
-.maintenance-indicator::before{forced-color-adjust:none}
 }
 .auth-foot{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .auth-reference{display:flex;align-items:center;gap:8px;margin-top:4px}
 .auth-reference code{overflow:hidden;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+
+/* Down for maintenance (MaintenanceGate.cs and site.js enterMaintenance):
+   full-viewport dark Pegasus stage scoped under .external-shell--maintenance
+   so sign-in and other _LayoutAuth screens stay untouched. */
+.external-shell--maintenance{max-width:none;margin:0;grid-template-columns:1fr;grid-template-rows:auto 1fr;background:linear-gradient(180deg,var(--nav) 0%,var(--nav-2) 100%);color:var(--nav-text)}
+.external-shell--maintenance .auth-identity{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:20px 40px;background:transparent;border-top:3px solid var(--red);border-bottom:1px solid rgba(255,255,255,.08)}
+.external-shell--maintenance .auth-brand{flex-direction:row;align-items:center;gap:14px;width:auto;padding:0;margin:0}
+.external-shell--maintenance .auth-brand img{width:48px;height:48px}
+.external-shell--maintenance .auth-brand strong{font-size:17px;letter-spacing:.12em;font-weight:760}
+.external-shell--maintenance .auth-brand span{font-size:11.5px;margin-top:3px;color:var(--nav-muted)}
+.external-shell--maintenance .auth-company{width:auto;border:0;padding:0;margin:0;font-size:11.5px;letter-spacing:.035em;color:var(--nav-muted)}
+.external-shell--maintenance .auth-panel{background:transparent;padding:48px 32px 84px}
+.external-shell--maintenance .auth-card--maintenance{max-width:520px;padding:0;display:flex;flex-direction:column;align-items:center;text-align:center}
+.maintenance-emblem{width:108px;height:108px;border-radius:50%;background:var(--nav);border:1.5px solid rgba(255,255,255,.16);outline:1px solid rgba(255,255,255,.07);outline-offset:12px;box-shadow:0 8px 24px rgba(0,0,0,.22);display:grid;place-items:center;color:var(--nav-text);flex:none}
+.maintenance-icon{width:48px;height:48px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.external-shell--maintenance .auth-card--maintenance h1{margin:40px 0 0;font-size:32px;font-weight:700;line-height:1.18;letter-spacing:-.03em;color:var(--nav-text)}
+.external-shell--maintenance .auth-card--maintenance .maintenance-message{margin:14px 0 0;max-width:42ch;font-size:13.5px;line-height:1.55;color:var(--nav-muted);text-wrap:balance}
+.maintenance-bar{position:relative;width:180px;height:3px;margin-top:28px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+.maintenance-bar::after{content:"";position:absolute;inset:0 auto 0 0;width:33.333%;border-radius:999px;background:var(--red);animation:maintenance-glide 2.6s ease-in-out infinite}
+@keyframes maintenance-glide{0%,100%{transform:translateX(0)}50%{transform:translateX(200%)}}
+@media(max-width:979px){
+.external-shell--maintenance .auth-identity{padding:18px 28px}
+.external-shell--maintenance .auth-panel{padding:48px 24px 72px}
+.maintenance-emblem{width:96px;height:96px;outline-offset:10px}
+.maintenance-icon{width:44px;height:44px}
+.external-shell--maintenance .auth-card--maintenance h1{margin-top:34px;font-size:28px}
+}
+@media(max-width:479px){
+.external-shell--maintenance .auth-identity{padding:16px 20px;flex-wrap:wrap;gap:8px 16px}
+.external-shell--maintenance .auth-brand img{width:40px;height:40px}
+.external-shell--maintenance .auth-brand strong{font-size:15px}
+.external-shell--maintenance .auth-brand span{font-size:11px}
+.external-shell--maintenance .auth-panel{padding:40px 20px 64px}
+.maintenance-emblem{width:84px;height:84px;outline-offset:9px}
+.maintenance-icon{width:38px;height:38px}
+.external-shell--maintenance .auth-card--maintenance h1{margin-top:30px;font-size:24px}
+.external-shell--maintenance .auth-card--maintenance .maintenance-message{margin-top:12px}
+.maintenance-bar{width:140px;margin-top:24px}
+}
+@media(prefers-reduced-motion:reduce){
+.maintenance-bar::after{animation:none;left:33.333%;transform:none}
+}
+@media(forced-colors:active){
+.external-shell--maintenance{background:Canvas;color:CanvasText}
+.external-shell--maintenance .auth-identity{border:0;border-bottom:1px solid CanvasText}
+.maintenance-emblem{background:Canvas;border-color:CanvasText;outline-color:CanvasText;color:CanvasText;box-shadow:none}
+.external-shell--maintenance .auth-card--maintenance h1,.external-shell--maintenance .auth-card--maintenance .maintenance-message{color:CanvasText}
+.maintenance-bar{border:1px solid CanvasText}
+.maintenance-bar::after{background:CanvasText;forced-color-adjust:none}
+}
 
 /* ---------------------------------------------------------------------------
    Report preview

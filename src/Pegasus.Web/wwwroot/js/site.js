@@ -4388,6 +4388,7 @@ window.pegasusPreferences = (function () {
         root.setAttribute('data-maintenance-active', '');
 
         var heading = root.getAttribute('data-maintenance-heading') || '';
+        var message = root.getAttribute('data-maintenance-message') || '';
         var envBanner = document.querySelector('[data-test-environment-banner]');
         var existingMark = document.querySelector('.brand img');
         var existingCopy = document.querySelector('.brand .brand-copy');
@@ -4435,18 +4436,45 @@ window.pegasusPreferences = (function () {
         card.setAttribute('role', 'status');
         card.setAttribute('aria-live', 'polite');
 
-        var headingRow = document.createElement('div');
-        headingRow.className = 'maintenance-heading';
+        var svgNs = 'http://www.w3.org/2000/svg';
+        var emblem = document.createElement('div');
+        emblem.className = 'maintenance-emblem';
+        emblem.setAttribute('aria-hidden', 'true');
 
-        var indicator = document.createElement('span');
-        indicator.className = 'maintenance-indicator';
-        indicator.setAttribute('aria-hidden', 'true');
-        headingRow.appendChild(indicator);
+        var icon = document.createElementNS(svgNs, 'svg');
+        icon.setAttribute('class', 'maintenance-icon');
+        icon.setAttribute('width', '48');
+        icon.setAttribute('height', '48');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', 'currentColor');
+        icon.setAttribute('stroke-width', '1.6');
+        icon.setAttribute('stroke-linecap', 'round');
+        icon.setAttribute('stroke-linejoin', 'round');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.setAttribute('focusable', 'false');
+
+        var wrenchPath = document.createElementNS(svgNs, 'path');
+        wrenchPath.setAttribute('d', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z');
+        icon.appendChild(wrenchPath);
+        emblem.appendChild(icon);
+        card.appendChild(emblem);
 
         var title = document.createElement('h1');
         title.textContent = heading;
-        headingRow.appendChild(title);
-        card.appendChild(headingRow);
+        card.appendChild(title);
+
+        if (message) {
+            var body = document.createElement('p');
+            body.className = 'maintenance-message';
+            body.textContent = message;
+            card.appendChild(body);
+        }
+
+        var bar = document.createElement('div');
+        bar.className = 'maintenance-bar';
+        bar.setAttribute('aria-hidden', 'true');
+        card.appendChild(bar);
         main.appendChild(card);
         shell.appendChild(main);
 

@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Maintenance;
 using Pegasus.Web.Mcp;
+using Pegasus.Web.Presentation;
 using Pegasus.Web.PrincipalApi;
 using Pegasus.Web.WhatsApp;
 
@@ -90,7 +91,7 @@ public sealed class ShutdownStatusWebTests
         reader.Invalidate();
 
         // Signed-in staff pages (GET and POST) receive 200 with no-store, the exact
-        // operator heading, no extra sentence, and signed-in return polling.
+        // operator heading, the signed-in automatic-return sentence, and signed-in polling.
         foreach (var path in new[] { "/", "/Cases", "/PhotoCapture", "/Administration/PhotoLinks", AutomationMcp.AuthorizationEndpointPath })
         {
             using var response = await client.GetAsync(path);
@@ -98,7 +99,10 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
             var html = await response.Content.ReadAsStringAsync();
-            AssertMaintenanceHtml(html);
+            AssertMaintenanceHtml(
+                html,
+                OperatorLabels.Shell.DownForMaintenanceSignedInMessage,
+                OperatorLabels.Shell.DownForMaintenanceSignedOutMessage);
             Assert.Contains("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.Contains("<script src=\"", html, StringComparison.Ordinal);
             Assert.DoesNotContain("data-maintenance-return", html, StringComparison.Ordinal);
@@ -112,12 +116,16 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, post.StatusCode);
             Assert.Equal("no-store", post.Headers.CacheControl?.ToString());
             var html = await post.Content.ReadAsStringAsync();
-            AssertMaintenanceHtml(html);
+            AssertMaintenanceHtml(
+                html,
+                OperatorLabels.Shell.DownForMaintenanceSignedInMessage,
+                OperatorLabels.Shell.DownForMaintenanceSignedOutMessage);
             Assert.Contains("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.Contains("data-maintenance-return=\"/Cases/Create?keep=1\"", html, StringComparison.Ordinal);
         }
 
-        // Signed-out GET and POST /Account/SignIn receive the 200 page with NO poll and NO script.
+        // Signed-out GET and POST /Account/SignIn receive the 200 page with the
+        // signed-out refresh sentence, NO poll, and NO script.
         using (var signInRequest = new HttpRequestMessage(HttpMethod.Get, "/Account/SignIn"))
         {
             signInRequest.Headers.Add("X-Test-Anonymous", "1");
@@ -125,7 +133,10 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
             Assert.Equal("no-store", signIn.Headers.CacheControl?.ToString());
             var html = await signIn.Content.ReadAsStringAsync();
-            AssertMaintenanceHtml(html);
+            AssertMaintenanceHtml(
+                html,
+                OperatorLabels.Shell.DownForMaintenanceSignedOutMessage,
+                OperatorLabels.Shell.DownForMaintenanceSignedInMessage);
             Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
         }
@@ -137,7 +148,10 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, signInPost.StatusCode);
             Assert.Equal("no-store", signInPost.Headers.CacheControl?.ToString());
             var html = await signInPost.Content.ReadAsStringAsync();
-            AssertMaintenanceHtml(html);
+            AssertMaintenanceHtml(
+                html,
+                OperatorLabels.Shell.DownForMaintenanceSignedOutMessage,
+                OperatorLabels.Shell.DownForMaintenanceSignedInMessage);
             Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
         }
@@ -488,14 +502,18 @@ public sealed class ShutdownStatusWebTests
         Assert.True(check.ShouldRenew);
     }
 
-    private static void AssertMaintenanceHtml(string html)
+    private static void AssertMaintenanceHtml(string html, string expectedMessage, string unexpectedMessage)
     {
         Assert.Contains("<title>Down for maintenance · Pegasus</title>", html, StringComparison.Ordinal);
         Assert.Contains("class=\"external-shell external-shell--maintenance\"", html, StringComparison.Ordinal);
         Assert.Contains("class=\"auth-card auth-card--maintenance\" role=\"status\" aria-live=\"polite\"", html, StringComparison.Ordinal);
-        Assert.Contains("class=\"maintenance-heading\"", html, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"maintenance-indicator\" aria-hidden=\"true\"></span>", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"maintenance-emblem\" aria-hidden=\"true\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"maintenance-icon\"", html, StringComparison.Ordinal);
+        Assert.Contains(MaintenanceGate.WrenchIconPath, html, StringComparison.Ordinal);
         Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+        Assert.Contains($"<p class=\"maintenance-message\">{expectedMessage}</p>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(unexpectedMessage, html, StringComparison.Ordinal);
+        Assert.Contains("<div class=\"maintenance-bar\" aria-hidden=\"true\"></div>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("lucide-sprite.svg", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<style", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("style=\"", html, StringComparison.OrdinalIgnoreCase);

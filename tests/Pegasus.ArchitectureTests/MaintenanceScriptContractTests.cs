@@ -17,12 +17,26 @@ public sealed class MaintenanceScriptContractTests
         var site = Read("src", "Pegasus.Web", "wwwroot", "js", "site.js");
 
         Assert.Equal("Down for maintenance", OperatorLabels.Shell.DownForMaintenance);
+        Assert.Equal(
+            "Pegasus is being updated. This page will return automatically when it is ready.",
+            OperatorLabels.Shell.DownForMaintenanceSignedInMessage);
+        Assert.Equal(
+            "Pegasus is being updated. Refresh this page shortly to sign in.",
+            OperatorLabels.Shell.DownForMaintenanceSignedOutMessage);
         Assert.Contains(
             "data-maintenance-heading=\"@OperatorLabels.Shell.DownForMaintenance\"",
             layout,
             StringComparison.Ordinal);
         Assert.Contains(
+            "data-maintenance-message=\"@OperatorLabels.Shell.DownForMaintenanceSignedInMessage\"",
+            layout,
+            StringComparison.Ordinal);
+        Assert.Contains(
             "root.getAttribute('data-maintenance-heading')",
+            site,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "root.getAttribute('data-maintenance-message')",
             site,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -31,6 +45,22 @@ public sealed class MaintenanceScriptContractTests
             StringComparison.Ordinal);
         Assert.DoesNotContain(
             "\"" + OperatorLabels.Shell.DownForMaintenance + "\"",
+            site,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "'" + OperatorLabels.Shell.DownForMaintenanceSignedInMessage + "'",
+            site,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "\"" + OperatorLabels.Shell.DownForMaintenanceSignedInMessage + "\"",
+            site,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "'" + OperatorLabels.Shell.DownForMaintenanceSignedOutMessage + "'",
+            site,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "\"" + OperatorLabels.Shell.DownForMaintenanceSignedOutMessage + "\"",
             site,
             StringComparison.Ordinal);
     }
@@ -59,9 +89,13 @@ public sealed class MaintenanceScriptContractTests
         Assert.Contains("card.className = 'auth-card auth-card--maintenance';", site, StringComparison.Ordinal);
         Assert.Contains("card.setAttribute('role', 'status');", site, StringComparison.Ordinal);
         Assert.Contains("card.setAttribute('aria-live', 'polite');", site, StringComparison.Ordinal);
-        Assert.Contains("headingRow.className = 'maintenance-heading';", site, StringComparison.Ordinal);
-        Assert.Contains("indicator.className = 'maintenance-indicator';", site, StringComparison.Ordinal);
-        Assert.Contains("indicator.setAttribute('aria-hidden', 'true');", site, StringComparison.Ordinal);
+        Assert.Contains("emblem.className = 'maintenance-emblem';", site, StringComparison.Ordinal);
+        Assert.Contains("emblem.setAttribute('aria-hidden', 'true');", site, StringComparison.Ordinal);
+        Assert.Contains("icon.setAttribute('class', 'maintenance-icon');", site, StringComparison.Ordinal);
+        Assert.Contains("wrenchPath.setAttribute('d', '" + MaintenanceGate.WrenchIconPath + "');", site, StringComparison.Ordinal);
+        Assert.Contains("body.className = 'maintenance-message';", site, StringComparison.Ordinal);
+        Assert.Contains("bar.className = 'maintenance-bar';", site, StringComparison.Ordinal);
+        Assert.Contains("bar.setAttribute('aria-hidden', 'true');", site, StringComparison.Ordinal);
         Assert.Contains("document.body.classList.remove('has-viewer', 'has-expanded');", site, StringComparison.Ordinal);
         Assert.Contains("document.body.replaceChildren.apply(document.body, kept);", site, StringComparison.Ordinal);
         Assert.Contains("root.getAttribute('data-maintenance-return')", site, StringComparison.Ordinal);
@@ -109,21 +143,34 @@ public sealed class MaintenanceScriptContractTests
 
         Assert.Contains("class=\"external-shell external-shell--maintenance\"", gate, StringComparison.Ordinal);
         Assert.Contains("class=\"auth-card auth-card--maintenance\" role=\"status\" aria-live=\"polite\"", gate, StringComparison.Ordinal);
-        Assert.Contains("class=\"maintenance-heading\"", gate, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"maintenance-indicator\" aria-hidden=\"true\"></span>", gate, StringComparison.Ordinal);
+        Assert.Contains("class=\"maintenance-emblem\" aria-hidden=\"true\"", gate, StringComparison.Ordinal);
+        Assert.Contains("class=\"maintenance-icon\"", gate, StringComparison.Ordinal);
+        Assert.Contains("<path d=\"{WrenchIconPath}\" />", gate, StringComparison.Ordinal);
+        Assert.Contains("<p class=\"maintenance-message\">{message}</p>", gate, StringComparison.Ordinal);
+        Assert.Contains("<div class=\"maintenance-bar\" aria-hidden=\"true\"></div>", gate, StringComparison.Ordinal);
+        Assert.Contains("OperatorLabels.Shell.DownForMaintenanceSignedInMessage", gate, StringComparison.Ordinal);
+        Assert.Contains("OperatorLabels.Shell.DownForMaintenanceSignedOutMessage", gate, StringComparison.Ordinal);
         Assert.DoesNotContain("lucide-sprite.svg", gate, StringComparison.Ordinal);
         Assert.DoesNotContain("<style", gate, StringComparison.OrdinalIgnoreCase);
 
         Assert.Contains("shell.className = 'external-shell external-shell--maintenance';", site, StringComparison.Ordinal);
         Assert.Contains("card.className = 'auth-card auth-card--maintenance';", site, StringComparison.Ordinal);
-        Assert.Contains("headingRow.className = 'maintenance-heading';", site, StringComparison.Ordinal);
-        Assert.Contains("indicator.className = 'maintenance-indicator';", site, StringComparison.Ordinal);
+        Assert.Contains("emblem.className = 'maintenance-emblem';", site, StringComparison.Ordinal);
+        Assert.Contains("icon.setAttribute('class', 'maintenance-icon');", site, StringComparison.Ordinal);
+        Assert.Contains("wrenchPath.setAttribute('d', '" + MaintenanceGate.WrenchIconPath + "');", site, StringComparison.Ordinal);
+        Assert.Contains("body.className = 'maintenance-message';", site, StringComparison.Ordinal);
+        Assert.Contains("bar.className = 'maintenance-bar';", site, StringComparison.Ordinal);
 
+        Assert.Contains(".external-shell--maintenance{", css, StringComparison.Ordinal);
+        Assert.Contains(".external-shell--maintenance .auth-identity{", css, StringComparison.Ordinal);
         Assert.Contains(".external-shell--maintenance .auth-panel{", css, StringComparison.Ordinal);
-        Assert.Contains(".auth-card--maintenance{", css, StringComparison.Ordinal);
-        Assert.Contains(".maintenance-heading{", css, StringComparison.Ordinal);
-        Assert.Contains(".maintenance-indicator{", css, StringComparison.Ordinal);
-        Assert.Contains(".maintenance-indicator::before{", css, StringComparison.Ordinal);
+        Assert.Contains(".external-shell--maintenance .auth-card--maintenance{", css, StringComparison.Ordinal);
+        Assert.Contains(".maintenance-emblem{", css, StringComparison.Ordinal);
+        Assert.Contains(".maintenance-icon{", css, StringComparison.Ordinal);
+        Assert.Contains(".external-shell--maintenance .auth-card--maintenance .maintenance-message{", css, StringComparison.Ordinal);
+        Assert.Contains(".maintenance-bar{", css, StringComparison.Ordinal);
+        Assert.Contains("@keyframes maintenance-glide{", css, StringComparison.Ordinal);
+        Assert.Contains(".maintenance-bar::after{animation:none;left:33.333%;transform:none}", css, StringComparison.Ordinal);
     }
 
     [Fact]
