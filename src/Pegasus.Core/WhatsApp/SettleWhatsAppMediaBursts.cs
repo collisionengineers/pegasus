@@ -99,6 +99,13 @@ public sealed record WhatsAppBurstClaim(
     /// to. Null for every other claim; never a typed registration.
     /// </summary>
     public string? InheritedPlateRegistration { get; init; }
+
+    /// <summary>
+    /// True when this claim is a part of a run cut by size and a plate read of
+    /// that run failed or was unavailable: the run's vehicles are unresolved,
+    /// so the part goes to staff to check, as the whole run would have.
+    /// </summary>
+    public bool RunUnresolved { get; init; }
 }
 
 /// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
@@ -571,8 +578,10 @@ public sealed class SettleWhatsAppMediaBursts(
             // Only now, with each vehicle's pictures settled, is a run too large
             // for one submission cut by its size, in picture order.
             var chunks = Chunks(run, budget);
-            var inherited = chunks.Count > 1 && reads is not null
-                ? PlateOf(run, reads, burst.ChatLinkedRegistrations)
+            var cutBySize = chunks.Count > 1 && reads is not null;
+            var unresolved = cutBySize && RunFailed(run, reads!);
+            var inherited = cutBySize && !unresolved
+                ? PlateOf(run, reads!, burst.ChatLinkedRegistrations)
                 : null;
             foreach (var chunk in chunks)
             {
@@ -584,12 +593,14 @@ public sealed class SettleWhatsAppMediaBursts(
                     burst.LinkedCaseIds,
                     burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
                     burst.CaseRegistrations);
+                var identifiedByPlate = chunkDestination is { DeclaredCaseId: null, TypedRegistration: null };
                 parts.Add(ClaimOf(
                     burst,
                     chunk,
                     chunkDestination,
                     typedInput,
-                    chunkDestination is { DeclaredCaseId: null, TypedRegistration: null } ? inherited : null));
+                    identifiedByPlate ? inherited : null,
+                    identifiedByPlate && unresolved));
             }
         }
 
@@ -634,20 +645,20 @@ public sealed class SettleWhatsAppMediaBursts(
         return chunks;
     }
 
+    /// <summary>
+    /// True when a plate read of the run failed or was unavailable. The vehicles
+    /// of such a run are not told apart, whole or cut by size: staff check it.
+    /// </summary>
+    private static bool RunFailed(List<BurstFile> run, Dictionary<Guid, WhatsAppStoredPlateRead> reads) =>
+        run.Any(file => reads[file.Image.MessageId].Outcome
+            is VrmRecognitionOutcomeKind.TechnicalFailure or VrmRecognitionOutcomeKind.Unavailable);
+
     /// <summary>The one registration the plates of a run read, or null when they read none or several.</summary>
     private static string? PlateOf(
         List<BurstFile> run,
         Dictionary<Guid, WhatsAppStoredPlateRead> reads,
         IReadOnlyList<string>? linkedRegistrations)
     {
-        // A read that failed leaves the run's vehicles unresolved, as it does
-        // when the run is cut by its plates: no part takes a plate from it.
-        if (run.Any(file => reads[file.Image.MessageId].Outcome
-            is VrmRecognitionOutcomeKind.TechnicalFailure or VrmRecognitionOutcomeKind.Unavailable))
-        {
-            return null;
-        }
-
         var registrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
             run.Select(file => new ImageIntakeGroupMemberRecognition(
                 file.Image.MessageId,
@@ -731,7 +742,8 @@ public sealed class SettleWhatsAppMediaBursts(
         List<BurstFile> files,
         WhatsAppSetDestination destination,
         string? typedInput,
-        string? inheritedPlate)
+        string? inheritedPlate,
+        bool runUnresolved)
     {
         var first = files[0].Image.MessageId;
         var members = files
@@ -754,7 +766,8 @@ public sealed class SettleWhatsAppMediaBursts(
         {
             TypedRegistration = destination.TypedRegistration,
             TypedInput = typedInput,
-            InheritedPlateRegistration = inheritedPlate
+            InheritedPlateRegistration = inheritedPlate,
+            RunUnresolved = runUnresolved
         };
     }
 

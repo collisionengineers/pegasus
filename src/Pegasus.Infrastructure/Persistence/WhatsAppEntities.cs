@@ -30,6 +30,13 @@ internal sealed class WhatsAppBurstClaimEntity
     /// on each claim a byte budget cut that run into; null for any other claim.
     /// </summary>
     public string? InheritedPlateRegistration { get; set; }
+
+    /// <summary>
+    /// True for each claim made from a run that was cut by size when a plate read
+    /// of the run failed: the vehicles of the run were not resolved, so every
+    /// part goes to staff to check.
+    /// </summary>
+    public bool RunUnresolved { get; set; }
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
@@ -522,6 +529,7 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.StaffChosen).HasDefaultValue(false);
             entity.Property(item => item.TypedRegistration).HasMaxLength(20);
             entity.Property(item => item.InheritedPlateRegistration).HasMaxLength(20);
+            entity.Property(item => item.RunUnresolved).HasDefaultValue(false);
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
             entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");

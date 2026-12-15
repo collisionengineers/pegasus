@@ -101,7 +101,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 claim.LastAttemptedAtUtc,
                 claim.TypedRegistration)
             {
-                InheritedPlateRegistration = claim.InheritedPlateRegistration
+                InheritedPlateRegistration = claim.InheritedPlateRegistration,
+                RunUnresolved = claim.RunUnresolved
             })
         ];
     }
@@ -366,6 +367,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             DeclaredCaseId = claim.DeclaredCaseId,
             TypedRegistration = claim.TypedRegistration,
             InheritedPlateRegistration = claim.InheritedPlateRegistration,
+            RunUnresolved = claim.RunUnresolved,
             FirstTimestampUtc = claim.FirstTimestampUtc,
             State = WhatsAppBurstClaimStates.Pending,
             ClaimedAtUtc = nowUtc
@@ -764,7 +766,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var stored = await context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
             .Where(item => item.FirstMessageId == firstMessageId)
-            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.TypedRegistration, item.InheritedPlateRegistration, item.ClaimedAtUtc })
+            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.TypedRegistration, item.InheritedPlateRegistration, item.RunUnresolved, item.ClaimedAtUtc })
             .SingleAsync(cancellationToken);
         var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
             .AsNoTracking()
@@ -891,7 +893,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             nowUtc,
             stored.TypedRegistration)
         {
-            InheritedPlateRegistration = stored.InheritedPlateRegistration
+            InheritedPlateRegistration = stored.InheritedPlateRegistration,
+            RunUnresolved = stored.RunUnresolved
         };
         context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
         {
@@ -901,6 +904,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             DeclaredCaseId = remaining.DeclaredCaseId,
             TypedRegistration = remaining.TypedRegistration,
             InheritedPlateRegistration = remaining.InheritedPlateRegistration,
+            RunUnresolved = remaining.RunUnresolved,
             StaffChosen = stored.StaffChosen,
             FirstTimestampUtc = remaining.FirstTimestampUtc,
             State = WhatsAppBurstClaimStates.Pending,

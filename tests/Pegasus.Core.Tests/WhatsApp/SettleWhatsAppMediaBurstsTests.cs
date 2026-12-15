@@ -321,11 +321,18 @@ public sealed class SettleWhatsAppMediaBurstsTests
 
         Assert.Equal(1, store.ClaimCalls);
         Assert.Equal(2, store.Claimed.Count);
-        Assert.All(store.Claimed, claim => Assert.Equal("AB12CDE", claim.InheritedPlateRegistration));
+        Assert.All(store.Claimed, claim =>
+        {
+            Assert.Equal("AB12CDE", claim.InheritedPlateRegistration);
+            Assert.False(claim.RunUnresolved);
+        });
     }
 
-    [Fact]
-    public async Task ARunWhoseReadFailedLendsNoPlateToAnyPartOfIt()
+    [Theory]
+    [InlineData("!", "AB12CDE", "", "")]
+    [InlineData("AB12CDE", "", "", "!")]
+    public async Task EveryPartOfARunWhoseReadFailedGoesToStaffWhicheverSideOfTheCutTheFailureIsOn(
+        string first, string second, string third, string fourth)
     {
         var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
         var store = new FakeStore(Burst(images[0].MessageId, images));
@@ -335,11 +342,15 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 LargeStaging(images),
                 new FakeGroupSubmission(),
                 new FixedTime(At.AddMinutes(5)),
-                new SequenceEngine("AB12CDE", "!", "", ""))
+                new SequenceEngine(first, second, third, fourth))
             .ExecuteAsync(5, CancellationToken.None);
 
         Assert.Equal(2, store.Claimed.Count);
-        Assert.All(store.Claimed, claim => Assert.Null(claim.InheritedPlateRegistration));
+        Assert.All(store.Claimed, claim =>
+        {
+            Assert.Null(claim.InheritedPlateRegistration);
+            Assert.True(claim.RunUnresolved);
+        });
     }
 
     [Fact]

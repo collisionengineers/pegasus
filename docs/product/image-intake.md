@@ -370,9 +370,10 @@ filed by the Worker's minute step as one submission per burst, channel
   from the whole run, so a part whose own pictures show no readable plate
   still files for the vehicle by its photographs ("identified from its
   photographs"), never as typed text. When any picture of the run failed to
-  read or the reader was unavailable, the vehicle is not resolved: no part
-  takes a plate from the run, and each part reports what its own pictures
-  read.
+  read or the reader was unavailable, the run is checked by staff as it is
+  when whole: every part of it becomes an Unidentified item (technical
+  processing failure), whichever side of the cut the failed read is on; no
+  part files by a plate and none takes a plate from the run.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.

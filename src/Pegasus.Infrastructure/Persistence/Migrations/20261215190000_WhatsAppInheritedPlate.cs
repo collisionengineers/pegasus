@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Pegasus.Infrastructure.Persistence.Migrations;
 
-/// <summary>Keeps the plate a byte-cut run of one vehicle read on each claim made from it. Additive; no backfill.</summary>
+/// <summary>Keeps the plate a size-cut run of one vehicle read, and whether a read of the run failed, on each claim made from it. Additive; existing claims read false.</summary>
 [DbContext(typeof(PegasusDbContext))]
 [Migration("20261215190000_WhatsAppInheritedPlate")]
 public partial class WhatsAppInheritedPlate : Migration
@@ -14,10 +14,13 @@ public partial class WhatsAppInheritedPlate : Migration
     {
         migrationBuilder.AddColumn<string>(name: "InheritedPlateRegistration", table: "WhatsAppBurstClaims",
             type: "nvarchar(20)", maxLength: 20, nullable: true);
+        migrationBuilder.AddColumn<bool>(name: "RunUnresolved", table: "WhatsAppBurstClaims",
+            type: "bit", nullable: false, defaultValue: false);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropColumn(name: "RunUnresolved", table: "WhatsAppBurstClaims");
         migrationBuilder.DropColumn(name: "InheritedPlateRegistration", table: "WhatsAppBurstClaims");
     }
 }

@@ -1114,8 +1114,8 @@ public sealed class ImageIntakeCasePairingTests
             string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Pairing cannot confirm a plate read.");
 
-        public Task<string?> ReadInheritedPlateAsync(string submissionToken, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("Pairing cannot inherit a plate.");
+        public Task<ImageIntakeSplitRun?> ReadSplitRunAsync(string submissionToken, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Pairing cannot read a split run.");
 
         public Task<ImageIntakeSource?> ReadAsync(
             IReadOnlyCollection<string> memberTokens,

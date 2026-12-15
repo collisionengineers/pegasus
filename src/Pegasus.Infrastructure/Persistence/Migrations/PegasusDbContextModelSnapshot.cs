@@ -9760,6 +9760,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<bool>("RunUnresolved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("StaffChosen")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

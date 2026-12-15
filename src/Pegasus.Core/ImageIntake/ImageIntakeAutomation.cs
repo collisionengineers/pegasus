@@ -531,18 +531,28 @@ public sealed class ImageIntakeAutomation(
             recognitions,
             imageReceipts.Length,
             linkedRegistrations);
-        if (routing.ReasonCode == "group_no_accepted_vrm"
-            && group.Channel == IntakeSourceChannel.WhatsApp
+        if (group.Channel == IntakeSourceChannel.WhatsApp
             && !declared
             && !receipt.HasDeclaredDestination
-            && await sourceReads.ReadInheritedPlateAsync(group.SubmissionToken, cancellationToken)
-                is { } inheritedPlate)
+            && routing.Decision is (ImageIntakeGroupRoutingDecision.HandOffToImageIntake
+                or ImageIntakeGroupRoutingDecision.RouteToUnidentified)
+            && await sourceReads.ReadSplitRunAsync(group.SubmissionToken, cancellationToken) is { } splitRun)
         {
-            routing = ImageIntakeGroupRoutingPolicy.Evaluate(
-                recognitions,
-                imageReceipts.Length,
-                linkedRegistrations,
-                inheritedPlate);
+            if (splitRun.Unresolved)
+            {
+                // A plate read of the run this part was cut from failed, so
+                // its vehicles were never told apart: every part goes to staff
+                // as the whole run would have, whatever its own pictures read.
+                routing = new(ImageIntakeGroupRoutingDecision.TechnicalFailure, null, "group_recognition_failure");
+            }
+            else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inheritedPlate)
+            {
+                routing = ImageIntakeGroupRoutingPolicy.Evaluate(
+                    recognitions,
+                    imageReceipts.Length,
+                    linkedRegistrations,
+                    inheritedPlate);
+            }
         }
 
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers

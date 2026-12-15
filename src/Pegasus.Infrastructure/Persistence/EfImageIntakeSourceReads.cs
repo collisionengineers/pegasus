@@ -41,18 +41,21 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         return await LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
     }
 
-    public async Task<string?> ReadInheritedPlateAsync(
+    public async Task<ImageIntakeSplitRun?> ReadSplitRunAsync(
         string submissionToken, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await context.Set<WhatsAppBurstClaimEntity>()
+        var claim = await context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
-            .Where(claim => claim.SubmissionToken == submissionToken
-                && claim.DeclaredCaseId == null
-                && !claim.StaffChosen
-                && claim.TypedRegistration == null)
-            .Select(claim => claim.InheritedPlateRegistration)
+            .Where(item => item.SubmissionToken == submissionToken
+                && item.DeclaredCaseId == null
+                && !item.StaffChosen
+                && item.TypedRegistration == null)
+            .Select(item => new { item.InheritedPlateRegistration, item.RunUnresolved })
             .FirstOrDefaultAsync(cancellationToken);
+        return claim is { InheritedPlateRegistration: not null } or { RunUnresolved: true }
+            ? new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved)
+            : null;
     }
 
     /// <summary>

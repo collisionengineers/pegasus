@@ -1102,6 +1102,23 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
+    public async Task EveryPartOfAnUnresolvedRunGoesToStaffWhateverItsOwnPicturesRead()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, unresolvedRun: true);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+        var request = Assert.IsType<Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest>(
+            outcome.UnidentifiedGroup);
+        Assert.Equal(
+            Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.TechnicalProcessingFailure, request.ReasonCode);
+    }
+
+    [Fact]
     public async Task AWhatsAppPartWithAFailedReadTakesNoInheritedPlate()
     {
         var harness = new GroupHarness(
@@ -2636,10 +2653,11 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
-    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null)
+    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null, bool unresolvedRun = false)
     {
         var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
-        forwarder.Overrides["ReadInheritedPlateAsync"] = _ => Task.FromResult(inheritedPlate);
+        forwarder.Overrides["ReadSplitRunAsync"] = _ => Task.FromResult<ImageIntakeSplitRun?>(
+            inheritedPlate is null && !unresolvedRun ? null : new ImageIntakeSplitRun(inheritedPlate, unresolvedRun));
         return (IImageIntakeSourceReads)forwarder.Proxy;
     }
 
@@ -2762,7 +2780,8 @@ public sealed class AutomaticImageIntakeTests
             DateTimeOffset? receivedAtUtc = null,
             ImageMatchDeclined? imageMatchDeclined = null,
             string? firstMemberPrintedRegistration = null,
-            string? inheritedPlate = null)
+            string? inheritedPlate = null,
+            bool unresolvedRun = false)
         {
             const string submissionToken = "group-token";
             var captureAnalyses = new VehicleCaptureFixture.Analyses();
@@ -2890,7 +2909,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                NoSourceReads(inheritedPlate),
+                NoSourceReads(inheritedPlate, unresolvedRun),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

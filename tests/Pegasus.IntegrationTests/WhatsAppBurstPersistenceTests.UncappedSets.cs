@@ -175,9 +175,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var reads = new EfImageIntakeSourceReads(Factory(database));
 
         Assert.Equal("AB12CDE", (await PendingClaimAsync(store, held)).InheritedPlateRegistration);
-        Assert.Equal("AB12CDE", await reads.ReadInheritedPlateAsync(WhatsAppBurstIntake.GroupToken(held), CancellationToken.None));
+        Assert.Equal("AB12CDE", (await reads.ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(held), CancellationToken.None))!.InheritedPlate);
         // A claim that names its vehicle another way never inherits one.
-        Assert.Null(await reads.ReadInheritedPlateAsync(WhatsAppBurstIntake.GroupToken(typed), CancellationToken.None));
+        Assert.Null(await reads.ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(typed), CancellationToken.None));
 
         var release = await store.ReleaseUnheldMembersAsync(
             await PendingClaimAsync(store, held), [missing], At.AddHours(2), CancellationToken.None);
@@ -185,6 +185,44 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.True(release.Released);
         Assert.Equal("AB12CDE", release.Remaining!.InheritedPlateRegistration);
         Assert.Equal("AB12CDE", (await PendingClaimAsync(store, held)).InheritedPlateRegistration);
-        Assert.Equal("AB12CDE", await reads.ReadInheritedPlateAsync(WhatsAppBurstIntake.GroupToken(held), CancellationToken.None));
+        Assert.Equal("AB12CDE", (await reads.ReadSplitRunAsync(WhatsAppBurstIntake.GroupToken(held), CancellationToken.None))!.InheritedPlate);
+    }
+
+    [Fact]
+    public async Task AnUnresolvedRunsFlagIsKeptOnItsClaimSurvivesAReleaseAndIsReadForTheGroup()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        await ApplyAsync(database, Image("flag-held", At), Image("flag-missing", At.AddSeconds(5)));
+        await EnableChatMediaAsync(database);
+        var heldKey = await StageContentAsync(database, staging, "default", "flag-held", [0xFF, 0xD8, 0xFF, 99], At);
+        var missingKey = await StageContentAsync(database, staging, "default", "flag-missing", [0xFF, 0xD8, 0xFF, 100], At);
+        var held = await MessageIdAsync(database, "flag-held");
+        var missing = await MessageIdAsync(database, "flag-missing");
+        var store = StoreOf(database);
+        Assert.NotNull(await store.ClaimAsync(
+            new WhatsAppBurstClaim(
+                held, await ChatIdAsync(database), WhatsAppBurstIntake.GroupToken(held), null, At,
+                [
+                    new(held, 0, WhatsAppBurstIntake.MemberToken(held, 0), At, heldKey, "image/jpeg", "held.jpg"),
+                    new(missing, 1, WhatsAppBurstIntake.MemberToken(held, 1), At.AddSeconds(5), missingKey, "image/jpeg", "missing.jpg")
+                ])
+            {
+                RunUnresolved = true
+            },
+            At.AddMinutes(1),
+            CancellationToken.None));
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+        var token = WhatsAppBurstIntake.GroupToken(held);
+
+        Assert.True((await PendingClaimAsync(store, held)).RunUnresolved);
+        Assert.True((await reads.ReadSplitRunAsync(token, CancellationToken.None))!.Unresolved);
+
+        var release = await store.ReleaseUnheldMembersAsync(
+            await PendingClaimAsync(store, held), [missing], At.AddHours(2), CancellationToken.None);
+
+        Assert.True(release.Released);
+        Assert.True(release.Remaining!.RunUnresolved);
+        Assert.True((await reads.ReadSplitRunAsync(token, CancellationToken.None))!.Unresolved);
     }
 }
