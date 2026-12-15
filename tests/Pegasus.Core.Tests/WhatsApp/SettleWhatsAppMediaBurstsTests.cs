@@ -456,7 +456,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 store, new FakeStaging(Bytes), group, new FixedTime(At.AddMinutes(5)), engine)
             .ExecuteAsync(5, CancellationToken.None);
 
-        Assert.Equal(2, summary.Bursts);
+        // One listed burst, cut into two sets by its plates.
+        Assert.Equal(1, summary.Bursts);
         Assert.Equal(4, summary.Images);
         Assert.Equal(
             [[images[0].MessageId, images[1].MessageId], [images[2].MessageId, images[3].MessageId]],

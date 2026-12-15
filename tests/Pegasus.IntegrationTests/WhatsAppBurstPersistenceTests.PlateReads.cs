@@ -90,7 +90,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         var summary = await settle.ExecuteAsync(5, CancellationToken.None);
 
-        Assert.Equal(2, summary.Bursts);
+        // One listed burst, cut into two sets by its plates.
+        Assert.Equal(1, summary.Bursts);
+        Assert.Equal(2, summary.Images);
         Assert.Equal(2, engine.Calls);
         await using var db = await database.CreateContextAsync();
         Assert.Equal(2, await db.IntakeSubmissionGroups.CountAsync());
