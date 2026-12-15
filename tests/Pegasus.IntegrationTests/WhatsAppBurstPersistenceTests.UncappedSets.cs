@@ -1,3 +1,6 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 
@@ -224,5 +227,104 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.True(release.Released);
         Assert.True(release.Remaining!.RunUnresolved);
         Assert.True((await reads.ReadSplitRunAsync(token, CancellationToken.None))!.Unresolved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThePartsOfAFailedRunAreJudgedAsTheWholeRunWhateverLinksTouchOnePart(bool everyPictureLinked)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        await ApplyAsync(database, Image("run-a", At), Image("run-b", At.AddSeconds(5)), Image("run-c", At.AddSeconds(10)));
+        await EnableChatMediaAsync(database);
+        var keys = new[]
+        {
+            await StageContentAsync(database, staging, "default", "run-a", [0xFF, 0xD8, 0xFF, 101], At),
+            await StageContentAsync(database, staging, "default", "run-b", [0xFF, 0xD8, 0xFF, 102], At),
+            await StageContentAsync(database, staging, "default", "run-c", [0xFF, 0xD8, 0xFF, 103], At)
+        };
+        var ids = new[]
+        {
+            await MessageIdAsync(database, "run-a"),
+            await MessageIdAsync(database, "run-b"),
+            await MessageIdAsync(database, "run-c")
+        };
+        var target = await SeedCaseAsync(database, 75);
+        string[] linkedProviders = everyPictureLinked ? ["run-a", "run-b", "run-c"] : ["run-c"];
+        foreach (var provider in linkedProviders)
+        {
+            await LinkAsync(database, target, provider);
+        }
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.LinkedByActor, "staff-1")
+                .SetProperty(row => row.LinkReason, "staff"));
+        }
+
+        var chatId = await ChatIdAsync(database);
+        WhatsAppBurstClaim Part(int from, int count) =>
+            new(
+                ids[from], chatId, WhatsAppBurstIntake.GroupToken(ids[from]), null, At,
+                [.. Enumerable.Range(0, count).Select(index => new WhatsAppBurstClaimMember(
+                    ids[from + index], index, WhatsAppBurstIntake.MemberToken(ids[from], index), At, keys[from + index], "image/jpeg", "m.jpg"))])
+            {
+                RunUnresolved = true
+            };
+
+        var claimed = await StoreOf(database).ClaimAllAsync([Part(0, 2), Part(2, 1)], At.AddMinutes(1), CancellationToken.None);
+
+        // A link on only the last picture declares no Case for it; a link on the whole run would have.
+        if (everyPictureLinked)
+        {
+            Assert.Null(claimed);
+        }
+        else
+        {
+            Assert.All(claimed!, claim => Assert.Null(claim.DeclaredCaseId));
+        }
+    }
+
+    [Fact]
+    public async Task APartOfAFailedRunIsNeverFiledByALateLinkOnAllItsPictures()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "MJ68WFB");
+        await ApplyAsync(database, Image("late-0", At), Image("late-1", At.AddSeconds(10)));
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        await StageContentAsync(database, staging, "default", "late-0", MultiFormatFixture.Photograph(1), At);
+        await StageContentAsync(database, staging, "default", "late-1", MultiFormatFixture.Photograph(2), At.AddSeconds(10));
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var settle = new SettleWhatsAppMediaBursts(bursts, staging, services.GetRequiredService<IGroupedIntakeSubmission>(),
+            new FixedTimeProvider(At.AddMinutes(10)));
+        Assert.Equal(2, (await settle.ExecuteAsync(5, default)).Images);
+        await using var db = await database.CreateContextAsync();
+        var staged = await db.IntakeSubmissionGroupMembers.OrderBy(row => row.Ordinal)
+            .Select(row => row.StagedReceiptId).ToArrayAsync();
+        foreach (var id in staged)
+        {
+            await IntakeWebDriver.DrainStagedAsync(services, id);
+        }
+
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(services);
+        Assert.Equal(2, await bursts.LinkReceiptsAsync(10, default));
+        await LinkAsync(database, target, "late-0");
+        await LinkAsync(database, target, "late-1");
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, "staff-1")
+            .SetProperty(row => row.LinkReason, "staff"));
+        var sweep = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+
+        await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.RunUnresolved, true));
+        Assert.Empty(await sweep.ListLinkedBurstsAsync(5, default));
+
+        await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.RunUnresolved, false));
+        Assert.Single(await sweep.ListLinkedBurstsAsync(5, default));
     }
 }

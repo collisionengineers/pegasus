@@ -44,6 +44,8 @@ public sealed partial class EfImageIntakeStore
                 .OrderBy(member => member.Ordinal).Select(member => (Guid?)member.MessageId).FirstOrDefault()
                 equals (Guid?)destination.MessageId
             where claim.State == WhatsAppBurstClaimStates.Submitted && submission.SourceChannel == "whatsapp"
+                // A part of a run whose plate read failed goes to staff, whatever links its pictures have.
+                && !claim.RunUnresolved
                 && (claim.LastAttemptedAtUtc == null || claim.LastAttemptedAtUtc <= retryBefore)
                 && submission.DiscardedAtUtc == null
                 && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
@@ -169,7 +171,12 @@ public sealed partial class EfImageIntakeStore
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
         var claimed = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
             .Where(claim => claim.FirstMessageId == burst.FirstMessageId)
-            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen }).SingleAsync(cancellationToken);
+            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.RunUnresolved }).SingleAsync(cancellationToken);
+        if (claimed.RunUnresolved)
+        {
+            throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");
+        }
+
         var facts = await WhatsAppDestinationLinks.ReadAsync(db, ids, cancellationToken);
         // A set staff chose by hand goes by any eligible link; an automatic one by
         // its typed registration or a link staff or Automation made.

@@ -354,6 +354,31 @@ public sealed class SettleWhatsAppMediaBurstsTests
     }
 
     [Fact]
+    public async Task ALinkOnOnePartOfAFailedRunNeverDeclaresACaseForThatPart()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var linked = images.ToDictionary(
+            image => image.MessageId,
+            image => (IReadOnlyList<Guid>)(image == images[3] ? [CaseA] : []));
+        var store = new FakeStore(new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = linked });
+
+        await new SettleWhatsAppMediaBursts(
+                store,
+                LargeStaging(images),
+                new FakeGroupSubmission(),
+                new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("!", "AB12CDE", "", ""))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(2, store.Claimed.Count);
+        Assert.All(store.Claimed, claim =>
+        {
+            Assert.Null(claim.DeclaredCaseId);
+            Assert.True(claim.RunUnresolved);
+        });
+    }
+
+    [Fact]
     public async Task ASetWaitingForItsReadsMeasuresItsFilesButDownloadsOnlyThoseItReads()
     {
         var images = Enumerable.Range(1, 25).Select(index => Image(index, At.AddSeconds(index))).ToArray();

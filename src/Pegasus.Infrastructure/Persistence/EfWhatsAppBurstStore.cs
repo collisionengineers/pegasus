@@ -324,6 +324,24 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 made.Add(kept);
             }
 
+            // The parts of a run whose plate read failed are judged as the one
+            // run they were cut from: links on some of its pictures do not
+            // declare a Case, but links that now cover the whole run would
+            // have, so the burst is left to be listed again.
+            var runIds = claims
+                .Where(claim => claim.RunUnresolved)
+                .SelectMany(claim => claim.Members.Select(member => member.MessageId))
+                .ToList();
+            if (runIds.Count > 0)
+            {
+                var facts = await WhatsAppDestinationLinks.ReadAsync(context, runIds, cancellationToken);
+                if (WhatsAppVehicleGrouping.DestinationOf(
+                        null, runIds, facts.Linked, facts.Staff, facts.Registrations).DeclaredCaseId is not null)
+                {
+                    return null;
+                }
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return made;
         }
@@ -412,6 +430,12 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             {
                 return null;
             }
+        }
+
+        if (claim.RunUnresolved)
+        {
+            // Its destination is the whole run's, checked with the other parts.
+            return claim with { Members = orderedMembers, ClaimedAtUtc = nowUtc };
         }
 
         // The messages are locked now, and a link is written under its

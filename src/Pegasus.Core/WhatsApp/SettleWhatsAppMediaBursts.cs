@@ -587,12 +587,16 @@ public sealed class SettleWhatsAppMediaBursts(
             {
                 // Each set is judged on its own pictures: one cut from a larger
                 // run can be wholly staff-linked to a Case when the run was not.
-                var chunkDestination = WhatsAppVehicleGrouping.DestinationOf(
-                    typedInput,
-                    [.. chunk.Select(file => file.Image.MessageId)],
-                    burst.LinkedCaseIds,
-                    burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
-                    burst.CaseRegistrations);
+                // A run whose plate read failed is judged whole, whichever part
+                // a link touches: a partial link never declares a Case for one part.
+                var chunkDestination = unresolved
+                    ? destination
+                    : WhatsAppVehicleGrouping.DestinationOf(
+                        typedInput,
+                        [.. chunk.Select(file => file.Image.MessageId)],
+                        burst.LinkedCaseIds,
+                        burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                        burst.CaseRegistrations);
                 var identifiedByPlate = chunkDestination is { DeclaredCaseId: null, TypedRegistration: null };
                 parts.Add(ClaimOf(
                     burst,
