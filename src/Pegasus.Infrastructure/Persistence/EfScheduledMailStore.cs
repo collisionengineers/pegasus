@@ -88,7 +88,9 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             var mail = new StaffMailSendCommand(ActionActor.Staff(actorId, [StaffRole.User]), row.MailboxId, 0,
                 StaffMailPurpose.GeneralCorrespondence, row.CaseId, 0, StaffMailComposeMode.New,
                 null, [], [], "", "", [], row.OperationKey);
-            return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, ScheduledMailState.Review, mail)
+            var state = row.State is ScheduledMailState.Dispatching or ScheduledMailState.Unknown
+                ? row.State : ScheduledMailState.Review;
+            return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, state, mail)
                 { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable };
         }
     }

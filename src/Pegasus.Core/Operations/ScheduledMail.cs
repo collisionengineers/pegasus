@@ -172,7 +172,7 @@ public sealed class DispatchScheduledMail(
         {
             return (ScheduledMailState.Review, expired ? ScheduledMailReasons.TimePassed : null);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Never replay a provider attempt whose outcome may be unknown.
             return (ScheduledMailState.Unknown, null);
