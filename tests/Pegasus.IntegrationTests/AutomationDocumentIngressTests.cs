@@ -338,6 +338,109 @@ public sealed class AutomationDocumentIngressTests
     }
 
     [Fact]
+    public async Task FilesOnFirstReadySweep()
+    {
+        using var box = new PendingCaseBoxHandler();
+        var boxClient = CreateBoxClient(box);
+        var sweepClock = new MutableClock(DateTimeOffset.UtcNow);
+        using var factory = new IntakeWebApplicationFactory(sweepClock);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IDocumentContentStore>();
+                services.AddSingleton<IDocumentContentStore>(_ => new BoxDocumentContentStore(boxClient));
+            }));
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(
+            mcpFactory,
+            completeness: new(true, false));
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = NULL, CustodyState = N'pending', CustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
+
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var caseVersion = await AutomationMcpTestSupport.GetWorkflowVersionAsync(mcpFactory, caseId);
+        var png = GreyPixelPng();
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(png));
+        var operationKey = $"mcp:early-filing-{Guid.NewGuid():N}";
+        var uploadId = await StageSinglePartUploadAsync(
+            client, token, png, sha256, $"mcp:upload-early-{Guid.NewGuid():N}");
+        var addArguments = new
+        {
+            caseId,
+            fileName = "rear.png",
+            mediaType = "image/png",
+            semanticRole = "Image",
+            expectedCaseVersion = caseVersion,
+            operationKey,
+            uploadId
+        };
+
+        Guid occurrenceId;
+        Guid versionId;
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(161, "pegasus_document_add", addArguments)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var added = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+            Assert.False(added.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Pending", added.GetProperty("custodyState").GetString());
+            occurrenceId = added.GetProperty("occurrenceId").GetGuid();
+            versionId = added.GetProperty("versionId").GetGuid();
+        }
+
+        Assert.Equal(0, box.FileCount);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        // Still inside grace and before the folder arrives: candidate is skipped without consuming early proof.
+        sweepClock.Advance(TimeSpan.FromSeconds(30));
+        await using (var missingScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var waiting = await CreateReconciler(missingScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(0, waiting.Candidates);
+        }
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        // Once the Case folder arrives, the next sweep inside grace files it immediately.
+        await database.ExecuteAsync(
+            $"UPDATE Cases SET CustodyRootRemoteId = N'case-root', CustodyState = N'confirmed', CustodyConfirmedAtUtc = SYSUTCDATETIME() WHERE Id = '{caseId:D}'");
+        sweepClock.Advance(TimeSpan.FromSeconds(15));
+        await using (var confirmScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var reconciled = await CreateReconciler(confirmScope.ServiceProvider, sweepClock)
+                .ExecuteAsync(10, CancellationToken.None);
+            Assert.Equal(1, reconciled.Confirmed);
+            Assert.Equal(0, reconciled.Failures);
+        }
+
+        Assert.Equal(1, box.FileCount);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT CustodyStatus FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT CAST(CanFileBeforeInlineGrace AS int) FROM DocumentVersions WHERE Id = '{versionId:D}'"));
+
+        using (var replayResponse = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(162, "pegasus_document_add", addArguments)))
+        {
+            var replayed = await AutomationMcpTestSupport.ReadStructuredContentAsync(replayResponse);
+            Assert.True(replayed.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Confirmed", replayed.GetProperty("custodyState").GetString());
+            Assert.Equal(occurrenceId, replayed.GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(versionId, replayed.GetProperty("versionId").GetGuid());
+        }
+        Assert.Equal(1, box.FileCount);
+    }
+
+    [Fact]
     public async Task ConfirmingASupersededPendingImageDoesNotCompleteTheCasesImages()
     {
         using var box = new PendingCaseBoxHandler();

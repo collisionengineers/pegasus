@@ -2695,6 +2695,387 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Equal(offered ? 1 : 0, artifacts.ReadCount);
     }
 
+    [Theory]
+    [InlineData(119, "early", true)]
+    [InlineData(119, "deferred", false)]
+    [InlineData(119, "null", false)]
+    [InlineData(120, "deferred", true)]
+    [InlineData(120, "null", true)]
+    public async Task EarlyFilingProofRespectsGraceAndExcludesNullAndPostCallDeferred(
+        int recordedSecondsAgo, string proofKind, bool offered)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        await using (var db = await database.CreateContextAsync())
+        {
+            var versionId = AddPendingVersion(db, caseId, 1);
+            var version = db.Set<DocumentVersionEntity>().Local.Single(value => value.Id == versionId);
+            version.CreatedAtUtc = clock.GetUtcNow().AddSeconds(-recordedSecondsAgo);
+            version.CanFileBeforeInlineGrace = proofKind switch
+            {
+                "early" => true,
+                "deferred" => false,
+                _ => null
+            };
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(50, default);
+
+        Assert.Equal(offered ? 1 : 0, result.Candidates);
+        Assert.Equal(offered ? 1 : 0, artifacts.ReadCount);
+    }
+
+    [Fact]
+    public async Task EarlyFilingSelectionHonorsRootBeforeTakeAndSkipsNonOrdinaryFolders()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var missingRootCaseId = await SeedCaseAsync(database, sequence: 1);
+        var readyRootCaseId = await SeedCaseAsync(database, sequence: 2);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid readyVersionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            var missingCase = await db.Cases.SingleAsync(value => value.Id == missingRootCaseId);
+            missingCase.CustodyRootRemoteId = null;
+            AddPendingVersion(db, missingRootCaseId, 1);
+            var auditVersionId = AddPendingVersion(db, readyRootCaseId, 2);
+            var marketResearchVersionId = AddPendingVersion(db, readyRootCaseId, 3);
+            readyVersionId = AddPendingVersion(db, readyRootCaseId, 4);
+
+            foreach (var doc in db.Set<CaseDocumentEntity>().Local)
+            {
+                if (doc.Id == db.Set<DocumentVersionEntity>().Local.Single(v => v.Id == auditVersionId).DocumentId)
+                {
+                    doc.CustodyFolder = CaseCustodyFolders.Audit;
+                }
+                else if (doc.Id == db.Set<DocumentVersionEntity>().Local.Single(v => v.Id == marketResearchVersionId).DocumentId)
+                {
+                    doc.CustodySubfolder = CaseCustodyFolders.MarketResearch;
+                }
+            }
+
+            foreach (var version in db.Set<DocumentVersionEntity>().Local)
+            {
+                version.CreatedAtUtc = clock.GetUtcNow().AddSeconds(-30);
+                version.CanFileBeforeInlineGrace = true;
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, clock).ExecuteAsync(1, default);
+
+        Assert.Equal((1, 1, 0, 0), (result.Candidates, result.Confirmed, result.Retained, result.Failures));
+        await using var verify = await database.CreateContextAsync();
+        Assert.Equal(DocumentCustodyStatus.Confirmed,
+            (await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(v => v.Id == readyVersionId)).CustodyStatus);
+        Assert.Equal(1, await verify.Set<DocumentVersionEntity>().AsNoTracking()
+            .CountAsync(v => v.CustodyStatus == DocumentCustodyStatus.Confirmed));
+    }
+
+    [Fact]
+    public async Task ConcurrentEarlySweepsConsumeOnceAndUploadOnlyOnce()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1);
+            var version = db.Set<DocumentVersionEntity>().Local.Single(v => v.Id == versionId);
+            version.CreatedAtUtc = clock.GetUtcNow().AddSeconds(-30);
+            version.CanFileBeforeInlineGrace = true;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var secondSweepRan = false;
+        PendingArtifactCustodyReconciliationResult? secondResult = null;
+        IdentifiedContentStore? contentStore = null;
+        contentStore = new IdentifiedContentStore
+        {
+            DuringWrite = async _ =>
+            {
+                if (!secondSweepRan)
+                {
+                    secondSweepRan = true;
+                    secondResult = await new ReconcilePendingArtifactCustody(
+                        factory, contentStore!, artifacts, clock).ExecuteAsync(10, default);
+                }
+            }
+        };
+
+        var firstResult = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, clock).ExecuteAsync(10, default);
+
+        Assert.True(secondSweepRan);
+        Assert.Equal((1, 1, 0), (firstResult.Candidates, firstResult.Confirmed, firstResult.Failures));
+        Assert.Equal((1, 0, 1, 0),
+            (secondResult!.Candidates, secondResult.Confirmed, secondResult.Retained, secondResult.Failures));
+        Assert.Equal(1, contentStore.WriteCount);
+        await using var verify = await database.CreateContextAsync();
+        var stored = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(v => v.Id == versionId);
+        Assert.Equal(DocumentCustodyStatus.Confirmed, stored.CustodyStatus);
+        Assert.False(stored.CanFileBeforeInlineGrace);
+    }
+
+    [Fact]
+    public async Task EarlySweepFailureConsumesFlagAndWaitsForGraceAndBackoff()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var recordedAt = new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero);
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1);
+            var version = db.Set<DocumentVersionEntity>().Local.Single(v => v.Id == versionId);
+            version.CreatedAtUtc = recordedAt;
+            version.CanFileBeforeInlineGrace = true;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var contentStore = new FailFirstContentStore();
+
+        var first = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(30))).ExecuteAsync(10, default);
+        Assert.Equal((1, 0, 1), (first.Candidates, first.Confirmed, first.Failures));
+        Assert.Single(contentStore.Addresses);
+        await using (var verify = await database.CreateContextAsync())
+        {
+            var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(v => v.Id == versionId);
+            Assert.False(version.CanFileBeforeInlineGrace);
+        }
+
+        // Past the 1-minute failure backoff (at 100s) but still inside 2-minute grace: not re-tried early.
+        var insideGrace = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(100))).ExecuteAsync(10, default);
+        Assert.Equal(0, insideGrace.Candidates);
+        Assert.Single(contentStore.Addresses);
+
+        // Past both the 2-minute grace and 1-minute failure backoff: confirmed on ordinary recovery.
+        var afterGrace = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(125))).ExecuteAsync(10, default);
+        Assert.Equal((1, 1, 0), (afterGrace.Candidates, afterGrace.Confirmed, afterGrace.Failures));
+        Assert.Equal(2, contentStore.Addresses.Count);
+    }
+
+    [Fact]
+    public async Task InterruptedEarlyConfirmationLeavesFlagConsumedAndPendingUntilPostGrace()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var recordedAt = new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero);
+        Guid versionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            versionId = AddPendingVersion(db, caseId, 1);
+            var version = db.Set<DocumentVersionEntity>().Local.Single(v => v.Id == versionId);
+            version.CreatedAtUtc = recordedAt;
+            version.CanFileBeforeInlineGrace = true;
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var interrupted = false;
+        var contentStore = new IdentifiedContentStore
+        {
+            DuringWrite = async _ =>
+            {
+                if (!interrupted)
+                {
+                    interrupted = true;
+                    // Move the Case root during the upload so confirmation's root check leaves it Pending.
+                    await using var writer = await factory.CreateDbContextAsync();
+                    await writer.Cases.Where(c => c.Id == caseId)
+                        .ExecuteUpdateAsync(u => u.SetProperty(c => c.CustodyRootRemoteId, "moved-root"));
+                }
+            }
+        };
+
+        var first = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(30))).ExecuteAsync(10, default);
+        Assert.Equal((1, 0, 1, 0), (first.Candidates, first.Confirmed, first.Retained, first.Failures));
+        Assert.Equal(1, contentStore.WriteCount);
+        await using (var verify = await database.CreateContextAsync())
+        {
+            var version = await verify.Set<DocumentVersionEntity>().AsNoTracking().SingleAsync(v => v.Id == versionId);
+            Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+            Assert.False(version.CanFileBeforeInlineGrace);
+        }
+
+        // Still inside grace: not re-tried early even with the new root present.
+        var insideGrace = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(90))).ExecuteAsync(10, default);
+        Assert.Equal(0, insideGrace.Candidates);
+        Assert.Equal(1, contentStore.WriteCount);
+
+        // Past grace: confirms once on ordinary recovery.
+        var afterGrace = await new ReconcilePendingArtifactCustody(
+            factory, contentStore, artifacts, new FixedClock(recordedAt.AddSeconds(125))).ExecuteAsync(10, default);
+        Assert.Equal((1, 1, 0, 0), (afterGrace.Candidates, afterGrace.Confirmed, afterGrace.Retained, afterGrace.Failures));
+        Assert.Equal(2, contentStore.WriteCount);
+    }
+
+    [Fact]
+    public async Task EarlyFilingHonorsMovedMailHoldsAndRecordingGates()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var movedCaseId = await SeedCaseAsync(database, sequence: 1);
+        var heldCaseId = await SeedCaseAsync(database, sequence: 2);
+        var mailboxMissingRootCaseId = await SeedCaseAsync(database, sequence: 3, withSnapshot: true);
+        var manualUploadMissingRootCaseId = await SeedCaseAsync(database, sequence: 4, withSnapshot: true);
+        var clock = new FixedClock(new DateTimeOffset(2031, 5, 1, 12, 0, 0, TimeSpan.Zero));
+        Guid heldVersionId;
+        await using (var db = await database.CreateContextAsync())
+        {
+            var movedId = AddPendingVersion(db, movedCaseId, 1, MailFiledElsewhereKey(movedCaseId));
+            heldVersionId = AddPendingVersion(db, heldCaseId, 2);
+            foreach (var version in db.Set<DocumentVersionEntity>().Local.Where(v => v.Id == movedId || v.Id == heldVersionId))
+            {
+                version.CreatedAtUtc = clock.GetUtcNow().AddSeconds(-30);
+                version.CanFileBeforeInlineGrace = true;
+            }
+            db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = heldCaseId,
+                Kind = ExternalWorkKinds.CaseFolderHold,
+                OperationKey = EfCaseFolderHold.OperationKey(heldCaseId),
+                State = "pending",
+                DueAtUtc = clock.GetUtcNow().AddMinutes(10),
+                ExternalReceipt = "case-root"
+            });
+            await db.Cases.Where(c => c.Id == mailboxMissingRootCaseId || c.Id == manualUploadMissingRootCaseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(c => c.CustodyRootRemoteId, (string?)null));
+            await db.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var contentStore = new SuccessfulContentStore();
+        var reconciler = new ReconcilePendingArtifactCustody(factory, contentStore, artifacts, clock);
+
+        var firstSweep = await reconciler.ExecuteAsync(10, default);
+        var secondSweep = await reconciler.ExecuteAsync(10, default);
+        Assert.Equal((1, 0, 1, 0), (firstSweep.Candidates, firstSweep.Confirmed, firstSweep.Retained, firstSweep.Failures));
+        Assert.Equal(0, secondSweep.Candidates);
+        Assert.Equal(0, artifacts.ReadCount);
+
+        // Recording gate: Mailbox automatic promotion with missing root arms early proof; ManualUpload does not.
+        var bytes = "channel gate"u8.ToArray();
+        var mailboxRequest = await AssociatedEvidenceRequestAsync(
+            database, mailboxMissingRootCaseId, ActorKind.SystemWorker, expectedCaseVersion: 0, bytes);
+        var manualRequest = await AssociatedEvidenceRequestAsync(
+            database, manualUploadMissingRootCaseId, ActorKind.SystemWorker, expectedCaseVersion: 0, bytes);
+        await using var _1 = mailboxRequest.Content;
+        await using var _2 = manualRequest.Content;
+        var quarantine = new MemoryArtifactStore();
+        var custody = new EfCaseArtifactCustody(factory, contentStore, quarantine, clock);
+        await custody.RetainAsync(
+            mailboxRequest with
+            {
+                Content = new MemoryStream(bytes, writable: false),
+                PromotionSourceChannel = IntakeSourceChannel.Mailbox
+            },
+            default);
+        await custody.RetainAsync(
+            manualRequest with
+            {
+                Content = new MemoryStream(bytes, writable: false),
+                PromotionSourceChannel = IntakeSourceChannel.ManualUpload
+            },
+            default);
+
+        Guid mailboxVersionId;
+        await using (var verify = await database.CreateContextAsync())
+        {
+            var mailboxVersion = await (from o in verify.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                                        join v in verify.Set<DocumentVersionEntity>().AsNoTracking() on o.VersionId equals v.Id
+                                        where o.CaseId == mailboxMissingRootCaseId
+                                        select v).SingleAsync();
+            var manualVersion = await (from o in verify.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                                       join v in verify.Set<DocumentVersionEntity>().AsNoTracking() on o.VersionId equals v.Id
+                                       where o.CaseId == manualUploadMissingRootCaseId
+                                       select v).SingleAsync();
+            Assert.True(mailboxVersion.CanFileBeforeInlineGrace);
+            Assert.Null(manualVersion.CanFileBeforeInlineGrace);
+            mailboxVersionId = mailboxVersion.Id;
+
+            // Consumed early proof is never re-armed on Pending replay.
+            await verify.Set<DocumentVersionEntity>().Where(v => v.Id == mailboxVersionId)
+                .ExecuteUpdateAsync(u => u.SetProperty(v => v.CanFileBeforeInlineGrace, false));
+        }
+
+        await custody.RetainAsync(
+            mailboxRequest with
+            {
+                Content = new MemoryStream(bytes, writable: false),
+                PromotionSourceChannel = IntakeSourceChannel.Mailbox
+            },
+            default);
+        await using (var verifyReplay = await database.CreateContextAsync())
+        {
+            Assert.False((await verifyReplay.Set<DocumentVersionEntity>().AsNoTracking()
+                .SingleAsync(v => v.Id == mailboxVersionId)).CanFileBeforeInlineGrace);
+
+            // Post-call Deferred on direct add (after StoreVersionAsync was called) leaves early proof null.
+            var workflow = await verifyReplay.CaseWorkflows.Include(w => w.Case)
+                .SingleAsync(w => w.CaseId == movedCaseId);
+            var directCommand = new AddCaseDocumentCommand(
+                movedCaseId, "deferred.txt", "text/plain", bytes,
+                DocumentSemanticRole.Correspondence, DocumentSource.StaffUpload,
+                "post-call-deferred", ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                "op-post-call-deferred", workflow.Version, string.Empty);
+            var pendingDirect = await EfDocumentCustodyStore.PrepareAddAsync(
+                verifyReplay,
+                new PostCallDeferredContentStore(),
+                workflow,
+                directCommand,
+                Convert.ToHexStringLower(SHA256.HashData(bytes)),
+                clock.GetUtcNow(),
+                default,
+                quarantine,
+                factory);
+            await verifyReplay.SaveChangesAsync();
+            Assert.Null(pendingDirect.Version.CanFileBeforeInlineGrace);
+        }
+    }
+
+    private sealed class PostCallDeferredContentStore : IDocumentContentStore
+    {
+        public bool RequiresCaseRootFolder => true;
+        public Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, ReadOnlyMemory<byte> content,
+            string expectedSha256, CancellationToken cancellationToken) =>
+            Task.FromResult(new DocumentContentWriteResult(DocumentContentWriteDisposition.Deferred, null, null));
+        public Task<DocumentContentWriteResult> StoreVersionAsync(
+            ManagedDocumentContentAddress address, Stream content, long contentLength,
+            string expectedSha256, CancellationToken cancellationToken) =>
+            Task.FromResult(new DocumentContentWriteResult(DocumentContentWriteDisposition.Deferred, null, null));
+        public Task StoreAsync(Guid caseId, string caseReference, Guid versionId, ReadOnlyMemory<byte> content, string expectedSha256, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<Stream> OpenReadAsync(Guid caseId, string caseReference, Guid versionId, string expectedSha256, long expectedLength, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task DeleteAsync(Guid caseId, string caseReference, Guid versionId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
     /// <summary>
     /// The wait counts the failures after the last retained outcome. Two failures
     /// in all would wait 2 minutes; the one after the retained outcome waits 1.

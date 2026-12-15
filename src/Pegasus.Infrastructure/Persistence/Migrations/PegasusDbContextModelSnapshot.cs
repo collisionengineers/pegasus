@@ -3917,6 +3917,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<bool?>("CanFileBeforeInlineGrace")
+                        .HasColumnType("bit");
+
                     b.Property<long>("ContentLength")
                         .HasColumnType("bigint");
 
