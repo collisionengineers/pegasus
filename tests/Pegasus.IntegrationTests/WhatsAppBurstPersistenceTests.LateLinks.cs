@@ -549,11 +549,11 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Theory]
-    [InlineData("image_on_case", false)]
-    [InlineData("burst_or_album_sibling", false)]
-    [InlineData("burst_or_album_sibling,vehicle_registration", true)]
-    [InlineData("quoted_reply", true)]
-    public async Task OnlyASystemLinkWithTheMessagesOwnEvidenceCanDeclareTheDestination(string reason, bool declares)
+    [InlineData("image_on_case")]
+    [InlineData("burst_or_album_sibling")]
+    [InlineData("burst_or_album_sibling,vehicle_registration")]
+    [InlineData("quoted_reply")]
+    public async Task ASystemLinkNeverDeclaresTheDestinationOfASetWithNoTypedRegistration(string reason)
     {
         using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
@@ -569,18 +569,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.OperationKey == "key-shot-1")
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
                 .SetProperty(row => row.LinkReason, reason));
-        if (declares)
-        {
-            Assert.Equal(candidate, Assert.Single(await store.ListLinkedBurstsAsync(5, default)));
-            await store.LinkBurstAsync(candidate, default);
-            Assert.Equal(2, await db.IntakeManualAssociations.CountAsync(row => row.CaseId == target));
-        }
-        else
-        {
-            Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
-            await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(candidate, default));
-            Assert.Empty(await db.IntakeManualAssociations.ToListAsync());
-        }
+        Assert.Empty(await store.ListLinkedBurstsAsync(5, default));
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(candidate, default));
+        Assert.Empty(await db.IntakeManualAssociations.ToListAsync());
     }
 
     private sealed class TwoPlates : IVrmRecognitionEngine
