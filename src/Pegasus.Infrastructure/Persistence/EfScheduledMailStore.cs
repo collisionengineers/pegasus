@@ -107,7 +107,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         }
     }
 
-    private static IReadOnlyList<string> ReadHoldReasons(string? json)
+    private static string[] ReadHoldReasons(string? json)
     {
         try { return json is null ? [] : JsonSerializer.Deserialize<string[]>(json) ?? []; }
         catch (JsonException) { return []; }
