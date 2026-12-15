@@ -1754,7 +1754,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
+                NoSourceReads(),
                 inGroup ? GroupStore : null,
                 triageQueries: TriageQueries,
                 captureReadings: printedRegistration is null
@@ -2608,6 +2608,13 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
+    private static IImageIntakeSourceReads NoSourceReads()
+    {
+        var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
+        forwarder.Overrides["ReadInheritedPlateAsync"] = _ => Task.FromResult<string?>(null);
+        return (IImageIntakeSourceReads)forwarder.Proxy;
+    }
+
     /// <summary>Forwards to a target, recording method names; named methods can be overridden.</summary>
     public class Forwarder : System.Reflection.DispatchProxy
     {
@@ -2854,7 +2861,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
+                NoSourceReads(),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

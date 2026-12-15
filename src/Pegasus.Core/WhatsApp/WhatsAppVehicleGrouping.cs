@@ -125,17 +125,15 @@ public static class WhatsAppVehicleGrouping
     /// in one chat at a time. A picture joins its sender's open set when both
     /// carry the same typed registration, or when neither carries one and it
     /// follows within <see cref="WhatsAppBurstIntake.Gap"/> or shares an album;
-    /// a different typed registration starts a new set. No set exceeds
-    /// <paramref name="maximumSetSize"/>.
+    /// a different typed registration starts a new set. A set has no limit on
+    /// its pictures; only the size of one submission cuts it, later.
     /// </summary>
     public static IReadOnlyList<WhatsAppPictureSet> Split(
         IReadOnlyList<WhatsAppGroupingPicture> pictures,
-        IEnumerable<WhatsAppTypedMessage> messages,
-        int maximumSetSize)
+        IEnumerable<WhatsAppTypedMessage> messages)
     {
         ArgumentNullException.ThrowIfNull(pictures);
         ArgumentNullException.ThrowIfNull(messages);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maximumSetSize, 1);
         var typedMessages = messages.ToList();
         var sets = new List<(List<WhatsAppGroupingPicture> Pictures, string? Typed)>();
         var open = new Dictionary<(Guid ChatId, string SenderKey), int>();
@@ -148,8 +146,7 @@ public static class WhatsAppVehicleGrouping
             {
                 var (current, currentTyped) = sets[index];
                 var last = current[^1];
-                joins = current.Count < maximumSetSize
-                    && string.Equals(typed, currentTyped, StringComparison.Ordinal)
+                joins = string.Equals(typed, currentTyped, StringComparison.Ordinal)
                     && (typed is not null
                         || picture.TimestampUtc - last.TimestampUtc <= WhatsAppBurstIntake.Gap
                         || (picture.AlbumKey is not null && picture.AlbumKey == last.AlbumKey));

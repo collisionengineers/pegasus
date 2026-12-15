@@ -9753,6 +9753,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstTimestampUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("InheritedPlateRegistration")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
 

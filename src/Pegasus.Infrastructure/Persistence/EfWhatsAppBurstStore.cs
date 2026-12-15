@@ -20,8 +20,18 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 
     private sealed record ChosenIntake(string MediaBurstKey, string SubmissionToken);
 
-    /// <summary>How many unsubmitted images one pass reads; the oldest first.</summary>
-    private const int CandidateLimit = 600;
+    /// <summary>How many unsubmitted images one read of the list takes; the oldest first.</summary>
+    private const int DefaultPageSize = 600;
+
+    /// <summary>
+    /// How many reads one pass may continue by: a burst is settled only once
+    /// the list has been read past it, so a pass keeps reading until the list
+    /// ends, up to this many reads of <see cref="PageSize"/>.
+    /// </summary>
+    private const int MaximumPages = 20;
+
+    /// <summary>How many unsubmitted images one read of the list takes; a test sets it small.</summary>
+    internal int PageSize { get; init; } = DefaultPageSize;
 
     public async Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
         int maximumClaims,
@@ -96,7 +106,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 ],
                 claim.ClaimedAtUtc,
                 claim.LastAttemptedAtUtc,
-                claim.TypedRegistration))
+                claim.TypedRegistration)
+            {
+                InheritedPlateRegistration = claim.InheritedPlateRegistration
+            })
         ];
     }
 
@@ -111,50 +124,82 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var chats = EfWhatsAppStore.EligibleChats(context, configuration.WhatsAppAutoIngestLinkedChatImages);
         var cachedGiveUpBefore = nowUtc - WhatsAppBurstIntake.FileWait;
         var retentionGiveUpBefore = nowUtc - WhatsAppBurstIntake.UncachedFileWait;
-        var candidates = await (
-                from message in context.Set<RetainedWhatsAppMessageEntity>()
-                join chat in chats on message.ChatId equals chat.Id
-                where !message.FromMe
-                    && !message.IsCollisionEngineersSender
-                    && message.RevokedAtUtc == null
-                    && message.MediaBurstKey == null
-                    && message.IntakeReceiptId == null
-                    && (message.MimeType == "image/jpeg" || message.MimeType == "image/png")
-                    && message.MessageType != "sticker"
-                    // An unstaged file waits up to an hour from the message's time
-                    // when the office PC has it cached, and never less than five
-                    // minutes from when Pegasus retained it, before settling without it.
-                    && (message.StagedBlobKey != null
-                        || message.RetainedAtUtc > retentionGiveUpBefore
-                        || (message.IsMediaLocallyCachedOnHost && message.TimestampUtc > cachedGiveUpBefore))
-                orderby message.TimestampUtc, message.Id
-                select new Candidate(
-                    message.Id,
-                    message.ChatId,
-                    chat.IsGroup,
-                    message.AuthorJid,
-                    message.ParentAlbumMessageKey,
-                    message.TimestampUtc,
-                    message.StagedBlobKey,
-                    message.MimeType!,
-                    message.FileName,
-                    message.PreClaimPlateBlobKey,
-                    message.PreClaimPlateSha256,
-                    message.PreClaimPlateOutcome,
-                    message.PreClaimPlateRegistration,
-                    message.PreClaimPlateConfidence,
-                    message.PreClaimPlateEngineKey,
-                    message.PreClaimPlateEngineVersion,
-                    message.PreClaimPlateModelHashes,
-                    message.PreClaimPlateFailureCode,
-                    message.PreClaimPlateFailureReason))
-            .Take(CandidateLimit)
-            .AsNoTracking()
-            .ToListAsync(cancellationToken);
+        // The list is read in pages by keyset (time, id), each only the
+        // metadata of the messages, until it ends or the pass has read
+        // MaximumPages of it. A burst is judged only against the whole list, so
+        // one that straddles a page edge is read to its end rather than cut.
+        var candidates = new List<Candidate>();
+        var hasAfter = false;
+        var afterTimestamp = DateTimeOffset.MinValue;
+        var afterId = Guid.Empty;
+        var truncated = false;
+        for (var page = 0; ; page++)
+        {
+            var lastTimestamp = afterTimestamp;
+            var lastId = afterId;
+            var haveAfter = hasAfter;
+            var items = await (
+                    from message in context.Set<RetainedWhatsAppMessageEntity>()
+                    join chat in chats on message.ChatId equals chat.Id
+                    where !message.FromMe
+                        && !message.IsCollisionEngineersSender
+                        && message.RevokedAtUtc == null
+                        && message.MediaBurstKey == null
+                        && message.IntakeReceiptId == null
+                        && (message.MimeType == "image/jpeg" || message.MimeType == "image/png")
+                        && message.MessageType != "sticker"
+                        // An unstaged file waits up to an hour from the message's time
+                        // when the office PC has it cached, and never less than five
+                        // minutes from when Pegasus retained it, before settling without it.
+                        && (message.StagedBlobKey != null
+                            || message.RetainedAtUtc > retentionGiveUpBefore
+                            || (message.IsMediaLocallyCachedOnHost && message.TimestampUtc > cachedGiveUpBefore))
+                        && (!haveAfter
+                            || message.TimestampUtc > lastTimestamp
+                            || (message.TimestampUtc == lastTimestamp && message.Id.CompareTo(lastId) > 0))
+                    orderby message.TimestampUtc, message.Id
+                    select new Candidate(
+                        message.Id,
+                        message.ChatId,
+                        chat.IsGroup,
+                        message.AuthorJid,
+                        message.ParentAlbumMessageKey,
+                        message.TimestampUtc,
+                        message.StagedBlobKey,
+                        message.MimeType!,
+                        message.FileName,
+                        message.PreClaimPlateBlobKey,
+                        message.PreClaimPlateSha256,
+                        message.PreClaimPlateOutcome,
+                        message.PreClaimPlateRegistration,
+                        message.PreClaimPlateConfidence,
+                        message.PreClaimPlateEngineKey,
+                        message.PreClaimPlateEngineVersion,
+                        message.PreClaimPlateModelHashes,
+                        message.PreClaimPlateFailureCode,
+                        message.PreClaimPlateFailureReason))
+                .Take(PageSize)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+            candidates.AddRange(items);
+            if (items.Count < PageSize)
+            {
+                break;
+            }
 
-        // A read that stopped at its limit may have stopped inside a burst:
-        // bursts that reach its end wait for the next pass.
-        var readEnd = candidates.Count == CandidateLimit
+            hasAfter = true;
+            afterTimestamp = items[^1].TimestampUtc;
+            afterId = items[^1].MessageId;
+            if (page + 1 == MaximumPages)
+            {
+                truncated = true;
+                break;
+            }
+        }
+
+        // A read that stopped before the list's end may have stopped inside a
+        // burst: bursts that reach its end wait for the next pass.
+        var readEnd = truncated
             ? candidates[^1].TimestampUtc - WhatsAppBurstIntake.Gap
             : DateTimeOffset.MaxValue;
         var settled = new List<(List<Candidate> Burst, string? Typed)>();
@@ -297,6 +342,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 SubmissionToken = claim.SubmissionToken,
                 DeclaredCaseId = claim.DeclaredCaseId,
                 TypedRegistration = claim.TypedRegistration,
+                InheritedPlateRegistration = claim.InheritedPlateRegistration,
                 FirstTimestampUtc = claim.FirstTimestampUtc,
                 State = WhatsAppBurstClaimStates.Pending,
                 ClaimedAtUtc = nowUtc
@@ -706,7 +752,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var stored = await context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
             .Where(item => item.FirstMessageId == firstMessageId)
-            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.TypedRegistration, item.ClaimedAtUtc })
+            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.TypedRegistration, item.InheritedPlateRegistration, item.ClaimedAtUtc })
             .SingleAsync(cancellationToken);
         var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
             .AsNoTracking()
@@ -831,7 +877,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             ],
             stored.ClaimedAtUtc,
             nowUtc,
-            stored.TypedRegistration);
+            stored.TypedRegistration)
+        {
+            InheritedPlateRegistration = stored.InheritedPlateRegistration
+        };
         context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
         {
             FirstMessageId = remaining.FirstMessageId,
@@ -839,6 +888,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             SubmissionToken = remaining.SubmissionToken,
             DeclaredCaseId = remaining.DeclaredCaseId,
             TypedRegistration = remaining.TypedRegistration,
+            InheritedPlateRegistration = remaining.InheritedPlateRegistration,
             StaffChosen = stored.StaffChosen,
             FirstTimestampUtc = remaining.FirstTimestampUtc,
             State = WhatsAppBurstClaimStates.Pending,
@@ -985,8 +1035,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     /// <see cref="WhatsAppVehicleGrouping"/>: the registration each sender
     /// typed nearest to a picture groups it, and pictures with none typed keep
     /// the old rule, one sender's images in one chat with no gap longer than
-    /// <see cref="WhatsAppBurstIntake.Gap"/> or of one album, at most
-    /// <see cref="IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount"/> to a set.
+    /// <see cref="WhatsAppBurstIntake.Gap"/> or of one album, however many.
     /// A group's image with no author starts its own set: anyone may have sent it.
     /// </summary>
     private static async Task<List<(List<Candidate> Burst, string? Typed)>> SplitAsync(
@@ -1011,8 +1060,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 EfWhatsAppTypedRegistrations.SenderKey(image.IsGroup, image.AuthorJid, image.MessageId),
                 image.AlbumKey,
                 image.TimestampUtc))],
-            typedMessages,
-            IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount);
+            typedMessages);
         return
         [
             .. sets.Select(set => (

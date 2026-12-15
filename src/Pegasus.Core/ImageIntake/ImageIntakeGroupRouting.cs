@@ -63,7 +63,8 @@ public static class ImageIntakeGroupRoutingPolicy
     public static ImageIntakeGroupRoutingResult Evaluate(
         IReadOnlyList<ImageIntakeGroupMemberRecognition> members,
         int expectedMemberCount,
-        IReadOnlyList<string>? linkedRegistrations = null)
+        IReadOnlyList<string>? linkedRegistrations = null,
+        string? inheritedPlateRegistration = null)
     {
         ArgumentNullException.ThrowIfNull(members);
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedMemberCount, 1);
@@ -105,6 +106,17 @@ public static class ImageIntakeGroupRoutingPolicy
         }
 
         var registrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(readable, linkedRegistrations);
+
+        // The pictures of a larger run of one vehicle that a byte budget cut
+        // into several sets: a set none of whose pictures shows a readable
+        // plate is the vehicle the whole run read, by its photographs.
+        if (registrations.Length == 0 && inheritedPlateRegistration is not null)
+        {
+            return new(
+                ImageIntakeGroupRoutingDecision.HandOffToImageIntake,
+                inheritedPlateRegistration,
+                "group_inherited_plate_vrm");
+        }
 
         // One accepted registration hands the group to Image intake whatever
         // Cases carry it: no group associates while it routes.

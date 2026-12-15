@@ -147,6 +147,14 @@ public interface IImageIntakeSourceReads
         string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The registration the plates of a larger run of one vehicle read, kept
+    /// on the claim of the group <paramref name="submissionToken"/> names when a
+    /// byte budget cut that run into several; null for any other group. A claim
+    /// whose own pictures show no readable plate files for that vehicle.
+    /// </summary>
+    Task<string?> ReadInheritedPlateAsync(string submissionToken, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The source of the photographs submitted under <paramref name="memberTokens"/>,
     /// or null when the first message a token names is gone or revoked, so no
     /// chat can be read and the record pairs as an unlinked chat would. Set

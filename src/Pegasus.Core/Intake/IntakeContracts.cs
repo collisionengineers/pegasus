@@ -54,8 +54,8 @@ public static class IntakeEnvelopeLimits
     /// member reproducing that job manually is not capped below it.
     ///
     /// The manual Upload and Case creation surfaces accept up to 75 files.
-    /// The Principal API's count remains 20, and an automatic WhatsApp
-    /// burst is cut at 20 before it is claimed.
+    /// The Principal API's count remains 20. An automatic WhatsApp set has no
+    /// count limit; only its size cuts it.
     /// The file count and byte budget are independent facts rather than two
     /// halves of one multiplication.
     /// </summary>
@@ -63,12 +63,6 @@ public static class IntakeEnvelopeLimits
 
     /// <summary>The Principal API's maximum files in one submission.</summary>
     public const int MaximumPrincipalApiFileCount = 20;
-
-    /// <summary>
-    /// The most images an automatic WhatsApp burst holds. A set staff chose
-    /// on the WhatsApp page is not cut by count.
-    /// </summary>
-    public const int MaximumWhatsAppBurstFileCount = 20;
 
     /// <summary>
     /// One Principal API submission, decoded: every attached file together.

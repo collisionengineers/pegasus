@@ -178,6 +178,28 @@ public sealed class ImageIntakeGroupRoutingPolicyTests
             [unsure, Member(VrmRecognitionOutcomeKind.Suggested, "XY34ZZZ", 0.70)], 2).ReasonCode);
     }
 
+    [Fact]
+    public void AGroupWithNoReadablePlateTakesThePlateItsRunInheritedAndOnlyThen()
+    {
+        var closeups = new[]
+        {
+            Member(VrmRecognitionOutcomeKind.NoReadableResult, null, null),
+            Member(VrmRecognitionOutcomeKind.Suggested, "AB12CD", 0.705)
+        };
+
+        var inherited = ImageIntakeGroupRoutingPolicy.Evaluate(closeups, 2, null, "AB12CDE");
+        Assert.Equal(ImageIntakeGroupRoutingDecision.HandOffToImageIntake, inherited.Decision);
+        Assert.Equal("AB12CDE", inherited.NormalizedRegistration);
+        Assert.Equal("group_inherited_plate_vrm", inherited.ReasonCode);
+
+        // Its own accepted read always decides, a failed read is still a failure.
+        Assert.Equal("EF34GHI", ImageIntakeGroupRoutingPolicy.Evaluate(
+            [Member(VrmRecognitionOutcomeKind.Suggested, "EF34GHI", 0.95)], 1, null, "AB12CDE").NormalizedRegistration);
+        Assert.Equal(ImageIntakeGroupRoutingDecision.TechnicalFailure, ImageIntakeGroupRoutingPolicy.Evaluate(
+            [Member(VrmRecognitionOutcomeKind.TechnicalFailure, null, null)], 1, null, "AB12CDE").Decision);
+        Assert.Equal("group_no_accepted_vrm", ImageIntakeGroupRoutingPolicy.Evaluate(closeups, 2).ReasonCode);
+    }
+
     private static ImageIntakeGroupMemberRecognition Member(
         VrmRecognitionOutcomeKind outcome,
         string? registration,

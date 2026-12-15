@@ -531,6 +531,20 @@ public sealed class ImageIntakeAutomation(
             recognitions,
             imageReceipts.Length,
             linkedRegistrations);
+        if (routing.ReasonCode == "group_no_accepted_vrm"
+            && group.Channel == IntakeSourceChannel.WhatsApp
+            && !declared
+            && !receipt.HasDeclaredDestination
+            && await sourceReads.ReadInheritedPlateAsync(group.SubmissionToken, cancellationToken)
+                is { } inheritedPlate)
+        {
+            routing = ImageIntakeGroupRoutingPolicy.Evaluate(
+                recognitions,
+                imageReceipts.Length,
+                linkedRegistrations,
+                inheritedPlate);
+        }
+
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {

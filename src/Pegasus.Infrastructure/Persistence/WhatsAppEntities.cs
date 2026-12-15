@@ -24,6 +24,12 @@ internal sealed class WhatsAppBurstClaimEntity
 
     /// <summary>The registration the sender typed for an automatic set; null for any other.</summary>
     public string? TypedRegistration { get; set; }
+
+    /// <summary>
+    /// The registration the plates of the larger run of one vehicle read, kept
+    /// on each claim a byte budget cut that run into; null for any other claim.
+    /// </summary>
+    public string? InheritedPlateRegistration { get; set; }
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
@@ -515,6 +521,7 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
             entity.Property(item => item.StaffChosen).HasDefaultValue(false);
             entity.Property(item => item.TypedRegistration).HasMaxLength(20);
+            entity.Property(item => item.InheritedPlateRegistration).HasMaxLength(20);
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
             entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");
