@@ -99,6 +99,93 @@ public sealed class CaseFilingReplayListingTests
     }
 
     [Fact]
+    public async Task AStartedAutomaticPlanWithNoImageWaitCanStillRecordItsFirstFileDuringAHold()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var now = DateTimeOffset.UtcNow;
+        var receipt = await harness.AddReceiptAsync(caseId, ActorKind.SystemWorker, now.AddMinutes(-5),
+            DocumentCustodyStatus.Pending, recordOccurrence: false);
+        await using var db = await harness.Database.CreateContextAsync();
+        db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+        {
+            Id = Guid.NewGuid(), WorkId = caseId, Kind = ExternalWorkKinds.CaseFolderHold,
+            OperationKey = EfCaseFolderHold.OperationKey(caseId), State = "pending", DueAtUtc = now
+        });
+        await db.SaveChangesAsync();
+
+        harness.Commands.Reset();
+        var candidate = Assert.Single(await harness.ListAsync(1));
+        Assert.Equal(receipt.ReceiptId, candidate.ReceiptId);
+        Assert.Equal(1, candidate.PlannedOccurrences);
+        Assert.Equal(0, candidate.RecordedOccurrences);
+        Assert.True(harness.Commands.Count <= 3, harness.Commands.Describe());
+    }
+
+    [Fact]
+    public async Task APreparedImageWaitingOnAHeldCaseLeavesEverySweepFreeUntilRestoration()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var a = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var b = await harness.AddCaseAsync(CaseLifecycleState.NotReady);
+        var now = DateTimeOffset.UtcNow;
+        var waiting = await harness.AddReceiptAsync(a, ActorKind.Staff, now.AddMinutes(-10));
+        await using var db = await harness.Database.CreateContextAsync();
+        var hash = await db.IntakeAssets.Where(item => item.IntakeReceiptId == waiting.ReceiptId)
+            .Select(item => item.ContentHash).SingleAsync();
+        var key = EfTriageCaseFilesCopy.FileKeyPrefix(Guid.NewGuid()) + Guid.NewGuid().ToString("N");
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
+        {
+            await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, a,
+                [new(key, DocumentSemanticRole.Image, "image/jpeg", hash)], now, default);
+            db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = Guid.NewGuid(), WorkId = a, Kind = ExternalWorkKinds.CaseFolderHold,
+                OperationKey = EfCaseFolderHold.OperationKey(a), State = "pending", DueAtUtc = now
+            });
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        // The first preparation still runs. The Triage copy owns the bytes
+        // but has no version yet, so A cannot finish its plan during the hold.
+        var sweep = harness.Sweep(new EfIntakeMutationStore(harness.Factory));
+        Assert.Equal(new ReplayCaseFilingsResult(1, 1, 0, 0), await sweep.ExecuteAsync(1));
+        var plan = await db.IntakeMutationHistory.SingleAsync(row => row.IntakeReceiptId == waiting.ReceiptId
+            && row.EventType == EfCaseFilingReplayStore.PromotionStartedEventType);
+        Assert.True(JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson!)!.WaitingForImages);
+
+        // A previously confirmed photograph on B lets each staff arrival
+        // complete in the real filer without requiring a remote write.
+        await harness.AddReceiptAsync(b, ActorKind.SystemWorker, now.AddHours(-4), DocumentCustodyStatus.Confirmed);
+        for (var index = 0; index < 2; index++)
+        {
+            var other = await harness.AddReceiptAsync(b, ActorKind.Staff, now.AddMinutes(-5 + index));
+            Assert.Equal(other.ReceiptId, Assert.Single(await harness.ListAsync(1)).ReceiptId);
+            var result = await sweep.ExecuteAsync(1);
+            Assert.Equal(1, result.Candidates);
+            Assert.Equal(0, result.Failures);
+            Assert.True(await CompletedAsync(other.ReceiptId));
+            Assert.False(await CompletedAsync(waiting.ReceiptId));
+        }
+
+        // The folder returned and the copy bound its claim to a version.
+        await db.ExternalWorkItems.Where(row => row.WorkId == a)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, "completed").SetProperty(row => row.CompletedAtUtc, now));
+        await harness.AddReceiptAsync(a, ActorKind.SystemWorker, now.AddHours(-4), DocumentCustodyStatus.Confirmed);
+        var version = await db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == a)
+            .Select(row => row.VersionId).SingleAsync();
+        await db.Set<CaseImageFilingEntity>().Where(row => row.OperationKey == key)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.VersionId, version));
+        Assert.Equal(new ReplayCaseFilingsResult(1, 0, 0, 0), await sweep.ExecuteAsync(1));
+        Assert.True(await CompletedAsync(waiting.ReceiptId));
+        Assert.Empty(await harness.ListAsync());
+
+        Task<bool> CompletedAsync(Guid id) => db.IntakeMutationHistory.AnyAsync(row => row.IntakeReceiptId == id
+            && row.EventType == EfCaseFilingReplayStore.PromotionCompletedEventType);
+    }
+
+    [Fact]
     public async Task FailedIntakeWithStaffLinkWaitsWithoutSpendingAttemptsOrTakingAPageSlot()
     {
         await using var harness = await Harness.CreateAsync();
@@ -521,6 +608,15 @@ public sealed class CaseFilingReplayListingTests
         Assert.Equal(replayed ? 1 : 0, promotion.Calls);
     }
 
+    // An all-waiting plan opens an empty batch. Neither waiting nor
+    // already-held pictures may reach the remote writer.
+    private sealed class NoWritesExpected : ICaseArtifactCustody
+    {
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No picture should be written during this sweep.");
+    }
+
     private sealed record SeededReceipt(Guid ReceiptId, Guid StagedReceiptId, Guid CaseId);
 
     /// <summary>The filer's plan step, failing with the given fault or answering that nothing is left to file.</summary>
@@ -621,7 +717,7 @@ public sealed class CaseFilingReplayListingTests
             new(
                 Store,
                 new EfIntakeReceiptStore(Factory),
-                new PromoteAssociatedIntakeCaseEvidence(null!, null!, promotion),
+                new PromoteAssociatedIntakeCaseEvidence(null!, new NoWritesExpected(), promotion),
                 TimeProvider.System,
                 new EfIntakeStoreClock(Factory));
 

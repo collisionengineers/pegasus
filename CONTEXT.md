@@ -326,6 +326,14 @@ Inspect at instead of a physical inspection address; always written out in
 full in staff-facing surfaces and documents.
 _Avoid_: IBA, image-based mode, desktop assessment value
 
+**Salvage matrix**:
+A Principal's table of pre-accident value (PAV) bands and the percentage of
+that value paid, for each salvage category (A, B, S, N). It fills a Total
+loss's salvage value, tagged Matrix, until someone sets their own
+([findings-and-settlement](docs/product/findings-and-settlement.md#settlement)).
+The PAV it bands is the Engineer's Value.
+_Avoid_: Salvage table, salvage rates
+
 **Report sending rules**:
 A Principal's standing instructions for sending a Case's report: where it
 goes and from, who is copied or never copied, what goes with it, what holds

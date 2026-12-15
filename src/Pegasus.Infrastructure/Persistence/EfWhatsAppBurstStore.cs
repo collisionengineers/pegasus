@@ -168,9 +168,9 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
 
         var ids = chosen.SelectMany(burst => burst.Select(item => item.MessageId)).ToList();
-        var links = (await context.Set<WhatsAppMessageCaseLinkEntity>()
+        var links = (await WhatsAppDestinationLinks.Query(context)
                 .AsNoTracking()
-                .Where(link => ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null)
+                .Where(link => ids.Contains(link.MessageId))
                 .Select(link => new { link.MessageId, link.CaseId })
                 .ToListAsync(cancellationToken))
             .ToLookup(link => link.MessageId, link => link.CaseId);

@@ -94,6 +94,7 @@ pegasus_web_runtime_role,D,DELETE,ReleaseNoteAcknowledgements
 pegasus_web_runtime_role,D,DELETE,ReleaseNotes
 pegasus_web_runtime_role,D,DELETE,RetainedInstructionAnalyses
 pegasus_web_runtime_role,D,DELETE,RetainedWhatsAppMessages
+pegasus_web_runtime_role,D,DELETE,ScheduledMail
 pegasus_web_runtime_role,D,DELETE,SecurityEvents
 pegasus_web_runtime_role,D,DELETE,SendToAiControl
 pegasus_web_runtime_role,D,DELETE,SentEmailEvidence
@@ -258,6 +259,7 @@ pegasus_web_runtime_role,G,INSERT,ProblemReports
 pegasus_web_runtime_role,G,INSERT,ReleaseNoteAcknowledgements
 pegasus_web_runtime_role,G,INSERT,ReleaseNotes
 pegasus_web_runtime_role,G,INSERT,RetainedWhatsAppMessages
+pegasus_web_runtime_role,G,INSERT,ScheduledMail
 pegasus_web_runtime_role,G,INSERT,SecurityEvents
 pegasus_web_runtime_role,G,INSERT,SendToAiControl
 pegasus_web_runtime_role,G,INSERT,StaffMailSendOperations
@@ -406,6 +408,7 @@ pegasus_web_runtime_role,G,SELECT,RetainedInstructionAnalyses
 pegasus_web_runtime_role,G,SELECT,RetainedMailboxAttachments
 pegasus_web_runtime_role,G,SELECT,RetainedMailboxMessages
 pegasus_web_runtime_role,G,SELECT,RetainedWhatsAppMessages
+pegasus_web_runtime_role,G,SELECT,ScheduledMail
 pegasus_web_runtime_role,G,SELECT,SecurityEvents
 pegasus_web_runtime_role,G,SELECT,SendToAiControl
 pegasus_web_runtime_role,G,SELECT,SentEmailEvidence
@@ -507,6 +510,7 @@ pegasus_web_runtime_role,G,UPDATE,ProblemReports
 pegasus_web_runtime_role,G,UPDATE,ReleaseNotes
 pegasus_web_runtime_role,G,UPDATE,RetainedMailboxMessages
 pegasus_web_runtime_role,G,UPDATE,RetainedWhatsAppMessages
+pegasus_web_runtime_role,G,UPDATE,ScheduledMail
 pegasus_web_runtime_role,G,UPDATE,SendToAiControl
 pegasus_web_runtime_role,G,UPDATE,StaffMailSendOperations
 pegasus_web_runtime_role,G,UPDATE,StaffNotifications
@@ -631,6 +635,7 @@ pegasus_worker_runtime_role,D,DELETE,ProblemReports
 pegasus_worker_runtime_role,D,DELETE,ReleaseNoteAcknowledgements
 pegasus_worker_runtime_role,D,DELETE,ReleaseNotes
 pegasus_worker_runtime_role,D,DELETE,RetainedInstructionAnalyses
+pegasus_worker_runtime_role,D,DELETE,ScheduledMail
 pegasus_worker_runtime_role,D,DELETE,SecurityEvents
 pegasus_worker_runtime_role,D,DELETE,SendToAiControl
 pegasus_worker_runtime_role,D,DELETE,SentEmailEvidence
@@ -764,12 +769,16 @@ pegasus_worker_runtime_role,G,INSERT,WorkMileageCandidates
 pegasus_worker_runtime_role,G,INSERT,WorkMileageDecisions
 pegasus_worker_runtime_role,G,INSERT,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,SELECT,ActionHistory
+pegasus_worker_runtime_role,G,SELECT,AiJobs
 pegasus_worker_runtime_role,G,SELECT,ApprovedInboxPoisonMessages
 pegasus_worker_runtime_role,G,SELECT,ApprovedInboxPollStates
 pegasus_worker_runtime_role,G,SELECT,ApprovedMailboxSubscriptions
 pegasus_worker_runtime_role,G,SELECT,ApprovedMailboxes
 pegasus_worker_runtime_role,G,SELECT,ApprovedSentPollOutcomes
 pegasus_worker_runtime_role,G,SELECT,ApprovedSentPollStates
+pegasus_worker_runtime_role,G,SELECT,AspNetRoles
+pegasus_worker_runtime_role,G,SELECT,AspNetUserRoles
+pegasus_worker_runtime_role,G,SELECT,AspNetUsers
 pegasus_worker_runtime_role,G,SELECT,CaseAssessmentFields
 pegasus_worker_runtime_role,G,SELECT,CaseDataFields
 pegasus_worker_runtime_role,G,SELECT,CaseDeclaredReportSends
@@ -840,6 +849,7 @@ pegasus_worker_runtime_role,G,SELECT,RetainedInstructionAnalyses
 pegasus_worker_runtime_role,G,SELECT,RetainedMailboxAttachments
 pegasus_worker_runtime_role,G,SELECT,RetainedMailboxMessages
 pegasus_worker_runtime_role,G,SELECT,RetainedWhatsAppMessages
+pegasus_worker_runtime_role,G,SELECT,ScheduledMail
 pegasus_worker_runtime_role,G,SELECT,SendToAiControl
 pegasus_worker_runtime_role,G,SELECT,SentEmailEvidence
 pegasus_worker_runtime_role,G,SELECT,StaffMailSendOperations
@@ -872,6 +882,7 @@ pegasus_worker_runtime_role,G,SELECT,WorkMileageDecisions
 pegasus_worker_runtime_role,G,SELECT,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,SELECT,WorkflowConfigurations
 pegasus_worker_runtime_role,G,SELECT,__EFMigrationsHistory
+pegasus_worker_runtime_role,G,UPDATE,AiJobs
 pegasus_worker_runtime_role,G,UPDATE,ApprovedInboxPollStates
 pegasus_worker_runtime_role,G,UPDATE,ApprovedMailboxSubscriptions
 pegasus_worker_runtime_role,G,UPDATE,ApprovedSentPollStates
@@ -917,6 +928,7 @@ pegasus_worker_runtime_role,G,UPDATE,PhotoCaptures
 pegasus_worker_runtime_role,G,UPDATE,Principals
 pegasus_worker_runtime_role,G,UPDATE,RetainedInstructionAnalyses
 pegasus_worker_runtime_role,G,UPDATE,RetainedWhatsAppMessages
+pegasus_worker_runtime_role,G,UPDATE,ScheduledMail
 pegasus_worker_runtime_role,G,UPDATE,SentEmailEvidence
 pegasus_worker_runtime_role,G,UPDATE,StaffMailSendOperations
 pegasus_worker_runtime_role,G,UPDATE,StaffNotifications

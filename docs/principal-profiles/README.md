@@ -17,5 +17,5 @@ and those docs differ, the docs and the code they describe stand.
 | `sop-guides/report_sending_sop_guide.docx` | Report sending SOP, as a document. |
 | `sop-guides/report_sending_sop.v5.yaml` | Report sending SOP as structured per-Principal data; the file keeps its v5 name and holds version 8 of the SOP. Tests read it. |
 | `sop-guides/report_sending_quick_reference.docx` | Report sending quick reference, one row per Principal; newer than the YAML. |
-| `sop-guides/ax_salvage.xlsx`, `sop-guides/ax_salvage_matrix.xlsx` | AX salvage guide and salvage matrix. |
+| `sop-guides/ax_salvage_matrix.xlsx` | AX salvage matrix, the operator's sheet of 15 December 2026 that seeds AX's matrix ([findings-and-settlement](../product/findings-and-settlement.md#settlement)). |
 | `sop-guides/un_rw_reasons_sop.xlsx` | Unroadworthy (UN-RW) comment phrases by damage area, with mileage valuation sheets. |

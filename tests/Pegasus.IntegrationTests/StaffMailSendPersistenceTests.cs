@@ -26,6 +26,82 @@ public sealed class StaffMailSendPersistenceTests
     private static readonly JsonSerializerOptions ReportSnapshotJson = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task ScheduledMessageKeepsTheOriginalStaffAndCannotAlsoBeSentImmediately()
+    {
+        var transport = new RecordingStaffMailTransport();
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync(services =>
+        {
+            services.AddSingleton<IApprovedStaffSendMailboxQueries>(new ApprovedMailboxQueries(mailbox));
+            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
+            services.AddSingleton<IStaffMailTransport>(transport);
+            services.AddScoped<StaffMailSend>();
+        });
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.scheduled.sender");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var db = await factory.CreateDbContextAsync();
+        await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Reviewed subject", "Reviewed body", [], "scheduled-new");
+        var token = CancellationToken.None;
+        var store = new EfScheduledMailStore(factory);
+        var clock = new ScheduleClock();
+        await new ScheduleMail(store, clock).BookAsync(command, "2026-12-16T16:00", token);
+        var engine = scope.ServiceProvider.GetRequiredService<StaffMailSend>();
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.SendAsync(command, token));
+        var worker = new DispatchScheduledMail(store, engine, null!, clock);
+        await worker.ExecuteAsync(token);
+        Assert.Equal(0, transport.CreateDraftCount);
+        clock.Now = clock.Now.AddMinutes(1);
+        await worker.ExecuteAsync(token);
+        await worker.ExecuteAsync(token);
+        Assert.Equal(1, transport.SendDraftCount);
+        var sent = await db.Set<StaffMailSendOperationEntity>().SingleAsync();
+        Assert.Equal(actor.SubjectId, sent.ActorSubjectId);
+        Assert.Equal(StaffMailState.Submitted, sent.State);
+        Assert.Empty(await store.ListAsync(fixture.CaseId, token));
+    }
+
+    private sealed class ScheduleClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 15, 59, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task ScheduledReplySurvivesReloadAndOnlyOneClaimOrCancellationWins()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var scope = database.CreateAsyncScope();
+        var store = new EfScheduledMailStore(scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = ReplyCommand(Guid.NewGuid(), Guid.NewGuid(), "scheduled-reply");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var item = new ScheduledMail(Guid.NewGuid(), command.ContextId, command.ExpectedContextVersion,
+            due, 1, ScheduledMailState.Pending, command);
+        var token = CancellationToken.None;
+        await store.BookAsync(item, token);
+        await store.BookAsync(item with { Id = Guid.NewGuid() }, token);
+        Assert.Empty(await store.DueAsync(due.AddSeconds(-1), token));
+        var loaded = Assert.Single(await store.DueAsync(due, token));
+        Assert.Equal(command.Actor.SubjectId, loaded.Mail.Actor.SubjectId);
+        Assert.Equal(command.OriginalMessage, loaded.Mail.OriginalMessage);
+        Assert.Equal(command.Body, loaded.Mail.Body);
+        Assert.Equal(command.To, loaded.Mail.To);
+        Assert.True(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
+        Assert.False(await store.ClaimAsync(loaded, token));
+        var changed = Assert.Single(await store.ListAsync(item.CaseId, token));
+        Assert.Equal(due.AddMinutes(1), changed.DueUtc);
+        var results = await Task.WhenAll(store.ClaimAsync(changed, token), store.ClaimAsync(changed, token),
+            store.ChangeAsync(item.CaseId, item.Id, changed.Version, null, token));
+        Assert.Single(results, won => won);
+        Assert.Empty(await store.DueAsync(changed.DueUtc, token));
+    }
+
+    [Fact]
     public async Task FinalStaffSendMailboxRequiresOutgoingAndResolvedSentFolder()
     {
         await using var database = await CreateDatabaseAsync();

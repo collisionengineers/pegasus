@@ -116,6 +116,7 @@ public sealed class EfCaseAssessmentStore(
         var beforeAssessment = fields.ToDictionary(
             item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
         var (fieldsToWrite, merged) = AssessmentWriteSet.Build(request.Fields, fields);
+        var salvageBefore = SalvageMatrixFillWriter.Before(fields);
         var (beforeFields, afterFields) = AssessmentWriteSet.Apply(
             context,
             workId,
@@ -149,6 +150,16 @@ public sealed class EfCaseAssessmentStore(
                 now,
                 cancellationToken);
         }
+        SalvageMatrixFillWriter.Reconcile(
+            context,
+            workId,
+            fields,
+            workflow.Case.Principal.SalvageMatrixJson,
+            salvageBefore,
+            beforeFields,
+            afterFields,
+            afterAssessment,
+            now);
 
         var beforeVersion = workflow.Version;
         workflow.Version++;

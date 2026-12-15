@@ -112,8 +112,8 @@ their effects are in [principals](principals.md).
 ### A Contact's page
 
 The page shows the type read-only and only that type's sections. An active
-Principal has the tabs **Contact**, **Report generation**, **Report sending**
-and **Principal API**, each its own address (`?tab=`) so each works without
+Principal has the tabs **Contact**, **Report generation**, **Report sending**,
+**Salvage matrix** and **Principal API**, each its own address (`?tab=`) so each works without
 script; while photo capture is on, any Contact also has **Photo links**. A
 tab's save returns to that tab with its notice; **Save contact** returns to
 the Contacts list.
@@ -134,7 +134,9 @@ the Contacts list.
   chats ([whatsapp](whatsapp.md#where-it-appears)).
 - **Report generation**, saved by "Save report settings": "Fee note VAT
   number", hinted "Empty: the standard number." and showing 262 0937 10
-  greyed when empty; Audit workflow (Original engineer report or Garage
+  greyed when empty; "Show bank details on fee note", a tick box on by
+  default that takes the fee note's whole Payment Details grid off when
+  clear; Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
   with Invoice VAT number and Invoice payment terms; Inspection report name,
   Audit report name and Second Audit report name (the `ap.` report of a
@@ -144,6 +146,16 @@ the Contacts list.
   inserting at the cursor of the box last used; and
   Report carries vehicle images. Effects:
   [principals](principals.md), [reports-and-sending](reports-and-sending.md).
+- **Salvage matrix**, saved by "Save salvage matrix", has one table for each
+  salvage category (Cat A, Cat B, Cat S, Cat N) with the columns "From (£)",
+  "To (£)" and "Percentage paid (%)", a spare blank row, "Add band" and
+  "Remove". A blank row is ignored, and every row blank leaves the Principal
+  with no matrix. A save is refused, naming the category, when a band lacks
+  a column ("each band needs From, To and Percentage paid."), From is more
+  than To, an amount is below £0.00 or a percentage is outside 0 to 100, or
+  two bands of a category overlap (each band includes both ends); a gap
+  fills nothing. Saved, it says "The principal's salvage matrix was
+  updated." What it fills: [findings-and-settlement](findings-and-settlement.md#settlement).
 - **Principal API** shows the submission endpoint and the credential's
   state, with Generate API key (first issue) or Reset API key, and Pause,
   Resume and Revoke as the state allows, each on the click; the secret is
@@ -469,6 +481,8 @@ The one view over permanent history and the security log.
   Result, From and To. The period defaults to the last 31 days and runs to
   366; an invalid one shows "Choose a valid date range." Newest first, with
   a toggle. From, To and Time use London office time in whole minutes.
+- If the Action logs cannot be read, the page shows “Activity is unavailable.”
+  instead of an empty result, with the filters still available.
 - Actors are named: staff by username, with a connector's calls in the area
   **Connector** and Pegasus Desktop's in **Pegasus Desktop**, a deleted account
   as **Former staff**, the Automation client as AI with its registered name,

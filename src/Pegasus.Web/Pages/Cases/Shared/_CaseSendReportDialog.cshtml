@@ -334,6 +334,7 @@
     // says which, and its Generate offer is in the section's menu.
     var composer = new MailComposerView
     {
+        OffersScheduling = true,
         Id = "case-send-report-dialog",
         OpenOnLoad = Model.OpenDialog == "send-report",
         BackdropAttributes = new Dictionary<string, string?> { ["data-dialog-carry"] = null },

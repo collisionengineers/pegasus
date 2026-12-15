@@ -362,6 +362,7 @@ public sealed class EfCaseWorkspaceStore(
             requestedFields = withReportValues;
         }
         var (fieldsToWrite, merged) = AssessmentWriteSet.Build(requestedFields, assessmentFields);
+        var salvageBefore = SalvageMatrixFillWriter.Before(assessmentFields);
         var (beforeFields, afterFields) = AssessmentWriteSet.Apply(
             context,
             workId,
@@ -493,6 +494,16 @@ public sealed class EfCaseWorkspaceStore(
                 now,
                 cancellationToken);
         }
+        SalvageMatrixFillWriter.Reconcile(
+            context,
+            workId,
+            assessmentFields,
+            workflow.Case.Principal.SalvageMatrixJson,
+            salvageBefore,
+            beforeFields,
+            afterFields,
+            afterAssessment,
+            now);
 
         var signOffEngineerProfiles = signOffProfiles
             ?? await EfStaffAccountQueries.ListSignOffEngineersAsync(context, cancellationToken);

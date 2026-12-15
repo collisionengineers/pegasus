@@ -160,6 +160,17 @@ public sealed partial class OrganizationAdministrationWebTests
             "<input id=\"principal-fee-note-vat-number\" name=\"FeeNoteVatNumber\"(?: value=\"\")? maxlength=\"20\" placeholder=\"262 0937 10\"",
             reportSettingsHtml);
         Assert.Contains("Empty: the standard number.", reportSettingsHtml, StringComparison.Ordinal);
+        // The bank details tick follows the VAT number, on for a new Principal.
+        Assert.Contains(
+            $"<input type=\"checkbox\" name=\"FeeNoteBankDetails\" value=\"true\" checked=\"checked\" /> <span>{OperatorLabels.PrincipalAdministration.FeeNoteBankDetails}</span>",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.True(
+            reportSettingsHtml.IndexOf("id=\"principal-fee-note-vat-number\"", StringComparison.Ordinal)
+                < reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                && reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                    < reportSettingsHtml.IndexOf("id=\"principal-audit-workflow\"", StringComparison.Ordinal),
+            "The bank details tick follows the VAT number and precedes the Audit workflow.");
         // Each report name greys the standard name it stands for and offers its tokens.
         Assert.Contains("placeholder=\"{CASE REF} {REG} {OUTCOME} report\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-first report-name-audit-resend report-name-audit-initial\"", reportSettingsHtml, StringComparison.Ordinal);
@@ -239,6 +250,15 @@ public sealed partial class OrganizationAdministrationWebTests
             "name=\"FeeNoteVatNumber\" value=\"GB 123 4567 89\"",
             await EditContactAsync(client, reportSettingsPath, "report-generation"),
             StringComparison.Ordinal);
+        // The bank details tick was left clear, so this Principal's fee notes
+        // print no Payment Details grid, and the page shows it clear.
+        Assert.Equal(
+            1,
+            await (await factory.DatabaseAsync).ScalarAsync<int>(
+                $"SELECT CASE WHEN FeeNoteBankDetails = 0 THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principalId:D}';"));
+        Assert.DoesNotMatch(
+            "name=\"FeeNoteBankDetails\"[^>]*checked",
+            await EditContactAsync(client, reportSettingsPath, "report-generation"));
         Assert.Equal(
             "garage_authorisation_and_invoice|ula_invoice|GB 987 6543 21|30 days",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
@@ -326,13 +346,78 @@ public sealed partial class OrganizationAdministrationWebTests
     }
 
     /// <summary>
+    /// The Principal's salvage matrix (15 December 2026): one table per
+    /// category, each with a spare row; a refused save names the category and
+    /// the rule and keeps what was typed; blank rows clear the matrix.
+    /// </summary>
+    [Fact]
+    public async Task ASalvageMatrixSavesFromTheContactAndARefusalKeepsTheTypedRows()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var principalId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            "SELECT Id FROM Principals WHERE Code = 'QDOS';");
+        var contactId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
+            $"SELECT OrganizationId FROM Principals WHERE Id = '{principalId:D}';");
+        var path = $"/Administration/Contacts/Edit/{contactId:D}";
+        var noMatrix = $"SELECT COUNT(*) FROM Principals WHERE Id = '{principalId:D}' AND SalvageMatrixJson IS NULL;";
+
+        var html = await EditContactAsync(client, path, "salvage-matrix");
+        Assert.Contains("Salvage matrix", html, StringComparison.Ordinal);
+        foreach (var category in new[] { "A", "B", "S", "N" })
+        {
+            Assert.Contains($"data-salvage-bands=\"{category}\"", html, StringComparison.Ordinal);
+        }
+        Assert.Equal(4, Regex.Count(html, "name=\"SalvageBandFrom\""));
+
+        using var refused = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(html, [("S", "1000.01", "2500", "2"), ("S", "2000", "5000", "4")]));
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        var refusedHtml = await refused.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "Cat S: bands overlap (1,000.01 to 2,500.00 and 2,000.00 to 5,000.00).",
+            WebUtility.HtmlDecode(refusedHtml),
+            StringComparison.Ordinal);
+        Assert.Contains("value=\"2000\"", refusedHtml, StringComparison.Ordinal);
+        // The refusal shows at the top of the panel that refused.
+        AssertInsidePanel(refusedHtml, "principal-salvage-title", "Cat S: bands overlap");
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+
+        html = await EditContactAsync(client, path, "salvage-matrix");
+        using var saved = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(html, [("S", "0.01", "1000", "0"), ("S", "1000.01", "9999999.99", "2"), ("N", "", "", "")]));
+        Assert.True(
+            saved.StatusCode == HttpStatusCode.Redirect,
+            $"Expected a redirect but got {saved.StatusCode}. Validation errors: {await DescribeValidationErrorsAsync(saved)}");
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+        // The save comes back to its panel, with the notice inside it.
+        Assert.Equal($"{path}?tab=salvage-matrix", saved.Headers.Location?.OriginalString);
+        var reloaded = await EditContactAsync(client, path, "salvage-matrix");
+        Assert.Contains(
+            "The principal's salvage matrix was updated.",
+            WebUtility.HtmlDecode(reloaded),
+            StringComparison.Ordinal);
+        AssertInsidePanel(reloaded, "principal-salvage-title", "salvage matrix was updated.");
+        Assert.Contains("value=\"1000.01\"", reloaded, StringComparison.Ordinal);
+        Assert.Contains("value=\"9999999.99\"", reloaded, StringComparison.Ordinal);
+
+        using var cleared = await client.PostAsync(
+            $"{path}?handler=UpdateSalvageMatrix",
+            SalvageForm(reloaded, [("S", "", "", "")]));
+        Assert.Equal(HttpStatusCode.Redirect, cleared.StatusCode);
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(noMatrix));
+    }
+
+    /// <summary>
     /// An active Principal's tabs (operator, 25 November 2026; v55 item A):
-    /// Contact, Report generation, Sending rules and Principal API, then Photo
-    /// links while capture is on. There is no Default inspection location tab;
+    /// Contact, Report generation, Sending rules, Salvage matrix (15 December
+    /// 2026) and Principal API, then Photo links while capture is on. There is no Default inspection location tab;
     /// Sending rules keeps the Report sending tab's address.
     /// </summary>
     [Fact]
-    public async Task AnActivePrincipalHasTheFiveTabsInOrder()
+    public async Task AnActivePrincipalHasTheSixTabsInOrder()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -342,9 +427,9 @@ public sealed partial class OrganizationAdministrationWebTests
         var labels = Regex.Matches(html, "<a class=\"tab\"[^>]*>(?<label>[^<]+)</a>")
             .Select(match => WebUtility.HtmlDecode(match.Groups["label"].Value))
             .ToArray();
-        Assert.True(labels.Length >= 4, string.Join(", ", labels));
-        Assert.Equal(["Contact", "Report generation", "Report sending", "Principal API"], labels[..4]);
-        Assert.True(labels.Length == 4 || labels[4..] is ["Photo links"], string.Join(", ", labels));
+        Assert.True(labels.Length >= 5, string.Join(", ", labels));
+        Assert.Equal(["Contact", "Report generation", "Report sending", "Salvage matrix", "Principal API"], labels[..5]);
+        Assert.True(labels.Length == 5 || labels[5..] is ["Photo links"], string.Join(", ", labels));
         Assert.Matches(
             $"<a class=\"tab\"(?=[^>]*href=\"{Regex.Escape(path + "?tab=report-sending")}\")[^>]*>Report sending</a>",
             html);
@@ -934,7 +1019,7 @@ public sealed partial class OrganizationAdministrationWebTests
         Assert.Equal(1, counter.CountMentioning("PrincipalApiCredentials"));
         Assert.Equal("1", InputValue(apiTab, "CredentialVersion"));
 
-        foreach (var tab in new string?[] { null, "report-generation", "report-sending" })
+        foreach (var tab in new string?[] { null, "report-generation", "report-sending", "salvage-matrix" })
         {
             counter.Reset();
             _ = await EditContactAsync(client, path, tab);
@@ -995,7 +1080,7 @@ public sealed partial class OrganizationAdministrationWebTests
             counter.CountMentioning("ApprovedMailboxes") <= withoutSendFrom + 1,
             "The Contact tab read the mailboxes more than once." + Environment.NewLine + counter.Describe());
 
-        foreach (var tab in new string?[] { null, "report-generation", "principal-api" })
+        foreach (var tab in new string?[] { null, "report-generation", "salvage-matrix", "principal-api" })
         {
             counter.Reset();
             _ = await EditContactAsync(client, path, tab);
@@ -1018,6 +1103,27 @@ public sealed partial class OrganizationAdministrationWebTests
         ["CredentialOperationKey"] = InputValue(html, "CredentialOperationKey"),
         ["CredentialVersion"] = InputValue(html, "CredentialVersion")
     };
+
+    private static FormUrlEncodedContent SalvageForm(
+        string html,
+        IEnumerable<(string Category, string From, string To, string Percentage)> rows)
+    {
+        var fields = new List<KeyValuePair<string, string>>
+        {
+            new("__RequestVerificationToken", InputValue(html, "__RequestVerificationToken")),
+            new("SalvageMatrixOperationKey", InputValue(html, "SalvageMatrixOperationKey")),
+            new("PrincipalExpectedVersion", InputValue(html, "PrincipalExpectedVersion")),
+            new("ExpectedVersion", InputValue(html, "ExpectedVersion"))
+        };
+        foreach (var row in rows)
+        {
+            fields.Add(new("SalvageBandCategory", row.Category));
+            fields.Add(new("SalvageBandFrom", row.From));
+            fields.Add(new("SalvageBandTo", row.To));
+            fields.Add(new("SalvageBandPercentage", row.Percentage));
+        }
+        return new FormUrlEncodedContent(fields);
+    }
 
     private static FormUrlEncodedContent SendingForm(
         string html,
@@ -1090,6 +1196,19 @@ public sealed partial class OrganizationAdministrationWebTests
 
     private static Task<string> EditContactAsync(HttpClient client, string path, string? tab = null) =>
         IntakeWebDriver.GetHtmlAsync(client, tab is null ? path : $"{path}?tab={tab}");
+
+    private static void AssertInsidePanel(string html, string titleId, string text)
+    {
+        var decoded = WebUtility.HtmlDecode(html);
+        var title = decoded.IndexOf($"id=\"{titleId}\"", StringComparison.Ordinal);
+        var at = decoded.IndexOf(text, StringComparison.Ordinal);
+        Assert.True(title >= 0 && at > title, $"'{text}' must show inside the panel '{titleId}'.");
+        var firstField = FirstFieldRegex().Match(decoded, title);
+        Assert.True(firstField.Success && firstField.Index > at, $"'{text}' must show at the top of the panel '{titleId}'.");
+    }
+
+    [GeneratedRegex("<(?:input\\b(?![^>]*\\btype=\"hidden\")|select\\b|textarea\\b)", RegexOptions.CultureInvariant)]
+    private static partial Regex FirstFieldRegex();
 
     private static string InputValue(string html, string name)
     {

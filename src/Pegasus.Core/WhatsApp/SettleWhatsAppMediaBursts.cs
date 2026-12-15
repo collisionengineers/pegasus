@@ -13,7 +13,7 @@ public sealed record WhatsAppBurstImage(
 /// <summary>
 /// Images one sender sent together in a chat whose files Pegasus wants, quiet
 /// long enough to be filed as one. <paramref name="LinkedCaseIds"/> are the
-/// Cases each image's message stands linked to, by message, one entry for every image.
+/// eligible destination Cases for each image's message, one entry for every image.
 /// </summary>
 public sealed record WhatsAppBurst(
     Guid FirstMessageId,

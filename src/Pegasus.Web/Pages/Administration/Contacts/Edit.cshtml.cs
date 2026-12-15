@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Microsoft.Extensions.Options;
@@ -27,6 +28,7 @@ public sealed class EditModel(
     IResumePrincipalCredential resumeCredential,
     IRevokePrincipalCredential revokeCredential,
     IUpdatePrincipalReportSettings updatePrincipalReportSettings,
+    IUpdatePrincipalSalvageMatrix updatePrincipalSalvageMatrix,
     IUpdatePrincipalReportSending updatePrincipalReportSending,
     IApprovedMailboxStore approvedMailboxes,
     IReplacePrincipal replacePrincipal,
@@ -47,12 +49,14 @@ public sealed class EditModel(
     // The Sending rules tab keeps the key of the Report sending tab it
     // replaced, so its address does not move (operator, 25 November 2026).
     public const string ReportSendingTab = "report-sending";
+    public const string SalvageMatrixTab = "salvage-matrix";
     public const string ApiTab = "principal-api";
     public static readonly IReadOnlyList<(string Key, string Label)> PrincipalTabs =
     [
         (ContactTab, OperatorLabels.PrincipalAdministration.ContactTab),
         (ReportGenerationTab, OperatorLabels.PrincipalAdministration.ReportGeneration),
         (ReportSendingTab, OperatorLabels.PrincipalAdministration.SendingRules),
+        (SalvageMatrixTab, OperatorLabels.PrincipalAdministration.SalvageMatrix),
         (ApiTab, OperatorLabels.PrincipalAdministration.PrincipalApi)
     ];
     [BindProperty(SupportsGet = true)] public string? Tab { get; set; }
@@ -167,6 +171,8 @@ public sealed class EditModel(
     [BindProperty] public bool ReportImages { get; set; }
     // The VAT number the Principal's fee notes print; empty is the standard number.
     [BindProperty] public string? FeeNoteVatNumber { get; set; }
+    // Whether the Principal's fee notes print Collision Engineers' bank details.
+    [BindProperty] public bool FeeNoteBankDetails { get; set; }
     // What the Principal's standalone Audits work from, the invoice
     // Generate report also makes in its own name, and the VAT number
     // and payment terms that invoice prints; empty leaves the row out.
@@ -185,6 +191,10 @@ public sealed class EditModel(
     [BindProperty] public string? SecondAuditReportNameFirst { get; set; }
     [BindProperty] public string? SecondAuditReportNameResend { get; set; }
     [BindProperty] public string? ReportSettingsOperationKey { get; set; } = NewOperationKey();
+    [BindProperty] public string? SalvageMatrixOperationKey { get; set; } = NewOperationKey();
+    // The salvage matrix rows as shown: the stored bands, or what was typed
+    // when a save was refused.
+    public IReadOnlyList<SalvageMatrixEntry> SalvageRows { get; private set; } = [];
     [BindProperty] public string? ReportSendingOperationKey { get; set; } = NewOperationKey();
     [BindProperty] public PrincipalReportAddresseeMode AddresseeMode { get; set; }
     [BindProperty] public string? AddresseeLines { get; set; }
@@ -497,6 +507,7 @@ public sealed class EditModel(
         ClearModelStatePreservingErrors(
             nameof(ReportImages),
             nameof(FeeNoteVatNumber),
+            nameof(FeeNoteBankDetails),
             nameof(AuditWorkflow),
             nameof(PrincipalInvoice),
             nameof(InvoiceVatNumber),
@@ -535,7 +546,8 @@ public sealed class EditModel(
                     AuditWorkflow,
                     PrincipalInvoice,
                     InvoiceVatNumber,
-                    InvoicePaymentTerms), cancellationToken);
+                    InvoicePaymentTerms,
+                    FeeNoteBankDetails), cancellationToken);
                 TempData["AdministrationStatus"] = OperatorLabels.PrincipalAdministration.ReportSettingsUpdated;
                 return RedirectToPage(new { id = ContactId, tab = Tab });
             }
@@ -544,13 +556,66 @@ public sealed class EditModel(
             catch (ArgumentException) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted); }
             catch (StaffAuthorizationException) { return Forbid(); }
         }
-        var typed = (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
+        var typed = (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
         var typedInvoice = (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms);
         await PopulateAsync(actor, cancellationToken);
         // What was typed stays.
-        (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
+        (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
         (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms) = typedInvoice;
         return Page();
+    }
+
+    public async Task<IActionResult> OnPostUpdateSalvageMatrixAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        if (id == Guid.Empty) return BadRequest();
+        ContactId = id;
+        Tab = SalvageMatrixTab;
+        ClearModelStatePreservingErrors(
+            nameof(PrincipalExpectedVersion),
+            nameof(ExpectedVersion),
+            nameof(SalvageMatrixOperationKey));
+        var expectedVersion = PrincipalExpectedVersion;
+        var posted = PostedSalvageRows();
+        if (!await LoadPrincipalAsync(actor, cancellationToken, readCredential: false)) return NotFound();
+        if (!IsOperationKeyValid(SalvageMatrixOperationKey)) ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.FormExpired);
+        if (ModelState.IsValid)
+        {
+            try
+            {
+                await updatePrincipalSalvageMatrix.ExecuteAsync(new(
+                    Principal!.Id, expectedVersion, actor, SalvageMatrixOperationKey!,
+                    SalvageMatrix.FromEntries(posted), ExpectedVersion), cancellationToken);
+                TempData["AdministrationStatus"] = OperatorLabels.PrincipalAdministration.SalvageMatrixUpdated;
+                return RedirectToPage(new { id = ContactId, tab = Tab });
+            }
+            catch (SalvageMatrixException exception) { ModelState.AddModelError(string.Empty, SalvageMatrixErrorMessage(exception)); }
+            catch (OrganizationAdministrationException exception) { ModelState.AddModelError(string.Empty, PrincipalAdministrationErrorMessage(exception)); }
+            catch (ArgumentException) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted); }
+            catch (StaffAuthorizationException) { return Forbid(); }
+        }
+        await PopulateAsync(actor, cancellationToken);
+        // What was typed stays; the blank spare rows are drawn again anyway.
+        SalvageRows = [.. posted.Where(row => !row.IsBlank)];
+        return Page();
+    }
+
+    // The salvage matrix rows post as four repeated fields read in order, so
+    // a blank cell keeps its row's place.
+    private SalvageMatrixEntry[] PostedSalvageRows()
+    {
+        var form = Request.Form;
+        var categories = form["SalvageBandCategory"];
+        var from = form["SalvageBandFrom"];
+        var to = form["SalvageBandTo"];
+        var percentage = form["SalvageBandPercentage"];
+        return Enumerable.Range(0, categories.Count)
+            .Select(index => new SalvageMatrixEntry(
+                categories[index] ?? string.Empty,
+                index < from.Count ? from[index] : null,
+                index < to.Count ? to[index] : null,
+                index < percentage.Count ? percentage[index] : null))
+            .ToArray();
     }
 
     // The Sending rules tab:
@@ -900,6 +965,7 @@ public sealed class EditModel(
         ReplacementExpectedVersion = Principal.Version;
         ReportImages = Principal.ReportImages;
         FeeNoteVatNumber = Principal.FeeNoteVatNumber;
+        FeeNoteBankDetails = Principal.FeeNoteBankDetails;
         AuditWorkflow = Principal.AuditWorkflow;
         PrincipalInvoice = Principal.PrincipalInvoice;
         InvoiceVatNumber = Principal.InvoiceVatNumber;
@@ -913,6 +979,13 @@ public sealed class EditModel(
         SecondAuditReportNameResend = Principal.ReportNames.SecondAuditResend;
         CredentialVersion = Credential?.Version ?? 0;
         ReportSendingRules = Principal.ReportSending;
+        SalvageRows = (Principal.SalvageMatrix?.Bands ?? [])
+            .Select(band => new SalvageMatrixEntry(
+                band.Category,
+                band.From.ToString("0.00", CultureInfo.InvariantCulture),
+                band.To.ToString("0.00", CultureInfo.InvariantCulture),
+                band.Percentage.ToString("0.00", CultureInfo.InvariantCulture)))
+            .ToArray();
         AddresseeMode = Principal.ReportAddressee.Mode;
         AddresseeLines = Principal.ReportAddressee.TypedLines;
         AddresseeReportFao = Principal.ReportAddressee.ReportFaoTheCourt;
@@ -933,6 +1006,23 @@ public sealed class EditModel(
     }
 
     private bool TargetsContact(Guid id) => id != Guid.Empty && ContactId == id;
+
+    private static string SalvageMatrixErrorMessage(SalvageMatrixException exception)
+    {
+        var category = OperatorLabels.PrincipalAdministration.SalvageCategory(exception.Category);
+        return exception.Rule switch
+        {
+            SalvageMatrixRule.Incomplete => $"{category}: each band needs From, To and Percentage paid.",
+            SalvageMatrixRule.FromAfterTo => $"{category}: From must not be more than To.",
+            SalvageMatrixRule.InvalidAmount => $"{category}: amounts must be £0.00 or more.",
+            SalvageMatrixRule.InvalidPercentage => $"{category}: Percentage paid must be 0 to 100.",
+            SalvageMatrixRule.Overlap => $"{category}: bands overlap ({BandRange(exception.Band!)} and {BandRange(exception.OtherBand!)}).",
+            _ => OperatorLabels.PrincipalAdministration.SettingsNotAccepted
+        };
+    }
+
+    private static string BandRange(SalvageMatrixBand band) =>
+        $"{band.From.ToString("#,##0.00", CultureInfo.InvariantCulture)} to {band.To.ToString("#,##0.00", CultureInfo.InvariantCulture)}";
 
     private static string ReportSendingRulesErrorMessage(ReportSendingRulesException exception)
     {

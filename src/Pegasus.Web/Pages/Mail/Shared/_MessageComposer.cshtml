@@ -135,6 +135,7 @@
     var forward = correspondenceMode == "forward";
     var composer = new MailComposerView
     {
+        OffersScheduling = true,
         Id = "mailMessageDialog",
         InDialog = Model.InDialog,
         BackdropAttributes = new Dictionary<string, string?> { ["data-mail-message"] = summary.Id.ToString("D") },

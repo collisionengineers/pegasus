@@ -1375,6 +1375,7 @@ public static partial class OperatorLabels
         ActorKind.Automation when field.RecordedBy == PrincipalDefaultFeePolicy.RecorderId => SourceTagWord.Principal,
         ActorKind.Automation when field.RecordedBy == Pegasus.Core.Triage.TriageFindingFill.RecorderId => SourceTagWord.Triage,
         ActorKind.Automation when field.RecordedBy == ValuationCommentaryFillPolicy.RecorderId => SourceTagWord.Automatic,
+        ActorKind.Automation when field.RecordedBy == SalvageMatrixFillPolicy.RecorderId => SourceTagWord.Matrix,
         ActorKind.Automation when field.RecordedBy == AutomaticRequestPolicy.VehicleHistoryCheckActorId => SourceTagWord.Automatic,
         ActorKind.Automation => SourceTagWord.Ai,
         ActorKind.SystemWorker => SourceTagWord.Automatic,
@@ -1387,6 +1388,9 @@ public static partial class OperatorLabels
         public static readonly SourceTagWord Extracted = new("Extracted", string.Empty);
         public static readonly SourceTagWord Email = new("E-mail", string.Empty);
         public static readonly SourceTagWord Lookup = new("Lookup", "lookup");
+        // The Principal's salvage matrix filled it (operator, 15 December 2026: "a
+        // marker/flair (same type as lookup etc) saying matrix").
+        public static readonly SourceTagWord Matrix = new("Matrix", string.Empty);
         public static readonly SourceTagWord Principal = new("Principal", string.Empty);
         public static readonly SourceTagWord PrincipalApi = new(PrincipalSubmissionApi.Source, string.Empty);
         public static readonly SourceTagWord Automatic = new("Automatic", string.Empty);

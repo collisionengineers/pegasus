@@ -77,16 +77,44 @@ public sealed partial class AzureBlobIntakeArtifactStore
             content,
             contentLength,
             cancellationToken);
-        var storageKey = $"sha256/{buffered.ContentHash[..2]}/{buffered.ContentHash}";
+        return await StoreHashedStreamAsync(
+            buffered.Stream, buffered.ContentHash, buffered.ContentLength, cancellationToken);
+    }
+
+    public async Task<IntakeQuarantineArtifact> StoreStagedStreamAsync(
+        Stream content, long contentLength, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentOutOfRangeException.ThrowIfNegative(contentLength);
+        if (!content.CanRead || !content.CanSeek || content.Position != 0 || content.Length != contentLength)
+        {
+            throw new IntakeArtifactIntegrityException();
+        }
+
+        // The caller already buffered the whole document privately. Hash
+        // that file here as we would our own buffer, then rewind for upload.
+        var hash = Convert.ToHexString(await SHA256.HashDataAsync(content, cancellationToken));
+        if (content.Position != contentLength)
+        {
+            throw new IntakeArtifactIntegrityException();
+        }
+
+        return await StoreHashedStreamAsync(content, hash, contentLength, cancellationToken);
+    }
+
+    private async Task<IntakeQuarantineArtifact> StoreHashedStreamAsync(
+        Stream content, string hash, long length, CancellationToken cancellationToken)
+    {
+        var storageKey = DurableKey(hash);
         try
         {
             await EnsureContainerExistsAsync(cancellationToken);
             await UploadStreamOrVerifyAsync(
                 container.GetBlobClient(storageKey),
-                buffered.ContentHash,
-                buffered.ContentLength,
-                buffered.Stream,
-                CreateContentMetadata(buffered.ContentHash),
+                hash,
+                length,
+                content,
+                CreateContentMetadata(hash),
                 tags: null,
                 cancellationToken);
         }
@@ -95,10 +123,7 @@ public sealed partial class AzureBlobIntakeArtifactStore
             throw DependencyUnavailable(exception);
         }
 
-        return new IntakeQuarantineArtifact(
-            storageKey,
-            buffered.ContentHash,
-            buffered.ContentLength);
+        return new IntakeQuarantineArtifact(storageKey, hash, length);
     }
 
     public async Task VerifyAsync(

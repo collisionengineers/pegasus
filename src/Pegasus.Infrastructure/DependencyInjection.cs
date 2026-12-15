@@ -414,6 +414,7 @@ public static class DependencyInjection
         services.AddScoped<ICaseInstructionEmailQueries, EfCaseInstructionEmailQueries>();
         services.AddScoped<ResolveCaseMailSender>();
         services.AddScoped<ICaseChaserRecipientQueries, EfCaseChaserRecipientQueries>();
+        services.AddScoped<IPrincipalSalvageMatrixQueries, EfPrincipalSalvageMatrixQueries>();
         services.AddScoped<ICaseReportSendHistoryQueries, EfCaseReportSendHistoryQueries>();
         services.AddScoped<IFiledEstimateAttachmentQueries, EfFiledEstimateAttachmentQueries>();
         // UserManager-free: safe for hosts (the Worker; Infrastructure-only test
@@ -459,6 +460,7 @@ public static class DependencyInjection
         services.AddScoped<IGetPrincipal, GetPrincipal>();
         services.AddScoped<IReplacePrincipal, ReplacePrincipal>();
         services.AddScoped<IUpdatePrincipalReportSettings, UpdatePrincipalReportSettings>();
+        services.AddScoped<IUpdatePrincipalSalvageMatrix, UpdatePrincipalSalvageMatrix>();
         services.AddScoped<IUpdatePrincipalReportSending, UpdatePrincipalReportSending>();
         services.AddScoped<EfStandaloneAuditEvidenceStore>();
         services.AddScoped<IRecordAutomaticStandaloneAuditEvidence>(
@@ -548,6 +550,8 @@ public static class DependencyInjection
         services.AddScoped<UndoGarageAuthorisation>();
         services.AddScoped<ReconcileGarageWaits>();
         services.AddScoped<PlaceRepairInvoiceHold>();
+        services.AddScoped<IScheduledMailStore, EfScheduledMailStore>();
+        services.AddScoped<ScheduleMail>();
         services.AddScoped<IRelaxedRequirementStore>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<ReconcileRelaxedRequirements>();
         services.AddScoped<IAutomationSwitchStore, EfAutomationSwitchStore>();
@@ -1035,14 +1039,7 @@ public static class DependencyInjection
         services.AddSingleton<IEstimateDocumentRenderer, QuestPdfEstimateDocumentRenderer>();
         services.AddSingleton<IWarmReportRenderer, QuestPdfReportWarmer>();
         services.AddScoped<GenerateAssessmentReportDraft>();
-        services.AddScoped<EfAssessmentReportProjectionSource>();
-        services.AddScoped<IAssessmentReportProjectionSource>(provider =>
-            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
-        services.AddScoped<ICaseReportSnapshotSource>(provider =>
-            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
-        services.AddScoped<EfCaseReportGenerationStore>();
-        services.AddScoped<ICaseReportGenerationStore>(provider =>
-            provider.GetRequiredService<EfCaseReportGenerationStore>());
+        AddReportDelivery(services);
         services.AddScoped<IGeneratedCaseArtifactStore>(provider =>
             provider.GetRequiredService<EfCaseReportGenerationStore>());
         services.AddScoped<IEstimateDocumentPresentationStore>(provider =>
@@ -1050,8 +1047,6 @@ public static class DependencyInjection
         services.AddScoped<ICaseReportContentSource, EfCaseReportContentSource>();
         services.AddScoped<IGenerateCaseReport, GenerateCaseReport>();
         services.AddScoped<CaseReportActs>();
-        services.AddScoped<IReportSendReadiness, ReportSendReadiness>();
-        services.AddScoped<ISendCaseReport, SendCaseReport>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
         return services;
@@ -1483,9 +1478,11 @@ public static class DependencyInjection
         // confirmed report send answered and the Case's received e-mails
         // after a ticked send. Web composes no mover.
         services.Replace(ServiceDescriptor.Singleton<IRetainedMessageMover, GraphRetainedMessageMover>());
-        // The Sent-evidence poll settles the Web's Submitted sends against the
-        // Sent folder; the send itself is the Web's (AddProductionApprovedMailboxResolver).
-        AddStaffMailSendStore(services);
+        // Scheduled staff sends use the same readiness and provider pipeline as Web.
+        AddReportDelivery(services);
+        services.AddScoped<IStaffMailUploadProgress, ScheduledMailUploadProgress>();
+        AddStaffMailSending(services);
+        services.AddScoped<DispatchScheduledMail>();
         return services;
     }
 
@@ -1588,6 +1585,7 @@ public static class DependencyInjection
         services.AddGraphApprovedMailboxReads(graphBaseUri);
         // Web sends and reads; the Sent-evidence poll that settles Submitted
         // into Sent is the Worker's alone (AddProductionExternalAdapters).
+        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         AddStaffMailSending(services);
         return services;
     }
@@ -1672,10 +1670,24 @@ public static class DependencyInjection
         services.AddScoped<IApprovedStaffSendMailboxQueries>(provider => provider.GetRequiredService<EfStaffMailSendStore>());
     }
 
+    private static void AddReportDelivery(IServiceCollection services)
+    {
+        services.AddScoped<EfAssessmentReportProjectionSource>();
+        services.AddScoped<IAssessmentReportProjectionSource>(provider =>
+            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
+        services.AddScoped<ICaseReportSnapshotSource>(provider =>
+            provider.GetRequiredService<EfAssessmentReportProjectionSource>());
+        services.AddScoped<EfCaseReportGenerationStore>();
+        services.AddScoped<ICaseReportGenerationStore>(provider =>
+            provider.GetRequiredService<EfCaseReportGenerationStore>());
+        services.AddScoped<IReportSendReadiness, ReportSendReadiness>();
+        services.AddScoped<SendCaseReport>();
+        services.AddScoped<ISendCaseReport>(provider => provider.GetRequiredService<SendCaseReport>());
+    }
+
     private static void AddStaffMailSending(IServiceCollection services)
     {
         AddStaffMailSendStore(services);
-        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
         services.AddScoped<StaffMailSend>();
         services.AddScoped<IStaffMailSend>(provider => provider.GetRequiredService<StaffMailSend>());

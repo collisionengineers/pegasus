@@ -591,6 +591,34 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.SuggestionStore.Records);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmailOfPhotographsWithAnInstructionInItsBodyRegistersNothing(bool instructionInBody)
+    {
+        var harness = new Harness(
+            sourceChannel: IntakeSourceChannel.Mailbox,
+            retainedAssets:
+            [
+                Asset("vehicle-images.eml", "message/rfc822", IntakeAssetKind.Source, IntakeAssetDisposition.Source),
+                Asset("vehicle.jpg", "image/jpeg", IntakeAssetKind.Attachment,
+                    IntakeAssetDisposition.Attachment, width: 800, height: 600)
+            ],
+            classification: MailClassificationResult.Unclassified([], "No category matched.", "test", 1),
+            evidence: instructionInBody
+                ?
+                [
+                    new(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
+                        IntakeEvidenceFinding.Information, IntakeEvidenceSignals.InstructionInBody, "test")
+                ]
+                : null);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        await harness.ApplyAsync();
+
+        Assert.Equal(instructionInBody ? 0 : 1, harness.Register.Requests.Count);
+    }
+
     /// <summary>An e-mail whose only evidence is one photograph attached to it.</summary>
     private static Harness PhotosOnlyMail(MailClassificationResult classification) => new(
         sourceChannel: IntakeSourceChannel.Mailbox,
@@ -879,7 +907,7 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task ALargePlateBelowTheBarNeverOutranksAnAcceptedSmallPlate()
+    public async Task ALargePlateBelowTheBarLeavesItsOwnSuggestionAndTheSmallPlateCannotRegister()
     {
         var harness = new Harness();
         harness.Engine.Enqueue(Plates(
@@ -890,9 +918,9 @@ public sealed class AutomaticImageIntakeTests
 
         var suggestion = Assert.Single(harness.SuggestionStore.Records);
         Assert.Equal(VrmRecognitionOutcomeKind.Suggested, suggestion.Outcome);
-        Assert.Equal("AB12CDE", suggestion.SuggestedRegistration);
-        Assert.Equal(0.95, suggestion.Confidence);
-        Assert.Equal("AB12CDE", Assert.Single(harness.Register.Requests).NormalizedVehicleRegistration);
+        Assert.Equal("ZZ99ZZZ", suggestion.SuggestedRegistration);
+        Assert.Equal(0.60, suggestion.Confidence);
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -1690,6 +1718,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
                 inGroup ? GroupStore : null,
                 triageQueries: TriageQueries,
                 captureReadings: printedRegistration is null
@@ -2789,6 +2818,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

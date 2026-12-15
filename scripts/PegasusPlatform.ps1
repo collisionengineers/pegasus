@@ -337,6 +337,7 @@ function Get-PegasusWorkerDisabledSettingNames {
         'AzureWebJobs.UnifiedWorkFunction.Disabled',
         'AzureWebJobs.UnifiedWorkPoisonFunction.Disabled',
         'AzureWebJobs.StagedArtifactReconciliationFunction.Disabled',
+        'AzureWebJobs.ScheduledMailFunction.Disabled',
         'AzureWebJobs.SentEvidencePollFunction.Disabled'
     )
 }
@@ -1867,6 +1868,7 @@ function Get-PegasusReservedLocalSettingKeys {
         'AutomationMcp__PublicOrigin',
         'PendingWorkRecoverySchedule',
         'IntakeStagedArtifactReconciliationSchedule',
+        'ScheduledMailSchedule',
         'SentEvidencePollSchedule'
     )
 }

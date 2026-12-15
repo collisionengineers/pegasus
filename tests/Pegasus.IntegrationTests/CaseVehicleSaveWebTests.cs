@@ -247,13 +247,16 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// source list, drawn in an edit session, is one statement for a work with
     /// no mileage ledger rows (this fixture's), which fits within that
     /// ceiling (32 measured). Matching unassigned Vehicle images on the Case's
-    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. It
+    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. The
+    /// Settlement section, drawn in an edit session, reads the Case's
+    /// Principal's salvage matrix in one statement so the page can show the
+    /// matrix's figure before Save (15 December 2026): 34 + 1 = 35. It
     /// is a ceiling;
     /// if a reference read still runs, the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names it and
     /// corrects this figure.
     /// </summary>
-    private const int CasePageCommands = 34;
+    private const int CasePageCommands = 35;
 
     /// <summary>
     /// #1950: a read-only open of a Case sends no reference read once the first
@@ -298,8 +301,8 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
 
     /// <summary>
     /// A ceiling set by arithmetic, not measured: the edit-session figure
-    /// (<see cref="CasePageCommands"/>, 34), less the Claim Source and Repairer
-    /// lists the read-only page does not read (32), less the market research
+    /// (<see cref="CasePageCommands"/>, 35), less the salvage matrix and the
+    /// Claim Source and Repairer lists the read-only page does not read (32), less the market research
     /// submissions of the Valuation section it does not draw until it is
     /// reached (31), plus one for the signature read the fixture's sign-off
     /// Engineer adds to a cold page (32). The frame's read of the open task that

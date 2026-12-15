@@ -103,11 +103,14 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         Assert.Equal(1, inputs.CaseVersion);
     }
 
-    [Fact]
-    public async Task FreezeRejectsSignatoryChangedAfterItsInputsWereRead()
+    [Theory]
+    [InlineData("name")]
+    [InlineData("signature")]
+    [InlineData("disabled")]
+    public async Task FreezeRejectsSignatoryChangedAfterItsInputsWereRead(string change)
     {
         await using var harness = await Harness.CreateIsolatedAsync();
-        await harness.ChangeSignatoryAsync("name");
+        await harness.ChangeSignatoryAsync(change);
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Store.FreezeAsync(
             new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
@@ -881,22 +884,12 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
-    /// The statements a report and its fee note send together through the
-    /// real projection source on a warm staff cache: a ceiling, not a total
-    /// (engineering, Simplicity). By the reads they make, about 52: the
-    /// report's projection 5 (the workflow, its works, the confirmed
-    /// documents, the guides, the wording; its staff reads are kept and its
-    /// closing version read is skipped), its freeze 17 (two replay reads, the
-    /// lock, the workflow, the work, the source census, the file name, the
-    /// sent count, the sign-off list and signature compared under the lock,
-    /// the hash lookup, the supersede, up to three saves and the record), each
-    /// confirmation 9 (the lock, the generation, the artifact, its siblings,
-    /// the ready check, up to two saves and the record) and the fee note's
-    /// freeze 12; both composes read the kept signature. Set at 56 until the
-    /// first CI run's <see cref="SqlStatementCounter.Describe"/> states the
-    /// measured count.
+    /// A ceiling for the real projection on a warm staff cache. From 56
+    /// remove one signature read, one companion check and one repeated
+    /// artifact read per confirmation. CI measures the actual statement
+    /// count, which also includes the provider's save batches.
     /// </summary>
-    private const int GenerateWithFeeNoteCommands = 56;
+    private const int GenerateWithFeeNoteCommands = 52;
 
     /// <summary>
     /// A report and its fee note generated in one custody batch, as the Case
@@ -938,14 +931,26 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             Status: CaseReportArtifactStatus.Confirmed,
         });
         Assert.True(counter.Count <= GenerateWithFeeNoteCommands, counter.Describe());
-        // The sign-off list names the printed name; the signature read alone does not.
-        Assert.True(
-            counter.CountMentioning("[SignOffSignature]", without: "[SignOffPrintedName]") <= 1,
-            counter.Describe());
+        // The locked check selects the projected Engineer's signature
+        // conditionally, alongside the eligible profiles, in one statement.
+        Assert.Equal(0, counter.CountMentioning("[SignOffSignature]", without: "[SignOffPrintedName]"));
+        Assert.Equal(1, counter.CountContaining("[SignOffPrintedName]", "[SignOffSignature]", "CASE", "WHEN"));
         Assert.True(counter.CountContaining("[SignOffPrintedName]") <= 1, counter.Describe());
         Assert.True(
             counter.CountContaining("[DocumentOccurrences]", "[CaseDocuments]", "[GeneratedCaseArtifacts]") <= 2,
             counter.Describe());
+
+        // Replay reads the snapshot once with its Principal rule and still
+        // returns the fee note filed since the original freeze.
+        counter.Reset();
+        var replay = await generate.ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, replay.Outcome);
+        var replayed = Assert.IsType<CaseReportGenerationRecord>(replay.Generation);
+        Assert.Equal(feeNote.Generation!.Artifacts, replayed.Artifacts);
+        Assert.Equal(report.Generation!.WorkKind, replayed.WorkKind);
+        Assert.Equal(report.Generation.SnapshotHash, replayed.SnapshotHash);
+        Assert.Equal(1, counter.CountMentioning("[SnapshotJson]"));
+        Assert.True(counter.Count <= 3, counter.Describe());
     }
 
     /// <summary>
@@ -1790,6 +1795,24 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// Whether the fee note prints its Payment Details grid is the
+    /// Principal's report setting (operator, 15 December 2026), read with
+    /// the Principal's name and address: a Principal with the tick on, which
+    /// is every Principal's starting value, prints it.
+    /// </summary>
+    [Fact]
+    public async Task TheSourceReaderReadsTheFeeNoteBankDetailsFromThePrincipal()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+
+        Assert.True((await harness.ReadSourceAsync())!.Projection.FeeNoteBankDetails);
+
+        await harness.SetFeeNoteBankDetailsAsync(false);
+
+        Assert.False((await harness.ReadSourceAsync())!.Projection.FeeNoteBankDetails);
+    }
+
+    /// <summary>
     /// A generation freezes its Principal's fee note VAT number: a
     /// later change to the Principal does not alter a fee note already
     /// generated. A generation of the standard number stores no VAT number at
@@ -1824,6 +1847,45 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 .Select(item => item.SnapshotJson)
                 .SingleAsync();
             return JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("vatNumber");
+        }
+    }
+
+    /// <summary>
+    /// A generation freezes its Principal's fee note bank details tick: a
+    /// later change to the Principal does not alter a fee note already
+    /// generated. A generation with the tick on stores no member at all, so
+    /// its snapshot is what it was before a Principal could have the tick
+    /// off, and it reads as printing the grid.
+    /// </summary>
+    [Fact]
+    public async Task AGenerationFreezesItsPrincipalsFeeNoteBankDetails()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var on = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        Assert.False(on.Generation!.Snapshot.Report.OmitFeeNoteBankDetails);
+        Assert.False(await StoresTheTickAsync(on.Generation.Id));
+
+        await harness.SetFeeNoteBankDetailsAsync(false);
+        await harness.Store.MarkStaleAsync(harness.CaseId, "test-material-change", CancellationToken.None);
+        var off = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("report-without-bank-details")), CancellationToken.None);
+        Assert.True(off.Generation!.Snapshot.Report.OmitFeeNoteBankDetails);
+        Assert.True(await StoresTheTickAsync(off.Generation.Id));
+
+        await harness.SetFeeNoteBankDetailsAsync(true);
+        var reloaded = await harness.Store.GetAsync(
+            harness.StaffActor, harness.CaseId, off.Generation.Id, CancellationToken.None);
+        Assert.True(reloaded!.Snapshot.Report.OmitFeeNoteBankDetails);
+
+        async Task<bool> StoresTheTickAsync(Guid generationId)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var json = await context.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId)
+                .Select(item => item.SnapshotJson)
+                .SingleAsync();
+            return JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omitFeeNoteBankDetails");
         }
     }
 
@@ -2107,6 +2169,56 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
                 .ExecuteAsync(harness.Request(), CancellationToken.None));
         Assert.True((await harness.GenerationRowsAsync()).Single().Snapshot.Report.IncludeVehicleImages);
+    }
+
+    /// <summary>
+    /// The same for the fee note bank details tick: a Generate replayed after
+    /// the Principal switched it would be a different report, so it is
+    /// refused and the frozen generation is left as it was.
+    /// </summary>
+    [Fact]
+    public async Task SameOperationKeyAfterThePrincipalsBankDetailsTickChangedIsAConflict()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+
+        await harness.SetFeeNoteBankDetailsAsync(false);
+
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+                .ExecuteAsync(harness.Request(), CancellationToken.None));
+        Assert.False((await harness.GenerationRowsAsync()).Single().Snapshot.Report.OmitFeeNoteBankDetails);
+    }
+
+    /// <summary>
+    /// A generation frozen before the fee note bank details setting existed
+    /// holds no member for it: it reads as printing the Payment Details grid,
+    /// and replays as one.
+    /// </summary>
+    [Fact]
+    public async Task ASnapshotFrozenBeforeTheSettingReadsAsPrintingBankDetails()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var report = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var generationId = report.Generation!.Id;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var json = await context.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId)
+                .Select(item => item.SnapshotJson)
+                .SingleAsync();
+            Assert.False(JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omitFeeNoteBankDetails"));
+        }
+
+        var reloaded = await harness.Store.GetAsync(
+            harness.StaffActor, harness.CaseId, generationId, CancellationToken.None);
+        var replay = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+
+        Assert.False(reloaded!.Snapshot.Report.OmitFeeNoteBankDetails);
+        Assert.Equal(generationId, replay.Generation!.Id);
     }
 
     /// <summary>
@@ -3428,6 +3540,19 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             snapshotSource.IncludeVehicleImages = reportImages;
         }
 
+        public async Task SetFeeNoteBankDetailsAsync(bool feeNoteBankDetails)
+        {
+            await using var context = await Factory.CreateDbContextAsync();
+            var principalId = await context.Cases
+                .Where(item => item.Id == CaseId)
+                .Select(item => item.PrincipalId)
+                .SingleAsync();
+            var principal = await context.Set<PrincipalEntity>().SingleAsync(item => item.Id == principalId);
+            principal.FeeNoteBankDetails = feeNoteBankDetails;
+            await context.SaveChangesAsync();
+            snapshotSource.FeeNoteBankDetails = feeNoteBankDetails;
+        }
+
         public static byte[] SignatureBytes => ReportGenerationDatabase.SignatureBytes;
 
         public ReportImageEvidence[] RehydratedPhotos(
@@ -3914,6 +4039,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         /// <summary>The Principal's images rule, as the real source reads it with the Principal.</summary>
         public bool IncludeVehicleImages { get; set; } = true;
+        /// <summary>The Principal's fee note bank details tick, as the real source reads it with the Principal.</summary>
+        public bool FeeNoteBankDetails { get; set; } = true;
         public string? VatNumber { get; set; }
 
         /// <summary>The Principal's own invoice's facts, as the real source builds them for a Principal that has one.</summary>
@@ -3934,6 +4061,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                             IncludeVehicleImages = IncludeVehicleImages,
                             VatNumber = VatNumber,
                             PrincipalInvoice = PrincipalInvoice,
+                            FeeNoteBankDetails = FeeNoteBankDetails,
                         },
                         Readiness(current), reference, 1)
                     {

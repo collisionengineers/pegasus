@@ -108,6 +108,14 @@ public sealed record ImageIntakeSource(
 public interface IImageIntakeSourceReads
 {
     /// <summary>
+    /// Distinct registrations of unarchived Cases with a standing message
+    /// link in the claimed burst's chat at identification. This does not
+    /// select a Case or restrict the subsequent pairing.
+    /// </summary>
+    Task<IReadOnlyList<string>> ReadLinkedRegistrationsAsync(
+        string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The source of the photographs submitted under <paramref name="memberTokens"/>,
     /// or null when the first message a token names is gone or revoked, so no
     /// chat can be read and the record pairs as an unlinked chat would. Set
