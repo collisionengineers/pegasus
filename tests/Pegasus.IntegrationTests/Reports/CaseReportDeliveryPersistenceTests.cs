@@ -1220,7 +1220,7 @@ public sealed class CaseReportDeliveryPersistenceTests
         public async Task<Guid> SeedOtherGenerationAsync()
         {
             var otherCase = await SeedCaseAsync(Factory, PrincipalReportSendingRules.Default, null, other: true);
-            return (await SeedConfirmedGenerationAsync(Factory, otherCase)).GenerationId;
+            return (await SeedConfirmedGenerationAsync(Factory, otherCase, other: true)).GenerationId;
         }
 
         /// <summary>The dispatch facts of any Case in this database.</summary>
@@ -1758,7 +1758,8 @@ public sealed class CaseReportDeliveryPersistenceTests
 
         private static async Task<SeededArtifact> SeedConfirmedGenerationAsync(
             PooledDbContextFactory<PegasusDbContext> factory,
-            Guid caseId)
+            Guid caseId,
+            bool other = false)
         {
             await using var context = await factory.CreateDbContextAsync();
             var generationId = Guid.NewGuid();
@@ -1770,7 +1771,7 @@ public sealed class CaseReportDeliveryPersistenceTests
             var input = AssessmentReportDraftWebTests.ReadyInput(caseId);
             var report = AssessmentReportProjection.Project(input).Snapshot!;
             var snapshot = new CaseReportGenerationSnapshot(
-                caseId, 1, "DVR-31001", "send-report-1", CaseReportActor.None, StartUtc,
+                caseId, 1, other ? "DVO-31001" : "DVR-31001", "send-report-1", CaseReportActor.None, StartUtc,
                 Guid.Empty, new string('0', 64), "image/png", input.CurrentEstimate!.SpecificationId, input.CurrentEstimate.Version,
                 report.Costs, report.EngineerValue, Guid.Empty, report.Content, report.Guides,
                 report.ReportDate, report.AgreedFee,
@@ -1834,7 +1835,7 @@ public sealed class CaseReportDeliveryPersistenceTests
                     Kind = nameof(CaseReportArtifactKind.AssessmentReport),
                     Sha256 = sha256,
                     State = nameof(CaseReportArtifactStatus.Confirmed),
-                    OperationKey = "artifact-1"
+                    OperationKey = $"artifact:{generationId:N}"
                 });
             await context.SaveChangesAsync();
             return new(generationId, versionId, documentId, sha256, content.LongLength);
