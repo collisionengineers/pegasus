@@ -382,10 +382,10 @@ Automation does as a follow-on of its link
 ([Work from a message](#work-from-a-message)). A video's or voice note's file
 is never taken: its message is kept without it.
 
-**Send to Image Intake.** For the pictures of a chat that no automatic route
+**Send to Vehicle images.** For the pictures of a chat that no automatic route
 brought in (the chat's files are not wanted, Automatic image intake is off, or
 a link was ended), casework staff select them on `/WhatsApp` and use the bulk
-bar's **Send to Image Intake**. It works whether or not the chat's files are
+bar's **Send to Vehicle images**. It works whether or not the chat's files are
 wanted. The selected received JPEG and PNG pictures, up to 100 messages at a
 click, are claimed in time order as one set, the same durable claim a settled
 burst has with no declared Case, and the Worker's minute step files it as channel
@@ -401,7 +401,7 @@ the reader by its hash, as a claimed burst's missing file is, when the office PC
 has it cached; one the office PC does not hold is left unchanged. Left
 unchanged, with the notice's **Left unchanged:** clause: a message sent by
 Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
-already in Image Intake (its message holds a burst key or an Image Intake
+already in Vehicle images (its message holds a burst key or an Image Intake
 receipt, so a second click or a retry never files a picture twice), one that
 stands linked to a Case (**File to Case** is its route) and a file not on the
 office PC. A link that was ended does not block a picture. Each message sent has one
@@ -745,7 +745,7 @@ from the contact of the chats its messages stand linked from.
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
   **Select** toggle revealing the bulk bar (**Link to Case**, **File to
-  Case**, **No Case needed**, **Pre-Pegasus**, **Send to Image Intake**
+  Case**, **No Case needed**, **Pre-Pegasus**, **Send to Vehicle images**
   and **Clear**, available to all casework staff), and an Administrator-only
   **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
   **Add contact link** / **Link to contact**), suggested-contact decisions

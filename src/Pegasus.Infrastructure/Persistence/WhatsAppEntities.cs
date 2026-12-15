@@ -20,6 +20,7 @@ internal sealed class WhatsAppBurstClaimEntity
     public Guid ChatId { get; set; }
     public required string SubmissionToken { get; set; }
     public Guid? DeclaredCaseId { get; set; }
+    public bool StaffChosen { get; set; }
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
@@ -327,6 +328,7 @@ internal static class WhatsAppModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.StaffChosen).HasDefaultValue(false);
             entity.Property(item => item.EvidenceKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.EvidenceSummary).HasMaxLength(500);
             entity.Property(item => item.RelationshipNote).HasMaxLength(300);

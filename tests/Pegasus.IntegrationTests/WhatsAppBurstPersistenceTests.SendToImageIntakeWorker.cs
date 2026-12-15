@@ -270,6 +270,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             return true;
         });
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'release-1' AND MediaBurstKey IS NULL AND StagedBlobKey IS NULL AND StagedBlobSha256 IS NULL"));
+        Assert.Equal(chosen ? 1 : 0, await database.ScalarAsync<int>("SELECT CONVERT(int, StaffChosen) FROM WhatsAppBurstClaims"));
     }
 
     [Fact]

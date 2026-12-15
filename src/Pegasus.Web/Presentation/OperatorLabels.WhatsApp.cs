@@ -41,8 +41,8 @@ public static partial class OperatorLabels
         public const string NoCaseNeeded = "No Case needed";
         public const string PrePegasus = "Pre-Pegasus";
 
-        /// <summary>The bulk bar's action that sends the selected pictures to Image Intake (draft: the operator has not approved this wording).</summary>
-        public const string SendToImageIntake = "Send to Image Intake";
+        /// <summary>The bulk bar action that sends selected pictures to Vehicle images.</summary>
+        public const string SendToImageIntake = "Send to Vehicle images";
         public const string Retry = "Retry";
         public const string Query = "Query";
         public const string SystemNotice = "System notice";
@@ -333,9 +333,7 @@ public static partial class OperatorLabels
         }
 
         /// <summary>
-        /// The notice after Send to Image Intake. Every sentence is a draft
-        /// the operator has not approved; the fragments after "Left unchanged:"
-        /// reuse the Mark notice's pattern and wording where it has one.
+        /// The notice after Send to Vehicle images, including any unchanged pictures.
         /// </summary>
         public static (string Text, bool IsWarning) SendToImageIntakeNotice(IReadOnlyList<WhatsAppSentMessage> outcomes)
         {
@@ -355,7 +353,7 @@ public static partial class OperatorLabels
             Skip(WhatsAppSendOutcome.FromCollisionEngineers, "1 sent by Collision Engineers", "sent by Collision Engineers");
             Skip(WhatsAppSendOutcome.NotAPicture, "1 not a JPEG or PNG picture", "not JPEG or PNG pictures");
             Skip(WhatsAppSendOutcome.Revoked, "1 message deleted", "messages deleted");
-            Skip(WhatsAppSendOutcome.AlreadyInImageIntake, "1 already in Image Intake", "already in Image Intake");
+            Skip(WhatsAppSendOutcome.AlreadyInImageIntake, "1 already in Vehicle images", "already in Vehicle images");
             Skip(WhatsAppSendOutcome.StandsLinked, "1 stands linked to a Case", "stand linked to a Case");
             Skip(WhatsAppSendOutcome.FileNotAvailable, "1 file not on office PC", "files not on office PC");
             if (outcomes.Any(item => item.Outcome == WhatsAppSendOutcome.NotFound))
@@ -367,15 +365,15 @@ public static partial class OperatorLabels
             {
                 return skips.Count == 0
                     ? (ActionNotApplied, true)
-                    : ($"Nothing sent to Image Intake: {string.Join(", ", skips)}.", true);
+                    : ($"Nothing sent to Vehicle images: {string.Join(", ", skips)}.", true);
             }
 
             var pictures = sent == 1
                 ? "1 picture"
                 : string.Create(CultureInfo.InvariantCulture, $"{sent} pictures");
             var head = sets > 1
-                ? string.Create(CultureInfo.InvariantCulture, $"Sent {pictures} to Image Intake as {sets} sets.")
-                : $"Sent {pictures} to Image Intake.";
+                ? string.Create(CultureInfo.InvariantCulture, $"Sent {pictures} to Vehicle images as {sets} sets.")
+                : $"Sent {pictures} to Vehicle images.";
             return skips.Count == 0
                 ? (head, false)
                 : ($"{head} Left unchanged: {string.Join(", ", skips)}.", true);

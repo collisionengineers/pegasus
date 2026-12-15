@@ -374,6 +374,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     ChatId = chatId,
                     SubmissionToken = WhatsAppBurstIntake.GroupToken(first.Id),
                     DeclaredCaseId = null,
+                    StaffChosen = true,
                     FirstTimestampUtc = first.TimestampUtc,
                     State = WhatsAppBurstClaimStates.Pending,
                     ClaimedAtUtc = nowUtc
@@ -609,7 +610,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var stored = await context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
             .Where(item => item.FirstMessageId == firstMessageId)
-            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.ClaimedAtUtc })
+            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.ClaimedAtUtc })
             .SingleAsync(cancellationToken);
         var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
             .AsNoTracking()
@@ -735,6 +736,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             ChatId = remaining.ChatId,
             SubmissionToken = remaining.SubmissionToken,
             DeclaredCaseId = remaining.DeclaredCaseId,
+            StaffChosen = stored.StaffChosen,
             FirstTimestampUtc = remaining.FirstTimestampUtc,
             State = WhatsAppBurstClaimStates.Pending,
             ClaimedAtUtc = remaining.ClaimedAtUtc,

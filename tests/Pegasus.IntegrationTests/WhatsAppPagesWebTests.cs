@@ -4424,14 +4424,14 @@ public sealed class WhatsAppPagesWebTests
 
         var mixed = await SendAsync(chatId, pictureId, textId, revokedId);
         Assert.Contains(
-            "Sent 1 picture to Image Intake. Left unchanged: 1 not a JPEG or PNG picture, 1 message deleted.",
+            "Sent 1 picture to Vehicle images. Left unchanged: 1 not a JPEG or PNG picture, 1 message deleted.",
             mixed,
             StringComparison.Ordinal);
         Assert.Equal(1, await ClaimsAsync());
 
         // A second click on the same picture files nothing twice.
         var again = await SendAsync(chatId, pictureId);
-        Assert.Contains("Nothing sent to Image Intake: 1 already in Image Intake.", again, StringComparison.Ordinal);
+        Assert.Contains("Nothing sent to Vehicle images: 1 already in Vehicle images.", again, StringComparison.Ordinal);
         Assert.Equal(1, await ClaimsAsync());
     }
 
