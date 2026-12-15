@@ -163,6 +163,46 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal("AB12CDE", (await PendingClaimAsync(store, held)).TypedRegistration);
     }
 
+    [Fact]
+    public async Task AStaffLinkEndedAfterListingStopsTheClaimThatDeclaredItsCase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        byte[] bytes = [0xFF, 0xD8, 0xFF, 78];
+        await ApplyAsync(database, Image("declared-pic", At));
+        await EnableChatMediaAsync(database);
+        var key = await StageContentAsync(database, staging, "default", "declared-pic", bytes, At);
+        var other = await SeedCaseAsync(database, 72);
+        await LinkAsync(database, other, "declared-pic");
+        var messageId = await MessageIdAsync(database, "declared-pic");
+        var store = StoreOf(database);
+        var claim = new WhatsAppBurstClaim(
+            messageId, await ChatIdAsync(database), WhatsAppBurstIntake.GroupToken(messageId), other, At,
+            [new(messageId, 0, WhatsAppBurstIntake.MemberToken(messageId, 0), At, key, "image/jpeg", "declared.jpg")]);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.UnlinkedAtUtc, At.AddMinutes(4))
+                .SetProperty(row => row.UnlinkedByActor, "staff-1")
+                .SetProperty(row => row.UnlinkReason, "wrong Case"));
+        }
+
+        Assert.Null(await store.ClaimAsync(claim, At.AddMinutes(5), CancellationToken.None));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims"));
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.UnlinkedAtUtc, (DateTimeOffset?)null)
+                .SetProperty(row => row.UnlinkedByActor, (string?)null)
+                .SetProperty(row => row.UnlinkReason, (string?)null));
+        }
+
+        var claimed = await store.ClaimAsync(claim, At.AddMinutes(6), CancellationToken.None);
+        Assert.Equal(other, claimed!.DeclaredCaseId);
+    }
+
     private static WhatsAppMessageInput Typed(string id, DateTimeOffset at, string text) =>
         Image(id, at) with
         {

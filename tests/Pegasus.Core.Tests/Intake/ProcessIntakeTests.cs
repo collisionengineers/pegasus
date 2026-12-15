@@ -227,6 +227,35 @@ public sealed class ProcessIntakeTests
     }
 
     /// <summary>
+    /// A WhatsApp set's Intake log reason says how it was identified: the Case
+    /// declared for it, the registration its sender typed, or its photographs.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AWhatsAppSetRecordsHowItWasIdentified(bool typed, bool declaredCase)
+    {
+        var store = new RecordingStore();
+        var sut = CreateSut(new StubReader(Readable()), store, registerUnidentified: new RecordingRegisterUnidentified());
+        var source = CreateSource() with
+        {
+            SourceIdentity = new(IntakeSourceChannel.WhatsApp, "wa-33333333333333333333333333333333"),
+            DeclaredCaseId = declaredCase ? Guid.NewGuid() : null,
+            DeclaredRegistration = typed ? "AB12CDE" : null
+        };
+
+        await sut.ExecuteRetainedAsync(source, "retained/whatsapp.jpg");
+
+        var expected = declaredCase
+            ? Pegasus.Core.WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason
+            : typed
+                ? "WhatsApp image: identified from the registration typed in the chat; no instruction was read."
+                : "WhatsApp image: identified from its photographs; no instruction was read.";
+        Assert.Equal(expected, Assert.Single(store.Drafts).DecisionReason);
+    }
+
+    /// <summary>
     /// A photo link's item whose capture has its Case gives the Intake log
     /// the fixed sentence for whoever declared that Case: the link sent
     /// from the Case, or the registration typed on the link; never a staff
