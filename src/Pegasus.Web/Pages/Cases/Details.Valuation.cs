@@ -673,9 +673,13 @@ public sealed partial class DetailsModel
             {
                 retail = 0m;
             }
-            bool? claimantVat = Request.Form.ContainsKey(nameof(vatStatus))
-                ? string.Equals(vatStatus, "true", StringComparison.Ordinal)
-                : null;
+            bool? claimantVat = null;
+            if (Request.Form.ContainsKey(nameof(vatStatus)))
+            {
+                claimantVat = string.IsNullOrWhiteSpace(vatStatus) ? false
+                    : ClaimantVatPolicy.TryParseFlag(vatStatus, out var parsedVat) ? parsedVat
+                    : throw new InvalidOperationException(UnreadableValueMessage());
+            }
             var preview = await previewValuation.ExecuteAsync(
                 new(id, actor, selection.ToSelection())
                 {

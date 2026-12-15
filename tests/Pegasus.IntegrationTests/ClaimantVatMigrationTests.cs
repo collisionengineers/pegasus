@@ -80,13 +80,46 @@ public sealed class ClaimantVatMigrationTests
         db.CaseDataFields.Add(new CaseDataFieldEntity
         {
             WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "fact",
-            ValueType = "text", Value = " Address: ", SourceKind = "intake_evidence", SourceIdentity = "receipt",
+            ValueType = "text", Value = "Address:", SourceKind = "intake_evidence", SourceIdentity = "receipt",
             SourceLabel = "PCH instruction", PolicyKey = "pch_instruction", PolicyVersion = 2
         });
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlRawAsync(UnifyClaimantVatRegistration.Sql);
         Assert.False(await db.CaseDataFields.AsNoTracking().AnyAsync(row => row.WorkId == harness.CaseId
             && row.FieldName == CaseDataFieldNames.VatStatus));
+    }
+
+    [Theory]
+    [InlineData("fact", "")]
+    [InlineData("suggestion", "")]
+    [InlineData("confirmed", " ")]
+    [InlineData("fact", "address:")]
+    [InlineData("fact", " Address:")]
+    [InlineData("fact", "Address: ")]
+    public async Task UnexpectedBlanksAndAddressVariantsRefuseBeforeChangingKnownValues(string kind, string value)
+    {
+        await using var harness = await Harness.CreateAsync();
+        await using var db = await harness.Factory.CreateDbContextAsync();
+        await db.CaseDataFields.Where(row => row.WorkId == harness.CaseId && row.FieldName == CaseDataFieldNames.VatStatus)
+            .ExecuteDeleteAsync();
+        var recordedAt = new DateTimeOffset(2031, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        CaseDataFieldEntity Row(string rowKind, string rowValue) => new()
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = rowKind,
+            ValueType = "text", Value = rowValue, SourceKind = "staff_correction", SourceIdentity = "staff",
+            SourceLabel = "staff case-data correction", PolicyKey = "case-data-edit", PolicyVersion = 1,
+            ConfirmedByActor = rowKind == "confirmed" ? "staff" : null,
+            ConfirmedAtUtc = rowKind == "confirmed" ? recordedAt : null
+        };
+        var validKind = kind == "fact" ? "confirmed" : "fact";
+        db.CaseDataFields.AddRange(Row(kind, value), Row(validKind, "VAT registered"));
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(UnifyClaimantVatRegistration.Sql));
+        var rows = await db.CaseDataFields.AsNoTracking().Where(row => row.WorkId == harness.CaseId
+            && row.FieldName == CaseDataFieldNames.VatStatus).ToListAsync();
+        Assert.Equal(value, Assert.Single(rows, row => row.ValueKind == kind).Value);
+        Assert.Equal("VAT registered", Assert.Single(rows, row => row.ValueKind == validKind).Value);
     }
 
     [Theory]

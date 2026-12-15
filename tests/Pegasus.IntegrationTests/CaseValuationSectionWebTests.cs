@@ -1021,6 +1021,19 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Equal(HttpStatusCode.OK, blankVat.StatusCode);
         Assert.False(preview.Requests[2].ClaimantVatRegistered);
 
+        using var upperVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "TRUE")));
+        Assert.Equal(HttpStatusCode.OK, upperVat.StatusCode);
+        Assert.True(preview.Requests[3].ClaimantVatRegistered);
+
+        using var invalidVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "unknown")));
+        Assert.Equal(HttpStatusCode.OK, invalidVat.StatusCode);
+        Assert.Contains("A submitted Case field is invalid.", await invalidVat.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(4, preview.Requests.Count);
+
         // A retail box the Engineer cleared is posted empty and means "no
         // retail", as the Save reads it: never the recorded card's figure.
         using var cleared = await workspace.Client.PostAsync(
@@ -1030,7 +1043,7 @@ public sealed partial class CaseValuationSectionWebTests
                 ("selection.GuideValuationId", glasses.ValuationId.ToString("D")),
                 ("basisRetail", "")));
         Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
-        Assert.Equal(0m, preview.Requests[3].GuideRetailValue);
+        Assert.Equal(0m, preview.Requests[4].GuideRetailValue);
     }
 
     /// <summary>

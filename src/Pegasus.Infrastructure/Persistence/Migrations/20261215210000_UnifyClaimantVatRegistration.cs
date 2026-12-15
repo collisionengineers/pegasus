@@ -18,8 +18,10 @@ public partial class UnifyClaimantVatRegistration : Migration
     internal const string Sql = """
         IF EXISTS (
             SELECT 1 FROM [CaseDataFields]
-            WHERE [FieldName] = N'vat_status' AND LTRIM(RTRIM([Value])) <> N''
-              AND NOT ([ValueKind] = N'fact' AND LOWER(LTRIM(RTRIM([Value]))) = N'address:')
+            WHERE [FieldName] = N'vat_status'
+              AND NOT ([ValueKind] = N'confirmed' AND DATALENGTH([Value]) = 0)
+              AND NOT ([ValueKind] = N'fact' AND [Value] COLLATE Latin1_General_100_BIN2 = N'Address:'
+                       AND DATALENGTH([Value]) = DATALENGTH(N'Address:'))
               AND LOWER(LTRIM(RTRIM([Value]))) NOT IN
                 (N'true', N'false', N'yes', N'no', N'vat registered', N'is vat registered',
                  N'isn''t vat registered', N'not vat registered'))
@@ -46,7 +48,8 @@ public partial class UnifyClaimantVatRegistration : Migration
 
         DELETE FROM [CaseDataFields]
         WHERE [FieldName] = N'vat_status' AND [ValueKind] = N'fact'
-          AND LOWER(LTRIM(RTRIM([Value]))) = N'address:';
+          AND [Value] COLLATE Latin1_General_100_BIN2 = N'Address:'
+          AND DATALENGTH([Value]) = DATALENGTH(N'Address:');
 
         UPDATE [CaseDataFields]
         SET [Value] = CASE LOWER(LTRIM(RTRIM([Value])))
