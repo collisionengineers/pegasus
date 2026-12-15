@@ -27,6 +27,11 @@ names and sending rules.
 - Staff choose **Immediately** (the default) or **At a specific time** for
   Send report, new messages, replies, reply-all and forwards. Automation
   and chasers remain immediate-only. Due chaser drafts never send themselves.
+  With script, the date and time box appears for **At a specific time**;
+  without script it remains visible and optional, so staff can clear it when
+  choosing **Immediately**. The dialogue and **Scheduled emails** show no
+  timezone suffix. Times are entered and displayed as UK local minutes and
+  stored in UTC. Invalid or past times are refused with **Choose a future time.**
 - Choose any future UK minute. A missing spring minute is refused and a
   repeated autumn minute uses the later occurrence. The Worker dispatches
   during that minute in the original staff member's name. A missed minute

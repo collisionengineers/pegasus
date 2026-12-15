@@ -1802,8 +1802,8 @@ public sealed class CaseReportDeliveryTests
     public void SchedulingUsesFutureLondonMinutesIncludingTheLaterAutumnOccurrence()
     {
         var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-01-01T00:00", now));
-        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-03-29T01:30", now));
+        foreach (var invalid in new[] { "2026-01-01T00:00", "2026-03-29T01:30", "not a time", "" })
+            Assert.Equal("Choose a future time.", Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute(invalid, now)).Message);
         Assert.Equal(now.AddMinutes(1), ScheduleMail.FutureMinute("2026-01-01T00:01", now));
         Assert.Equal(15, ScheduleMail.FutureMinute("2026-07-15T16:00", now).UtcDateTime.Hour);
         Assert.Equal(1, ScheduleMail.FutureMinute("2026-10-25T01:30", now).UtcDateTime.Hour);
