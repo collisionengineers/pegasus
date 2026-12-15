@@ -1476,6 +1476,7 @@ public static class DependencyInjection
         services.Replace(ServiceDescriptor.Singleton<IRetainedMessageMover, GraphRetainedMessageMover>());
         // Scheduled staff sends use the same readiness and provider pipeline as Web.
         AddReportDelivery(services);
+        services.AddScoped<IStaffMailUploadProgress, ScheduledMailUploadProgress>();
         AddStaffMailSending(services);
         services.AddScoped<DispatchScheduledMail>();
         return services;
@@ -1580,6 +1581,7 @@ public static class DependencyInjection
         services.AddGraphApprovedMailboxReads(graphBaseUri);
         // Web sends and reads; the Sent-evidence poll that settles Submitted
         // into Sent is the Worker's alone (AddProductionExternalAdapters).
+        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         AddStaffMailSending(services);
         return services;
     }
@@ -1682,7 +1684,6 @@ public static class DependencyInjection
     private static void AddStaffMailSending(IServiceCollection services)
     {
         AddStaffMailSendStore(services);
-        services.AddScoped<IStaffMailUploadProgress, EfStaffMailUploadProgress>();
         services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
         services.AddScoped<StaffMailSend>();
         services.AddScoped<IStaffMailSend>(provider => provider.GetRequiredService<StaffMailSend>());

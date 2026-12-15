@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -51,12 +50,6 @@ public static class WorkerDependencyInjection
         var liveVehicleLookup = RequireOfflineFeature(configuration, developmentOffline, "Features:LiveVehicleLookup");
         var liveBoxCustody = RequireOfflineFeature(configuration, developmentOffline, "Features:LiveBoxCustody");
         var liveGraphMail = RequireOfflineFeature(configuration, developmentOffline, LocalGraphCredential.FeatureKey);
-        if (!developmentOffline || liveGraphMail)
-        {
-            // The upload journal protects Graph session URLs. A scheduled
-            // attempt never resumes uploads after the Worker process exits.
-            services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-        }
         var liveOcr = RequireOfflineFeature(configuration, developmentOffline, LiveOcrFeatureKey);
         AzureDocumentIntelligenceOptions? ocrOptions = null;
         var ocrEndpointValue = configuration[WorkerAzureClientFactory.DocumentIntelligenceEndpointKey];
