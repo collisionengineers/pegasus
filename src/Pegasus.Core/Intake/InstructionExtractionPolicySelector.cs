@@ -171,6 +171,7 @@ public sealed class InstructionExtractionPolicySelector(
     IEnumerable<IInstructionExtractionPolicy> policies)
 {
     private static readonly char[] LineBreaks = ['\n', '\f'];
+    private static readonly string[] BodyPartSuffixes = [", message body", ", quoted history"];
 
     private readonly IEnumerable<IInstructionExtractionPolicy> policies =
         policies ?? throw new ArgumentNullException(nameof(policies));
@@ -215,9 +216,7 @@ public sealed class InstructionExtractionPolicySelector(
                 {
                     document.Content,
                     Variants = MatchingVariants(entry.Profile!, document.Text),
-                    IsAlternativeMatch = entry.Profile!.AlternativeSignatures.Any(signature =>
-                        string.Equals(signature.DocumentRole, documentRole, StringComparison.OrdinalIgnoreCase)
-                        && Matches(signature, document.Text))
+                    IsAlternativeMatch = MatchesAlternative(entry.Profile!, documentRole, document.Text)
                 })
                 .Where(document => document.Variants is not null || document.IsAlternativeMatch)
                 .ToArray()
@@ -238,6 +237,52 @@ public sealed class InstructionExtractionPolicySelector(
             _ => InstructionPolicySelection.Ambiguous([.. matches.Select(entry => entry.Policy)])
         };
     }
+
+    /// <summary>
+    /// Whether any instruction profile's own text test recognises an e-mail's
+    /// whole body, forwarded and quoted text included, as its instruction.
+    /// Each message's body is tested on its own. For an e-mail that matches no
+    /// accepted mail route, where <see cref="Select"/> can leave the forwarded
+    /// text out. It selects no policy and reads no field.
+    /// </summary>
+    public bool RecognisesInstructionInBody(IntakeSourceReadResult readResult)
+    {
+        ArgumentNullException.ThrowIfNull(readResult);
+        if (readResult.Status != IntakeSourceReadStatus.Readable)
+        {
+            return false;
+        }
+
+        return readResult.Content
+            .Where(fragment => fragment.Source == IntakeEvidenceSource.EmailBody)
+            .GroupBy(fragment => MessageIdentity(fragment.SourceLabel), StringComparer.Ordinal)
+            .Select(message => string.Join('\n', message.Select(fragment => fragment.Text)))
+            .Any(body => this.policies.OfType<IInstructionDocumentProfile>().Any(profile =>
+                string.Equals(
+                    profile.Signature.DocumentRole,
+                    InstructionDocumentSignature.InstructionRole,
+                    StringComparison.OrdinalIgnoreCase)
+                && Matches(profile.Signature, body)
+                && (MatchingVariants(profile, body) is not null
+                    || MatchesAlternative(profile, InstructionDocumentSignature.InstructionRole, body))));
+    }
+
+    // A reader labels the parts of one message "<message>, message body" and
+    // "<message>, quoted history".
+    private static string MessageIdentity(string sourceLabel)
+    {
+        var suffix = BodyPartSuffixes.FirstOrDefault(
+            part => sourceLabel.EndsWith(part, StringComparison.Ordinal));
+        return suffix is null ? sourceLabel : sourceLabel[..^suffix.Length];
+    }
+
+    private static bool MatchesAlternative(
+        IInstructionDocumentProfile profile,
+        string documentRole,
+        string text) =>
+        profile.AlternativeSignatures.Any(signature =>
+            string.Equals(signature.DocumentRole, documentRole, StringComparison.OrdinalIgnoreCase)
+            && Matches(signature, text));
 
     /// <summary>
     /// The accepted variant keys this document satisfies, or null when the

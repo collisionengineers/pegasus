@@ -1053,7 +1053,11 @@ public sealed class ProcessIntake(
             return new(
                 IntakeDecision.NeedsSorting,
                 mailRouteDecision.Reason,
-                readerEvidence,
+                AppendImageAutomationBlockerEvidence(
+                    readerEvidence,
+                    extractionPolicies.RecognisesInstructionInBody(readResult)
+                        ? IntakeEvidenceSignals.InstructionInBody
+                        : null),
                 [],
                 null,
                 [],
