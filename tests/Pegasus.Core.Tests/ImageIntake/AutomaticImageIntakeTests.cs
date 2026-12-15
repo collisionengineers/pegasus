@@ -1052,8 +1052,24 @@ public sealed class AutomaticImageIntakeTests
         var registration = Assert.Single(harness.Register.Requests);
         Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
         Assert.Equal(harness.GroupId, registration.SubmissionGroupId);
+        Assert.Equal("Automatic registration of the whole submission group from the registration typed in the chat.", registration.Reason);
         Assert.Empty(harness.MutationStore.AutoLinks);
         Assert.Equal(0, harness.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task AWhatsAppSetIdentifiedByItsPlatesAndAPhotoLinkSetKeepTheReadSentence()
+    {
+        const string read = "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.";
+        var whatsApp = new GroupHarness(memberCount: 1, sourceChannel: IntakeSourceChannel.WhatsApp);
+        whatsApp.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        await whatsApp.ApplyAsync(triggerOrdinal: 0);
+        Assert.Equal(read, Assert.Single(whatsApp.Register.Requests).Reason);
+
+        var photoLink = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.PhotoCapture);
+        photoLink.GroupStore.Group = photoLink.GroupStore.Group! with { DeclaredRegistration = "AB12CDE" };
+        await photoLink.ApplyAsync(triggerOrdinal: 1);
+        Assert.Equal(read, Assert.Single(photoLink.Register.Requests).Reason);
     }
 
     [Fact]
