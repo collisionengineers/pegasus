@@ -68,7 +68,7 @@ public sealed class ConcurrencyTokenPersistenceTests
 
         var triageStore = new EfTriageStore(factory,
             [new PrincipalCaseMatchPolicy(new QdosInstructionExtractionPolicy())], timeProvider);
-        var triage = await triageStore.CreateAsync(
+        var triage = (await triageStore.CreateAsync(
             new(
                 new(
                     seed.TriageReceiptId,
@@ -79,7 +79,7 @@ public sealed class ConcurrencyTokenPersistenceTests
                 acceptedMatch,
                 Pegasus.Core.Identity.ActionActor.SystemWorker("concurrency-test"),
                 "create-triage-concurrency-test"),
-            CancellationToken.None);
+            CancellationToken.None)).Record;
 
         await AssertTokenLifecycleAsync(
             factory,

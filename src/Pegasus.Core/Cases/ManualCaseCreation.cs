@@ -46,15 +46,18 @@ public static class ManualCaseCreationPolicy
 }
 
 /// <summary>
-/// What the creation transaction committed: the new Case's identity and, when
-/// the Case was created with an unambiguous registration and lookups are
-/// composed, the automatic vehicle-lookup work item that same transaction
-/// enqueued. The work item is published after the commit so the Worker starts
-/// the lookup immediately instead of waiting for the reconciliation sweep.
+/// What the creation transaction committed: the new Case's identity,
+/// the automatic vehicle-lookup work item that same transaction enqueued
+/// when the Case was created with an unambiguous registration and lookups are
+/// composed, and the Case-folder custody work item that same transaction
+/// enqueued. Both work item identifiers are null on a replay and are published
+/// after the commit (custody before lookup) so the Worker starts immediately
+/// instead of waiting for the reconciliation sweep.
 /// </summary>
 public sealed record ManualCaseCreationOutcome(
     CaseIdentity Identity,
-    Guid? VehicleLookupWorkId);
+    Guid? VehicleLookupWorkId,
+    Guid? CustodyWorkId);
 
 public interface ICreateManualCase
 {
@@ -116,6 +119,10 @@ public sealed class CreateManualCase(
                 : CasePrincipalCode.Normalize(request.PrincipalCode),
             Data = data
         }, cancellationToken);
+        if (outcome.CustodyWorkId is { } custodyWorkId)
+        {
+            await committedExternalWorkPublisher.PublishAsync(custodyWorkId, cancellationToken);
+        }
         if (outcome.VehicleLookupWorkId is { } vehicleLookupWorkId)
         {
             await committedExternalWorkPublisher.PublishAsync(vehicleLookupWorkId, cancellationToken);

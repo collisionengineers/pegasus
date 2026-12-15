@@ -461,7 +461,7 @@ public sealed class EfTriageStore(
     /// creation that loses a concurrency race first looks for its own committed
     /// replay, then tries again.
     /// </summary>
-    public async Task<TriageRecord> CreateAsync(
+    public async Task<CreateTriageOutcome> CreateAsync(
         CreateTriageFromIntakeRequest request,
         CancellationToken cancellationToken)
     {
@@ -484,7 +484,7 @@ public sealed class EfTriageStore(
         var committed = await FindCommittedCreationAsync(operationKey, requestHash, cancellationToken);
         if (committed is not null)
         {
-            return committed;
+            return new(committed, null);
         }
 
         var origin = new TriageCaseOrigin(
@@ -499,7 +499,9 @@ public sealed class EfTriageStore(
                 $"Created from accepted Triage matcher {matcherKey} v{acceptedMatch.MatcherVersion} ({matchSignal})",
                 token),
             cancellationToken,
-            findCommitted: token => FindCommittedCreationAsync(operationKey, requestHash, token));
+            findCommitted: async token => await FindCommittedCreationAsync(operationKey, requestHash, token) is { } replay
+                ? new CreateTriageOutcome(replay, null)
+                : null);
     }
 
     private async Task<TriageRecord?> FindCommittedCreationAsync(
@@ -518,7 +520,7 @@ public sealed class EfTriageStore(
         return await MapReplayAsync(probeContext, committed, cancellationToken);
     }
 
-    private async Task<TriageRecord> CreateOnceAsync(
+    private async Task<CreateTriageOutcome> CreateOnceAsync(
         CreateTriageFromIntakeRequest request,
         TriageCaseOrigin origin,
         string vrm,
@@ -558,7 +560,7 @@ public sealed class EfTriageStore(
         if (replay is not null)
         {
             EnsureReplay(replay, TriageCaseRows.CreatedEventType, requestHash);
-            return await MapReplayAsync(context, replay, cancellationToken);
+            return new(await MapReplayAsync(context, replay, cancellationToken), null);
         }
 
         var existing = await context.Triage.AsNoTracking()
@@ -577,7 +579,7 @@ public sealed class EfTriageStore(
                 throw new IntakeSourceIdentityConflictException();
             }
 
-            return Map(existing);
+            return new(Map(existing), null);
         }
 
         var receipt = await context.IntakeReceipts.AsNoTracking().SingleOrDefaultAsync(
@@ -617,7 +619,7 @@ public sealed class EfTriageStore(
                 "The originating intake receipt has no established Principal.");
         }
 
-        var entity = TriageCaseRows.Add(
+        var (entity, custodyWorkId) = TriageCaseRows.Add(
             context,
             principal,
             allocated,
@@ -630,7 +632,7 @@ public sealed class EfTriageStore(
             now);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return Map(entity);
+        return new(Map(entity), custodyWorkId);
     }
 
     /// <inheritdoc />

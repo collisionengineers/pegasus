@@ -141,6 +141,27 @@ public sealed class ManualCaseCreationTests
     }
 
     /// <summary>
+    /// The custody work and automatic vehicle lookup the creation transaction
+    /// enqueued are published after commit with custody first, and a replay
+    /// publishes neither again.
+    /// </summary>
+    [Fact]
+    public async Task PublishesCustodyOnce()
+    {
+        var custodyWorkId = Guid.NewGuid();
+        var vehicleLookupWorkId = Guid.NewGuid();
+        var publisher = new CommittedWorkPublisherDouble();
+        var useCase = new CreateManualCase(
+            new RecordingStore(vehicleLookupWorkId, custodyWorkId),
+            publisher);
+
+        await useCase.ExecuteAsync(Request("manual-create-custody-once"), CancellationToken.None);
+        await useCase.ExecuteAsync(Request("manual-create-custody-once"), CancellationToken.None);
+
+        Assert.Equal([custodyWorkId, vehicleLookupWorkId], publisher.ExternalWorkIds);
+    }
+
+    /// <summary>
     /// A Case created without a usable registration, or where lookups are not
     /// composed, enqueues nothing — so there is nothing to publish and no
     /// invented work item id.
@@ -281,8 +302,12 @@ public sealed class ManualCaseCreationTests
         CaseType.Inspection,
         new(ClaimantName: "Jane Doe", ClaimNumber: "C-1", VehicleRegistration: "AB12CDE"));
 
-    private sealed class RecordingStore(Guid? vehicleLookupWorkId = null) : IManualCaseCreationStore
+    private sealed class RecordingStore(
+        Guid? vehicleLookupWorkId = null,
+        Guid? custodyWorkId = null) : IManualCaseCreationStore
     {
+        private readonly Dictionary<string, CaseIdentity> seen = new(StringComparer.Ordinal);
+
         public CreateManualCaseRequest? Request { get; private set; }
 
         public Task<ManualCaseCreationOutcome> CreateAsync(
@@ -290,9 +315,17 @@ public sealed class ManualCaseCreationTests
             CancellationToken cancellationToken)
         {
             Request = request;
+            if (seen.TryGetValue(request.OperationKey, out var existing))
+            {
+                return Task.FromResult(new ManualCaseCreationOutcome(existing, null, null));
+            }
+
+            var identity = new CaseIdentity(Guid.NewGuid(), "CE", 2031, 1, "CE31001");
+            seen.Add(request.OperationKey, identity);
             return Task.FromResult(new ManualCaseCreationOutcome(
-                new CaseIdentity(Guid.NewGuid(), "CE", 2031, 1, "CE31001"),
-                vehicleLookupWorkId));
+                identity,
+                vehicleLookupWorkId,
+                custodyWorkId));
         }
     }
 }

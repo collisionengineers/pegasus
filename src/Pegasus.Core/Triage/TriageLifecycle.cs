@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -11,7 +12,8 @@ namespace Pegasus.Core.Triage;
 public sealed class CreateTriageFromIntake(
     ITriageStore store,
     ITriageCasePairing pairing,
-    IImageIntakeCasePairing imageIntakePairing) : ICreateTriageFromIntake
+    IImageIntakeCasePairing imageIntakePairing,
+    ICommittedExternalWorkPublisher committedExternalWorkPublisher) : ICreateTriageFromIntake
 {
     private readonly ITriageStore _store = store ?? throw new ArgumentNullException(nameof(store));
 
@@ -23,7 +25,12 @@ public sealed class CreateTriageFromIntake(
         // Open the Triage by hand is refused for a Principal API submission;
         // the system worker opens a declared Triage request's Case.
         IntakeChannelPolicy.RequireSortableBy(request.Actor, request.Origin.SourceIdentity);
-        var created = await _store.CreateAsync(request, cancellationToken);
+        var outcome = await _store.CreateAsync(request, cancellationToken);
+        if (outcome.CustodyWorkId is { } custodyWorkId)
+        {
+            await committedExternalWorkPublisher.PublishAsync(custodyWorkId, cancellationToken);
+        }
+        var created = outcome.Record;
         var result = await pairing.PairTriageAsync(created.CaseId, cancellationToken);
         Activity.Current?.SetTag("triage.pairing_failures", result.Failures);
         Activity.Current?.SetTag("triage.failure_type", result.FirstFailure);

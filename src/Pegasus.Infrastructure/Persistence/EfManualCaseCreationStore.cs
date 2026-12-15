@@ -42,7 +42,7 @@ public sealed class EfManualCaseCreationStore(
             token => CreateOnceAsync(request, fingerprint, token),
             cancellationToken,
             findCommitted: async token => await FindReplayAsync(request.OperationKey, fingerprint, token) is { } replay
-                ? new ManualCaseCreationOutcome(replay, null)
+                ? new ManualCaseCreationOutcome(replay, null, null)
                 : null);
     }
 
@@ -94,8 +94,8 @@ public sealed class EfManualCaseCreationStore(
                     "This manual case request was already used with different details.");
             }
             // A replay publishes nothing: the first pass already published the
-            // lookup it enqueued, and the sweep covers a lost publication.
-            return new(replay, null);
+            // work it enqueued, and the sweep covers a lost publication.
+            return new(replay, null, null);
         }
 
         if (principal is null || allocated is null)
@@ -297,7 +297,7 @@ public sealed class EfManualCaseCreationStore(
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(Identity(caseEntity), vehicleLookupWorkId);
+        return new(Identity(caseEntity), vehicleLookupWorkId, custodyWorkId);
     }
 
     /// <summary>
@@ -319,7 +319,7 @@ public sealed class EfManualCaseCreationStore(
         var reason = CreationReason(request.Actor);
         var registration = request.Data.VehicleRegistration
             ?? throw new InvalidOperationException("A manual case needs Vehicle registration.");
-        var triage = TriageCaseRows.Add(
+        var (triage, custodyWorkId) = TriageCaseRows.Add(
             context,
             principal,
             allocated,
@@ -356,7 +356,7 @@ public sealed class EfManualCaseCreationStore(
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new(Identity(triage.Case), null);
+        return new(Identity(triage.Case), null, custodyWorkId);
     }
 
     private async Task<CaseIdentity?> FindReplayAsync(
