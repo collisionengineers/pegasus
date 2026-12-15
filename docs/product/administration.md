@@ -138,13 +138,15 @@ the Contacts list.
   default that takes the fee note's whole Payment Details grid off when
   clear; Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
-  with Invoice VAT number and Invoice payment terms; Inspection report name,
-  Audit report name and Second Audit report name (the `ap.` report of a
-  standalone Audit's second Audit), each a First send and a Re-send box, and
-  the Audit an Initial box after Re-send, each showing its standard name
-  greyed when empty, with `{REG}`, `{CASE REF}` and `{OUTCOME}` buttons
-  inserting at the cursor of the box last used; and
-  Report carries vehicle images. Effects:
+  with Invoice VAT number and Invoice payment terms; six independent report-name
+  groups ("Inspection only: Inspection report name", "Audit only: Audit report
+  name", "Inspection + Audit: Inspection report name", "Inspection + Audit:
+  Audit report name", "Audit with second Audit: Audit report name", and "Audit
+  with second Audit: Second Audit report name", the `ap.` report), each a
+  First send and a Re-send box, and only "Audit only" an Initial box after
+  Re-send, each showing its standard name greyed when empty, with `{REG}`,
+  `{CASE REF}` and `{OUTCOME}` buttons inserting at the cursor of the box last
+  used; and Report carries vehicle images. Effects:
   [principals](principals.md), [reports-and-sending](reports-and-sending.md).
 - **Salvage matrix**, saved by "Save salvage matrix", has one table for each
   salvage category (Cat A, Cat B, Cat S, Cat N) with the columns "From (£)",

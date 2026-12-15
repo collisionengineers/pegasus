@@ -336,14 +336,17 @@ public static partial class OperatorLabels
         };
         public const string InvoiceVatNumber = "Invoice VAT number";
         public const string InvoicePaymentTerms = "Invoice payment terms";
-        // What the Principal's reports are called, filed and sent.
-        public const string InspectionReportName = "Inspection report name";
-        public const string AuditReportName = "Audit report name";
+        // What the Principal's reports are called, filed and sent (six Case-type and work groups; #2630).
+        public const string InspectionReportName = "Inspection only: Inspection report name";
+        public const string AuditReportName = "Audit only: Audit report name";
+        public const string InspectionAndAuditInspectionReportName = "Inspection + Audit: Inspection report name";
+        public const string InspectionAndAuditAuditReportName = "Inspection + Audit: Audit report name";
+        public const string AuditWithSecondAuditReportName = "Audit with second Audit: Audit report name";
         /// <summary>A standalone Audit's second Audit report, its ap. report (operator, 8 December 2026).</summary>
-        public const string SecondAuditReportName = "Second Audit report name";
+        public const string SecondAuditReportName = "Audit with second Audit: Second Audit report name";
         public const string ReportNameFirst = "First send";
         public const string ReportNameResend = "Re-send";
-        /// <summary>An Audit's initial report, before the repairer's invoice (operator, 2 December 2026).</summary>
+        /// <summary>An Audit only report's initial report, before the repairer's invoice (operator, 2 December 2026).</summary>
         public const string ReportNameInitial = "Initial";
         public const string ReportNameHint = "Use {REG}, {CASE REF} and {OUTCOME}. Empty: the standard name.";
         /// <summary>The standard names an empty box stands for, shown greyed in it.</summary>
@@ -355,8 +358,11 @@ public static partial class OperatorLabels
         public static string ReportNameRefused(Pegasus.Core.Reports.ReportNameGroup group, Pegasus.Core.Reports.ReportNamesRule rule) =>
             group switch
             {
-                Pegasus.Core.Reports.ReportNameGroup.Inspection => InspectionReportName,
-                Pegasus.Core.Reports.ReportNameGroup.Audit => AuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionOnly => InspectionReportName,
+                Pegasus.Core.Reports.ReportNameGroup.AuditOnly => AuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionAndAuditInspection => InspectionAndAuditInspectionReportName,
+                Pegasus.Core.Reports.ReportNameGroup.InspectionAndAuditAudit => InspectionAndAuditAuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.AuditWithSecondAudit => AuditWithSecondAuditReportName,
                 Pegasus.Core.Reports.ReportNameGroup.SecondAudit => SecondAuditReportName,
                 _ => throw new ArgumentOutOfRangeException(nameof(group))
             } + rule switch

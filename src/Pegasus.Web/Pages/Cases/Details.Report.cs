@@ -200,7 +200,8 @@ public sealed partial class DetailsModel
             // The Principal's own name for this report, when it sets one.
             DeliveryRecipientSuggestions?.ReportNames ?? PrincipalReportNames.None,
             DeliveryRecipientSuggestions?.CaseType,
-            generation.WorkKind)
+            generation.WorkKind,
+            DeliveryRecipientSuggestions?.HasAuditWork ?? false)
         : CaseReportDeliveryNaming.ReportName(
             Case?.Summary.Reference ?? "—",
             Case?.Summary.Registration,
@@ -235,7 +236,8 @@ public sealed partial class DetailsModel
             OtherReportSendHistory.SentCount,
             DeliveryRecipientSuggestions?.ReportNames ?? PrincipalReportNames.None,
             DeliveryRecipientSuggestions?.CaseType,
-            other.WorkKind) + CaseReportDeliveryNaming.Extension
+            other.WorkKind,
+            DeliveryRecipientSuggestions?.HasAuditWork ?? false) + CaseReportDeliveryNaming.Extension
         : null;
 
     /// <summary>

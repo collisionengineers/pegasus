@@ -610,6 +610,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.AuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.SecondAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.SecondAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditInspectionReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditInspectionReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.InspectionAndAuditAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.AuditWithSecondAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.AuditWithSecondAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.FeeNoteVatNumber).HasMaxLength(Pegasus.Core.Reports.AssessmentReportContract.MaximumVatNumberLength);
             entity.Property(item => item.AuditWorkflow)
                 .HasMaxLength(40)
@@ -1394,6 +1400,13 @@ internal sealed class PrincipalEntity
     // A standalone Audit's second Audit (its ap. report); null is the standard name.
     public string? SecondAuditReportNameFirst { get; set; }
     public string? SecondAuditReportNameResend { get; set; }
+    // Independent patterns for Inspection + Audit (both works) and a paired standalone Audit's first Audit.
+    public string? InspectionAndAuditInspectionReportNameFirst { get; set; }
+    public string? InspectionAndAuditInspectionReportNameResend { get; set; }
+    public string? InspectionAndAuditAuditReportNameFirst { get; set; }
+    public string? InspectionAndAuditAuditReportNameResend { get; set; }
+    public string? AuditWithSecondAuditReportNameFirst { get; set; }
+    public string? AuditWithSecondAuditReportNameResend { get; set; }
     // The VAT number its fee notes print; null is the standard number.
     public string? FeeNoteVatNumber { get; set; }
     // Whether its fee notes print the Payment Details grid of Collision

@@ -93,7 +93,13 @@ public sealed class OrganizationAdministrationPersistenceTests
             "Confirm contact-owned report settings",
             false,
             contactVersion,
-            new PrincipalReportNames(null, null, " {REG}_{CASE REF}_AUDIT ", null, SecondAuditResend: " {REG}_{CASE REF}_SECOND. "),
+            new PrincipalReportNames(
+                null, null,
+                " {REG}_{CASE REF}_AUDIT ", null,
+                SecondAuditResend: " {REG}_{CASE REF}_SECOND. ",
+                InspectionAndAuditInspectionFirst: " {REG}_IA_INSP ",
+                InspectionAndAuditAuditFirst: " {REG}_IA_AUDIT ",
+                AuditWithSecondAuditFirst: " {REG}_PAIRED_AUDIT "),
             " GB 123 4567 89 ",
             AuditWorkflowKind.GarageAuthorisationAndInvoice,
             PrincipalInvoiceKind.UlaInvoice,
@@ -108,15 +114,35 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.False(updated.ReportImages);
         // The report names are saved with them, trimmed.
         Assert.Equal(
-            new PrincipalReportNames(null, null, "{REG}_{CASE REF}_AUDIT", null, SecondAuditResend: "{REG}_{CASE REF}_SECOND."),
+            new PrincipalReportNames(
+                null, null,
+                "{REG}_{CASE REF}_AUDIT", null,
+                SecondAuditResend: "{REG}_{CASE REF}_SECOND.",
+                InspectionAndAuditInspectionFirst: "{REG}_IA_INSP",
+                InspectionAndAuditAuditFirst: "{REG}_IA_AUDIT",
+                AuditWithSecondAuditFirst: "{REG}_PAIRED_AUDIT"),
             updated.ReportNames);
         Assert.Equal("{REG}_{CASE REF}_AUDIT", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT AuditReportNameFirst FROM Principals WHERE Id = '{principal.Id:D}';"));
-        // The second Audit's names are saved beside them (#2567).
-        Assert.Equal("{REG}_{CASE REF}_SECOND.", await (await factory.DatabaseAsync).ScalarAsync<string>(
-            $"SELECT SecondAuditReportNameResend FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // The independent names are saved beside them (#2567, #2630).
+        Assert.Equal("{REG}_{CASE REF}_SECOND.|{REG}_IA_INSP|{REG}_IA_AUDIT|{REG}_PAIRED_AUDIT", await (await factory.DatabaseAsync).ScalarAsync<string>(
+            $"SELECT SecondAuditReportNameResend + '|' + InspectionAndAuditInspectionReportNameFirst + '|' + InspectionAndAuditAuditReportNameFirst + '|' + AuditWithSecondAuditReportNameFirst FROM Principals WHERE Id = '{principal.Id:D}';"));
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT CASE WHEN SecondAuditReportNameFirst IS NULL THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // Replay returns the same updated names without bumping Version again.
+        var replayed = await update.ExecuteAsync(
+            Request(principal.Version, principal.ContactVersion, "principal:report-settings:direct"), default);
+        Assert.Equal(updated, replayed);
+        // Changing one independent group leaves the other twelve intact.
+        var editedOne = await update.ExecuteAsync(
+            Request(updated.Version, principal.ContactVersion, "principal:report-settings:one-group") with
+            {
+                ReportNames = updated.ReportNames with { AuditWithSecondAuditResend = "{REG}_PAIRED." }
+            },
+            default);
+        Assert.Equal("{REG}_PAIRED.", editedOne.ReportNames.AuditWithSecondAuditResend);
+        Assert.Equal("{REG}_IA_INSP", editedOne.ReportNames.InspectionAndAuditInspectionFirst);
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", editedOne.ReportNames.AuditFirst);
         Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
             $"SELECT ReportImages FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The fee note VAT number is saved with them, trimmed and as typed.
@@ -457,6 +483,8 @@ public sealed class OrganizationAdministrationPersistenceTests
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(item => item.DefaultFee, 210.00m)
                 .SetProperty(item => item.InspectionReportNameFirst, "{REG} Initial")
+                .SetProperty(item => item.InspectionAndAuditInspectionReportNameFirst, "{REG}_IA_INSP")
+                .SetProperty(item => item.AuditWithSecondAuditReportNameResend, "{REG}_PAIRED.")
                 .SetProperty(item => item.FeeNoteVatNumber, "GB 123 4567 89")
                 .SetProperty(item => item.FeeNoteBankDetails, false)
                 .SetProperty(item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode)
@@ -551,6 +579,8 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.True(successorRow.ReportAddresseeFeeFao);
         // A successor code is named as its predecessor was.
         Assert.Equal("{REG} Initial", persistedSuccessor.ReportNames.InspectionFirst);
+        Assert.Equal("{REG}_IA_INSP", persistedSuccessor.ReportNames.InspectionAndAuditInspectionFirst);
+        Assert.Equal("{REG}_PAIRED.", persistedSuccessor.ReportNames.AuditWithSecondAuditResend);
         // And prints the fee note VAT number its predecessor did.
         Assert.Equal("GB 123 4567 89", persistedSuccessor.FeeNoteVatNumber);
         // And leaves its fee notes' bank details off as its predecessor did.

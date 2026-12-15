@@ -190,6 +190,12 @@ public sealed class EditModel(
     [BindProperty] public string? AuditReportNameInitial { get; set; }
     [BindProperty] public string? SecondAuditReportNameFirst { get; set; }
     [BindProperty] public string? SecondAuditReportNameResend { get; set; }
+    [BindProperty] public string? InspectionAndAuditInspectionReportNameFirst { get; set; }
+    [BindProperty] public string? InspectionAndAuditInspectionReportNameResend { get; set; }
+    [BindProperty] public string? InspectionAndAuditAuditReportNameFirst { get; set; }
+    [BindProperty] public string? InspectionAndAuditAuditReportNameResend { get; set; }
+    [BindProperty] public string? AuditWithSecondAuditReportNameFirst { get; set; }
+    [BindProperty] public string? AuditWithSecondAuditReportNameResend { get; set; }
     [BindProperty] public string? ReportSettingsOperationKey { get; set; } = NewOperationKey();
     [BindProperty] public string? SalvageMatrixOperationKey { get; set; } = NewOperationKey();
     // The salvage matrix rows as shown: the stored bands, or what was typed
@@ -519,6 +525,12 @@ public sealed class EditModel(
             nameof(AuditReportNameInitial),
             nameof(SecondAuditReportNameFirst),
             nameof(SecondAuditReportNameResend),
+            nameof(InspectionAndAuditInspectionReportNameFirst),
+            nameof(InspectionAndAuditInspectionReportNameResend),
+            nameof(InspectionAndAuditAuditReportNameFirst),
+            nameof(InspectionAndAuditAuditReportNameResend),
+            nameof(AuditWithSecondAuditReportNameFirst),
+            nameof(AuditWithSecondAuditReportNameResend),
             nameof(PrincipalExpectedVersion),
             nameof(ExpectedVersion),
             nameof(ReportSettingsOperationKey));
@@ -541,7 +553,13 @@ public sealed class EditModel(
                         AuditReportNameResend,
                         AuditReportNameInitial,
                         SecondAuditReportNameFirst,
-                        SecondAuditReportNameResend),
+                        SecondAuditReportNameResend,
+                        InspectionAndAuditInspectionReportNameFirst,
+                        InspectionAndAuditInspectionReportNameResend,
+                        InspectionAndAuditAuditReportNameFirst,
+                        InspectionAndAuditAuditReportNameResend,
+                        AuditWithSecondAuditReportNameFirst,
+                        AuditWithSecondAuditReportNameResend),
                     FeeNoteVatNumber,
                     AuditWorkflow,
                     PrincipalInvoice,
@@ -556,11 +574,25 @@ public sealed class EditModel(
             catch (ArgumentException) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted); }
             catch (StaffAuthorizationException) { return Forbid(); }
         }
-        var typed = (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
+        var typed = (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails);
+        var typedNames = (
+            InspectionReportNameFirst, InspectionReportNameResend,
+            AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial,
+            SecondAuditReportNameFirst, SecondAuditReportNameResend,
+            InspectionAndAuditInspectionReportNameFirst, InspectionAndAuditInspectionReportNameResend,
+            InspectionAndAuditAuditReportNameFirst, InspectionAndAuditAuditReportNameResend,
+            AuditWithSecondAuditReportNameFirst, AuditWithSecondAuditReportNameResend);
         var typedInvoice = (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms);
         await PopulateAsync(actor, cancellationToken);
         // What was typed stays.
-        (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
+        (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails) = typed;
+        (
+            InspectionReportNameFirst, InspectionReportNameResend,
+            AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial,
+            SecondAuditReportNameFirst, SecondAuditReportNameResend,
+            InspectionAndAuditInspectionReportNameFirst, InspectionAndAuditInspectionReportNameResend,
+            InspectionAndAuditAuditReportNameFirst, InspectionAndAuditAuditReportNameResend,
+            AuditWithSecondAuditReportNameFirst, AuditWithSecondAuditReportNameResend) = typedNames;
         (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms) = typedInvoice;
         return Page();
     }
@@ -977,6 +1009,12 @@ public sealed class EditModel(
         AuditReportNameInitial = Principal.ReportNames.AuditInitial;
         SecondAuditReportNameFirst = Principal.ReportNames.SecondAuditFirst;
         SecondAuditReportNameResend = Principal.ReportNames.SecondAuditResend;
+        InspectionAndAuditInspectionReportNameFirst = Principal.ReportNames.InspectionAndAuditInspectionFirst;
+        InspectionAndAuditInspectionReportNameResend = Principal.ReportNames.InspectionAndAuditInspectionResend;
+        InspectionAndAuditAuditReportNameFirst = Principal.ReportNames.InspectionAndAuditAuditFirst;
+        InspectionAndAuditAuditReportNameResend = Principal.ReportNames.InspectionAndAuditAuditResend;
+        AuditWithSecondAuditReportNameFirst = Principal.ReportNames.AuditWithSecondAuditFirst;
+        AuditWithSecondAuditReportNameResend = Principal.ReportNames.AuditWithSecondAuditResend;
         CredentialVersion = Credential?.Version ?? 0;
         ReportSendingRules = Principal.ReportSending;
         SalvageRows = (Principal.SalvageMatrix?.Bands ?? [])
