@@ -234,7 +234,7 @@ internal sealed class CaseEditMcpTools(
                                 Text(claimNumber, Accepted(data.Claim.Number)),
                                 Date(incidentDate, nameof(incidentDate), Accepted(data.Accident.IncidentDate)),
                                 Text(accidentCircumstances, Accepted(data.Accident.Circumstances)),
-                                Text(vatStatus, Accepted(data.Instruction.VatStatus)),
+                                VatFlag(vatStatus, Accepted(data.Instruction.VatStatus)),
                                 linkedRepairer?.Address
                                     ?? Text(repairerAddress, Accepted(data.Inspection.RepairerAddress)),
                                 claimSource,
@@ -485,6 +485,19 @@ internal sealed class CaseEditMcpTools(
 
     private static string? Accepted(CaseField<string>? field) =>
         (field?.Confirmed ?? field?.Fact)?.Value;
+
+    private static bool? Accepted(CaseField<bool>? field) =>
+        (field?.Confirmed ?? field?.Fact)?.Value;
+
+    private static bool? VatFlag(string? submitted, bool? current)
+    {
+        if (submitted is null) return current;
+        if (string.IsNullOrWhiteSpace(submitted)) return null;
+        if (ClaimantVatPolicy.TryParseFlag(submitted, out var flag)) return flag;
+        if (string.Equals(submitted.Trim(), "Yes", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(submitted.Trim(), "No", StringComparison.OrdinalIgnoreCase)) return false;
+        throw new McpException("The value is invalid.");
+    }
 
     private static long? Accepted(CaseField<long>? field) =>
         (field?.Confirmed ?? field?.Fact)?.Value;

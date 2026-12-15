@@ -80,7 +80,7 @@ internal sealed record CaseGetDetailsToolItem(
     string? ClaimNumber,
     DateOnly? IncidentDate,
     string? AccidentCircumstances,
-    string? VatStatus,
+    bool? VatStatus,
     Guid? ClaimSourceId,
     string? ClaimSourceContactName,
     string? ClaimSourceContactTelephone,

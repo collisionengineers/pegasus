@@ -419,7 +419,7 @@ are read from the Current repair spec ([estimates](estimates.md)).
 - The report prints the outcome, roadworthiness and unroadworthy reason; on
   a Total loss the category and salvage value; on a Contract repair the
   agreed contract sum; and a storage per day or recovery charge above zero as
-  a sentence in Engineer's Comments. Claimant VAT registered is recorded and
+  a sentence in Engineer's Comments. Claimant VAT registered is set on Claim and
   not printed ([reports-and-sending](reports-and-sending.md)).
 - The claimant's VAT position also decides whether commercial VAT applies in
   the calculation.

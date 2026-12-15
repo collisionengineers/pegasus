@@ -1276,7 +1276,7 @@ internal static partial class CaseWebTestSupport
                 new(Confirmed("CLM-42")),
                 VehicleFields(),
                 new(Empty<DateOnly>(), Confirmed("Rear impact")),
-                new(CaseDataPolicy.ReceivedDate(_now.AddDays(-2), _now.AddDays(-2)), Confirmed("Standard")),
+                new(CaseDataPolicy.ReceivedDate(_now.AddDays(-2), _now.AddDays(-2)), Empty<bool>()),
                 new(
                     Empty<DateOnly>(),
                     Empty<DateOnly>(),

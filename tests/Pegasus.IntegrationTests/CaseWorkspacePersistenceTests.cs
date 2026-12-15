@@ -1082,7 +1082,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 [AssessmentVocabulary.Outcome] = "repairable",
-                [AssessmentVocabulary.SettlementClaimantVatRegistered] = "false",
             }),
             Report = new(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
@@ -1108,7 +1107,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(1, await WorkflowEventCountAsync(harness, "case_workspace_saved"));
         // One workspace event and one report-invalidation event, not one save per section.
         Assert.Equal(historyBefore + 2, await harness.HistoryCountAsync());
-        Assert.Equal("false", saved.Assessment.Field(AssessmentVocabulary.SettlementClaimantVatRegistered)?.Value);
         Assert.Equal("Assessment report", saved.Assessment.Field(AssessmentVocabulary.FeeDescriptionLines)?.Value);
         Assert.Equal("120.00", saved.Assessment.Field(AssessmentVocabulary.AgreedFee)?.Value);
         Assert.Equal("2031-05-20", saved.Assessment.Field(AssessmentVocabulary.ReportDate)?.Value);
@@ -1151,7 +1149,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkspaceStore.SaveAsync(
                 Request(harness, initial.Version + 5, lease.Token, "workspace-stale") with
                 {
-                    Overview = Overview("Never written"),
+                    Overview = Overview("Never written") with { VatStatus = false },
                     Damage = new([new DamageDisc(0.5, 0.1, 0.12)], null)
                 },
                 CancellationToken.None));
@@ -1196,7 +1194,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
         var lease = await harness.AcquireLeaseAsync(initial.Version, actor, "lease-preserve-provenance");
-        var overview = Overview(initial.Claimant.Name.Fact.Value) with { VatStatus = "Not VAT registered" };
+        var overview = Overview(initial.Claimant.Name.Fact.Value) with { VatStatus = false };
         var saved = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-preserve-provenance", actor) with
             {
@@ -1210,7 +1208,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(initial.Claimant.Address.Suggestion, saved.Data.Claimant.Address.Suggestion);
         Assert.Null(saved.Data.Claimant.Address.Confirmed);
         Assert.Equal(initial.Inspection.Address.Confirmed, saved.Data.Inspection.Address.Confirmed);
-        Assert.Equal("Not VAT registered", saved.Data.Instruction.VatStatus.Confirmed?.Value);
+        Assert.False(saved.Data.Instruction.VatStatus.Confirmed?.Value);
         Assert.Equal(actor.SubjectId, saved.Data.Instruction.VatStatus.Confirmed?.ConfirmedByActor);
 
         var correctionLease = await harness.AcquireLeaseAsync(saved.Version, actor, "lease-genuine-correction");
@@ -1738,7 +1736,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             harness.WorkspaceStore.SaveAsync(
                 Request(harness, initial.Version, lease.Token, "workspace-partial", engineer) with
                 {
-                    Overview = Overview("Never written"),
+                    Overview = Overview("Never written") with { VatStatus = false },
                     Vehicle = new(
                         null,
                         null,
@@ -1748,10 +1746,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                         {
                             [AssessmentVocabulary.VehicleCondition] = "poor"
                         }),
-                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
-                    {
-                        [AssessmentVocabulary.SettlementClaimantVatRegistered] = "false"
-                    }),
                     Report = new(new Dictionary<string, string?>(StringComparer.Ordinal)
                     {
                         [AssessmentVocabulary.FeeDescriptionLines] = "Never written",
@@ -2927,10 +2921,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await harness.WorkspaceStore.SaveAsync(
             Request(harness, first.Version, again.Token, "preview-save-2", engineer) with
             {
-                Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
-                {
-                    [AssessmentVocabulary.SettlementClaimantVatRegistered] = "true",
-                }),
+                Overview = Overview(initial.Claimant.Name.Current!.Value) with { VatStatus = true },
                 Valuation = new(
                     [GuideCard(ValuationSource.Glasses, april, 13_000m)],
                     selection,

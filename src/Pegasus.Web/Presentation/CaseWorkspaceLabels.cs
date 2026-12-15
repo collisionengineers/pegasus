@@ -156,7 +156,7 @@ public static class CaseWorkspaceLabels
         public const string ContactEmail = "Contact e-mail";
         public const string ContactPhone = "Contact phone";
         public const string Address = "Address";
-        public const string VatStatus = "Claimant VAT status";
+        public const string VatStatus = "Claimant VAT registered";
         public const string InHire = "In hire";
         public const string InHireYes = "Yes";
         public const string InHireNo = "No";
@@ -195,7 +195,6 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.SalvageValue] = "Salvage value",
             [AssessmentVocabulary.LegalStatus] = "Roadworthiness",
             [AssessmentVocabulary.UnroadworthyReason] = "Unroadworthy reason",
-            [AssessmentVocabulary.SettlementClaimantVatRegistered] = "Claimant VAT registered",
             [AssessmentVocabulary.SettlementContractSum] = "Agreed contract sum",
         };
 
@@ -314,7 +313,6 @@ public static class CaseWorkspaceLabels
             // Trade come from Valuation's chosen guide card.
             var shownElsewhere = field switch
             {
-                AssessmentVocabulary.SettlementClaimantVatRegistered => "claim",
                 AssessmentVocabulary.ValueRetail
                     or AssessmentVocabulary.ValueTrade => "valuation",
                 _ => null

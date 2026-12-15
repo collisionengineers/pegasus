@@ -117,7 +117,6 @@ public static class AssessmentVocabulary
     public const string EngineerSignature = "engineer.signature";
     public const string AgreedFee = "fee.agreed_fee";
     public const string FeeDescriptionLines = "fee.description_lines";
-    public const string SettlementClaimantVatRegistered = "settlement.claimant_vat_registered";
     public const string SettlementStoragePerDay = "settlement.storage_per_day";
     /// <summary>The agreed contract repair sum (v28 P35): the Engineer's figure the report prints as the cap.</summary>
     public const string SettlementContractSum = "settlement.contract_sum";
@@ -258,7 +257,6 @@ public static class AssessmentVocabulary
         new(ReportIncludeStatementOfTruth, AssessmentFieldType.Flag, 5),
         new(ReportIncludeDesktopAssessment, AssessmentFieldType.Flag, 5),
         new(ReportDate, AssessmentFieldType.Date, 10),
-        new(SettlementClaimantVatRegistered, AssessmentFieldType.Flag, 5),
         new(SettlementStoragePerDay, AssessmentFieldType.Money, 20),
         new(SettlementContractSum, AssessmentFieldType.Money, 20),
         // An Audit's original report (v28 P51): who wrote it, when, and what it found.

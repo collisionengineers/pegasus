@@ -4205,7 +4205,7 @@
 (function () {
     'use strict';
 
-    var VAT_FIELD = 'assessmentFields[settlement.claimant_vat_registered]';
+    var VAT_FIELD = 'vatStatus';
 
     // What the Engineer set on the calculator that the Save records nowhere:
     // an Other row ticked and still short of its name or its amount,

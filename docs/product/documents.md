@@ -817,7 +817,7 @@ The JSON is deterministic UTF-8 with these keys in this order:
 8. `Inspection Date` (the export date when blank, as a named system default)
 9. `Inspection Address`
 10. `Accident Circumstances`
-11. `VAT Status`
+11. `VAT Status` (Yes, No or empty)
 12. `Mileage`
 13. `Mileage Unit`
 

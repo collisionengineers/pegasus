@@ -101,7 +101,7 @@ public sealed class CaseRecordFieldsWebTests
         Assert.Matches("<option value=\"true\" selected=\"selected\">Yes</option>", select);
         Assert.Contains("<option value=\"\">Not told</option>", select, StringComparison.Ordinal);
         Assert.Contains("<option value=\"false\">No</option>", select, StringComparison.Ordinal);
-        var vatName = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered);
+        const string vatName = "vatStatus";
         Assert.InRange(claim.IndexOf("id=\"f-in-hire\"", StringComparison.Ordinal), claim.IndexOf($"name=\"{vatName}\"", StringComparison.Ordinal), claim.Length);
 
         using var response = await SaveAsync(workspace, ("inHire", "false"));

@@ -287,7 +287,6 @@ public static class CaseDataPolicy
             VehicleYear = Text(data.VehicleYear, 10, nameof(data.VehicleYear)),
             VehicleMileageUnit = mileageUnit,
             AccidentCircumstances = Paragraphs(data.AccidentCircumstances, CaseDataLimits.AccidentCircumstances, nameof(data.AccidentCircumstances)),
-            VatStatus = Text(data.VatStatus, CaseDataLimits.VatStatus, nameof(data.VatStatus)),
             InspectionAddress = Text(data.InspectionAddress, CaseDataLimits.Address, nameof(data.InspectionAddress)),
             StorageLocation = Text(data.StorageLocation, 1000, nameof(data.StorageLocation)),
             RepairerAddress = Paragraphs(data.RepairerAddress, 1000, nameof(data.RepairerAddress)),

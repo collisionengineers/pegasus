@@ -1245,7 +1245,6 @@ public sealed class AssessmentReportProjectionTests
             Field(AssessmentVocabulary.EngineerSignature, "andy_patterson"),
             Field(AssessmentVocabulary.AgreedFee, "120.00"),
             Field(AssessmentVocabulary.FeeDescriptionLines, "Engineering assessment"),
-            Field(AssessmentVocabulary.SettlementClaimantVatRegistered, "true"),
             Field(AssessmentVocabulary.SettlementStoragePerDay, "20.00"),
             Field(AssessmentVocabulary.CostRecoveryCharge, "80.00"),
         };

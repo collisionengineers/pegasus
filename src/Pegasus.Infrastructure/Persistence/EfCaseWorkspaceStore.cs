@@ -459,7 +459,7 @@ public sealed class EfCaseWorkspaceStore(
                 guideEntries?.Written ?? [],
                 postedGuide,
                 string.Equals(
-                    afterAssessment.GetValueOrDefault(AssessmentVocabulary.SettlementClaimantVatRegistered),
+                    CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VatStatus),
                     "true",
                     StringComparison.Ordinal),
                 afterAssessment.GetValueOrDefault(AssessmentVocabulary.ValueEngineer),

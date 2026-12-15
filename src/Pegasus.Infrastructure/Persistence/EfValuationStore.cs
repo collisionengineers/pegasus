@@ -281,16 +281,14 @@ public sealed class EfValuationStore(
             workId,
             guideValuationId,
             cancellationToken);
-        var claimantVatField = await context.CaseAssessmentFields.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.WorkId == workId
-                    && item.FieldPath == AssessmentVocabulary.SettlementClaimantVatRegistered,
-                cancellationToken);
+        var claimantVatFields = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == workId && item.FieldName == CaseDataFieldNames.VatStatus)
+            .ToListAsync(cancellationToken);
         return await ReadBasisAsync(
             context,
             workId,
             guide,
-            string.Equals(claimantVatField?.Value, "true", StringComparison.Ordinal),
+            string.Equals(CaseDataFieldValues.Accepted(claimantVatFields, CaseDataFieldNames.VatStatus), "true", StringComparison.Ordinal),
             cancellationToken);
     }
 
@@ -306,18 +304,16 @@ public sealed class EfValuationStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
-        var claimantVatField = await context.CaseAssessmentFields.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.WorkId == workId
-                    && item.FieldPath == AssessmentVocabulary.SettlementClaimantVatRegistered,
-                cancellationToken);
+        var claimantVatFields = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == workId && item.FieldName == CaseDataFieldNames.VatStatus)
+            .ToListAsync(cancellationToken);
         return await ReadBasisAsync(
             context,
             workId,
             Guid.Empty,
             DateTimeOffset.MinValue,
             0m,
-            string.Equals(claimantVatField?.Value, "true", StringComparison.Ordinal),
+            string.Equals(CaseDataFieldValues.Accepted(claimantVatFields, CaseDataFieldNames.VatStatus), "true", StringComparison.Ordinal),
             cancellationToken);
     }
 

@@ -259,11 +259,11 @@ public sealed class AssessmentPolicyTests
     public void FlagsAcceptOnlyTrueOrFalse()
     {
         var normalized = AssessmentPolicy.ValidateAndNormalize(
-            Request(new() { [AssessmentVocabulary.SettlementClaimantVatRegistered] = "TRUE" }));
-        Assert.Equal("true", normalized.Fields[AssessmentVocabulary.SettlementClaimantVatRegistered]);
+            Request(new() { [AssessmentVocabulary.ReportDiscloseGuideSource] = "TRUE" }));
+        Assert.Equal("true", normalized.Fields[AssessmentVocabulary.ReportDiscloseGuideSource]);
         Assert.Throws<ArgumentException>(() =>
             AssessmentPolicy.ValidateAndNormalize(
-                Request(new() { [AssessmentVocabulary.SettlementClaimantVatRegistered] = "yes" })));
+                Request(new() { [AssessmentVocabulary.ReportDiscloseGuideSource] = "yes" })));
     }
 
     [Fact]
@@ -1025,7 +1025,6 @@ public sealed class AssessmentPolicyTests
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false", false)]
     [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "true", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "false", false)]
-    [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered, "false", false)]
     public void OnlyWhatAnUntouchedControlPostsIsUnchosen(string path, string value, bool unchosen)
     {
         Assert.Equal(unchosen, AssessmentPolicy.IsUnchosen(path, value));

@@ -351,9 +351,10 @@ report's own, a Held Case included; otherwise the first that applies:
 
 ### Claim
 
-The Claimant: name, contact, address and Claimant VAT status (the
-instruction's words, not the repairer's), with the Engineer's decision on the
-claimant's VAT registration beside them, and **In hire**: whether the
+The Claimant: name, contact, address and **Claimant VAT registered** (—, Yes
+or No). Anyone who can edit the Claim can set it. An instruction's recognised
+VAT wording fills the choice; unrecognised e-mailed wording leaves it empty.
+The same choice supplies the Valuation calculation. **In hire** records whether the
 claimant's vehicle is in hire. Staff set it with the other Case facts (Not
 told, Yes or No); it carries no source tag, a Case never set reads Not told,
 and it is read-only wherever Case facts are. Sending rules read it

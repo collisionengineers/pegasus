@@ -178,10 +178,7 @@ public sealed partial class DetailsModel
 
     /// <summary>Whether the claimant is VAT registered, which means there was never a commercial addition to make.</summary>
     public bool ClaimantVatRegistered =>
-        string.Equals(
-            Assessment?.Field(AssessmentVocabulary.SettlementClaimantVatRegistered)?.Value,
-            "true",
-            StringComparison.OrdinalIgnoreCase);
+        Accepted(Case?.Data?.Instruction.VatStatus)?.Value == true;
 
     /// <summary>
     /// The Prior total loss percentage the calculator opens on while editing: the
@@ -640,7 +637,7 @@ public sealed partial class DetailsModel
         Guid id,
         ValuationSelectionForm selection,
         string? basisRetail,
-        [FromForm(Name = "assessmentFields")] Dictionary<string, string?>? assessmentFields,
+        string? vatStatus,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actor))
@@ -676,9 +673,8 @@ public sealed partial class DetailsModel
             {
                 retail = 0m;
             }
-            bool? claimantVat = assessmentFields is not null
-                && assessmentFields.TryGetValue(AssessmentVocabulary.SettlementClaimantVatRegistered, out var vat)
-                ? string.Equals(vat, "true", StringComparison.Ordinal)
+            bool? claimantVat = Request.Form.ContainsKey(nameof(vatStatus))
+                ? string.Equals(vatStatus, "true", StringComparison.Ordinal)
                 : null;
             var preview = await previewValuation.ExecuteAsync(
                 new(id, actor, selection.ToSelection())

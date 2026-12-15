@@ -998,7 +998,7 @@ public sealed partial class CaseValuationSectionWebTests
                 ("selection.GuideValuationId", glasses.ValuationId.ToString("D")),
                 ("selection.CommercialVat", "true"),
                 ("basisRetail", "13000.00"),
-                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered), "true")));
+                ("vatStatus", "true")));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var asked = Assert.Single(preview.Requests);
