@@ -718,8 +718,10 @@ from the contact of the chats its messages stand linked from.
   messages within fifteen minutes before or after any of the burst's
   photographs, and the messages naming them, to
   offer a plate-first prefill for **Register images**: a prefill only, since
-  a registration named in neighbouring messages never registers a burst or
-  links a message by itself, and staff confirm it. The table follows the
+  a registration named in neighbouring messages never links a message by
+  itself, and staff confirm it. (A registration the sender typed for an
+  automatic burst does identify the burst's vehicle: see
+  [image-intake](image-intake.md#whatsapp-bursts).) The table follows the
   page of messages on screen. Without script it lists all the messages
   naming a registration within the same interval. The intake tools the
   Automation reads carry the same only for a client that also holds the
