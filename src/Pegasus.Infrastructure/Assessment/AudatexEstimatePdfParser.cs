@@ -408,6 +408,13 @@ internal static class AudatexEstimatePdfParser
         private decimal? vatAmount;
         private decimal? vatPercent;
         private decimal? grandTotalGross;
+        private decimal? printedPanelMechanical;
+        private decimal? printedPaintwork;
+
+        // The block's first unreadable or repeated row. It refuses the import
+        // only when the block prints a Grand Total: a report that prints none
+        // imports as before (operator, 15 December 2026).
+        private EstimateParseRejectedException? calculationRefusal;
 
         public void Read(VisualRow row)
         {
@@ -499,8 +506,8 @@ internal static class AudatexEstimatePdfParser
             VerifySection(Section.Parts, "parts");
             var discounts = VerifyPartsFooter();
             VerifySection(Section.Extras, "specialist charges");
-            var additionalLines = AdditionalCostLines();
             VerifyGrandTotal();
+            var additionalLines = AdditionalCostLines();
             PlaceMaterials();
             sections[Section.Labour].RatePerHour ??= DerivedRate(Section.Labour, panelMechanical);
             sections[Section.Paint].RatePerHour ??= DerivedRate(Section.Paint, paintwork);
@@ -527,7 +534,9 @@ internal static class AudatexEstimatePdfParser
                     PanelWorkUnits: InHours(Section.Labour, sections[Section.Labour].PrintedTotal),
                     PaintWorkUnits: InHours(Section.Paint, sections[Section.Paint].PrintedTotal),
                     Materials: paintMaterials,
-                    Specialist: totalAdditionalCosts ?? sections[Section.Extras].PrintedTotal,
+                    Specialist: grandTotalNet is null
+                        ? sections[Section.Extras].PrintedTotal
+                        : totalAdditionalCosts ?? sections[Section.Extras].PrintedTotal,
                     Net: grandTotalNet,
                     Vat: grandTotalNet is null ? null : vatAmount,
                     Gross: grandTotalNet is null ? null : grandTotalGross),
@@ -723,11 +732,13 @@ internal static class AudatexEstimatePdfParser
                     && ParseAmount(row.Words[0].Text) is not null)
                 {
                     var amount = row.Words[0];
-                    ReadCalculationRow(label with
-                    {
-                        Words = [.. label.Words, amount],
-                        JoinedText = $"{label.JoinedText} {amount.Text}",
-                    });
+                    ReadCalculationRow(
+                        label with
+                        {
+                            Words = [.. label.Words, amount],
+                            JoinedText = $"{label.JoinedText} {amount.Text}",
+                        },
+                        joinedBelow: true);
                     return;
                 }
                 ReadCalculationRow(label);
@@ -753,8 +764,15 @@ internal static class AudatexEstimatePdfParser
             }
         }
 
-        /// <summary>One Calculation row, with its amount as its last word where it has one.</summary>
-        private void ReadCalculationRow(VisualRow row)
+        /// <summary>
+        /// One Calculation row, with its amount as its last word where it has
+        /// one. Only "Grand Total Excl VAT" refuses here; every other row the
+        /// reconciliation reads keeps its first refusal for
+        /// <see cref="VerifyGrandTotal"/>. <paramref name="joinedBelow"/> is a
+        /// full report's indented row joined to the amount printed below it,
+        /// which is read for the reconciliation only.
+        /// </summary>
+        private void ReadCalculationRow(VisualRow row, bool joinedBelow = false)
         {
             var text = row.JoinedText;
             // The list's rows print indented under its heading; a row at the
@@ -767,7 +785,7 @@ internal static class AudatexEstimatePdfParser
             {
                 if (sawAdditionalCostsHeading)
                 {
-                    throw MoreThanOneFooterRow("Additional Costs");
+                    Refuse(MoreThanOneFooterRow("Additional Costs"));
                 }
                 sawAdditionalCostsHeading = true;
                 inAdditionalCosts = true;
@@ -779,7 +797,7 @@ internal static class AudatexEstimatePdfParser
             else if (text.StartsWith("Total Additional Costs", StringComparison.Ordinal))
             {
                 inAdditionalCosts = false;
-                totalAdditionalCosts = Once(totalAdditionalCosts, row, "Total Additional Costs");
+                Keep(ref totalAdditionalCosts, row, "Total Additional Costs");
             }
             else if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal)
                 || text.StartsWith("Paint Material Costs", StringComparison.Ordinal))
@@ -789,36 +807,38 @@ internal static class AudatexEstimatePdfParser
             else if (text.StartsWith("Total Paint/Material", StringComparison.Ordinal))
             {
                 // A standard full report's own row for the MATERIAL COST total.
-                calculationPaintMaterial = Once(calculationPaintMaterial, row, "Total Paint/Material");
+                Keep(ref calculationPaintMaterial, row, "Total Paint/Material");
             }
             else if (text.StartsWith("Total Panel/Mechanical", StringComparison.Ordinal))
             {
-                // An unreadable amount is no rate, never a refusal.
-                panelMechanical ??= ParseAmount(row.Words[^1].Text);
+                Keep(ref printedPanelMechanical, row, "Total Panel/Mechanical");
+                if (!joinedBelow)
+                {
+                    // The rate's money, as before: an unreadable amount is no
+                    // rate, never a refusal.
+                    panelMechanical ??= ParseAmount(row.Words[^1].Text);
+                }
             }
             else if (text.StartsWith("Total Paintwork", StringComparison.Ordinal))
             {
-                paintwork ??= ParseAmount(row.Words[^1].Text);
+                Keep(ref printedPaintwork, row, "Total Paintwork");
+                if (!joinedBelow)
+                {
+                    paintwork ??= ParseAmount(row.Words[^1].Text);
+                }
             }
             else if (text.StartsWith("Total Labour", StringComparison.Ordinal))
             {
-                calculationLabour = Once(calculationLabour, row, "Total Labour");
+                Keep(ref calculationLabour, row, "Total Labour");
             }
             else if (text.StartsWith("Total Parts", StringComparison.Ordinal))
             {
-                calculationParts = Once(calculationParts, row, "Total Parts");
+                Keep(ref calculationParts, row, "Total Parts");
             }
             else if (text.StartsWith("Overall Discount", StringComparison.Ordinal))
             {
                 // Printed signed, as the parts deduction is ("-£0.00").
-                const string label = "Overall Discount";
-                if (overallDiscount is not null)
-                {
-                    throw MoreThanOneFooterRow(label);
-                }
-                var amount = row.Words[^1].Text;
-                overallDiscount = ParseAmount(amount.StartsWith('-') ? amount[1..] : amount)
-                    ?? throw UnreadableFooterRow(label);
+                Keep(ref overallDiscount, row, "Overall Discount", signed: true);
             }
             else if (text.StartsWith("Grand Total Excl VAT", StringComparison.Ordinal))
             {
@@ -826,29 +846,55 @@ internal static class AudatexEstimatePdfParser
             }
             else if (text.StartsWith("Grand Total Incl VAT", StringComparison.Ordinal))
             {
-                grandTotalGross = Once(grandTotalGross, row, "Grand Total Incl VAT");
+                Keep(ref grandTotalGross, row, "Grand Total Incl VAT");
             }
             else if (text == "VAT" || text.StartsWith("VAT ", StringComparison.Ordinal))
             {
-                vatAmount = Once(vatAmount, row, "VAT");
-                vatPercent = ReadVatPercent(row);
+                Keep(ref vatAmount, row, "VAT");
+                vatPercent ??= ReadVatPercent(row);
+            }
+        }
+
+        /// <summary>Keeps the block's first refusal.</summary>
+        private void Refuse(EstimateParseRejectedException refusal) => calculationRefusal ??= refusal;
+
+        /// <summary>
+        /// The row's last word as the target's one amount. A second such row,
+        /// or an unreadable amount, keeps a refusal and leaves the first.
+        /// </summary>
+        private void Keep(ref decimal? target, VisualRow row, string label, bool signed = false)
+        {
+            if (target is not null)
+            {
+                Refuse(MoreThanOneFooterRow(label));
+                return;
+            }
+            var amount = row.Words[^1].Text;
+            target = ParseAmount(signed && amount.StartsWith('-') ? amount[1..] : amount);
+            if (target is null)
+            {
+                Refuse(UnreadableFooterRow(label));
             }
         }
 
         /// <summary>
         /// One row of the Additional Costs list: its label, then its amount
-        /// as the row's last word. A row whose amount cannot be read refuses
-        /// the import.
+        /// as the row's last word. A row whose amount cannot be read, or a
+        /// label printed twice, keeps a refusal.
         /// </summary>
         private void CaptureAdditionalCost(VisualRow row)
         {
-            const string label = "Additional Costs";
-            if (row.Words.Count < 2)
+            if (row.Words.Count < 2 || ParseAmount(row.Words[^1].Text) is not { } amount)
             {
-                throw UnreadableFooterRow(label);
+                Refuse(UnreadableFooterRow("Additional Costs"));
+                return;
             }
-            var amount = ParseAmount(row.Words[^1].Text) ?? throw UnreadableFooterRow(label);
             var name = string.Join(' ', row.Words.Take(row.Words.Count - 1).Select(word => word.Text));
+            if (additionalCosts.Any(item => item.Label == name))
+            {
+                Refuse(MoreThanOneFooterRow(name));
+                return;
+            }
             additionalCosts.Add((name, amount));
         }
 
@@ -862,12 +908,20 @@ internal static class AudatexEstimatePdfParser
             return ParseAmount(row.Words[^1].Text) ?? throw UnreadableFooterRow(label);
         }
 
-        /// <summary>The N of a "VAT @ N %" row; none when it prints no readable percent.</summary>
-        private static decimal? ReadVatPercent(VisualRow row)
+        /// <summary>
+        /// The N of a "VAT @ N %" row; none when the row prints no "@" (the
+        /// invoice form's bare "VAT"). An "@" without a readable percent keeps
+        /// a refusal.
+        /// </summary>
+        private decimal? ReadVatPercent(VisualRow row)
         {
-            for (var index = 0; index + 1 < row.Words.Count; index++)
+            for (var index = 0; index < row.Words.Count; index++)
             {
-                if (row.Words[index].Text == "@"
+                if (row.Words[index].Text != "@")
+                {
+                    continue;
+                }
+                if (index + 1 < row.Words.Count
                     && decimal.TryParse(
                         row.Words[index + 1].Text.TrimEnd('%'),
                         NumberStyles.AllowDecimalPoint,
@@ -876,6 +930,8 @@ internal static class AudatexEstimatePdfParser
                 {
                     return percent;
                 }
+                Refuse(UnreadableFooterRow("VAT"));
+                return null;
             }
             return null;
         }
@@ -884,11 +940,16 @@ internal static class AudatexEstimatePdfParser
         /// The Additional Costs list as lines. Its "Cost of Specialist" row is
         /// the Extras total, already imported as the Extras lines, and adds no
         /// line; every other row above zero is one fixed Specialist line named
-        /// as printed (operator, 15 December 2026).
+        /// as printed (operator, 15 December 2026). A report that prints no
+        /// Grand Total imports as before, without them.
         /// </summary>
         private List<EstimateLineInput> AdditionalCostLines()
         {
             var lines = new List<EstimateLineInput>();
+            if (grandTotalNet is null)
+            {
+                return lines;
+            }
             foreach (var (label, amount) in additionalCosts)
             {
                 if (label == CostOfSpecialist || amount == 0m)
@@ -920,6 +981,8 @@ internal static class AudatexEstimatePdfParser
         /// to it from what the lines carry, as the Glass's sheet must
         /// (operator, 15 December 2026: the same refusal sentence):
         /// <list type="bullet">
+        /// <item>no row the block's totals are read from was unreadable or
+        /// printed twice;</item>
         /// <item>the Additional Costs rows add up to Total Additional Costs,
         /// and its Cost of Specialist row (none counts as zero) is Total
         /// Extras; a block with no list prints Total Extras as its
@@ -933,9 +996,11 @@ internal static class AudatexEstimatePdfParser
         /// Total Additional Costs, less an Overall Discount that is zero (no
         /// line can carry one), are Grand Total Excl VAT;</item>
         /// <item>its VAT at the printed percentage, rounded to the penny, is
-        /// the VAT row, and Excl VAT plus VAT is Grand Total Incl VAT.</item>
+        /// the VAT row, and a printed Grand Total Incl VAT is Excl VAT plus a
+        /// printed VAT.</item>
         /// </list>
-        /// A report that prints no Grand Total is not checked here.
+        /// A report that prints no Grand Total is not checked here, and its
+        /// Calculation rows change nothing it imports.
         /// </summary>
         private void VerifyGrandTotal()
         {
@@ -943,28 +1008,32 @@ internal static class AudatexEstimatePdfParser
             {
                 return;
             }
+            if (calculationRefusal is { } refusal)
+            {
+                throw refusal;
+            }
 
             var extras = sections[Section.Extras].PrintedTotal ?? 0m;
             var additional = totalAdditionalCosts ?? extras;
-            var specialistRows = additionalCosts.Where(item => item.Label == CostOfSpecialist).ToArray();
+            // At most one: a repeated label was refused above.
+            var specialist = additionalCosts.Where(item => item.Label == CostOfSpecialist).Sum(item => item.Amount);
             var partsMoney = partsTotal ?? sections[Section.Parts].PrintedTotal ?? 0m;
             var materials = paintMaterials ?? 0m;
             if (calculationLabour is not { } labour
                 || (sawAdditionalCostsHeading
                     && (totalAdditionalCosts is null
                         || additionalCosts.Sum(item => item.Amount) != additional
-                        || specialistRows.Length > 1
-                        || (specialistRows.Length == 1 ? specialistRows[0].Amount : 0m) != extras))
+                        || specialist != extras))
                 || (!sawAdditionalCostsHeading && additional != extras)
-                || (panelMechanical is { } panel && paintwork is { } paint && panel + paint != labour)
+                || (printedPanelMechanical is { } panel && printedPaintwork is { } paint && panel + paint != labour)
                 || (calculationParts is { } printedParts && printedParts != partsMoney)
                 || (calculationPaintMaterial is { } printedMaterials && printedMaterials != materials)
                 || (overallDiscount ?? 0m) != 0m
                 || labour + materials + partsMoney + additional != net
                 || (vatAmount is { } vat
-                    && ((vatPercent is { } percent
-                            && decimal.Round(net * percent / 100m, 2, MidpointRounding.AwayFromZero) != vat)
-                        || (grandTotalGross is { } gross && net + vat != gross))))
+                    && vatPercent is { } percent
+                    && decimal.Round(net * percent / 100m, 2, MidpointRounding.AwayFromZero) != vat)
+                || (grandTotalGross is { } gross && (vatAmount is not { } printedVat || net + printedVat != gross)))
             {
                 throw new EstimateParseRejectedException(PrintedTotalsDoNotReconcile);
             }

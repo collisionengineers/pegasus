@@ -276,8 +276,9 @@ estimate.
   Extras lines, and must equal `Total Extras`. Every other row above zero
   becomes one fixed Specialist line named as printed, at its printed amount,
   so the spec's Specialist figure equals `Total Additional Costs`; a row at
-  zero adds no line. A row whose amount cannot be read, or a block row printed
-  twice, refuses the import.
+  zero adds no line. A row whose amount cannot be read, an item or total
+  printed twice, or a VAT row whose "@ N %" cannot be read, refuses the
+  import.
 - When the Calculation block prints `Grand Total Excl VAT`, the document must
   add up to it from what the lines carry: the Additional Costs rows to their
   total (a block that prints no rows has `Total Additional Costs` equal to
@@ -286,10 +287,11 @@ estimate.
   report's `Total Paint/Material` to the MATERIAL COST total; Total Labour,
   the paint and material total, Total Parts and Total Additional Costs, less
   an `Overall Discount` that must be zero, to `Grand Total Excl VAT`; VAT at
-  its printed percentage to the VAT row; and Excl VAT plus VAT to
-  `Grand Total Incl VAT`. Otherwise the import is refused with "The
+  its printed percentage to the VAT row; and a printed `Grand Total Incl VAT`
+  to Excl VAT plus a printed VAT. Otherwise the import is refused with "The
   document's printed totals do not reconcile; nothing was imported." A
-  report that prints no Grand Total imports without this check. On the
+  report that prints no Grand Total imports as before: its Additional Costs
+  list adds no line, and none of these rows refuses it. On the
   invoice form, the amounts of Overall Discount, the Grand Total rows and
   VAT print just above their labels, as the Total rows' do.
 - An imported Audatex line is tagged "imported · Auda".

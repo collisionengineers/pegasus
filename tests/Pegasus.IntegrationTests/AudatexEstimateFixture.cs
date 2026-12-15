@@ -269,9 +269,18 @@ internal static class AudatexEstimateFixture
                 {
                     CalculationRow(20, "Total Additional Costs", calc.TotalAdditionalCosts);
                 }
-                CalculationRow(20, "Grand Total Excl VAT", calc.GrandTotalExclVat);
-                CalculationRow(159, "VAT @ 20 %", calc.Vat);
-                CalculationRow(20, "Grand Total Incl VAT", calc.GrandTotalInclVat);
+                if (calc.GrandTotalExclVat is not null)
+                {
+                    CalculationRow(20, "Grand Total Excl VAT", calc.GrandTotalExclVat);
+                }
+                if (calc.Vat is not null)
+                {
+                    CalculationRow(159, calc.VatLabel, calc.Vat);
+                }
+                if (calc.GrandTotalInclVat is not null)
+                {
+                    CalculationRow(20, "Grand Total Incl VAT", calc.GrandTotalInclVat);
+                }
             }
             Text(20, y, "Assessment Notes");
         }
@@ -526,16 +535,18 @@ internal static class AudatexEstimateFixture
 
 /// <summary>
 /// The totals a full report's Calculation block prints under its labour and
-/// paint money (<see cref="AudatexEstimateFixture.Build"/>).
+/// paint money (<see cref="AudatexEstimateFixture.Build"/>). A null row is
+/// not printed.
 /// </summary>
 internal sealed record AudatexCalculationRows(
     string TotalLabour,
     string TotalParts,
     IReadOnlyList<(string Label, string Amount)> AdditionalCosts,
     string? TotalAdditionalCosts,
-    string GrandTotalExclVat,
-    string Vat,
-    string GrandTotalInclVat)
+    string? GrandTotalExclVat,
+    string? Vat,
+    string? GrandTotalInclVat,
+    string VatLabel = "VAT @ 20 %")
 {
     /// <summary>
     /// The rows that add up for the default report: labour £168.00 and paint

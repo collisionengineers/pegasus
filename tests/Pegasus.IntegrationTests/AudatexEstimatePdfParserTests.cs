@@ -694,6 +694,7 @@ public sealed class AudatexEstimatePdfParserTests
     [InlineData("list-without-its-total")]
     [InlineData("grand-total-a-penny-out")]
     [InlineData("total-paint-material-is-not-the-material-cost")]
+    [InlineData("gross-without-its-vat")]
     public void ACalculationBlockThatDoesNotAddUpRefusesTheImport(string scenario)
     {
         var calculation = CalculationWithAdditionalCost();
@@ -703,6 +704,7 @@ public sealed class AudatexEstimatePdfParserTests
             "rows-miss-their-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = "£128.41" }),
             "list-without-its-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = null }),
             "grand-total-a-penny-out" => ReportWithCalculation(calculation with { GrandTotalExclVat = "£1,096.21" }),
+            "gross-without-its-vat" => ReportWithCalculation(calculation with { Vat = null, GrandTotalInclVat = "£1,000.00" }),
             _ => AudatexEstimateFixture.Build(
                 paintMaterials: "£240.55",
                 calculationPaintMaterials: ("Total Paint/Material", "£240.56", FixedRow: false),
@@ -725,6 +727,78 @@ public sealed class AudatexEstimatePdfParserTests
         Assert.Equal(
             "The estimate's Additional Costs row could not be read as an amount, so nothing was imported.",
             rejection.Message);
+    }
+
+    /// <summary>
+    /// A repeated row refuses even when the totals balance with it: two
+    /// £18.40 rows of one label beside Cost of Specialist, totalled £146.80.
+    /// </summary>
+    [Fact]
+    public void ARepeatedAdditionalCostRowRefusesTheImportEvenWhenTheTotalsBalance()
+    {
+        var bytes = ReportWithCalculation(AudatexCalculationRows.For(50.00m,
+        [
+            ("Underbody Wax External", "£18.40"),
+            ("Underbody Wax External", "£18.40"),
+            ("Cost of Specialist", "£110.00"),
+        ]));
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate prints more than one Underbody Wax External row, so nothing was imported.",
+            rejection.Message);
+    }
+
+    [Fact]
+    public void DistinctAdditionalCostRowsAtOneAmountEachBecomeALine()
+    {
+        var result = Parse(ReportWithCalculation(AudatexCalculationRows.For(50.00m,
+        [
+            ("Underbody Wax External", "£18.40"),
+            ("Cavity Wax Internal", "£18.40"),
+            ("Cost of Specialist", "£110.00"),
+        ])));
+
+        Assert.Equal(
+            ["Underbody Wax External", "Cavity Wax Internal"],
+            LinesOf(result, "additional").Select(line => line.Description ?? string.Empty));
+        Assert.Equal(146.80m, result.SourceTotals!.Specialist);
+    }
+
+    [Fact]
+    public void AVatRowWhosePercentCannotBeReadRefusesTheImport()
+    {
+        var bytes = ReportWithCalculation(CalculationWithAdditionalCost() with { VatLabel = "VAT @ TBA %" });
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate's VAT row could not be read as an amount, so nothing was imported.",
+            rejection.Message);
+    }
+
+    /// <summary>
+    /// A report that prints no Grand Total imports exactly as before
+    /// (operator, 15 December 2026), however its Additional Costs list reads:
+    /// here an unreadable row and a total that matches nothing.
+    /// </summary>
+    [Fact]
+    public void AReportWithoutAGrandTotalImportsAsBefore()
+    {
+        var before = Parse(AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£50.00", FixedRow: true)));
+        var result = Parse(ReportWithCalculation(CalculationWithAdditionalCost() with
+        {
+            AdditionalCosts = [("Underbody Wax External", "£18.40"), ("Cavity Wax Internal", "TBA")],
+            TotalAdditionalCosts = "£999.00",
+            GrandTotalExclVat = null,
+            Vat = null,
+            GrandTotalInclVat = null,
+        }));
+
+        Assert.Equal(before.Lines, result.Lines);
+        Assert.Equal(before.SourceTotals, result.SourceTotals);
+        Assert.Equal(before.LabourRate, result.LabourRate);
+        Assert.Null(result.SourceTotals!.Net);
     }
 
     /// <summary>
