@@ -417,8 +417,9 @@ Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
 already in Vehicle images (its message holds a burst key or an Image Intake
 receipt, so a second click or a retry never files a picture twice), one that
 stands linked to a Case (**File to Case** is its route) and a file not on the
-office PC. A link that was ended does not block a picture. Each message sent has one
-history entry naming the member of staff who sent it and when, as a mark has;
+office PC. A link that was ended does not block a picture. An eligible picture
+marked **No Case needed** or **Pre-Pegasus** is sent and keeps its mark. Each
+message sent has one history entry naming the member of staff who sent it and when, as a mark has;
 the Intake log's reason is the burst's own, so it does not name them.
 
 ## Reading
