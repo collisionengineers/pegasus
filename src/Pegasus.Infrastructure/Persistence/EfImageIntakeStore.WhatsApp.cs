@@ -75,9 +75,17 @@ public sealed partial class EfImageIntakeStore
                             && sibling.FirstMessageId == runMember.FirstMessageId)
                         && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == destination.CaseId
                             && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
+                // Another Case competes only if it too stands on every picture judged
+                // together: the claim's own, or for a cut run every part's.
                 && !links.Any(other => other.MessageId == destination.MessageId && other.CaseId != destination.CaseId
-                    && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
-                        && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == other.CaseId)))
+                    && ((claim.RunKey == null
+                            && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
+                                && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == other.CaseId)))
+                        || (claim.RunKey != null
+                            && !members.Any(runMember =>
+                                db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
+                                    && sibling.FirstMessageId == runMember.FirstMessageId)
+                                && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == other.CaseId)))))
                 // Do not let an archive or an edit make an ambiguous choice unique.
                 && !db.CaseWorkflows.Any(row => row.CaseId == destination.CaseId
                     && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))

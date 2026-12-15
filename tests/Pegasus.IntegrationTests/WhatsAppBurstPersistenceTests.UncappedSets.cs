@@ -359,5 +359,21 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .SetProperty(row => row.LinkedByActor, "staff-1")
             .SetProperty(row => row.LinkReason, "staff"));
         Assert.Single(await sweep.ListLinkedBurstsAsync(5, default));
+
+        // Another Case linked to the part's own pictures but not to the whole run
+        // does not compete; one linked to every picture of the run does.
+        var other = await CreateDestinationAsync(services, "EF34GHI");
+        await LinkAsync(database, other, "late-0");
+        await LinkAsync(database, other, "late-1");
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, "staff-1")
+            .SetProperty(row => row.LinkReason, "staff"));
+        Assert.Single(await sweep.ListLinkedBurstsAsync(5, default));
+
+        await LinkAsync(database, other, "late-2");
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, "staff-1")
+            .SetProperty(row => row.LinkReason, "staff"));
+        Assert.Empty(await sweep.ListLinkedBurstsAsync(5, default));
     }
 }
