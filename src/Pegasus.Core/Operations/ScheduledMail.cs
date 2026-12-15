@@ -40,6 +40,13 @@ public static class ScheduledMailReasons
     public const string Refused = "refused";
 }
 
+public static class ScheduledMailRecovery
+{
+    public static bool ProvedPreSend(StaffMailAttemptStage? stage, string? draftId, DateTimeOffset? submittedAtUtc) =>
+        submittedAtUtc is null && (stage is StaffMailAttemptStage.CreateDraft or StaffMailAttemptStage.Attach
+            || (stage is null && draftId is null));
+}
+
 public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
 {
     public static DateTimeOffset FutureMinute(string? value, DateTimeOffset now)
@@ -165,11 +172,12 @@ public sealed class DispatchScheduledMail(
             return operation.State switch
             {
                 StaffMailState.Submitted or StaffMailState.Sent => (ScheduledMailState.Accepted, null),
-                StaffMailState.Failed or StaffMailState.Cancelled => (ScheduledMailState.Review,
+                StaffMailState.Failed => (ScheduledMailState.Review,
                     expired ? ScheduledMailReasons.TimePassed :
                     operation.FailureCode?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
                         ? ScheduledMailReasons.Refused : ScheduledMailReasons.NotSent),
-                StaffMailState.Unknown when operation.AttemptStage is StaffMailAttemptStage.CreateDraft or StaffMailAttemptStage.Attach =>
+                StaffMailState.Unknown or StaffMailState.Cancelled when ScheduledMailRecovery.ProvedPreSend(
+                    operation.AttemptStage, operation.DraftImmutableId, operation.SubmittedAtUtc) =>
                     (ScheduledMailState.Review, ScheduledMailReasons.NotSent),
                 _ => (ScheduledMailState.Unknown, null)
             };
@@ -179,8 +187,8 @@ public sealed class DispatchScheduledMail(
         {
             return (ScheduledMailState.Review, expired ? ScheduledMailReasons.TimePassed : null);
         }
-        catch (StaffMailOutcomeUnknownException error) when (error.Operation.AttemptStage is
-            StaffMailAttemptStage.CreateDraft or StaffMailAttemptStage.Attach)
+        catch (StaffMailOutcomeUnknownException error) when (ScheduledMailRecovery.ProvedPreSend(
+            error.Operation.AttemptStage, error.Operation.DraftImmutableId, error.Operation.SubmittedAtUtc))
         {
             return (ScheduledMailState.Review, ScheduledMailReasons.NotSent);
         }

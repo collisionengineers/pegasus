@@ -161,6 +161,10 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Equal(ScheduledMailState.Review, held.State);
         Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
         Assert.Equal(StaffMailState.Failed, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
+        await schedules.FinishAsync(item.Id, 2, ScheduledMailState.Accepted, null, CancellationToken.None);
+        var afterStaleFinish = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Review, afterStaleFinish.State);
+        Assert.Equal(held.Version, afterStaleFinish.Version);
         await Assert.ThrowsAsync<InvalidOperationException>(() => journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => journal.TransitionAsync(actor.SubjectId, operation.Id,
             operation.Version, StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null,
@@ -203,6 +207,44 @@ public sealed class StaffMailSendPersistenceTests
         await using var db = await factory.CreateDbContextAsync();
         Assert.Equal(ScheduledMailState.Accepted,
             (await db.Set<ScheduledMailEntity>().SingleAsync(row => row.Id == item.Id)).State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreSendUnknownIsHeldWithoutRewritingTheJournal(bool draftStarted)
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.recovery.presend");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var schedules = new EfScheduledMailStore(factory);
+        var journal = new EfStaffMailSendStore(factory);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "recovery-presend");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
+        await schedules.BookAsync(item, CancellationToken.None);
+        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
+        var operation = await journal.PrepareAsync(command with { ScheduleId = item.Id, ScheduleVersion = 2 },
+            new string('A', 64), due, CancellationToken.None);
+        if (draftStarted)
+            operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+                StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
+        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Unknown, draftStarted ? StaffMailAttemptStage.CreateDraft : null,
+            null, null, null, "provider_outcome_unknown", CancellationToken.None);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Unknown)} WHERE Id = {item.Id}");
+
+        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
+        var held = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Review, held.State);
+        Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
+        Assert.Equal(StaffMailState.Unknown, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
     }
 
     [Fact]

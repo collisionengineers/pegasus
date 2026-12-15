@@ -164,10 +164,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var candidates = db.Set<ScheduledMailEntity>().AsNoTracking()
             .Where(row => (row.State == ScheduledMailState.Dispatching && row.DueUtc <= now.AddMinutes(-1)) ||
-                (row.State == ScheduledMailState.Unknown && db.Set<StaffMailSendOperationEntity>().Any(operation =>
-                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
-                    && operation.OperationKey == row.OperationKey
-                    && (operation.State == StaffMailState.Submitted || operation.State == StaffMailState.Sent))));
+                row.State == ScheduledMailState.Unknown);
         ScheduledMailCursor? cursor = null;
         while (true)
         {
@@ -193,12 +190,19 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
     private async Task SettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
         string? reasonCode, CancellationToken cancellationToken)
     {
+        for (var attempt = 0; attempt < 3; attempt++)
+            if (await TrySettleAsync(id, claimedVersion, requested, reasonCode, cancellationToken)) return;
+    }
+
+    private async Task<bool> TrySettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
+        string? reasonCode, CancellationToken cancellationToken)
+    {
         await using var probe = await factory.CreateDbContextAsync(cancellationToken);
         var identity = await probe.Set<ScheduledMailEntity>().AsNoTracking()
             .Where(row => row.Id == id && row.Version == claimedVersion &&
                 (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown))
             .Select(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).SingleOrDefaultAsync(cancellationToken);
-        if (identity is null) return;
+        if (identity is null) return true;
         var observed = await probe.Set<StaffMailSendOperationEntity>().AsNoTracking()
             .Where(row => row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
                 && row.OperationKey == identity.OperationKey)
@@ -207,7 +211,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         if (observed is not null)
         {
             try { execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(observed.Id, cancellationToken); }
-            catch (InvalidOperationException) { return; }
+            catch (InvalidOperationException) { return true; }
         }
         await using (execution)
         {
@@ -218,12 +222,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && row.Version == claimedVersion && (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown)
                 && row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
                 && row.OperationKey == identity.OperationKey, cancellationToken);
-            if (schedule is null) return;
+            if (schedule is null) return true;
             var operation = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(row =>
                 row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
                 && row.OperationKey == identity.OperationKey, cancellationToken);
             // A journal that appeared after the probe must be retried under its execution lock.
-            if (operation?.Id != observed?.Id || operation?.Version != observed?.Version) return;
+            if (operation?.Id != observed?.Id || operation?.Version != observed?.Version) return false;
 
             var state = requested;
             var reason = reasonCode;
@@ -251,8 +255,9 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 state = ScheduledMailState.Review;
                 reason ??= ScheduledMailReasons.NotSent;
             }
-            else if (operation.State is StaffMailState.Failed or StaffMailState.Cancelled ||
-                (operation.State == StaffMailState.Unknown && operation.AttemptStage is StaffMailAttemptStage.CreateDraft or StaffMailAttemptStage.Attach))
+            else if (operation.State == StaffMailState.Failed ||
+                (operation.State is StaffMailState.Unknown or StaffMailState.Cancelled &&
+                 ScheduledMailRecovery.ProvedPreSend(operation.AttemptStage, operation.DraftImmutableId, operation.SubmittedAtUtc)))
             {
                 state = ScheduledMailState.Review;
                 reason ??= operation.LastError?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
@@ -263,11 +268,13 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 state = ScheduledMailState.Unknown;
                 reason = null;
             }
+            if (schedule.State == state && schedule.ReasonCode == reason) return true;
             schedule.State = state;
             schedule.ReasonCode = reason;
             schedule.Version = checked(schedule.Version + 1);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            return true;
         }
     }
 }
