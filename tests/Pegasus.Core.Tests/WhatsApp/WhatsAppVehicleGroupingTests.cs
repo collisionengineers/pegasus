@@ -32,7 +32,7 @@ public sealed class WhatsAppVehicleGroupingTests
         var sets = WhatsAppVehicleGrouping.Split(pictures, typed, 20);
 
         Assert.Equal([11, 7, 11], sets.Select(set => set.Pictures.Count).ToArray());
-        Assert.Equal(["AB12CDE", "EF34GHI", "JK56LMN"], sets.Select(set => set.TypedRegistration).ToArray());
+        Assert.Equal(["AB12CDE", "EF34GHI", "JK56LMN"], sets.Select(set => set.TypedRegistration!).ToArray());
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public sealed class WhatsAppVehicleGroupingTests
             20);
 
         Assert.Equal([2, 2], sets.Select(set => set.Pictures.Count).ToArray());
-        Assert.Equal(["AB12CDE", "EF34GHI"], sets.Select(set => set.TypedRegistration).ToArray());
+        Assert.Equal(["AB12CDE", "EF34GHI"], sets.Select(set => set.TypedRegistration!).ToArray());
     }
 
     [Fact]
