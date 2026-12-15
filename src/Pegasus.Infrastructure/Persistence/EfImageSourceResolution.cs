@@ -24,7 +24,8 @@ internal sealed record ResolvedBurstMessage(
 /// immaterial.
 /// </summary>
 internal sealed record IntakeChatWindow(
-    Guid ChatId, IReadOnlyList<ImageIntakeChatInterval> Intervals, HashSet<Guid> Members, Guid[] DefiningMessages)
+    Guid ChatId, IReadOnlyList<ImageIntakeChatInterval> Intervals, HashSet<Guid> Members,
+    (Guid Id, DateTimeOffset Sent)[] DefiningMessages)
 {
     public bool Contains(Guid chatId, DateTimeOffset sent) =>
         chatId == ChatId && Intervals.Any(interval => sent >= interval.From && sent <= interval.Through);
@@ -227,8 +228,10 @@ internal static class EfImageSourceResolution
         // Every retained member, the anchor among them, establishes the chat
         // and one stretch of it. A pending receipt's time is already fixed by
         // its own allocation.
-        var defining = chatBurst.Select(message => message.Id).ToArray();
-        var members = defining.ToHashSet();
+        // Each is kept with the time its stretch was taken from, so a merge
+        // can tell that a reader has since corrected a photograph's time.
+        var defining = chatBurst.Select(message => (message.Id, Sent: message.TimestampUtc)).ToArray();
+        var members = defining.Select(item => item.Id).ToHashSet();
         var sent = chatBurst.Select(message => message.TimestampUtc).ToList();
         foreach (var member in pending)
         {

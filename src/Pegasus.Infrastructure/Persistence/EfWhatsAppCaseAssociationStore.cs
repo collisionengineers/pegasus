@@ -393,16 +393,20 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         PegasusDbContext context, IReadOnlyList<Guid> messageIds, MergeWindow[] windows,
         CancellationToken cancellationToken)
     {
-        var defining = windows.SelectMany(window => window.Chat.DefiningMessages).ToHashSet();
-        var messages = await WhatsAppMessageEligibility.Locked(context, [.. messageIds, .. defining])
+        var defining = windows.SelectMany(window => window.Chat.DefiningMessages).Distinct().ToArray();
+        var messages = await WhatsAppMessageEligibility.Locked(context, [.. messageIds, .. defining.Select(item => item.Id)])
             .Select(row => new LockedMessage(
                 row.Id, row.ChatId, row.TimestampUtc, row.IntakeReceiptId, row.RevokedAtUtc, row.TriageDisposition,
                 row.MessageType, row.MimeType))
             .ToArrayAsync(cancellationToken);
         // A revoke or retention pass may have removed the anchor or another
-        // photograph since discovery. Recompute the window before
-        // writing any links. Extra locked keys never expand the sweep page.
-        if (!defining.IsSubsetOf(messages.Where(row => row.RevokedAtUtc == null).Select(row => row.Id)))
+        // photograph since discovery, or a reader may have corrected the time
+        // of one (its stretch is then the wrong one). Recompute the window
+        // before writing any links. Extra locked keys never expand the sweep
+        // page.
+        var current = messages.Where(row => row.RevokedAtUtc == null)
+            .ToDictionary(row => row.Id, row => row.TimestampUtc);
+        if (defining.Any(item => !current.TryGetValue(item.Id, out var sent) || sent != item.Sent))
         {
             throw new DbUpdateConcurrencyException("The chat changed before its photographs were linked.");
         }

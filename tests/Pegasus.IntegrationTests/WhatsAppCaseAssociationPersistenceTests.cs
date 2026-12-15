@@ -445,6 +445,41 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Empty(await LinksOfAsync(database, "beyond"));
     }
 
+    [Fact]
+    public async Task ACorrectedPhotographTimeAfterDiscoveryIsRediscoveredBeforeAnyChatIsLinked()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 94, registration: "ST34 UVW");
+        await ApplyAsync(database,
+            Image("first", At, null),
+            Message("old-text", At.AddMinutes(50), "Thank you"),
+            Image("middle", At.AddHours(1), null),
+            Image("last", At.AddHours(2), null));
+        var firstId = await MessageIdAsync(database, "first");
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.GroupToken(firstId)}' WHERE ProviderMessageId IN (N'middle', N'last')");
+        var receipt = await AddReceiptAsync(database, firstId);
+        await PointMessageAtReceiptAsync(database, "first", receipt);
+        var record = await AddRecordAsync(database, receipt, null);
+        await AssociateAsync(database, receipt, caseId, active: true, staff: true);
+        // A reader corrects the middle photograph's time once discovery has
+        // finished and before the merge locks any message: the text at 50
+        // minutes was inside the old stretch and is outside every new one.
+        var reads = new MergeReads(beforeFirstLock: () => database.ExecuteAsync(
+            "UPDATE RetainedWhatsAppMessages SET TimestampUtc = DATEADD(minute, 20, TimestampUtc) WHERE ProviderMessageId = N'middle'"));
+        var store = new EfImageIntakeStore(Factory(database, reads), new FixedTimeProvider(At.AddHours(3)));
+
+        await store.MergeAsync(new(record, caseId, ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+            "merge-corrected-time", "Complete the linked record.", 1, ExpectedStaffOriginAssociationVersion: 0),
+            CancellationToken.None);
+
+        Assert.Empty(await LinksOfAsync(database, "old-text"));
+        foreach (var photograph in new List<string> { "first", "middle", "last" })
+        {
+            Assert.Equal("image_on_case", Assert.Single(await LinksOfAsync(database, photograph)).LinkReason);
+        }
+    }
+
     private static async Task MergeRecordAsync(
         LocalDbTestDatabase database, string anchor, Guid caseId, TimeProvider time)
     {
