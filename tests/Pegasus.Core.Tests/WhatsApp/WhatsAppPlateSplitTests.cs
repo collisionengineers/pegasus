@@ -90,16 +90,16 @@ public sealed class WhatsAppPlateSplitTests
             .Select(set => set.Select(id => order[id]).ToArray())];
     }
 
-    private static WhatsAppPlatedPicture[] Run(params (DateTimeOffset At, WhatsAppPlateRead Read)[] pictures) =>
+    private static WhatsAppPlatedPicture[] Run(params (DateTimeOffset At, WhatsAppStoredPlateRead Read)[] pictures) =>
         [.. pictures.Select((picture, index) => new WhatsAppPlatedPicture(
             new Guid($"00000000-0000-0000-0000-0000000003{index:00}"), picture.At, picture.Read))];
 
-    private static (DateTimeOffset At, WhatsAppPlateRead Read) Seen(int seconds, string plate, double confidence = 0.95) =>
+    private static (DateTimeOffset At, WhatsAppStoredPlateRead Read) Seen(int seconds, string plate, double confidence = 0.95) =>
         (At.AddSeconds(seconds), Read(plate, confidence, VrmRecognitionOutcomeKind.Suggested));
 
-    private static (DateTimeOffset At, WhatsAppPlateRead Read) None(int seconds) =>
+    private static (DateTimeOffset At, WhatsAppStoredPlateRead Read) None(int seconds) =>
         (At.AddSeconds(seconds), Read(null, null, VrmRecognitionOutcomeKind.NoReadableResult));
 
-    private static WhatsAppPlateRead Read(string? plate, double? confidence, VrmRecognitionOutcomeKind outcome) =>
+    private static WhatsAppStoredPlateRead Read(string? plate, double? confidence, VrmRecognitionOutcomeKind outcome) =>
         new("whatsapp-staging/key", "AB", outcome, plate, confidence, "engine", "1", "hash", null, null);
 }

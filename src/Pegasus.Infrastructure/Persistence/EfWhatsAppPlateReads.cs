@@ -12,7 +12,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfWhatsAppPlateReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppPlateReads
 {
-    public async Task<WhatsAppPlateRead?> FindAsync(
+    public async Task<WhatsAppStoredPlateRead?> FindAsync(
         string memberToken, string contentHash, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(memberToken) || string.IsNullOrWhiteSpace(contentHash))
@@ -48,7 +48,7 @@ internal sealed class EfWhatsAppPlateReads(IDbContextFactory<PegasusDbContext> c
             return null;
         }
 
-        return new WhatsAppPlateRead(
+        return new WhatsAppStoredPlateRead(
             row.PreClaimPlateBlobKey ?? string.Empty,
             row.PreClaimPlateSha256!,
             outcome,

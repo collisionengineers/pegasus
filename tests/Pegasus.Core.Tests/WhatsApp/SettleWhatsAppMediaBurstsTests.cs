@@ -662,11 +662,11 @@ public sealed class SettleWhatsAppMediaBurstsTests
             DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<WhatsAppBurst>>([.. bursts.Take(maximumBursts)]);
 
-        public List<(Guid MessageId, WhatsAppPlateRead Read)> PlateReads { get; } = [];
+        public List<(Guid MessageId, WhatsAppStoredPlateRead Read)> PlateReads { get; } = [];
 
         public bool KeepPlateReads { get; init; } = true;
 
-        public Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken)
+        public Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken)
         {
             PlateReads.Add((messageId, read));
             return Task.FromResult(KeepPlateReads);

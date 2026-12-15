@@ -161,7 +161,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Empty(await services.GetRequiredService<ILinkedWhatsAppBurstStore>().ListLinkedBurstsAsync(5, CancellationToken.None));
     }
 
-    private static WhatsAppPlateRead PlateRead(string key, byte[] bytes, string plate) =>
+    private static WhatsAppStoredPlateRead PlateRead(string key, byte[] bytes, string plate) =>
         new(key, Convert.ToHexString(SHA256.HashData(bytes)), VrmRecognitionOutcomeKind.Suggested, plate, 0.95,
             "engine", "1", "hash", null, null);
 

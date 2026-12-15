@@ -9,7 +9,7 @@ namespace Pegasus.Core.WhatsApp;
 /// The registration is the one the picture offers, already cut to a usable
 /// plate and the largest read; it is null for every outcome but a suggestion.
 /// </summary>
-public sealed record WhatsAppPlateRead(
+public sealed record WhatsAppStoredPlateRead(
     string BlobKey,
     string Sha256,
     VrmRecognitionOutcomeKind Outcome,
@@ -32,6 +32,6 @@ public interface IWhatsAppPlateReads
     /// The read stored for the message that member token names, when it was
     /// taken from a file whose SHA-256 is <paramref name="contentHash"/>.
     /// </summary>
-    Task<WhatsAppPlateRead?> FindAsync(
+    Task<WhatsAppStoredPlateRead?> FindAsync(
         string memberToken, string contentHash, CancellationToken cancellationToken);
 }

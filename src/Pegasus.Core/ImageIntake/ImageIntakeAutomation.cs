@@ -824,7 +824,7 @@ public sealed class ImageIntakeAutomation(
         return results;
     }
 
-    private static Pegasus.Core.WhatsApp.WhatsAppPlateRead ToRead(VrmRecognitionResult result, IntakeAssetRecord asset) =>
+    private static Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead ToRead(VrmRecognitionResult result, IntakeAssetRecord asset) =>
         OfferedRead(result, asset.StorageKey, asset.ContentHash);
 
     /// <summary>
@@ -833,7 +833,7 @@ public sealed class ImageIntakeAutomation(
     /// suggestion with no usable plate is no readable result. The one rule for
     /// the group's scan and for a WhatsApp picture read before its set is claimed.
     /// </summary>
-    internal static Pegasus.Core.WhatsApp.WhatsAppPlateRead OfferedRead(
+    internal static Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead OfferedRead(
         VrmRecognitionResult result, string blobKey, string sha256)
     {
         var best = VrmRecognitionProvisionalBar.OfferedCandidate(result.Candidates

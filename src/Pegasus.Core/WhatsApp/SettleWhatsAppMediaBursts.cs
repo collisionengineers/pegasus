@@ -13,7 +13,7 @@ public sealed record WhatsAppBurstImage(
     string FileName)
 {
     /// <summary>The plate read taken before claim for this staged file, when there is one.</summary>
-    public WhatsAppPlateRead? PlateRead { get; init; }
+    public WhatsAppStoredPlateRead? PlateRead { get; init; }
 }
 
 /// <summary>
@@ -144,7 +144,7 @@ public interface IWhatsAppBurstStore
     /// was kept; when it was not, the caller leaves the set for the next pass,
     /// which lists the read that stands.
     /// </summary>
-    Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken);
+    Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken);
 
     /// <summary>
     /// Atomically allocates every member of <paramref name="claim"/> to its
@@ -576,12 +576,12 @@ public sealed class SettleWhatsAppMediaBursts(
     /// it was not taken before; null when the pass's reading budget ran out
     /// first, so the set waits for the next pass.
     /// </summary>
-    private async Task<Dictionary<Guid, WhatsAppPlateRead>?> ReadPlatesAsync(
+    private async Task<Dictionary<Guid, WhatsAppStoredPlateRead>?> ReadPlatesAsync(
         List<(WhatsAppBurstImage Image, byte[] Content)> files,
         PlateReadBudget plateReads,
         CancellationToken cancellationToken)
     {
-        var reads = new Dictionary<Guid, WhatsAppPlateRead>(files.Count);
+        var reads = new Dictionary<Guid, WhatsAppStoredPlateRead>(files.Count);
         foreach (var (image, content) in files)
         {
             var sha256 = Convert.ToHexString(SHA256.HashData(content));

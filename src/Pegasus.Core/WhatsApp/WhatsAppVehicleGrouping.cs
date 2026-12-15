@@ -48,7 +48,7 @@ public sealed record WhatsAppPictureSet(
 public sealed record WhatsAppSetDestination(Guid? DeclaredCaseId, string? TypedRegistration);
 
 /// <summary>A picture of a run to be cut by its plates, and the read taken of it.</summary>
-public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset TimestampUtc, WhatsAppPlateRead Read);
+public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset TimestampUtc, WhatsAppStoredPlateRead Read);
 
 /// <summary>
 /// The one owner of how a chat's unsubmitted pictures divide into vehicles

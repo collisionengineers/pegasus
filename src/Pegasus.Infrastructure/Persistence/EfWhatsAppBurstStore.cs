@@ -230,7 +230,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     }
 
     public async Task<bool> RecordPlateReadAsync(
-        Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken)
+        Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(read);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -1059,12 +1059,12 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         string? PlateFailureReason)
     {
         /// <summary>The read taken before claim, when it is of the file the message holds now.</summary>
-        public WhatsAppPlateRead? PlateRead =>
+        public WhatsAppStoredPlateRead? PlateRead =>
             PlateBlobKey is not null
             && PlateSha256 is not null
             && string.Equals(PlateBlobKey, StagedBlobKey, StringComparison.Ordinal)
             && Enum.TryParse<VrmRecognitionOutcomeKind>(PlateOutcome, out var outcome)
-                ? new WhatsAppPlateRead(
+                ? new WhatsAppStoredPlateRead(
                     PlateBlobKey,
                     PlateSha256,
                     outcome,

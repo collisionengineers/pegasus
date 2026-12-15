@@ -517,7 +517,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurst>>([]);
 
         public Task<bool> RecordPlateReadAsync(
-            Guid messageId, Pegasus.Core.WhatsApp.WhatsAppPlateRead read, CancellationToken cancellationToken) =>
+            Guid messageId, Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead read, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaim?> ClaimAsync(
