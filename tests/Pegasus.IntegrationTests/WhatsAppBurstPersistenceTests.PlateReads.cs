@@ -109,6 +109,50 @@ public sealed partial class WhatsAppBurstPersistenceTests
             (await db.ImageVrmSuggestions.Select(row => row.SuggestedRegistration!).ToArrayAsync()).Order().ToArray());
     }
 
+    [Fact]
+    public async Task ASystemLinkOnEveryPictureDoesNotFileTheRunSoItsPlatesStillCutItAndTheSweepLeavesIt()
+    {
+        var engine = new CountingTwoPlates();
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: engine);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "MJ68WFB");
+        await ApplyAsync(database, Image("linked-0", At), Image("linked-1", At.AddSeconds(10)));
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        await StageContentAsync(database, staging, "default", "linked-0", MultiFormatFixture.Photograph(1), At);
+        await StageContentAsync(database, staging, "default", "linked-1", MultiFormatFixture.Photograph(2), At.AddSeconds(10));
+        await LinkAsync(database, target, "linked-0");
+        await LinkAsync(database, target, "linked-1");
+        await using var db = await database.CreateContextAsync();
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+            .SetProperty(row => row.LinkReason, "quoted_reply"));
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var settle = new SettleWhatsAppMediaBursts(
+            bursts,
+            staging,
+            services.GetRequiredService<IGroupedIntakeSubmission>(),
+            new FixedTimeProvider(At.AddMinutes(10)),
+            engine);
+
+        Assert.Equal(2, (await settle.ExecuteAsync(5, CancellationToken.None)).Images);
+
+        var claims = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking().ToListAsync();
+        Assert.Equal(2, claims.Count);
+        Assert.All(claims, claim => Assert.Null(claim.DeclaredCaseId));
+        var staged = await db.IntakeSubmissionGroupMembers.Select(row => row.StagedReceiptId).ToArrayAsync();
+        foreach (var id in staged)
+        {
+            await IntakeWebDriver.DrainStagedAsync(services, id);
+        }
+
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(services);
+        Assert.Equal(2, await bursts.LinkReceiptsAsync(10, CancellationToken.None));
+        Assert.Empty(await services.GetRequiredService<ILinkedWhatsAppBurstStore>().ListLinkedBurstsAsync(5, CancellationToken.None));
+    }
+
     private static WhatsAppPlateRead PlateRead(string key, byte[] bytes, string plate) =>
         new(key, Convert.ToHexString(SHA256.HashData(bytes)), VrmRecognitionOutcomeKind.Suggested, plate, 0.95,
             "engine", "1", "hash", null, null);
