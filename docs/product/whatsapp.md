@@ -71,7 +71,7 @@ allows 120 calls a minute from one address.
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
   files asked for. When both sources have files waiting, up to 50 slots are
-  reserved for messages linked to a Case and up to 50 for first missing files
+  reserved for messages linked to a Case and up to 50 for missing files
   in deferred pending claims; unused slots go to the other source. Recovery
   files are asked for by their frozen hashes, independent of the message's
   current cache flag or Case link. A claim whose file already exists does not
@@ -370,7 +370,9 @@ outside a claimed burst settles as a burst of its own, a pending claim whose
 staged file is temporarily unavailable waits without blocking unrelated bursts
 or unlinking already-published receipts; a cached reader is asked for a missing
 claimed file again by its frozen hash, and the matching upload restores the
-same staged key so that the original claim can resume. Claimed messages and
+same staged key so that the original claim can resume. After an hour from the
+claim, an unsubmitted set releases missing pictures for later selection and files
+the pictures Pegasus holds. Claimed messages and
 their pending staged files are held back from retention purge until settled. A
 claim skipped after a member's staged or processed receipt was recorded keeps
 that member's token and message until the receipt can be linked; skipped

@@ -18,6 +18,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     "GRANT INSERT ON OBJECT::[dbo].[WhatsAppBurstClaims] TO [pegasus_web_runtime_role];");
                 migrationBuilder.Sql(
                     "GRANT INSERT ON OBJECT::[dbo].[WhatsAppBurstClaimMembers] TO [pegasus_web_runtime_role];");
+                migrationBuilder.Sql(
+                    "REVOKE DELETE ON OBJECT::[dbo].[WhatsAppBurstClaims] FROM [pegasus_worker_runtime_role];");
+                migrationBuilder.Sql(
+                    "GRANT DELETE ON OBJECT::[dbo].[WhatsAppBurstClaims] TO [pegasus_worker_runtime_role];");
             }
         }
 
@@ -30,6 +34,8 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     "REVOKE INSERT ON OBJECT::[dbo].[WhatsAppBurstClaims] FROM [pegasus_web_runtime_role];");
                 migrationBuilder.Sql(
                     "REVOKE INSERT ON OBJECT::[dbo].[WhatsAppBurstClaimMembers] FROM [pegasus_web_runtime_role];");
+                migrationBuilder.Sql(
+                    "DENY DELETE ON OBJECT::[dbo].[WhatsAppBurstClaims] TO [pegasus_worker_runtime_role];");
             }
         }
     }

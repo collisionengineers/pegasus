@@ -59,6 +59,20 @@ public sealed record WhatsAppBurstClaimPosition(
     DateTimeOffset ClaimedAtUtc,
     Guid FirstMessageId);
 
+/// <summary>
+/// What releasing the pictures of a pending claim whose files never came did.
+/// </summary>
+/// <param name="Released">
+/// False when the claim was left as it was: part of it is already in grouped
+/// intake, whose roster is fixed, or another pass changed it first.
+/// </param>
+/// <param name="Remaining">
+/// The claim of the pictures Pegasus holds, numbered from 0 under the first of
+/// them as a fresh claim of those pictures would be; null when it held none,
+/// so the claim ended.
+/// </param>
+public sealed record WhatsAppBurstClaimRelease(bool Released, WhatsAppBurstClaim? Remaining);
+
 public interface IWhatsAppBurstStore
 {
     /// <summary>
@@ -117,6 +131,22 @@ public interface IWhatsAppBurstStore
     /// </summary>
     Task DeferPendingClaimAsync(
         Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Releases the members of a pending claim nothing of which was submitted
+    /// whose files never came (<paramref name="unheldMessageIds"/>): their
+    /// claim rows go and their messages keep no burst key, so staff can choose
+    /// them again, and a message still pointing at the missing file no longer
+    /// does. The claim is rewritten over the members Pegasus holds, under the
+    /// first of them. Nothing changes when <paramref name="claim"/> is no
+    /// longer the pending claim as stored, or part of it is already in grouped
+    /// intake.
+    /// </summary>
+    Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+        WhatsAppBurstClaim claim,
+        IReadOnlyCollection<Guid> unheldMessageIds,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
@@ -283,12 +313,24 @@ public sealed class SettleWhatsAppMediaBursts(
             return (ordered.Count, 0);
         }
 
+        // A claimed set waits for a missing file up to the hour an automatic
+        // burst waits, from when it was claimed; then it goes with the
+        // pictures Pegasus holds and each one without a file is released.
+        var waited = now - claim.ClaimedAtUtc >= WhatsAppBurstIntake.FileWait;
         var loaded = new List<(WhatsAppBurstClaimMember Member, byte[] Content)>(ordered.Count);
+        var unheld = new List<Guid>();
+        var unreadable = false;
         foreach (var member in ordered)
         {
             var content = await staging.ReadAsync(member.StagedBlobKey, cancellationToken);
             if (content is null)
             {
+                if (waited)
+                {
+                    unheld.Add(member.MessageId);
+                    continue;
+                }
+
                 // Keep the claim Pending and preserve every member's
                 // MediaBurstKey so already-published receipts still link and
                 // remaining members recover under their original identities
@@ -300,6 +342,12 @@ public sealed class SettleWhatsAppMediaBursts(
 
             if (content.Value.Length == 0 || content.Value.Length > IntakeEnvelopeLimits.MaximumContentLength)
             {
+                if (waited)
+                {
+                    unreadable = true;
+                    continue;
+                }
+
                 await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
                 return (0, ordered.Count);
             }
@@ -307,7 +355,56 @@ public sealed class SettleWhatsAppMediaBursts(
             loaded.Add((member, content.Value.ToArray()));
         }
 
+        if (unheld.Count > 0)
+        {
+            return await ReleaseUnheldAsync(claim, unheld, loaded, unreadable, now, cancellationToken);
+        }
+
+        if (unreadable)
+        {
+            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
+            return (0, ordered.Count);
+        }
+
         return await SubmitClaimedAsync(claim, loaded, now, cancellationToken);
+    }
+
+    private async Task<(int Submitted, int Skipped)> ReleaseUnheldAsync(
+        WhatsAppBurstClaim claim,
+        List<Guid> unheld,
+        List<(WhatsAppBurstClaimMember Member, byte[] Content)> loaded,
+        bool unreadable,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var release = await store.ReleaseUnheldMembersAsync(claim, unheld, now, cancellationToken);
+        if (!release.Released)
+        {
+            // Part of the set is already in grouped intake, whose roster is
+            // fixed, or another pass changed the claim first: it waits as before.
+            await store.DeferPendingClaimAsync(claim.FirstMessageId, now, cancellationToken);
+            return (0, 0);
+        }
+
+        if (release.Remaining is not { } remaining)
+        {
+            return (0, 0);
+        }
+
+        if (unreadable)
+        {
+            await store.AbandonClaimAsSkippedAsync(remaining.FirstMessageId, now, cancellationToken);
+            return (0, remaining.Members.Count);
+        }
+
+        var contents = loaded.ToDictionary(item => item.Member.MessageId, item => item.Content);
+        List<(WhatsAppBurstClaimMember Member, byte[] Content)> files =
+        [
+            .. remaining.Members
+                .OrderBy(member => member.Ordinal)
+                .Select(member => (Member: member, Content: contents[member.MessageId]))
+        ];
+        return await SubmitClaimedAsync(remaining, files, now, cancellationToken);
     }
 
     private async Task<(int Submitted, int Skipped)> SubmitBurstAsync(

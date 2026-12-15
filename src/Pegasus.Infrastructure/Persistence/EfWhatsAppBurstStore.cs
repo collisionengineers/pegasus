@@ -564,6 +564,202 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 cancellationToken);
     }
 
+    public Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+        WhatsAppBurstClaim claim,
+        IReadOnlyCollection<Guid> unheldMessageIds,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        ArgumentNullException.ThrowIfNull(unheldMessageIds);
+        var unheld = unheldMessageIds.ToHashSet();
+        // A release that loses a deadlock or a key collision to a send or a
+        // claim committed nothing; the next attempt reads the claim afresh.
+        return StoreConcurrencyRetry.ExecuteAsync(
+            token => ReleaseUnheldMembersOnceAsync(claim, unheld, nowUtc, token),
+            cancellationToken,
+            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+    }
+
+    private async Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersOnceAsync(
+        WhatsAppBurstClaim claim,
+        HashSet<Guid> unheld,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var unchanged = new WhatsAppBurstClaimRelease(false, null);
+        var firstMessageId = claim.FirstMessageId;
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+
+        // The claim row is held first, so a second pass releasing the same
+        // claim waits here and then finds it changed. Leaving without a
+        // commit rolls back every write below.
+        var held = await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.LastAttemptedAtUtc, nowUtc),
+                cancellationToken);
+        if (held != 1)
+        {
+            return unchanged;
+        }
+
+        var stored = await context.Set<WhatsAppBurstClaimEntity>()
+            .AsNoTracking()
+            .Where(item => item.FirstMessageId == firstMessageId)
+            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.ClaimedAtUtc })
+            .SingleAsync(cancellationToken);
+        var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
+            .AsNoTracking()
+            .Where(member => member.FirstMessageId == firstMessageId)
+            .OrderBy(member => member.Ordinal)
+            .ToListAsync(cancellationToken);
+        var expected = claim.Members.OrderBy(member => member.Ordinal).ToList();
+        var asRead = stored.ClaimedAtUtc == claim.ClaimedAtUtc
+            && string.Equals(stored.SubmissionToken, claim.SubmissionToken, StringComparison.Ordinal)
+            && members.Count == expected.Count
+            && members.Zip(expected).All(pair => pair.First.MessageId == pair.Second.MessageId
+                && pair.First.Ordinal == pair.Second.Ordinal
+                && string.Equals(pair.First.StagedBlobKey, pair.Second.StagedBlobKey, StringComparison.Ordinal)
+                && string.Equals(pair.First.MemberToken, pair.Second.MemberToken, StringComparison.Ordinal));
+        if (!asRead || !members.Any(member => unheld.Contains(member.MessageId)))
+        {
+            return unchanged;
+        }
+
+        // A group already begun under the claim's token fixes its roster
+        // (ExpectedMemberCount) and its members' tokens, so such a claim is
+        // never shortened.
+        var channel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var submissionToken = stored.SubmissionToken;
+        var tokens = members.Select(member => member.MemberToken).ToList();
+        var begun = await context.IntakeSubmissionGroups
+                .AsNoTracking()
+                .AnyAsync(
+                    item => item.SourceChannel == channel && item.SubmissionToken == submissionToken,
+                    cancellationToken)
+            || await context.IntakeStagedReceipts
+                .AsNoTracking()
+                .AnyAsync(
+                    receipt => receipt.SourceChannel == channel && tokens.Contains(receipt.ExternalReceiptToken),
+                    cancellationToken)
+            || await context.IntakeReceipts
+                .AsNoTracking()
+                .AnyAsync(
+                    receipt => receipt.SourceChannel == channel && tokens.Contains(receipt.ExternalReceiptToken),
+                    cancellationToken);
+        if (begun)
+        {
+            return unchanged;
+        }
+
+        // The messages are locked as every writer of their burst key and
+        // links locks them, so a send or a link of one stands in order.
+        await WhatsAppMessageEligibility.LockAsync(
+            context, [.. members.Select(member => member.MessageId)], track: false, cancellationToken);
+        var kept = members.Where(member => !unheld.Contains(member.MessageId)).ToList();
+        for (var index = 0; index < members.Count; index++)
+        {
+            var member = members[index];
+            var id = member.MessageId;
+            var oldToken = member.MemberToken;
+            var ordinal = kept.FindIndex(item => item.MessageId == id);
+            string? newToken = ordinal < 0 ? null : WhatsAppBurstIntake.MemberToken(kept[0].MessageId, ordinal);
+            var updated = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(item => item.Id == id
+                    && item.MediaBurstKey == oldToken
+                    && item.IntakeReceiptId == null)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(item => item.MediaBurstKey, newToken)
+                        .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                        .SetProperty(item => item.Version, item => item.Version + 1),
+                    cancellationToken);
+            if (updated != 1)
+            {
+                return unchanged;
+            }
+
+            if (ordinal < 0)
+            {
+                // The file this message points at is known to be gone: a
+                // pointer left on it would make the automatic route claim
+                // the picture again and set it aside as unreadable.
+                var frozenKey = member.StagedBlobKey;
+                await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(item => item.Id == id && item.StagedBlobKey == frozenKey)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(item => item.StagedBlobKey, (string?)null)
+                            .SetProperty(item => item.StagedBlobSha256, (string?)null),
+                        cancellationToken);
+            }
+        }
+
+        await context.Set<WhatsAppBurstClaimMemberEntity>()
+            .Where(member => member.FirstMessageId == firstMessageId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (kept.Count == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return new(true, null);
+        }
+
+        var first = kept[0];
+        var remaining = new WhatsAppBurstClaim(
+            first.MessageId,
+            stored.ChatId,
+            WhatsAppBurstIntake.GroupToken(first.MessageId),
+            stored.DeclaredCaseId,
+            first.TimestampUtc,
+            [
+                .. kept.Select((member, ordinal) => new WhatsAppBurstClaimMember(
+                    member.MessageId,
+                    ordinal,
+                    WhatsAppBurstIntake.MemberToken(first.MessageId, ordinal),
+                    member.TimestampUtc,
+                    member.StagedBlobKey,
+                    member.MimeType,
+                    member.FileName))
+            ],
+            stored.ClaimedAtUtc,
+            nowUtc);
+        context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+        {
+            FirstMessageId = remaining.FirstMessageId,
+            ChatId = remaining.ChatId,
+            SubmissionToken = remaining.SubmissionToken,
+            DeclaredCaseId = remaining.DeclaredCaseId,
+            FirstTimestampUtc = remaining.FirstTimestampUtc,
+            State = WhatsAppBurstClaimStates.Pending,
+            ClaimedAtUtc = remaining.ClaimedAtUtc,
+            LastAttemptedAtUtc = nowUtc
+        });
+        foreach (var member in remaining.Members)
+        {
+            context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+            {
+                MessageId = member.MessageId,
+                FirstMessageId = remaining.FirstMessageId,
+                Ordinal = member.Ordinal,
+                MemberToken = member.MemberToken,
+                TimestampUtc = member.TimestampUtc,
+                StagedBlobKey = member.StagedBlobKey,
+                MimeType = member.MimeType,
+                FileName = member.FileName
+            });
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new(true, remaining);
+    }
+
     public async Task AbandonClaimAsSkippedAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,

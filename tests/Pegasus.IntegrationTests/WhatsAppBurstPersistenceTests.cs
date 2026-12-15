@@ -1078,7 +1078,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task RecoveryRequestsOneMissingMemberPerClaimAndLeavesRoomForALinkedFile()
+    public async Task RecoveryProbesClaimMembersAndLeavesRoomForALinkedFile()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync(
             configureServices: services => services.AddWhatsAppBridgeState());
@@ -1206,8 +1206,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var store = WhatsAppStoreOf(database, staging, requestCursor);
         staging.FailExistsOnCall = 4;
         var partial = (await store.GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
-        Assert.Equal(4, partial.Count);
-        Assert.Equal(3, partial.Count(item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal)));
+        Assert.Equal(2, partial.Count);
+        Assert.Single(partial, item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal));
         Assert.Contains(partial, item => item.ProviderMessageId == "staff-linked-file");
 
         await using (var scope = database.CreateAsyncScope())
@@ -1253,10 +1253,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         staging.ResetExistsCalls();
         var requested = (await WhatsAppStoreOf(database, staging, requestCursor)
             .GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
-        Assert.Equal(7, requested.Count);
-        Assert.Equal(
-            Convert.ToBase64String(Convert.FromHexString(memberFiles.Single(item => item.Group == 5 && item.Ordinal == 0).Hash)),
-            Assert.Single(requested, item => item.ProviderMessageId == "recovery-05-00").FileHash);
+        Assert.Contains(requested, item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal));
+        Assert.All(requested.Where(item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal)), item =>
+            Assert.Equal(Convert.ToBase64String(Convert.FromHexString(memberFiles.Single(file => file.ProviderId == item.ProviderMessageId).Hash)), item.FileHash));
         Assert.Contains(requested, item => item.ProviderMessageId == "staff-linked-file");
         Assert.DoesNotContain(requested, item => item.ProviderMessageId == "recovery-00-01");
         Assert.Equal(
@@ -1274,7 +1273,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         var afterWorkerDeferrals = (await WhatsAppStoreOf(database, staging, requestCursor)
             .GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
-        Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "recovery-05-00");
+        Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal));
         Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "staff-linked-file");
 
         staging.BlockExistsUntilCancelled = true;
@@ -1564,7 +1563,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task RecoveryResumesInsideAClaimAndRequestsOnlyOneMissingMemberPerAnswer()
+    public async Task RecoveryResumesInsideAClaimAndRequestsMissingMembers()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var staging = new InMemoryStaging();
@@ -1626,7 +1625,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.DoesNotContain(resumed, item => item.ProviderMessageId == groups[5][0].ProviderId);
         Assert.Contains(resumed, item => item.ProviderMessageId == groups[6][0].ProviderId);
         var next = (await store.GetInstructionsAsync("reader-boundary", CancellationToken.None)).RequestedMedia;
-        Assert.Contains(next, item => item.ProviderMessageId == groups[5][0].ProviderId);
+        var following = (await store.GetInstructionsAsync("reader-boundary", CancellationToken.None)).RequestedMedia;
+        Assert.Contains(next.Concat(following), item => item.ProviderMessageId == groups[5][0].ProviderId);
     }
 
     private static WhatsAppMessageInput MakeRecoveryMessage(int index)

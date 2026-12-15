@@ -532,6 +532,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
+        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, IReadOnlyCollection<Guid> unheldMessageIds,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
         public Task AbandonClaimAsSkippedAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();

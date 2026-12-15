@@ -224,4 +224,83 @@ public sealed partial class WhatsAppBurstPersistenceTests
             DeleteDirectoryIfExists(artifactRoot);
         }
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkerRoleReleasesMissingMemberAndRejectsStaleClaim(bool chosen)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Image("release-1", At), Image("release-2", At.AddSeconds(1)));
+        await ReadyAsync(database, wanted: true);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'D', 64)");
+        var first = await MessageIdAsync(database, "release-1");
+        var second = await MessageIdAsync(database, "release-2");
+        var chat = await ChatIdAsync(database);
+        var store = StoreOf(database);
+        if (chosen)
+        {
+            await store.ClaimChosenAsync(ChosenBy, "release-chosen", chat, [first, second], At, CancellationToken.None);
+        }
+        else
+        {
+            var key = WhatsAppMediaKeys.KeyOf(new string('D', 64));
+            Assert.NotNull(await store.ClaimAsync(new WhatsAppBurstClaim(
+                first, chat, WhatsAppBurstIntake.GroupToken(first), null, At,
+                [new(first, 0, WhatsAppBurstIntake.MemberToken(first, 0), At, key, "image/jpeg", "one.jpg"),
+                 new(second, 1, WhatsAppBurstIntake.MemberToken(first, 1), At.AddSeconds(1), key, "image/jpeg", "two.jpg")]),
+                At, CancellationToken.None));
+        }
+
+        var claim = Assert.Single(await store.ListPendingClaimsAsync(10, null, CancellationToken.None));
+        await database.ExecuteAsync("CREATE USER [release_worker] WITHOUT LOGIN; ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [release_worker];");
+        await database.AsDatabaseUserAsync("release_worker", async connection =>
+        {
+            var worker = new EfWhatsAppBurstStore(new ConnectedContextFactory(connection));
+            var staleTime = claim with { ClaimedAtUtc = claim.ClaimedAtUtc.AddSeconds(-1) };
+            Assert.False((await worker.ReleaseUnheldMembersAsync(staleTime, [first], At.AddHours(1), CancellationToken.None)).Released);
+            var staleKey = claim with { Members = [.. claim.Members.Select(member => member with { StagedBlobKey = member.StagedBlobKey + "x" })] };
+            Assert.False((await worker.ReleaseUnheldMembersAsync(staleKey, [first], At.AddHours(1), CancellationToken.None)).Released);
+            var release = await worker.ReleaseUnheldMembersAsync(claim, [first], At.AddHours(1), CancellationToken.None);
+            Assert.True(release.Released);
+            var remaining = Assert.IsType<WhatsAppBurstClaim>(release.Remaining);
+            Assert.Equal(second, remaining.FirstMessageId);
+            var member = Assert.Single(remaining.Members);
+            Assert.Equal(0, member.Ordinal);
+            Assert.Equal(WhatsAppBurstIntake.MemberToken(second, 0), member.MemberToken);
+            return true;
+        });
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'release-1' AND MediaBurstKey IS NULL AND StagedBlobKey IS NULL AND StagedBlobSha256 IS NULL"));
+    }
+
+    [Fact]
+    public async Task DeferredClaimRequestsAllMissingFilesAndSkipsHeldSibling()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database,
+            Image("multi-1", At) with { IsMediaLocallyCached = true },
+            Image("multi-2", At.AddSeconds(1)) with { IsMediaLocallyCached = true },
+            Image("multi-3", At.AddSeconds(2)) with { IsMediaLocallyCached = true });
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        var firstKey = await StageAsync(database, staging, "default", "multi-1", 'A', 1, At);
+        await StageAsync(database, staging, "default", "multi-2", 'B', 2, At);
+        var thirdKey = await StageAsync(database, staging, "default", "multi-3", 'C', 3, At);
+        var first = await MessageIdAsync(database, "multi-1");
+        var second = await MessageIdAsync(database, "multi-2");
+        var third = await MessageIdAsync(database, "multi-3");
+        var bursts = StoreOf(database);
+        await bursts.ClaimChosenAsync(ChosenBy, "multi-missing", await ChatIdAsync(database), [first, second, third], At, CancellationToken.None);
+        await bursts.DeferPendingClaimAsync(first, At.AddMinutes(1), CancellationToken.None);
+        await staging.DeleteAsync(firstKey, CancellationToken.None);
+        await staging.DeleteAsync(thirdKey, CancellationToken.None);
+
+        var requested = (await WhatsAppStoreOf(database, staging, new WhatsAppMediaRequestCursor())
+            .GetInstructionsAsync("reader-multiple", CancellationToken.None)).RequestedMedia;
+
+        Assert.Equal(2, requested.Count);
+        Assert.Contains(requested, item => item.ProviderMessageId == "multi-1");
+        Assert.Contains(requested, item => item.ProviderMessageId == "multi-3");
+        Assert.DoesNotContain(requested, item => item.ProviderMessageId == "multi-2");
+    }
+
 }
