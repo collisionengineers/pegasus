@@ -266,13 +266,11 @@ public sealed class SubmitGroupedIntake(
         }
 
         var files = request.Files.OrderBy(file => file.Ordinal).ToArray();
-        var maximumFileCount = request.Channel switch
-        {
-            IntakeSourceChannel.ManualUpload => IntakeEnvelopeLimits.MaximumManualUploadFileCount,
-            IntakeSourceChannel.WhatsApp => IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount,
-            _ => throw new ArgumentOutOfRangeException(nameof(request), "Unsupported streamed intake channel.")
-        };
-        if (files.Length > maximumFileCount)
+        // A staff upload is capped by count. A WhatsApp set is not: the
+        // automatic burst is cut before it is claimed, and a set staff chose
+        // is one set whatever its size; the bytes below are its one ceiling.
+        if (request.Channel == IntakeSourceChannel.ManualUpload
+            && files.Length > IntakeEnvelopeLimits.MaximumManualUploadFileCount)
         {
             throw new InvalidDataException("The upload batch exceeds its limit.");
         }

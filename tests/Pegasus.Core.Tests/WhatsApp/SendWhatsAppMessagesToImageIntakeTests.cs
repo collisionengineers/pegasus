@@ -19,12 +19,13 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
         var send = new SendWhatsAppMessagesToImageIntake(store, new FixedTime(Now));
 
         await Assert.ThrowsAsync<StaffAuthorizationException>(() => send.ExecuteAsync(
-            new(ActionActor.Principal(Guid.NewGuid()), Chat, [First]), CancellationToken.None));
+            new(ActionActor.Principal(Guid.NewGuid()), Chat, [First], "key-1"), CancellationToken.None));
         Assert.Null(store.MessageIds);
 
         await send.ExecuteAsync(
-            new(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), Chat, [First]), CancellationToken.None);
+            new(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), Chat, [First], "  key-1  "), CancellationToken.None);
         Assert.Equal([First], store.MessageIds);
+        Assert.Equal("key-1", store.OperationKey);
         Assert.Equal(Chat, store.ChatId);
         Assert.Equal(Now, store.At);
     }
@@ -37,15 +38,17 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         var second = Guid.NewGuid();
 
-        await send.ExecuteAsync(new(staff, Chat, [First, second, First]), CancellationToken.None);
+        await send.ExecuteAsync(new(staff, Chat, [First, second, First], "key-2"), CancellationToken.None);
         Assert.Equal([First, second], store.MessageIds);
 
         foreach (var bad in new[]
         {
-            new WhatsAppSendToImageIntake(staff, Chat, []),
-            new WhatsAppSendToImageIntake(staff, Chat, [Guid.Empty]),
-            new WhatsAppSendToImageIntake(staff, Guid.Empty, [First]),
-            new WhatsAppSendToImageIntake(staff, Chat, [.. Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())])
+            new WhatsAppSendToImageIntake(staff, Chat, [], "key"),
+            new WhatsAppSendToImageIntake(staff, Chat, [Guid.Empty], "key"),
+            new WhatsAppSendToImageIntake(staff, Guid.Empty, [First], "key"),
+            new WhatsAppSendToImageIntake(staff, Chat, [First], " "),
+            new WhatsAppSendToImageIntake(staff, Chat, [First], new string('k', 101)),
+            new WhatsAppSendToImageIntake(staff, Chat, [.. Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())], "key")
         })
         {
             await Assert.ThrowsAsync<ArgumentException>(() => send.ExecuteAsync(bad, CancellationToken.None));
@@ -116,21 +119,18 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
     }
 
     [Fact]
-    public void ChosenPicturesAreCutIntoSetsOfTwentyInTimeOrder()
+    public void ChosenPicturesAreOneSetInTimeOrderWhateverTheirNumber()
     {
-        var limit = IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount;
-        var messages = Enumerable.Range(0, limit + 1)
+        var count = IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 30;
+        var messages = Enumerable.Range(0, count)
             .Select(i => Message() with { Id = Guid.NewGuid(), TimestampUtc = Now.AddSeconds(-i) })
             .ToList();
 
         var sets = WhatsAppChosenImages.Sets(messages);
 
-        Assert.Equal(2, sets.Count);
-        Assert.Equal(limit, sets[0].Count);
-        Assert.Single(sets[1]);
-        Assert.Equal(messages.OrderBy(item => item.TimestampUtc).Select(item => item.Id), sets.SelectMany(set => set).Select(item => item.Id));
+        var set = Assert.Single(sets);
+        Assert.Equal(messages.OrderBy(item => item.TimestampUtc).Select(item => item.Id), set.Select(item => item.Id));
         Assert.Empty(WhatsAppChosenImages.Sets([]));
-        Assert.Single(WhatsAppChosenImages.Sets(messages.Take(limit)));
     }
 
     [Fact]
@@ -167,12 +167,14 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
     private sealed class RecordingStore : IWhatsAppChosenBurstStore
     {
         public Guid? ChatId { get; private set; }
+        public string? OperationKey { get; private set; }
         public IReadOnlyList<Guid>? MessageIds { get; private set; }
         public DateTimeOffset? At { get; private set; }
 
         public Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
-            Guid chatId, IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+            ActionActor actor, string operationKey, Guid chatId, IReadOnlyList<Guid> messageIds, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
+            OperationKey = operationKey;
             ChatId = chatId;
             MessageIds = messageIds;
             At = nowUtc;

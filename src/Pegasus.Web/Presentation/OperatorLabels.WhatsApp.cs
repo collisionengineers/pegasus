@@ -1,5 +1,4 @@
 using System.Globalization;
-using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
@@ -375,9 +374,7 @@ public static partial class OperatorLabels
                 ? "1 picture"
                 : string.Create(CultureInfo.InvariantCulture, $"{sent} pictures");
             var head = sets > 1
-                ? string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Sent {pictures} to Image Intake as {sets} sets of at most {IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount}.")
+                ? string.Create(CultureInfo.InvariantCulture, $"Sent {pictures} to Image Intake as {sets} sets.")
                 : $"Sent {pictures} to Image Intake.";
             return skips.Count == 0
                 ? (head, false)

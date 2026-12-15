@@ -1,3 +1,4 @@
+using Pegasus.Core.Identity;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.IntegrationTests;
@@ -5,6 +6,9 @@ namespace Pegasus.IntegrationTests;
 /// <summary>Staff-chosen pictures become the durable burst claim the Worker files, against a real database.</summary>
 public sealed partial class WhatsAppBurstPersistenceTests
 {
+    private static readonly Guid ChosenByStaff = new("00000000-0000-0000-0000-00000000c0de");
+    private static readonly ActionActor ChosenBy = ActionActor.Staff(ChosenByStaff, [StaffRole.User]);
+
     [Fact]
     public async Task ChosenPicturesAreOneDurableClaimWhetherOrNotTheChatsFilesAreWanted()
     {
@@ -14,7 +18,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var chatId = await ChatIdAsync(database);
         var ids = new[] { await MessageIdAsync(database, "s-2"), await MessageIdAsync(database, "s-1") };
 
-        var sent = await StoreOf(database).ClaimChosenAsync(chatId, ids, At.AddHours(1), CancellationToken.None);
+        var sent = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, ids, At.AddHours(1), CancellationToken.None);
 
         Assert.Equal(ids, sent.Select(item => item.MessageId));
         Assert.All(sent, item => Assert.Equal(new WhatsAppSentMessage(item.MessageId, WhatsAppSendOutcome.Sent, 1), item));
@@ -42,8 +47,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var chatId = await ChatIdAsync(database);
         var ids = new[] { await MessageIdAsync(database, "r-1"), await MessageIdAsync(database, "r-2") };
 
-        await StoreOf(database).ClaimChosenAsync(chatId, ids, At, CancellationToken.None);
-        var again = await StoreOf(database).ClaimChosenAsync(chatId, ids, At.AddMinutes(1), CancellationToken.None);
+        await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, ids, At, CancellationToken.None);
+        var again = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, ids, At.AddMinutes(1), CancellationToken.None);
 
         Assert.All(again, item => Assert.Equal(WhatsAppSendOutcome.AlreadyInImageIntake, item.Outcome));
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims"));
@@ -60,8 +67,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var ids = new[] { await MessageIdAsync(database, "c-1"), await MessageIdAsync(database, "c-2") };
 
         var results = await Task.WhenAll(
-            StoreOf(database).ClaimChosenAsync(chatId, ids, At, CancellationToken.None),
-            StoreOf(database).ClaimChosenAsync(chatId, ids, At, CancellationToken.None));
+            StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, ids, At, CancellationToken.None),
+            StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, ids, At, CancellationToken.None));
 
         Assert.Equal(2, results.SelectMany(result => result).Count(item => item.Outcome == WhatsAppSendOutcome.Sent));
         Assert.Equal(2, results.SelectMany(result => result).Count(item => item.Outcome == WhatsAppSendOutcome.AlreadyInImageIntake));
@@ -80,6 +89,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var chatId = await ChatIdAsync(database);
 
         var sent = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), 
             chatId, [await MessageIdAsync(database, "u-1")], At, CancellationToken.None);
 
         Assert.Equal(WhatsAppSendOutcome.Sent, Assert.Single(sent).Outcome);
@@ -123,6 +133,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         }
 
         var sent = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), 
             await ChatIdAsync(database), ids, At.AddHours(1), CancellationToken.None);
 
         Assert.Equal(
@@ -150,8 +161,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await ReadyAsync(database, wanted: false);
         var id = await MessageIdAsync(database, "n-1");
 
-        var wrongChat = await StoreOf(database).ClaimChosenAsync(Guid.NewGuid(), [id], At, CancellationToken.None);
-        var unknown = await StoreOf(database).ClaimChosenAsync(await ChatIdAsync(database), [Guid.NewGuid()], At, CancellationToken.None);
+        var wrongChat = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), Guid.NewGuid(), [id], At, CancellationToken.None);
+        var unknown = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), await ChatIdAsync(database), [Guid.NewGuid()], At, CancellationToken.None);
 
         Assert.Equal(WhatsAppSendOutcome.NotFound, Assert.Single(wrongChat).Outcome);
         Assert.Equal(WhatsAppSendOutcome.NotFound, Assert.Single(unknown).Outcome);
@@ -159,29 +172,48 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task MoreThanTwentyPicturesAreClaimedAsConsecutiveSetsOfTwenty()
+    public async Task ASetIsNotCutAtTwentyAndEachSentMessageIsOnRecordWithWhoSentIt()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        var limit = Pegasus.Core.Intake.IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount;
+        var count = Pegasus.Core.Intake.IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 5;
         await ApplyAsync(
             database,
-            [.. Enumerable.Range(0, limit + 1).Select(i => Image($"m-{i:00}", At.AddSeconds(i)))]);
+            [.. Enumerable.Range(0, count).Select(i => Image($"m-{i:00}", At.AddSeconds(i)))]);
         await ReadyAsync(database, wanted: false);
         var ids = new List<Guid>();
-        foreach (var i in Enumerable.Range(0, limit + 1))
+        foreach (var i in Enumerable.Range(0, count))
         {
             ids.Add(await MessageIdAsync(database, $"m-{i:00}"));
         }
 
         var sent = await StoreOf(database).ClaimChosenAsync(
-            await ChatIdAsync(database), ids, At.AddHours(1), CancellationToken.None);
+            ChosenBy, "chosen-history", await ChatIdAsync(database), ids, At.AddHours(1), CancellationToken.None);
 
-        Assert.Equal(limit, sent.Count(item => item.Set == 1));
-        Assert.Equal(1, sent.Count(item => item.Set == 2));
-        var claims = await StoreOf(database).ListPendingClaimsAsync(10, null, CancellationToken.None);
-        Assert.Equal(2, claims.Count);
-        Assert.Equal([limit, 1], claims.OrderByDescending(claim => claim.Members.Count).Select(claim => claim.Members.Count));
-        Assert.Equal(limit + 1, claims.SelectMany(claim => claim.Members).Select(member => member.MessageId).Distinct().Count());
+        Assert.All(sent, item => Assert.Equal(new WhatsAppSentMessage(item.MessageId, WhatsAppSendOutcome.Sent, 1), item));
+        var claim = Assert.Single(await StoreOf(database).ListPendingClaimsAsync(10, null, CancellationToken.None));
+        Assert.Equal(count, claim.Members.Count);
+        Assert.Equal(
+            count,
+            await database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'whatsapp_message' AND EventKind = N'whatsapp_message_sent_to_image_intake' "
+                + $"AND ActorSubjectId = N'{ChosenByStaff}' AND CorrelationId = N'chosen-history'"));
+    }
+
+    [Fact]
+    public async Task AMessageLeftUnchangedOrSentTwiceWritesNoHistory()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Image("h-1", At), Image("h-2", At.AddSeconds(1)));
+        await ReadyAsync(database, wanted: false);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = SYSDATETIMEOFFSET() WHERE ProviderMessageId = N'h-2'");
+        var ids = new[] { await MessageIdAsync(database, "h-1"), await MessageIdAsync(database, "h-2") };
+
+        await StoreOf(database).ClaimChosenAsync(ChosenBy, "h-a", await ChatIdAsync(database), ids, At, CancellationToken.None);
+        await StoreOf(database).ClaimChosenAsync(ChosenBy, "h-b", await ChatIdAsync(database), ids, At, CancellationToken.None);
+
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_sent_to_image_intake'"));
     }
 
     private static async Task ReceiptAsync(LocalDbTestDatabase database, string providerMessageId)

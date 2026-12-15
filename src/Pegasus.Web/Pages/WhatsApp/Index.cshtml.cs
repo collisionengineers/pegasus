@@ -458,6 +458,7 @@ public sealed class IndexModel(
     /// </summary>
     public async Task<IActionResult> OnPostSendToImageIntakeAsync(
         Guid[]? messageIds,
+        string? operationKey,
         CancellationToken cancellationToken)
     {
         if (!whatsAppBridge.IsConfigured)
@@ -486,7 +487,11 @@ public sealed class IndexModel(
         try
         {
             var outcomes = await sendToImageIntake.ExecuteAsync(
-                new WhatsAppSendToImageIntake(actor, ChatId!.Value, ids),
+                new WhatsAppSendToImageIntake(
+                    actor,
+                    ChatId!.Value,
+                    ids,
+                    string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim()),
                 cancellationToken);
             var (noticeText, isWarning) = OperatorLabels.WhatsApp.SendToImageIntakeNotice(outcomes);
             if (isWarning)

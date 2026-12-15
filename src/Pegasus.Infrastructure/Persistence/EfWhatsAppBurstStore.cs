@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 
@@ -13,6 +14,11 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> contextFactory)
     : IWhatsAppBurstStore, IWhatsAppChosenBurstStore
 {
+    private const string ChosenMessageAggregate = "whatsapp_message";
+    private const string ChosenPolicyVersion = "whatsapp-chosen-intake/v1";
+
+    private sealed record ChosenIntake(string MediaBurstKey, string SubmissionToken);
+
     /// <summary>How many unsubmitted images one pass reads; the oldest first.</summary>
     private const int CandidateLimit = 600;
 
@@ -282,6 +288,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     }
 
     public async Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
+        ActionActor actor,
+        string operationKey,
         Guid chatId,
         IReadOnlyList<Guid> messageIds,
         DateTimeOffset nowUtc,
@@ -397,10 +405,25 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                             return ChangedUnderneath(messageIds, outcomes, sent);
                         }
 
+                        // The staff act is on record as a mark is: one history entry
+                        // for each message, naming who and when.
+                        EfOrganizationAdministration.AddHistory(
+                            context,
+                            ChosenMessageAggregate,
+                            id,
+                            "whatsapp_message_sent_to_image_intake",
+                            actor,
+                            operationKey,
+                            nowUtc,
+                            null,
+                            null,
+                            new ChosenIntake(token, claim.SubmissionToken),
+                            ChosenPolicyVersion);
                         outcomes[id] = new(id, WhatsAppSendOutcome.Sent, set);
                     }
                 }
 
+                await context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
             }
             catch (DbUpdateException exception)

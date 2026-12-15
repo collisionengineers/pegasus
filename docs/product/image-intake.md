@@ -321,9 +321,11 @@ filed by the Worker's minute step as one submission per burst, channel
   instruction was read."
 - Staff can send the pictures they select in a chat to Image Intake
   ([whatsapp](whatsapp.md#files-into-image-intake)): the same claim, with no
-  declared Case, whether or not the chat's files are wanted. Its set (at
-  most 20; more are cut into sets of 20) is identified as any other burst is,
-  with the burst's reason. A message already claimed or filed is never claimed
+  declared Case, whether or not the chat's files are wanted. Its set is
+  whatever staff selected, not cut at the automatic burst's 20 ("a set is
+  anything. defining it with a number is going to cause issues?", operator,
+  15 December 2026), and is identified as any other burst is, with the
+  burst's reason. A message already claimed or filed is never claimed
   again, so a retry or a second click files nothing twice.
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is

@@ -59,6 +59,24 @@ public sealed class GroupedIntakeTests
     }
 
     [Fact]
+    public async Task AWhatsAppSetStaffChoseIsNotCutByCountBeforeItsBytes()
+    {
+        var submission = new FakeSubmission();
+        var count = IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 5;
+        var files = Enumerable.Range(0, count)
+            .Select(index => new StreamedGroupedIntakeFile(
+                index,
+                Source($"photo-{index}.jpg", [(byte)(index + 1)])))
+            .ToArray();
+
+        var result = await new SubmitGroupedIntake(submission, new FakeGroupStore(), TimeProvider.System)
+            .ExecuteStreamedAsync(Request("wa-chosen") with { Files = files, Channel = IntakeSourceChannel.WhatsApp });
+
+        Assert.Equal(count, result.Members.Count);
+        Assert.Equal(count, submission.Sources.Count);
+    }
+
+    [Fact]
     public async Task TheRosterIsTheHeldMembersPlusTheOnesAddedWithoutReadingTheGroupAgain()
     {
         var submission = new FakeSubmission();

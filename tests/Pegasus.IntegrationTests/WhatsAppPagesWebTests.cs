@@ -4393,6 +4393,7 @@ public sealed class WhatsAppPagesWebTests
             var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
             using var response = await client.PostAsync("/WhatsApp?handler=SendToImageIntake", new FormUrlEncodedContent(
                 ids.Select(id => new KeyValuePair<string, string>("messageIds", id.ToString("D")))
+                    .Prepend(new("operationKey", "wa-send-" + Guid.NewGuid().ToString("N")))
                     .Prepend(new("ChatId", forChat.ToString("D")))
                     .Prepend(new("__RequestVerificationToken", token))));
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);

@@ -36,7 +36,11 @@ public enum WhatsAppSendOutcome
 public sealed record WhatsAppSentMessage(Guid MessageId, WhatsAppSendOutcome Outcome, int? Set = null);
 
 /// <summary>Staff send the selected pictures of one chat to Image Intake.</summary>
-public sealed record WhatsAppSendToImageIntake(ActionActor Actor, Guid ChatId, IReadOnlyList<Guid> MessageIds);
+public sealed record WhatsAppSendToImageIntake(
+    ActionActor Actor,
+    Guid ChatId,
+    IReadOnlyList<Guid> MessageIds,
+    string OperationKey);
 
 /// <summary>What the policy reads of one message.</summary>
 public sealed record WhatsAppChosenMessage(
@@ -66,10 +70,14 @@ public interface IWhatsAppChosenBurstStore
     /// <summary>
     /// Under the messages' own locks, classifies each with
     /// <see cref="WhatsAppChosenImages.Classify"/>, claims the pictures it
-    /// sends in sets of <see cref="WhatsAppChosenImages.Sets"/>, and reports
-    /// every message in the order given.
+    /// sends as <see cref="WhatsAppChosenImages.Sets"/> (one set unless the
+    /// files' sizes pass what a submission may hold), writes one history entry
+    /// for each message sent naming the actor, and reports every message in
+    /// the order given.
     /// </summary>
     Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
+        ActionActor actor,
+        string operationKey,
         Guid chatId,
         IReadOnlyList<Guid> messageIds,
         DateTimeOffset nowUtc,
@@ -150,10 +158,10 @@ public static class WhatsAppChosenImages
     }
 
     /// <summary>
-    /// The sent pictures in time order, cut where a burst is cut: at most
-    /// <see cref="IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount"/> to a set,
-    /// and no set past the files a submission may hold (sizes are the messages'
-    /// own, where known).
+    /// The sent pictures in time order as one set. A set is not defined by a
+    /// number of pictures (operator, 15 December 2026); it is cut only where
+    /// the files a submission may hold would be passed (sizes are the messages'
+    /// own, where known), as the automatic burst is.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<WhatsAppChosenMessage>> Sets(IEnumerable<WhatsAppChosenMessage> sent)
     {
@@ -164,9 +172,7 @@ public static class WhatsAppChosenImages
         foreach (var message in sent.OrderBy(item => item.TimestampUtc).ThenBy(item => item.Id))
         {
             var size = message.FileSize ?? 0;
-            if (sets.Count == 0
-                || sets[^1].Count == IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount
-                || total + size > budget)
+            if (sets.Count == 0 || total + size > budget)
             {
                 sets.Add([]);
                 total = 0;
@@ -181,8 +187,8 @@ public static class WhatsAppChosenImages
 }
 
 /// <summary>
-/// Staff send selected received pictures of a chat to Image Intake as one set
-/// (more than 20 are cut into sets as bursts are), whether or not the chat's
+/// Staff send selected received pictures of a chat to Image Intake as one set,
+/// whether or not the chat's
 /// files are wanted. It adds no submission path: it makes the claim the
 /// Worker's burst step already files.
 /// </summary>
@@ -197,7 +203,10 @@ public sealed class SendWhatsAppMessagesToImageIntake(IWhatsAppChosenBurstStore 
         ArgumentNullException.ThrowIfNull(request);
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         var messageIds = request.MessageIds.Distinct().ToList();
-        if (request.ChatId == Guid.Empty
+        var operationKey = request.OperationKey?.Trim();
+        if (string.IsNullOrEmpty(operationKey)
+            || operationKey.Length > 100
+            || request.ChatId == Guid.Empty
             || messageIds.Count is 0 or > MaximumMessages
             || messageIds.Contains(Guid.Empty))
         {
@@ -207,6 +216,8 @@ public sealed class SendWhatsAppMessagesToImageIntake(IWhatsAppChosenBurstStore 
         }
 
         return await store.ClaimChosenAsync(
+            request.Actor,
+            operationKey,
             request.ChatId,
             messageIds,
             timeProvider.GetUtcNow(),

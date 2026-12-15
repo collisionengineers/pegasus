@@ -661,6 +661,7 @@
                             <input type="hidden" name="BeforeUtc" value="@sendBu.ToString("O")" />
                             <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
                         }
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
                         <div data-wa-selected-inputs></div>
                         <button type="submit" class="btn btn--small" data-wa-bulk-send data-busy-label="@OperatorLabels.Busy.Sending" disabled>@Wa.SendToImageIntake</button>
                     </form>

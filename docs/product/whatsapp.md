@@ -384,15 +384,17 @@ is never taken: its message is kept without it.
 brought in (the chat's files are not wanted, Automatic image intake is off, or
 a link was ended), casework staff select them on `/WhatsApp` and use the bulk
 bar's **Send to Image Intake**. It works whether or not the chat's files are
-wanted. The selected received JPEG and PNG pictures, up to 100 messages at a time,
-are claimed in time order as one set, the same durable claim a settled burst
-has with no declared Case, and the Worker's minute step files it as channel
+wanted. The selected received JPEG and PNG pictures, up to 100 messages at a
+click, are claimed in time order as one set, the same durable claim a settled
+burst has with no declared Case, and the Worker's minute step files it as channel
 *WhatsApp* with the chat's Image Source. It is identified as any other burst is
 ([image-intake](image-intake.md#whatsapp-bursts)): one registration read from
 the pictures makes a Vehicle images record, none or conflicting readings make
 one Unidentified item whose registration staff set as they do for any upload.
-More than 20 pictures are cut into sets of 20, as bursts are, and the notice
-says how many sets. A picture whose file Pegasus does not yet hold is asked of
+The set is not cut by a number of pictures: "a set is anything. defining it
+with a number is going to cause issues?" (operator, 15 December 2026). Only
+the files' sizes can cut it, where together they would pass what one
+submission may hold, and the notice then says how many sets. A picture whose file Pegasus does not yet hold is asked of
 the reader by its hash, as a claimed burst's missing file is, when the office PC
 has it cached; one the office PC does not hold is left unchanged. Left
 unchanged, with the notice's **Left unchanged:** clause: a message sent by
@@ -400,9 +402,9 @@ Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
 already in Image Intake (its message holds a burst key or an Image Intake
 receipt, so a second click or a retry never files a picture twice), one that
 stands linked to a Case (**File to Case** is its route) and a file not on the
-office PC. A link that was ended does not block a picture. The claim records no
-member of staff and the Intake log's reason is the burst's own, so neither names
-who chose the set.
+office PC. A link that was ended does not block a picture. Each message sent has one
+history entry naming the member of staff who sent it and when, as a mark has;
+the Intake log's reason is the burst's own, so it does not name them.
 
 ## Reading
 
