@@ -1,4 +1,7 @@
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Tests.Vehicle;
@@ -17,6 +20,39 @@ public sealed class VehicleLookupFillPolicyTests
         bool hasConfirmed,
         bool expected) =>
         Assert.Equal(expected, VehicleLookupFillPolicy.Fills(hasFact, hasConfirmed));
+
+    [Theory]
+    [InlineData("make-empty", CaseDataFieldNames.VehicleMake, null, false, null, true)]
+    [InlineData("make-extracted", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.IntakeEvidence, false, FwInstructionExtractionPolicy.Key, true)]
+    [InlineData("make-capture-pdf", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.IntakeEvidence, false, VehicleCaptureFill.PolicyKey, false)]
+    [InlineData("make-extracted-with-confirmed", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.IntakeEvidence, true, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("make-staff-fact", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.StaffCorrection, false, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("make-earlier-lookup", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.VehicleLookup, false, VehicleLookupFillPolicy.PolicyKey, false)]
+    [InlineData("make-principal-api", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.PrincipalApi, false, null, false)]
+    [InlineData("make-photo-link", CaseDataFieldNames.VehicleMake, CaseDataSourceKind.PhotoLink, false, null, false)]
+    [InlineData("make-confirmed-only", CaseDataFieldNames.VehicleMake, null, true, null, false)]
+    [InlineData("model-empty", CaseDataFieldNames.VehicleModel, null, false, null, true)]
+    [InlineData("model-extracted", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.IntakeEvidence, false, FwInstructionExtractionPolicy.Key, true)]
+    [InlineData("model-capture-pdf", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.IntakeEvidence, false, VehicleCaptureFill.PolicyKey, false)]
+    [InlineData("model-extracted-with-confirmed", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.IntakeEvidence, true, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("model-staff-fact", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.StaffCorrection, false, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("model-earlier-lookup", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.VehicleLookup, false, VehicleLookupFillPolicy.PolicyKey, false)]
+    [InlineData("model-principal-api", CaseDataFieldNames.VehicleModel, CaseDataSourceKind.PrincipalApi, false, null, false)]
+    [InlineData("year-empty", CaseDataFieldNames.VehicleYear, null, false, null, true)]
+    [InlineData("year-extracted", CaseDataFieldNames.VehicleYear, CaseDataSourceKind.IntakeEvidence, false, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("year-staff-fact", CaseDataFieldNames.VehicleYear, CaseDataSourceKind.StaffCorrection, false, FwInstructionExtractionPolicy.Key, false)]
+    [InlineData("year-confirmed", CaseDataFieldNames.VehicleYear, null, true, null, false)]
+    public void ALookupReplacesOnlyExtractedMakeAndModelAndNeverAPersonsValue(
+        string scenario,
+        string fieldName,
+        CaseDataSourceKind? factSource,
+        bool hasConfirmed,
+        string? factPolicyKey,
+        bool expected)
+    {
+        _ = scenario;
+        Assert.Equal(expected, VehicleLookupFillPolicy.Fills(fieldName, factSource, hasConfirmed, factPolicyKey));
+    }
 
     [Fact]
     public void TheModelComesFromDvsaBesideTheDvlaDescription()

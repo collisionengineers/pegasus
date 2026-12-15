@@ -1,5 +1,7 @@
 using System.Globalization;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Intake.ThirdPartyReports;
 
 namespace Pegasus.Core.Vehicle;
 
@@ -8,12 +10,17 @@ namespace Pegasus.Core.Vehicle;
 /// providers' descriptions of the same vehicle combine into one.
 /// </summary>
 /// <remarks>
-/// Mileage follows the same ordering and is owned elsewhere: mileage extracted
-/// from the instruction or its accompanying engineer report ranks first, and
-/// the DVSA-derived MOT reading fills only where the Case holds no mileage of
-/// its own. A lookup never overwrites what the Case already knows, except the
-/// facts only it records (<see cref="AssessmentVocabulary.LookupDerivedPaths"/>),
-/// which each answer for the registration the Case now names sets
+/// Mileage follows its own ladder elsewhere. For
+/// <see cref="CaseDataFieldNames.VehicleMake"/> and
+/// <see cref="CaseDataFieldNames.VehicleModel"/>, a lookup answer fills an
+/// empty field and also replaces an extracted fact read from the instruction
+/// (operator, 14 December 2026: "extraction shouldn't superseded DVLA/DVSA on
+/// this matter"), never a value a person recorded or cleared, an earlier
+/// lookup's value, a separately filed vehicle-capture PDF's value
+/// (<see cref="VehicleCaptureFill.PolicyKey"/>), or any other provenance. Year
+/// fills only where empty. The facts only the lookup records
+/// (<see cref="AssessmentVocabulary.LookupDerivedPaths"/>) follow each answer
+/// for the registration the Case now names
 /// (<see cref="DerivedAssessmentWrites"/>).
 /// </remarks>
 public static class VehicleLookupFillPolicy
@@ -32,6 +39,28 @@ public static class VehicleLookupFillPolicy
     /// extracted fact nor a confirmed value.
     /// </summary>
     public static bool Fills(bool hasFact, bool hasConfirmed) => !hasFact && !hasConfirmed;
+
+    /// <summary>
+    /// A lookup fills a Case-data field where the Case holds neither a fact nor
+    /// a confirmed value. For <see cref="CaseDataFieldNames.VehicleMake"/> and
+    /// <see cref="CaseDataFieldNames.VehicleModel"/>, a lookup answer also
+    /// replaces an instruction-extracted fact
+    /// (<see cref="CaseDataSourceKind.IntakeEvidence"/> other than a separately
+    /// filed vehicle-capture PDF's <see cref="VehicleCaptureFill.PolicyKey"/>),
+    /// never a value a person recorded or cleared, an earlier lookup's value, or
+    /// any other non-extraction provenance (operator, 14 December 2026:
+    /// "extraction shouldn't superseded DVLA/DVSA on this matter").
+    /// </summary>
+    public static bool Fills(
+        string fieldName,
+        CaseDataSourceKind? factSource,
+        bool hasConfirmed,
+        string? factPolicyKey = null) =>
+        !hasConfirmed
+        && (factSource is null
+            || (factSource == CaseDataSourceKind.IntakeEvidence
+                && !string.Equals(factPolicyKey, VehicleCaptureFill.PolicyKey, StringComparison.Ordinal)
+                && fieldName is CaseDataFieldNames.VehicleMake or CaseDataFieldNames.VehicleModel));
 
     /// <summary>
     /// DVLA answers first for every member, and DVSA fills each one DVLA left

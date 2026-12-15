@@ -1048,33 +1048,48 @@ public static class CaseWorkspacePolicy
     /// <summary>
     /// The same reconciliation for the Case's own values. An emptied
     /// box records that staff cleared it, but a box the page showed empty
-    /// before system work filled it posts empty too, and that is not staff
-    /// emptying it: the fill stands. A value staff typed is theirs, as on any
+    /// (or holding the extracted value the fill replaced) before system work
+    /// filled it posts that pre-fill value too, and that is not staff editing
+    /// it: the fill stands. A value staff typed is theirs, as on any
     /// save. <paramref name="filledFieldNames"/> names each Case-data field
     /// system work filled since the page's version; <paramref name="persisted"/>
-    /// is the Case's values as they stand.
+    /// is the Case's values as they stand; <paramref name="replacedValues"/>
+    /// maps each replaced field to the value the page showed before the first
+    /// replacement since its version.
     /// </summary>
     public static CaseEditableData KeepSystemCaseDataFills(
         CaseEditableData requested,
         CaseEditableData persisted,
-        IReadOnlySet<string> filledFieldNames)
+        IReadOnlySet<string> filledFieldNames,
+        IReadOnlyDictionary<string, string>? replacedValues = null)
     {
         ArgumentNullException.ThrowIfNull(requested);
         ArgumentNullException.ThrowIfNull(persisted);
         ArgumentNullException.ThrowIfNull(filledFieldNames);
         bool Kept(string fieldName, object? posted) =>
             posted is null && filledFieldNames.Contains(fieldName);
+        bool KeptText(string fieldName, string? posted)
+        {
+            if (!filledFieldNames.Contains(fieldName))
+            {
+                return false;
+            }
+
+            var replaced = replacedValues?.GetValueOrDefault(fieldName);
+            var expectedBefore = string.IsNullOrWhiteSpace(replaced) ? null : replaced.Trim();
+            return string.Equals(posted, expectedBefore, StringComparison.Ordinal);
+        }
 
         var kept = requested;
         if (Kept(CaseDataFieldNames.VehicleRegistration, kept.VehicleRegistration))
         {
             kept = kept with { VehicleRegistration = persisted.VehicleRegistration };
         }
-        if (Kept(CaseDataFieldNames.VehicleMake, kept.VehicleMake))
+        if (KeptText(CaseDataFieldNames.VehicleMake, kept.VehicleMake))
         {
             kept = kept with { VehicleMake = persisted.VehicleMake };
         }
-        if (Kept(CaseDataFieldNames.VehicleModel, kept.VehicleModel))
+        if (KeptText(CaseDataFieldNames.VehicleModel, kept.VehicleModel))
         {
             kept = kept with { VehicleModel = persisted.VehicleModel };
         }
