@@ -287,7 +287,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
     }
 
-    public async Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
+    public Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
         ActionActor actor,
         string operationKey,
         Guid chatId,
@@ -296,6 +296,23 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(messageIds);
+        // A send that loses a deadlock or a key collision to the Worker's own
+        // claim of one of these pictures committed nothing. The next attempt
+        // reads the messages afresh, so each picture is reported as it stands.
+        return StoreConcurrencyRetry.ExecuteAsync(
+            token => ClaimChosenOnceAsync(actor, operationKey, chatId, messageIds, nowUtc, token),
+            cancellationToken,
+            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+    }
+
+    private async Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenOnceAsync(
+        ActionActor actor,
+        string operationKey,
+        Guid chatId,
+        IReadOnlyList<Guid> messageIds,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
         var wanted = messageIds.ToList();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -346,95 +363,83 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         {
             var byId = sent.ToDictionary(item => item.Facts.Id);
             var sets = WhatsAppChosenImages.Sets(sent.Select(item => item.Facts));
-            try
+            var set = 0;
+            foreach (var members in sets)
             {
-                var set = 0;
-                foreach (var members in sets)
+                set++;
+                var first = members[0];
+                var claim = new WhatsAppBurstClaimEntity
                 {
-                    set++;
-                    var first = members[0];
-                    var claim = new WhatsAppBurstClaimEntity
+                    FirstMessageId = first.Id,
+                    ChatId = chatId,
+                    SubmissionToken = WhatsAppBurstIntake.GroupToken(first.Id),
+                    DeclaredCaseId = null,
+                    FirstTimestampUtc = first.TimestampUtc,
+                    State = WhatsAppBurstClaimStates.Pending,
+                    ClaimedAtUtc = nowUtc
+                };
+                context.Set<WhatsAppBurstClaimEntity>().Add(claim);
+                var tokens = new Dictionary<Guid, string>();
+                for (var ordinal = 0; ordinal < members.Count; ordinal++)
+                {
+                    var facts = members[ordinal];
+                    var message = byId[facts.Id].Message;
+                    var token = WhatsAppBurstIntake.MemberToken(first.Id, ordinal);
+                    tokens[facts.Id] = token;
+                    context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
                     {
+                        MessageId = facts.Id,
                         FirstMessageId = first.Id,
-                        ChatId = chatId,
-                        SubmissionToken = WhatsAppBurstIntake.GroupToken(first.Id),
-                        DeclaredCaseId = null,
-                        FirstTimestampUtc = first.TimestampUtc,
-                        State = WhatsAppBurstClaimStates.Pending,
-                        ClaimedAtUtc = nowUtc
-                    };
-                    context.Set<WhatsAppBurstClaimEntity>().Add(claim);
-                    var tokens = new Dictionary<Guid, string>();
-                    for (var ordinal = 0; ordinal < members.Count; ordinal++)
-                    {
-                        var facts = members[ordinal];
-                        var message = byId[facts.Id].Message;
-                        var token = WhatsAppBurstIntake.MemberToken(first.Id, ordinal);
-                        tokens[facts.Id] = token;
-                        context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
-                        {
-                            MessageId = facts.Id,
-                            FirstMessageId = first.Id,
-                            Ordinal = ordinal,
-                            MemberToken = token,
-                            TimestampUtc = facts.TimestampUtc,
-                            StagedBlobKey = WhatsAppChosenImages.FileKey(facts)!,
-                            MimeType = facts.MimeType!,
-                            FileName = FileNameOf(message.FileName, facts.MimeType!, facts.TimestampUtc, facts.Id)
-                        });
-                    }
-
-                    await context.SaveChangesAsync(cancellationToken);
-                    foreach (var facts in members.OrderBy(item => item.Id))
-                    {
-                        var token = tokens[facts.Id];
-                        var id = facts.Id;
-                        var updated = await context.Set<RetainedWhatsAppMessageEntity>()
-                            .Where(item => item.Id == id
-                                && item.MediaBurstKey == null
-                                && item.IntakeReceiptId == null
-                                && item.RevokedAtUtc == null)
-                            .ExecuteUpdateAsync(
-                                setters => setters
-                                    .SetProperty(item => item.MediaBurstKey, token)
-                                    .SetProperty(item => item.UpdatedAtUtc, nowUtc)
-                                    .SetProperty(item => item.Version, item => item.Version + 1),
-                                cancellationToken);
-                        if (updated != 1)
-                        {
-                            return ChangedUnderneath(messageIds, outcomes, sent);
-                        }
-
-                        // The staff act is on record as a mark is: one history entry
-                        // for each message, naming who and when.
-                        EfOrganizationAdministration.AddHistory(
-                            context,
-                            ChosenMessageAggregate,
-                            id,
-                            "whatsapp_message_sent_to_image_intake",
-                            actor,
-                            operationKey,
-                            nowUtc,
-                            null,
-                            null,
-                            new ChosenIntake(token, claim.SubmissionToken),
-                            ChosenPolicyVersion);
-                        outcomes[id] = new(id, WhatsAppSendOutcome.Sent, set);
-                    }
+                        Ordinal = ordinal,
+                        MemberToken = token,
+                        TimestampUtc = facts.TimestampUtc,
+                        StagedBlobKey = WhatsAppChosenImages.FileKey(facts)!,
+                        MimeType = facts.MimeType!,
+                        FileName = FileNameOf(message.FileName, facts.MimeType!, facts.TimestampUtc, facts.Id)
+                    });
                 }
 
                 await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
+                foreach (var facts in members.OrderBy(item => item.Id))
+                {
+                    var token = tokens[facts.Id];
+                    var id = facts.Id;
+                    var updated = await context.Set<RetainedWhatsAppMessageEntity>()
+                        .Where(item => item.Id == id
+                            && item.MediaBurstKey == null
+                            && item.IntakeReceiptId == null
+                            && item.RevokedAtUtc == null)
+                        .ExecuteUpdateAsync(
+                            setters => setters
+                                .SetProperty(item => item.MediaBurstKey, token)
+                                .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                                .SetProperty(item => item.Version, item => item.Version + 1),
+                            cancellationToken);
+                    if (updated != 1)
+                    {
+                        return ChangedUnderneath(messageIds, outcomes, sent);
+                    }
+
+                    // The staff act is on record as a mark is: one history entry
+                    // for each message, naming who and when.
+                    EfOrganizationAdministration.AddHistory(
+                        context,
+                        ChosenMessageAggregate,
+                        id,
+                        "whatsapp_message_sent_to_image_intake",
+                        actor,
+                        operationKey,
+                        nowUtc,
+                        null,
+                        null,
+                        new ChosenIntake(token, claim.SubmissionToken),
+                        ChosenPolicyVersion);
+                    outcomes[id] = new(id, WhatsAppSendOutcome.Sent, set);
+                }
             }
-            catch (DbUpdateException exception)
-                when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 or 1205 })
-            {
-                return ChangedUnderneath(messageIds, outcomes, sent);
-            }
-            catch (SqlException exception) when (exception.Number is 2601 or 2627 or 1205)
-            {
-                return ChangedUnderneath(messageIds, outcomes, sent);
-            }
+
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
 
         return [.. messageIds.Select(id => outcomes[id])];
