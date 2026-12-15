@@ -834,9 +834,11 @@ public sealed class ProcessIntake(
     {
         if (source.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
         {
-            return source.DeclaredCaseId is null
-                ? WhatsApp.WhatsAppBurstIntake.WaitingReason
-                : WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason;
+            return source.DeclaredCaseId is not null
+                ? WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason
+                : source.DeclaredRegistration is not null
+                    ? WhatsApp.WhatsAppBurstIntake.TypedRegistrationReason
+                    : WhatsApp.WhatsAppBurstIntake.WaitingReason;
         }
 
         if (source.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture)

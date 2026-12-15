@@ -405,7 +405,7 @@ public sealed class ImageIntakeAutomation(
         if (group is null
             || (!group.HasSiblingMembers
                 && group.Channel != IntakeSourceChannel.WhatsApp
-                && !PhotoCapture.PhotoCaptureIntakeRules.UsesDeclaredRegistration(group)))
+                && !ImageIntakeLifecycleRules.UsesDeclaredRegistration(group)))
         {
             // Every manual upload is a submission group, but this
             // decision table scopes itself to a submission with more than
@@ -458,7 +458,7 @@ public sealed class ImageIntakeAutomation(
         // A photo link's batch carries the registration its sender typed:
         // every member, each a photograph, reads as that
         // registration and no plate is read.
-        var declared = PhotoCapture.PhotoCaptureIntakeRules.UsesDeclaredRegistration(group);
+        var declared = ImageIntakeLifecycleRules.UsesDeclaredRegistration(group);
         var imageReceipts = declared
             ? receipts.ToArray()
             : receipts

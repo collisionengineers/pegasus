@@ -432,7 +432,15 @@ public sealed record IntakeSource(
     string Actor,
     IntakeSourceIdentity SourceIdentity,
     Guid? DeclaredCaseId = null,
-    DocumentSemanticRole? DeclaredDocumentType = null);
+    DocumentSemanticRole? DeclaredDocumentType = null)
+{
+    /// <summary>
+    /// The registration the sender typed in the chat for a WhatsApp image's
+    /// set (its submission group's declared registration); null when the set
+    /// is identified by its plates and for every other source.
+    /// </summary>
+    public string? DeclaredRegistration { get; init; }
+}
 
 /// <param name="ContentSha256">
 /// The SHA-256 of exactly the bytes <paramref name="OpenContentAsync"/>

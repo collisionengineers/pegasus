@@ -1196,8 +1196,16 @@ public sealed class ProcessQueuedIntake(
                 // Unidentified) here rather than deferred to a retry that will
                 // never happen.
                 var isFinalAttempt = workItem.AttemptCount >= RetryDelays.Length;
+                // A WhatsApp set the sender named a registration for says so
+                // in its Intake log reason.
+                var declaredRegistration = submissionGroups is not null
+                    && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+                    && stagedReceipt.DeclaredCaseId is null
+                    ? (await submissionGroups.FindForMemberSourceAsync(
+                        stagedReceipt.SourceIdentity, cancellationToken))?.DeclaredRegistration
+                    : null;
                 processed = await processIntake.ExecuteRetainedAsync(
-                    new(
+                    new IntakeSource(
                         stagedReceipt.SourceFileName,
                         stagedReceipt.MediaType,
                         content,
@@ -1205,7 +1213,10 @@ public sealed class ProcessQueuedIntake(
                         stagedReceipt.Actor,
                         stagedReceipt.SourceIdentity,
                         stagedReceipt.DeclaredCaseId,
-                        stagedReceipt.DeclaredDocumentType),
+                        stagedReceipt.DeclaredDocumentType)
+                    {
+                        DeclaredRegistration = declaredRegistration
+                    },
                     durableStorageKey,
                     workItem.IsReevaluation,
                     isFinalAttempt,
