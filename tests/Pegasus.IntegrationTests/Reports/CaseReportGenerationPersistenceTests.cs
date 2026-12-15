@@ -1858,20 +1858,20 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await using var harness = await Harness.CreateAsync(database);
         var on = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
             .ExecuteAsync(harness.Request(), CancellationToken.None);
-        Assert.True(on.Generation!.Snapshot.Report.FeeNoteBankDetails);
+        Assert.False(on.Generation!.Snapshot.Report.OmitFeeNoteBankDetails);
         Assert.False(await StoresTheTickAsync(on.Generation.Id));
 
         await harness.SetFeeNoteBankDetailsAsync(false);
         await harness.Store.MarkStaleAsync(harness.CaseId, "test-material-change", CancellationToken.None);
         var off = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
             .ExecuteAsync(harness.Request(operationKey: harness.Key("report-without-bank-details")), CancellationToken.None);
-        Assert.False(off.Generation!.Snapshot.Report.FeeNoteBankDetails);
+        Assert.True(off.Generation!.Snapshot.Report.OmitFeeNoteBankDetails);
         Assert.True(await StoresTheTickAsync(off.Generation.Id));
 
         await harness.SetFeeNoteBankDetailsAsync(true);
         var reloaded = await harness.Store.GetAsync(
             harness.StaffActor, harness.CaseId, off.Generation.Id, CancellationToken.None);
-        Assert.False(reloaded!.Snapshot.Report.FeeNoteBankDetails);
+        Assert.True(reloaded!.Snapshot.Report.OmitFeeNoteBankDetails);
 
         async Task<bool> StoresTheTickAsync(Guid generationId)
         {
@@ -1880,7 +1880,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                 .Where(item => item.Id == generationId)
                 .Select(item => item.SnapshotJson)
                 .SingleAsync();
-            return JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("feeNoteBankDetails");
+            return JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omitFeeNoteBankDetails");
         }
     }
 
@@ -2183,7 +2183,37 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
             harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
                 .ExecuteAsync(harness.Request(), CancellationToken.None));
-        Assert.True((await harness.GenerationRowsAsync()).Single().Snapshot.Report.FeeNoteBankDetails);
+        Assert.False((await harness.GenerationRowsAsync()).Single().Snapshot.Report.OmitFeeNoteBankDetails);
+    }
+
+    /// <summary>
+    /// A generation frozen before the fee note bank details setting existed
+    /// holds no member for it: it reads as printing the Payment Details grid,
+    /// and replays as one.
+    /// </summary>
+    [Fact]
+    public async Task ASnapshotFrozenBeforeTheSettingReadsAsPrintingBankDetails()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var report = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var generationId = report.Generation!.Id;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var json = await context.Set<CaseReportGenerationEntity>()
+                .Where(item => item.Id == generationId)
+                .Select(item => item.SnapshotJson)
+                .SingleAsync();
+            Assert.False(JsonNode.Parse(json)!["report"]!.AsObject().ContainsKey("omitFeeNoteBankDetails"));
+        }
+
+        var reloaded = await harness.Store.GetAsync(
+            harness.StaffActor, harness.CaseId, generationId, CancellationToken.None);
+        var replay = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+
+        Assert.False(reloaded!.Snapshot.Report.OmitFeeNoteBankDetails);
+        Assert.Equal(generationId, replay.Generation!.Id);
     }
 
     /// <summary>

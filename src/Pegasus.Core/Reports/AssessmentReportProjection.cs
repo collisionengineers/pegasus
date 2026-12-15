@@ -262,7 +262,7 @@ public static class AssessmentReportProjection
             ReportFaoTheCourt: input.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: input.FeeNoteFaoTheCourt,
             TypedAddressee: input.TypedAddressee,
-            FeeNoteBankDetails: input.FeeNoteBankDetails);
+            OmitFeeNoteBankDetails: !input.FeeNoteBankDetails);
 
         return new(snapshot, []);
     }

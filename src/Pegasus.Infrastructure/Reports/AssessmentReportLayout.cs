@@ -293,7 +293,7 @@ internal static class AssessmentReportLayout
         // The Principal's report setting decides whether the grid prints at all
         // (operator, 15 December 2026): off leaves out the whole grid, payment
         // reference and remittance e-mail included, and the Terms follow on.
-        if (snapshot.FeeNoteBankDetails)
+        if (!snapshot.OmitFeeNoteBankDetails)
         {
             Section(column, PaymentDetailsHeading, FeeNoteRhythm, opensPage: false, Brand, section =>
                 LabelGrid(section.Item(), GridSize, (31.42f, 46.5f), (31.68f, 55.9f), PaymentDetails(snapshot)));

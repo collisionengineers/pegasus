@@ -532,7 +532,7 @@ public sealed class EfCaseReportGenerationStore(
             : null;
         var settingsMatch = frozenReport is null
             || (frozenReport.IncludeVehicleImages == row.ReportImages
-                && frozenReport.FeeNoteBankDetails == row.FeeNoteBankDetails);
+                && !frozenReport.OmitFeeNoteBankDetails == row.FeeNoteBankDetails);
         if (generation.CaseId != request.CaseId
             || !string.Equals(replay.Kind, request.Kind.ToString(), StringComparison.Ordinal)
             || !targetMatches

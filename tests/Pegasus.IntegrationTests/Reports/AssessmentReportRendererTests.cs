@@ -393,21 +393,25 @@ public sealed partial class AssessmentReportRendererTests
     {
         await using var provider = RendererProvider();
         var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
-        var snapshot = ReadySnapshot() with { FeeNoteBankDetails = false };
+        var snapshot = ReadySnapshot() with { OmitFeeNoteBankDetails = true };
 
         var artifact = await new GenerateAssessmentReportDraft(renderer).ExecuteAsync(snapshot, kind);
 
         var text = string.Join(" ", PageTexts(artifact.Pdf));
         Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(text), StringComparison.Ordinal);
         Assert.Contains("TOTAL DUE", text, StringComparison.Ordinal);
+        Assert.Contains(AssessmentReportWording.TermsHeading, text, StringComparison.Ordinal);
         Assert.Contains(AssessmentReportWording.ThankYou, text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportWording.PaymentDetailsHeading, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Account Name", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(AssessmentReportContract.BankName, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Sort Code", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Account Number", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Payment Reference", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Remittance Email", text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportContract.SortCode, text, StringComparison.Ordinal);
         Assert.DoesNotContain(AssessmentReportContract.AccountNumber, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(AssessmentReportContract.RemittanceEmail, text, StringComparison.Ordinal);
     }
 
     [Fact]
