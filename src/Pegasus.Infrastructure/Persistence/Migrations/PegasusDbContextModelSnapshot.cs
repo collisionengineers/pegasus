@@ -9802,8 +9802,20 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstTimestampUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("InheritedPlateRegistration")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("RunKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("RunUnresolved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("StaffChosen")
                         .ValueGeneratedOnAdd()

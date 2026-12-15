@@ -1087,6 +1087,51 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
+    public async Task AWhatsAppPartWhosePicturesReadNoPlateFilesForThePlateItsRunInheritedByItsPhotographs()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
+        Assert.Equal(
+            "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+            registration.Reason);
+    }
+
+    [Fact]
+    public async Task EveryPartOfAnUnresolvedRunGoesToStaffWhateverItsOwnPicturesRead()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, unresolvedRun: true);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+
+        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+        var request = Assert.IsType<Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest>(
+            outcome.UnidentifiedGroup);
+        Assert.Equal(
+            Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.TechnicalProcessingFailure, request.ReasonCode);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPartWithAFailedReadTakesNoInheritedPlate()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+        harness.Engine.Enqueue(new VrmRecognitionResult(
+            VrmRecognitionOutcomeKind.TechnicalFailure, [], "engine", "1", "hash", "failed", "The read failed."));
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+    }
+
+    [Fact]
     public async Task GroupRegistrationFailureReportsGroupPendingInsteadOfFallingBack()
     {
         // The grouped-image straggler contract, kept under the
@@ -1754,7 +1799,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
+                NoSourceReads(),
                 inGroup ? GroupStore : null,
                 triageQueries: TriageQueries,
                 captureReadings: printedRegistration is null
@@ -2608,6 +2653,14 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
+    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null, bool unresolvedRun = false)
+    {
+        var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
+        forwarder.Overrides["ReadSplitRunAsync"] = _ => Task.FromResult<ImageIntakeSplitRun?>(
+            inheritedPlate is null && !unresolvedRun ? null : new ImageIntakeSplitRun(inheritedPlate, unresolvedRun));
+        return (IImageIntakeSourceReads)forwarder.Proxy;
+    }
+
     /// <summary>Forwards to a target, recording method names; named methods can be overridden.</summary>
     public class Forwarder : System.Reflection.DispatchProxy
     {
@@ -2726,7 +2779,9 @@ public sealed class AutomaticImageIntakeTests
             IntakeSourceChannel sourceChannel = IntakeSourceChannel.ManualUpload,
             DateTimeOffset? receivedAtUtc = null,
             ImageMatchDeclined? imageMatchDeclined = null,
-            string? firstMemberPrintedRegistration = null)
+            string? firstMemberPrintedRegistration = null,
+            string? inheritedPlate = null,
+            bool unresolvedRun = false)
         {
             const string submissionToken = "group-token";
             var captureAnalyses = new VehicleCaptureFixture.Analyses();
@@ -2854,7 +2909,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
+                NoSourceReads(inheritedPlate, unresolvedRun),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

@@ -147,6 +147,13 @@ public interface IImageIntakeSourceReads
         string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken);
 
     /// <summary>
+    /// What the claim of the group <paramref name="submissionToken"/> names about
+    /// the run it was cut from when a byte budget cut that run into several
+    /// parts; null for any other group. See <see cref="ImageIntakeSplitRun"/>.
+    /// </summary>
+    Task<ImageIntakeSplitRun?> ReadSplitRunAsync(string submissionToken, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The source of the photographs submitted under <paramref name="memberTokens"/>,
     /// or null when the first message a token names is gone or revoked, so no
     /// chat can be read and the record pairs as an unlinked chat would. Set
@@ -160,3 +167,11 @@ public interface IImageIntakeSourceReads
         bool includeRegistrationMessages = false,
         bool includeMessageCount = false);
 }
+
+/// <summary>
+/// A part of a run of one vehicle that was cut by size: the plate the whole run
+/// read (a part whose own pictures show no readable plate files for it), or
+/// <paramref name="Unresolved"/> when a plate read of the run failed, so the
+/// vehicles are not known and the part goes to staff as the whole run would.
+/// </summary>
+public sealed record ImageIntakeSplitRun(string? InheritedPlate, bool Unresolved);
