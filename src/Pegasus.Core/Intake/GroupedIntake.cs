@@ -269,9 +269,10 @@ public sealed class SubmitGroupedIntake(
         }
 
         var files = request.Files.OrderBy(file => file.Ordinal).ToArray();
-        // A staff upload is capped by count. A WhatsApp set is not: the
-        // automatic burst is cut before it is claimed, and a set staff chose
-        // is one set whatever its size; the bytes below are its one ceiling.
+        // A staff upload is capped by count. A WhatsApp set is not, whether
+        // staff chose it or the burst rule did ("a set is anything"); the
+        // bytes below are its one ceiling, and a burst too large for it is cut
+        // into several sets before it is claimed.
         if (request.Channel == IntakeSourceChannel.ManualUpload
             && files.Length > IntakeEnvelopeLimits.MaximumManualUploadFileCount)
         {

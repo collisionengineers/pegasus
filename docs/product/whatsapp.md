@@ -381,6 +381,10 @@ chat can confirm an unsure read of a photograph's largest plate. The read
 must match just one distinct confirmed registration among the linked,
 unarchived Cases. This identifies the vehicle without choosing a Case for
 filing or creating a message link.
+A set has no limit on its number of pictures ("a set is anything", operator,
+issue #2756): only the size of one submission (200 MB with its multipart
+overhead) cuts a set, in picture order, into several, each filed under the same
+typed registration or Case ([image-intake](image-intake.md#whatsapp-bursts)).
 A burst's file waits at most an hour from the message's time when a reader's
 PC has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a
