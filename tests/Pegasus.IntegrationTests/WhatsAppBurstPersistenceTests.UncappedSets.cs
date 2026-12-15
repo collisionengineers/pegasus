@@ -38,6 +38,90 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
+    public async Task ListingNeverStallsHoweverManyPicturesShareOneMoment()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            [.. Enumerable.Range(0, 25).Select(index => Image($"moment-{index:00}", At))]);
+        await ReadyAsync(database, wanted: true);
+        var store = new EfWhatsAppBurstStore(Factory(database)) { PageSize = 1 };
+
+        var set = Assert.Single(await store.ListSettledAsync(At.AddMinutes(10), 10, CancellationToken.None));
+
+        Assert.Equal(25, set.Images.Count);
+    }
+
+    [Fact]
+    public async Task AnAlbumAndATypedRunThatReachPastAReadAreStillOneSetEach()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Image("album-0", At) with { ParentAlbumMessageKey = "alb" },
+            Image("album-1", At.AddSeconds(100)) with { ParentAlbumMessageKey = "alb" },
+            Image("album-2", At.AddSeconds(110)) with { ParentAlbumMessageKey = "alb" },
+            Typed("typed-text-0", At.AddHours(1).AddSeconds(-30), "AB12CDE"),
+            Image("typed-0", At.AddHours(1)),
+            Typed("typed-text-1", At.AddHours(1).AddSeconds(570), "AB12CDE"),
+            Image("typed-1", At.AddHours(1).AddSeconds(600)));
+        await ReadyAsync(database, wanted: true);
+        var store = new EfWhatsAppBurstStore(Factory(database)) { PageSize = 2 };
+
+        var sets = await store.ListSettledAsync(At.AddHours(3), 10, CancellationToken.None);
+
+        Assert.Equal([3, 2], sets.Select(set => set.Images.Count).ToArray());
+        Assert.Equal("AB12CDE", sets[1].TypedRegistration);
+    }
+
+    [Fact]
+    public async Task EveryPartOfABurstIsClaimedInOneStepOrNoneIs()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        await ApplyAsync(database, Image("part-a", At), Image("part-b", At.AddSeconds(5)), Image("part-c", At.AddSeconds(10)));
+        await EnableChatMediaAsync(database);
+        var keyA = await StageContentAsync(database, staging, "default", "part-a", [0xFF, 0xD8, 0xFF, 96], At);
+        var keyB = await StageContentAsync(database, staging, "default", "part-b", [0xFF, 0xD8, 0xFF, 97], At);
+        var keyC = await StageContentAsync(database, staging, "default", "part-c", [0xFF, 0xD8, 0xFF, 98], At);
+        var a = await MessageIdAsync(database, "part-a");
+        var b = await MessageIdAsync(database, "part-b");
+        var c = await MessageIdAsync(database, "part-c");
+        var chatId = await ChatIdAsync(database);
+        var store = StoreOf(database);
+        WhatsAppBurstClaim Part(Guid first, string key, params (Guid Id, string Key)[] more) =>
+            new(
+                first, chatId, WhatsAppBurstIntake.GroupToken(first), null, At,
+                [
+                    new(first, 0, WhatsAppBurstIntake.MemberToken(first, 0), At, key, "image/jpeg", "a.jpg"),
+                    .. more.Select((member, index) => new WhatsAppBurstClaimMember(
+                        member.Id, index + 1, WhatsAppBurstIntake.MemberToken(first, index + 1), At, member.Key, "image/jpeg", "m.jpg"))
+                ])
+            {
+                InheritedPlateRegistration = "AB12CDE"
+            };
+
+        // The last picture was restaged since the burst was listed: the whole burst waits.
+        Assert.Null(await store.ClaimAllAsync(
+            [Part(a, keyA), Part(b, keyB, (c, "whatsapp-staging/" + new string('E', 64)))],
+            At.AddMinutes(1),
+            CancellationToken.None));
+        Assert.Empty(await store.ListPendingClaimsAsync(100, null, CancellationToken.None));
+        await using (var context = await database.CreateContextAsync())
+        {
+            Assert.Equal(0, await context.Set<RetainedWhatsAppMessageEntity>().CountAsync(message => message.MediaBurstKey != null));
+        }
+
+        var claimed = await store.ClaimAllAsync(
+            [Part(a, keyA), Part(b, keyB, (c, keyC))], At.AddMinutes(2), CancellationToken.None);
+
+        Assert.Equal([1, 2], claimed!.Select(claim => claim.Members.Count).ToArray());
+        var pending = await store.ListPendingClaimsAsync(100, null, CancellationToken.None);
+        Assert.Equal(2, pending.Count);
+        Assert.All(pending, claim => Assert.Equal("AB12CDE", claim.InheritedPlateRegistration));
+    }
+
+    [Fact]
     public async Task ASetOfTwentyFivePicturesIsListedAsOneSet()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

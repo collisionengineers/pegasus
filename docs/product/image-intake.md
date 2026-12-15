@@ -295,9 +295,9 @@ filed by the Worker's minute step as one submission per burst, channel
   with a different typed registration starts a new burst. Pictures with no
   typed registration are cut by the old rule: no gap over 75 seconds, or one
   WhatsApp album. A group's image with no author is its own burst. The pass
-  reads the list of unfiled pictures by pages of 600 until it ends (at most
-  20 pages), so a burst is judged on all its pictures and never at a page
-  edge. It settles once its last image is 90 seconds old and every
+  reads the list of unfiled pictures by pages of 600 until it ends, so a
+  burst is judged on all its pictures: no page edge cuts one and no limit on
+  the pages can stall one. It settles once its last image is 90 seconds old and every
   image's file has arrived; an unstaged file waits up to an hour from the
   message's time when a reader's PC has it cached, and never less than five
   minutes from when Pegasus retained it, before being left out of that burst
@@ -362,13 +362,17 @@ filed by the Worker's minute step as one submission per burst, channel
   unread waits for the next minute. A burst staff chose by hand is never cut.
   Only when every picture of a vehicle has been assigned to it is a set too
   large for one submission (200 MB with its multipart overhead) cut, in
-  picture order, into as many submissions as it needs; each part is claimed
-  and filed with the same typed registration or Case. A part cut from an
-  unlabelled vehicle's run keeps that vehicle's plate read from the whole run,
-  so a part whose own pictures show no readable plate still files for the
-  vehicle by its photographs ("identified from its photographs"), never as
-  typed text; a failed or unavailable read in a part still reports the
-  failure.
+  picture order, into as many submissions as it needs; the sizes come from the
+  staged files' properties, not from downloading them. Every part of a burst is
+  claimed in one step before any is filed, so a stop in between leaves each
+  part pending, and each is filed with the same typed registration or Case. A
+  part cut from an unlabelled vehicle's run keeps that vehicle's plate read
+  from the whole run, so a part whose own pictures show no readable plate
+  still files for the vehicle by its photographs ("identified from its
+  photographs"), never as typed text. When any picture of the run failed to
+  read or the reader was unavailable, the vehicle is not resolved: no part
+  takes a plate from the run, and each part reports what its own pictures
+  read.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.

@@ -1087,6 +1087,34 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
+    public async Task AWhatsAppPartWhosePicturesReadNoPlateFilesForThePlateItsRunInheritedByItsPhotographs()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
+        Assert.Equal(
+            "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+            registration.Reason);
+    }
+
+    [Fact]
+    public async Task AWhatsAppPartWithAFailedReadTakesNoInheritedPlate()
+    {
+        var harness = new GroupHarness(
+            memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp, inheritedPlate: "AB12CDE");
+        harness.Engine.Enqueue(new VrmRecognitionResult(
+            VrmRecognitionOutcomeKind.TechnicalFailure, [], "engine", "1", "hash", "failed", "The read failed."));
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        Assert.Empty(harness.Register.Requests);
+    }
+
+    [Fact]
     public async Task GroupRegistrationFailureReportsGroupPendingInsteadOfFallingBack()
     {
         // The grouped-image straggler contract, kept under the
@@ -2608,10 +2636,10 @@ public sealed class AutomaticImageIntakeTests
         }
     }
 
-    private static IImageIntakeSourceReads NoSourceReads()
+    private static IImageIntakeSourceReads NoSourceReads(string? inheritedPlate = null)
     {
         var forwarder = Forwarder.For<IImageIntakeSourceReads>(null);
-        forwarder.Overrides["ReadInheritedPlateAsync"] = _ => Task.FromResult<string?>(null);
+        forwarder.Overrides["ReadInheritedPlateAsync"] = _ => Task.FromResult(inheritedPlate);
         return (IImageIntakeSourceReads)forwarder.Proxy;
     }
 
@@ -2733,7 +2761,8 @@ public sealed class AutomaticImageIntakeTests
             IntakeSourceChannel sourceChannel = IntakeSourceChannel.ManualUpload,
             DateTimeOffset? receivedAtUtc = null,
             ImageMatchDeclined? imageMatchDeclined = null,
-            string? firstMemberPrintedRegistration = null)
+            string? firstMemberPrintedRegistration = null,
+            string? inheritedPlate = null)
         {
             const string submissionToken = "group-token";
             var captureAnalyses = new VehicleCaptureFixture.Analyses();
@@ -2861,7 +2890,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
-                NoSourceReads(),
+                NoSourceReads(inheritedPlate),
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null

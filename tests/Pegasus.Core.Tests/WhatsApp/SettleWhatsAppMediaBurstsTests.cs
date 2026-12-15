@@ -304,6 +304,66 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.All(store.Claimed, claim => Assert.Null(claim.InheritedPlateRegistration));
     }
 
+    [Fact]
+    public async Task AllPartsOfARunAreClaimedWithItsPlateInOneStepBeforeAnyIsSubmitted()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        var settle = new SettleWhatsAppMediaBursts(
+            store,
+            LargeStaging(images),
+            new FakeGroupSubmission { CrashOnFirst = true },
+            new FixedTime(At.AddMinutes(5)),
+            new SequenceEngine("AB12CDE", "", "", ""));
+
+        // The Worker stops while the first part is being submitted.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => settle.ExecuteAsync(5, CancellationToken.None));
+
+        Assert.Equal(1, store.ClaimCalls);
+        Assert.Equal(2, store.Claimed.Count);
+        Assert.All(store.Claimed, claim => Assert.Equal("AB12CDE", claim.InheritedPlateRegistration));
+    }
+
+    [Fact]
+    public async Task ARunWhoseReadFailedLendsNoPlateToAnyPartOfIt()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+
+        await new SettleWhatsAppMediaBursts(
+                store,
+                LargeStaging(images),
+                new FakeGroupSubmission(),
+                new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "!", "", ""))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(2, store.Claimed.Count);
+        Assert.All(store.Claimed, claim => Assert.Null(claim.InheritedPlateRegistration));
+    }
+
+    [Fact]
+    public async Task ASetWaitingForItsReadsMeasuresItsFilesButDownloadsOnlyThoseItReads()
+    {
+        var images = Enumerable.Range(1, 25).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var staging = new FakeStaging(Bytes);
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+
+        await new SettleWhatsAppMediaBursts(
+                store,
+                staging,
+                new FakeGroupSubmission(),
+                new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine([.. Enumerable.Repeat("AB12CDE", 25)]))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        // 20 reads in the pass's allowance, the rest of the set waits: every
+        // file is measured, none is downloaded for that, and nothing is claimed.
+        Assert.Equal(25, staging.Lengths);
+        Assert.Equal(20, staging.Reads);
+        Assert.Empty(store.Claimed);
+    }
+
     private static FakeStaging LargeStaging(params WhatsAppBurstImage[] images)
     {
         // Each picture a third of a submission and a little more: two fit, three do not.
@@ -661,6 +721,12 @@ public sealed class SettleWhatsAppMediaBurstsTests
                     VrmRecognitionOutcomeKind.NoReadableResult, [], "engine", "1", "hash"));
             }
 
+            if (plate == "!")
+            {
+                return Task.FromResult(new VrmRecognitionResult(
+                    VrmRecognitionOutcomeKind.TechnicalFailure, [], "engine", "1", "hash", "failed", "The read failed."));
+            }
+
             return Task.FromResult(new VrmRecognitionResult(
                 VrmRecognitionOutcomeKind.Suggested,
                 [new VrmPlateCandidate(plate, plate, 0.95, null)],
@@ -750,23 +816,29 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.FromResult(KeepPlateReads);
         }
 
-        public Task<WhatsAppBurstClaim?> ClaimAsync(
-            WhatsAppBurstClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<WhatsAppBurstClaim>?> ClaimAllAsync(
+            IReadOnlyList<WhatsAppBurstClaim> claims, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
             if (RejectClaims)
             {
-                return Task.FromResult<WhatsAppBurstClaim?>(null);
+                return Task.FromResult<IReadOnlyList<WhatsAppBurstClaim>?>(null);
             }
 
-            Claimed.Add(claim);
-            foreach (var member in claim.Members)
+            foreach (var claim in claims)
             {
-                Marked.Add(new(member.MessageId, member.MemberToken));
+                Claimed.Add(claim);
+                foreach (var member in claim.Members)
+                {
+                    Marked.Add(new(member.MessageId, member.MemberToken));
+                }
             }
 
+            ClaimCalls++;
             MarkedAt = nowUtc;
-            return Task.FromResult<WhatsAppBurstClaim?>(claim);
+            return Task.FromResult<IReadOnlyList<WhatsAppBurstClaim>?>(claims);
         }
+
+        public int ClaimCalls { get; private set; }
 
         public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
@@ -868,19 +940,37 @@ public sealed class SettleWhatsAppMediaBurstsTests
         public HashSet<string> Missing { get; } = [];
         public HashSet<string> Oversized { get; } = [];
         public Dictionary<string, byte[]> ByKey { get; } = new(StringComparer.Ordinal);
+        public int Reads { get; private set; }
+        public int Lengths { get; private set; }
+
+        public Task<long?> LengthAsync(string storageKey, CancellationToken cancellationToken)
+        {
+            Lengths++;
+            return Task.FromResult(
+                Missing.Contains(storageKey)
+                    ? (long?)null
+                    : Oversized.Contains(storageKey)
+                        ? IntakeEnvelopeLimits.MaximumContentLength + 1L
+                        : ByKey.TryGetValue(storageKey, out var exact)
+                            ? exact.Length
+                            : content.Length);
+        }
 
         public Task<string> StoreAsync(
             string sha256, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
-            Task.FromResult(Missing.Contains(storageKey)
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult(Missing.Contains(storageKey)
                 ? default(ReadOnlyMemory<byte>?)
                 : Oversized.Contains(storageKey)
                     ? new ReadOnlyMemory<byte>(new byte[IntakeEnvelopeLimits.MaximumContentLength + 1])
                     : ByKey.TryGetValue(storageKey, out var exact)
                         ? new ReadOnlyMemory<byte>(exact)
                         : new ReadOnlyMemory<byte>(content));
+        }
 
         public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
             Task.FromResult(!Missing.Contains(storageKey));
@@ -892,10 +982,16 @@ public sealed class SettleWhatsAppMediaBurstsTests
     {
         public List<StreamedGroupedIntakeSubmissionRequest> Requests { get; } = [];
         public string? ConflictFor { get; init; }
+        public bool CrashOnFirst { get; init; }
 
         public Task<GroupedIntakeSubmissionResult> ExecuteStreamedAsync(
             StreamedGroupedIntakeSubmissionRequest request, CancellationToken cancellationToken = default)
         {
+            if (CrashOnFirst && Requests.Count == 0)
+            {
+                throw new InvalidOperationException("The Worker stopped.");
+            }
+
             if (request.SubmissionToken == ConflictFor)
             {
                 throw new InvalidDataException("The submission group is missing a file member.");
