@@ -1801,27 +1801,27 @@ public sealed class ProcessIntakeTests
         var otherDirectRead = Readable(
             transportEvidence:
             [
-                new(IntakeEvidenceSource.Sender, "instructions@qdosassist.co.uk", IntakeSenderIdentityKind.Transport, "outer")
+                new(IntakeEvidenceSource.Sender, "handler@fairwaylegal.co.uk", IntakeSenderIdentityKind.Transport, "outer")
             ],
             content:
             [
-                new(IntakeEvidenceSource.DocumentContent, "qdos.eml, attachment Request.DOC", PchHeadingForm("33 Legal Limited"))
+                new(IntakeEvidenceSource.DocumentContent, "fw.eml, attachment Request.DOC", PchHeadingForm("33 Legal Limited"))
             ]);
         var otherDirectReceipt = await CreateSut(
                 new StubReader(otherDirectRead),
                 new RecordingStore(),
-                extractionPolicies: [new PchInstructionExtractionPolicy(), new QdosInstructionExtractionPolicy()],
-                classificationPolicies: [new PrincipalMailClassificationPolicy("QDOS"), new PrincipalMailClassificationPolicy("PCH")],
+                extractionPolicies: [new PchInstructionExtractionPolicy(), new FwInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("FW"), new PrincipalMailClassificationPolicy("PCH")],
                 intermediaryRegistry: registry)
             .ExecuteAsync(CreateSource() with
             {
-                FileName = "qdos.eml",
+                FileName = "fw.eml",
                 MediaType = "message/rfc822",
                 SourceIdentity = new(IntakeSourceChannel.Mailbox, "other-direct-pch-heading")
             });
 
         Assert.Equal(MailRouteDisposition.Accepted, otherDirectReceipt.MailRouteDecision?.Disposition);
-        Assert.Equal("QDOS", otherDirectReceipt.MailRouteDecision?.SelectedRoute?.PrincipalCode);
+        Assert.Equal("FW", otherDirectReceipt.MailRouteDecision?.SelectedRoute?.PrincipalCode);
         Assert.Equal(IntakeDecision.NeedsSorting, otherDirectReceipt.Decision);
         Assert.Null(otherDirectReceipt.InstructionDraft);
         Assert.Null(otherDirectReceipt.ExtractionPolicyKey);
