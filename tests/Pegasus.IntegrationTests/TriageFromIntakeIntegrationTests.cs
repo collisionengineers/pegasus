@@ -45,9 +45,9 @@ public sealed class TriageFromIntakeIntegrationTests
                 original.MissingFields, original.FailureCode, original.FailureReason, original.SourceReaderKey,
                 original.SourceReaderVersion, original.ExtractionPolicyKey, original.ExtractionPolicyVersion), CancellationToken.None);
             var evaluation = await TriageQueuesWebTests.StageAndCompleteEvaluationAsync(services, copy.Id);
-            copies.Add(await store.CreateAsync(new(new(copy.Id, identity, copy.SourceHash, evaluation),
+            copies.Add((await store.CreateAsync(new(new(copy.Id, identity, copy.SourceHash, evaluation),
                 "VO75DFJ", Assert.Single(copy.Evidence, item => item.Finding == IntakeEvidenceFinding.AcceptedTriageMatch),
-                ActionActor.SystemWorker("triage-recovery-fixture"), $"triage-recovery-create:{index}"), CancellationToken.None));
+                ActionActor.SystemWorker("triage-recovery-fixture"), $"triage-recovery-create:{index}"), CancellationToken.None)).Record);
         }
         var caseId = await QdosTriageIntegrationTests.SeedMatchingFormalCaseAsync(services, copies[1].Origin!.ReceiptId);
         await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();

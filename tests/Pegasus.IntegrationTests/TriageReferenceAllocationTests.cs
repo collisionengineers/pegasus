@@ -1,11 +1,16 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 
 namespace Pegasus.IntegrationTests;
@@ -71,6 +76,34 @@ public sealed class TriageReferenceAllocationTests
         // very next number.
         var next = await OpenTriageAsync(services, "XY12ZZZ", "TRIAGE-ALLOC-NEXT");
         Assert.Equal("t.QDOS31002", next.Reference);
+    }
+
+    [Fact]
+    public async Task CreationPublishesCustodyOnceAndReplayPublishesNothing()
+    {
+        var publisher = new RecordingExternalWorkPublisher();
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ICommittedExternalWorkPublisher>();
+            services.AddSingleton<ICommittedExternalWorkPublisher>(publisher);
+        }));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var operationKey = $"triage-custody-once:{Guid.NewGuid():N}";
+
+        var prepared = await PrepareAsync(services, "AB12CDE", "TRIAGE-CUSTODY-ONCE");
+        var created = await CreateAsync(services, prepared, operationKey);
+        var replayed = await CreateAsync(services, prepared, operationKey);
+
+        Assert.Equal(created.CaseId, replayed.CaseId);
+        await using var context = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var custodyWorkId = await context.ExternalWorkItems
+            .Where(item => item.CaseId == created.CaseId && item.Kind == ExternalWorkKinds.CreateCaseCustody)
+            .Select(item => item.Id)
+            .SingleAsync();
+        Assert.Equal([custodyWorkId], publisher.WorkItemIds);
     }
 
     /// <summary>
@@ -590,4 +623,30 @@ public sealed class TriageReferenceAllocationTests
     private static async Task<IReadOnlyList<TriageSummary>> ListTriageAsync(IServiceProvider services) =>
         await services.GetRequiredService<ITriageQueries>()
             .ListAsync(null, CancellationToken.None);
+
+    private sealed class RecordingExternalWorkPublisher : ICommittedExternalWorkPublisher
+    {
+        private readonly List<Guid> published = [];
+
+        public IReadOnlyList<Guid> WorkItemIds
+        {
+            get
+            {
+                lock (published)
+                {
+                    return published.ToArray();
+                }
+            }
+        }
+
+        public Task PublishAsync(Guid workItemId, CancellationToken cancellationToken)
+        {
+            lock (published)
+            {
+                published.Add(workItemId);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
 }
