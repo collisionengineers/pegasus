@@ -804,9 +804,9 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
-    /// Each report a send carries is named by the Principal's name for it:
-    /// the Audit report by the Audit name and the Inspection report
-    /// beside it by the Inspection name.
+    /// Each report a send carries is named by the Principal's independent
+    /// name for that Case type and work, using each work's own send count
+    /// (#2630).
     /// </summary>
     [Fact]
     public async Task EachReportOfASendIsNamedByThePrincipalsNameForIt()
@@ -816,12 +816,19 @@ public sealed class CaseReportDeliveryTests
         var facts = Facts() with
         {
             CaseType = CaseType.InspectionAndAudit,
-            ReportNames = new("{REG} Initial", "{REG} Supplementary", "{REG}_{CASE REF}_AUDIT", null),
+            HasAuditWork = true,
+            ReportNames = new(
+                "{REG} OnlyInspection", "{REG} OnlyInspectionResend",
+                "{REG}_AuditOnly", "{REG}_AuditOnlyResend",
+                InspectionAndAuditInspectionFirst: "{REG} Initial",
+                InspectionAndAuditInspectionResend: "{REG} Supplementary",
+                InspectionAndAuditAuditFirst: "{REG}_{CASE REF}_IA_AUDIT",
+                InspectionAndAuditAuditResend: "{REG}_{CASE REF}_IA_AUDIT."),
         };
 
         await new SendCaseReport(
                 new GenerationsById(Generation() with { WorkKind = CaseWorkKind.Audit }, inspection),
-                new FixedSendHistory(CaseReportSendHistory.None),
+                new FixedSendHistory(new(1, null), CaseReportSendHistory.None),
                 new FixedSuggestions(facts),
                 Senders(null, Mailbox()),
                 send,
@@ -832,14 +839,15 @@ public sealed class CaseReportDeliveryTests
                 CancellationToken.None);
 
         Assert.Equal(
-            ["PK12 TMZ_DVR-31001_AUDIT.pdf", "PK12 TMZ Initial.pdf"],
+            ["PK12 TMZ_DVR-31001_IA_AUDIT..pdf", "PK12 TMZ Initial.pdf"],
             Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
     }
 
     /// <summary>
-    /// On a standalone Audit Case the second Audit's report, its ap. report,
-    /// is attached under the Second Audit name and the first Audit's beside
-    /// it under the Audit name (#2567).
+    /// On a standalone Audit Case with a second Audit, the second Audit's
+    /// report is attached under the Second Audit name, and the first Audit's
+    /// beside it (or on a later send of an earlier generation) takes row 5's
+    /// Audit with second Audit name (#2567, #2630).
     /// </summary>
     [Fact]
     public async Task ASecondAuditsReportIsAttachedUnderTheSecondAuditName()
@@ -849,12 +857,18 @@ public sealed class CaseReportDeliveryTests
         var facts = Facts() with
         {
             CaseType = CaseType.Audit,
-            ReportNames = new("{REG} Initial", null, "{REG}_AUDIT", null, SecondAuditFirst: "{REG}_SECOND"),
+            HasAuditWork = true,
+            ReportNames = new(
+                "{REG} Initial", null,
+                "{REG}_AUDIT_ONLY", "{REG}_AUDIT_ONLY_RESEND",
+                SecondAuditFirst: "{REG}_SECOND",
+                AuditWithSecondAuditFirst: "{REG}_PAIRED_AUDIT",
+                AuditWithSecondAuditResend: "{REG}_PAIRED_AUDIT_RESEND"),
         };
 
         await new SendCaseReport(
                 new GenerationsById(Generation() with { WorkKind = CaseWorkKind.Audit }, firstAudit),
-                new FixedSendHistory(CaseReportSendHistory.None),
+                new FixedSendHistory(CaseReportSendHistory.None, new(1, null)),
                 new FixedSuggestions(facts),
                 Senders(null, Mailbox()),
                 send,
@@ -865,8 +879,17 @@ public sealed class CaseReportDeliveryTests
                 CancellationToken.None);
 
         Assert.Equal(
-            ["PK12 TMZ_SECOND.pdf", "PK12 TMZ_AUDIT.pdf"],
+            ["PK12 TMZ_SECOND.pdf", "PK12 TMZ_PAIRED_AUDIT_RESEND.pdf"],
             Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
+
+        var resend = new RecordingSend();
+        await Use(
+                new FixedGenerations(firstAudit with { Snapshot = firstAudit.Snapshot with { ReportFileName = "PK12 TMZ_AUDIT_ONLY.pdf" } }),
+                resend,
+                facts: facts with { ReportWork = CaseWorkKind.Primary },
+                history: new(1, null))
+            .ExecuteAsync(Request(facts) with { GenerationId = firstAudit.Id, ExpectedGenerationVersion = firstAudit.Version, Work = CaseWorkSelector.Primary }, CancellationToken.None);
+        Assert.Equal("PK12 TMZ_PAIRED_AUDIT_RESEND.pdf", Assert.Single(resend.Commands).Mail.Attachments[0].FileName);
     }
 
     [Fact]
@@ -1802,8 +1825,8 @@ public sealed class CaseReportDeliveryTests
     public void SchedulingUsesFutureLondonMinutesIncludingTheLaterAutumnOccurrence()
     {
         var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-01-01T00:00", now));
-        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-03-29T01:30", now));
+        foreach (var invalid in new[] { "2026-01-01T00:00", "2026-03-29T01:30", "not a time", "" })
+            Assert.Equal("Choose a future time.", Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute(invalid, now)).Message);
         Assert.Equal(now.AddMinutes(1), ScheduleMail.FutureMinute("2026-01-01T00:01", now));
         Assert.Equal(15, ScheduleMail.FutureMinute("2026-07-15T16:00", now).UtcDateTime.Hour);
         Assert.Equal(1, ScheduleMail.FutureMinute("2026-10-25T01:30", now).UtcDateTime.Hour);
@@ -2089,10 +2112,12 @@ public sealed class CaseReportDeliveryTests
         public override DateTimeOffset GetUtcNow() => GeneratedAtUtc;
     }
 
-    private sealed class FixedSendHistory(CaseReportSendHistory history) : ICaseReportSendHistoryQueries
+    private sealed class FixedSendHistory(
+        CaseReportSendHistory history,
+        CaseReportSendHistory? primaryHistory = null) : ICaseReportSendHistoryQueries
     {
         public Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
-            Task.FromResult(history);
+            Task.FromResult(work == CaseWorkSelector.Primary && primaryHistory is not null ? primaryHistory : history);
     }
 
     private sealed class FixedFiledEstimates(params FiledEstimateAttachment[] estimates) : IFiledEstimateAttachmentQueries

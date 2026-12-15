@@ -66,6 +66,14 @@ internal sealed class DocumentVersionEntity
     public string? RemovalReason { get; set; }
     public string? RemovalOperationKey { get; set; }
 
+    /// <summary>
+    /// True once when a pending version is recorded for an ordinary Case
+    /// folder while that Case still has no Box root and before any upload call
+    /// begins; consumed to false before the one early sweep upload inside
+    /// inline grace. Null for older rows and every other path.
+    /// </summary>
+    public bool? CanFileBeforeInlineGrace { get; set; }
+
     /// <summary>Whether the Worker read this version as an estimate; null until it has.</summary>
     public bool? IsRecognisedEstimate { get; set; }
 

@@ -610,6 +610,10 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .dialog--send .field>.btn{justify-self:start;align-self:start;margin-top:4px}
 .dialog--send .choice{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;white-space:nowrap}
 .dialog--send .choice input{width:15px;height:15px;min-height:0;accent-color:var(--red)}
+.dialog--send .mail-compose-timing{display:grid;grid-template-columns:auto minmax(0,230px);align-items:center;gap:8px 16px;padding-top:9px;border-top:1px solid var(--line)}
+.dialog--send .mail-compose-timing>.cluster{min-height:var(--control);gap:8px 16px}
+html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(input[name="sendTiming"][value="later"]:checked)) .mail-compose-timing-at{display:none}
+.scheduled-mail-actions input[type="datetime-local"]{width:min(230px,100%);min-height:32px;font-size:12px}
 /* A From that is not a choice (a forward) reads at a box's height. */
 .dialog--send .mail-compose-from .fv{display:flex;align-items:center;min-height:var(--control);overflow-wrap:anywhere}
 /* One box per address with its × (item O). */
@@ -634,7 +638,7 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 .dialog--send .send-file-rename[hidden]{display:none}
 .dialog--send .send-file-rename .mono{font-size:12px;color:var(--muted)}
 .dialog--send .send-file-actions .btn--icon{min-width:28px;height:28px;padding:4px}
-@media(max-width:540px){.dialog.mail-compose-dialog{width:100%;height:calc(100vh - 20px)}.dialog-body.mail-compose-body{padding:10px 12px}.mail-compose-addresses{grid-template-columns:1fr}.mail-compose-footer{margin:9px -12px -10px;padding:9px 12px}}
+@media(max-width:540px){.dialog.mail-compose-dialog{width:100%;height:calc(100vh - 20px)}.dialog-body.mail-compose-body{padding:10px 12px}.mail-compose-addresses{grid-template-columns:1fr}.dialog--send .mail-compose-timing{grid-template-columns:1fr}.mail-compose-footer{margin:9px -12px -10px;padding:9px 12px}}
 .mailbox-table td{height:48px}
 .mailbox-table th:nth-child(3),.mailbox-table td:nth-child(3){width:170px;font-variant-numeric:tabular-nums}
 .mailbox-table th:last-child,.mailbox-table td:last-child{width:1%;white-space:nowrap}

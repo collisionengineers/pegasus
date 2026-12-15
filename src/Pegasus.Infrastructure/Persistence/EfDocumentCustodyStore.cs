@@ -2508,6 +2508,10 @@ internal sealed partial class EfDocumentCustodyStore(
         {
             var pendingStorageKey = await StagePendingContentAsync(
                 quarantineArtifactStore, command.Content, contentHash, cancellationToken);
+            if (staged.IsOrdinaryCaseFolder)
+            {
+                staged.Version.CanFileBeforeInlineGrace = true;
+            }
             return staged.Deferred(pendingStorageKey);
         }
 
@@ -2652,14 +2656,17 @@ internal sealed partial class EfDocumentCustodyStore(
                 workflow.Case.Reference,
                 CaseCustodyFolders.RootOf(workflow.Case, document),
                 occurrence,
-                version));
+                version),
+            string.Equals(document.CustodyFolder, CaseCustodyFolders.Case, StringComparison.Ordinal)
+                && document.CustodySubfolder is null);
     }
 
     /// <summary>A document add whose rows are staged and whose bytes are not yet written.</summary>
     internal sealed record StagedDocumentAdd(
         DocumentOccurrenceEntity Occurrence,
         DocumentVersionEntity Version,
-        ManagedDocumentContentAddress Address)
+        ManagedDocumentContentAddress Address,
+        bool IsOrdinaryCaseFolder)
     {
         /// <summary>Records where the store filed the bytes.</summary>
         public PendingDocumentAdd Written(DocumentContentWriteResult contentWrite)

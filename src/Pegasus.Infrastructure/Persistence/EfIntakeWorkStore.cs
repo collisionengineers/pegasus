@@ -102,7 +102,7 @@ public sealed class EfIntakeWorkStore(
         StoreConcurrencyRetry.ExecuteAsync(
             token => ReceiveCoreAsync(receipt, operationKey, token),
             cancellationToken,
-            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+            exception => exception is TimeoutException || StoreConcurrencyRetry.IsDeadlockOrKeyCollision(exception));
 
     private async Task<ReceivedIntake> ReceiveCoreAsync(
         IntakeStagedReceipt receipt,
@@ -112,6 +112,20 @@ public sealed class EfIntakeWorkStore(
         var channel = EfIntakeReceiptStore.ToCode(receipt.SourceIdentity.Channel);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (receipt.ExpectedSubmissionGroupId is { } expectedGroup && receipt.ExpectedSubmissionToken is { } submissionToken)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(transaction, "whatsapp-burst-submission:" + submissionToken,
+                "Could not acquire the WhatsApp submission lock.", cancellationToken);
+            var valid = receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+                && await context.IntakeSubmissionGroups.AnyAsync(group => group.Id == expectedGroup
+                    && group.SourceChannel == channel && group.SubmissionToken == submissionToken
+                    && group.DiscardedAtUtc == null, cancellationToken);
+            if (!valid) throw new IntakeSubmissionGroupSupersededException();
+        }
+        else if (receipt.ExpectedSubmissionGroupId is not null || receipt.ExpectedSubmissionToken is not null)
+        {
+            throw new IntakeSubmissionGroupSupersededException();
+        }
 
         var existing = await context.IntakeStagedReceipts
             .Include(item => item.WorkItem)

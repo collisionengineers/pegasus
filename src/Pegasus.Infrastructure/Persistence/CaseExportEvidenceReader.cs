@@ -56,7 +56,7 @@ public static class CaseExportEvidenceReader
             FromCaseField(caseData.Inspection.InspectionDate, static value => value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)),
             inspection,
             FromCaseField(caseData.Accident.Circumstances, static value => value),
-            FromCaseField(caseData.Instruction.VatStatus, static value => value),
+            FromCaseField(caseData.Instruction.VatStatus, static value => value ? "Yes" : "No"),
             mileage,
             mileageUnit);
     }

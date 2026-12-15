@@ -71,7 +71,7 @@ allows 120 calls a minute from one address.
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
   files asked for. When both sources have files waiting, up to 50 slots are
-  reserved for messages linked to a Case and up to 50 for first missing files
+  reserved for messages linked to a Case and up to 50 for missing files
   in deferred pending claims; unused slots go to the other source. Recovery
   files are asked for by their frozen hashes, independent of the message's
   current cache flag or Case link. A claim whose file already exists does not
@@ -193,14 +193,18 @@ past retention with it and the system never links it again.
 
 - **A link after Image Intake.** The [burst rule](image-intake.md#whatsapp-bursts)
   applies whenever the links are made. If every message in the original
-  set, apart from revoked messages, has an eligible standing link and exactly one
+  set, apart from revoked messages, has a standing link made by staff or
+  Automation and exactly one
   Case is common to them all, the Worker takes the open Vehicle images
   record or Unidentified item to that Case. It checks each minute, so
   linking the messages can finish before the pictures arrive. Unlinking
   a message afterwards leaves the Case's files alone.
-- A choice at settlement or afterwards counts staff links, Automation links and system links
-  supported by the message's own quoted reply, reference or registration.
-  A merge's links for photographs or nearby chat do not count. Links made
+- A choice at settlement or afterwards counts staff links and Automation
+  links. A system link does not file a burst, whatever the message's own quoted
+  reply, reference or registration supports: the burst is identified by
+  its typed registration or its plates (see
+  [image-intake](image-intake.md#whatsapp-bursts)). A merge's links for
+  photographs or nearby chat do not count. Links made
   before this release because another message shared the album or came
   from the same sender within 75 seconds still stand until staff end or
   confirm them. An old link based solely on that neighbour
@@ -209,13 +213,19 @@ past retention with it and the system never links it again.
   confirms the standing link. It records who chose it, when and why,
   adds the usual History entry and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
-  record shows. In the merge transaction Pegasus links the photographs'
-  own messages and the retained conversation in that chat from 15 minutes
-  before the burst's first message through 15 minutes after its last,
-  both ends included. The burst's members set the times, including those
-  whose receipt is ready before the reader has marked the message. A
-  neighbour never extends the interval. A pending or failed merge supplies
-  no link.
+  record shows: the record's own photographs and the text, video, voice
+  notes, files and other messages that are not pictures sent near them.
+  In the merge transaction Pegasus links the photographs' own messages and
+  the retained conversation in that chat within 15 minutes before or after
+  each of the record's photographs, both ends included. Overlapping
+  stretches join into one; photographs sent far apart take the chat near
+  each and nothing in the time between them. The record's members set the
+  times, including those whose receipt is ready before the reader has
+  marked the message. **Another picture is never linked by a merge**, even
+  inside a stretch: an image, whether sent as a photograph or as a file of
+  any image media type, reaches a Case only through its own set, its own evidence or staff.
+  A sticker is not a picture. A neighbour never extends a stretch. A
+  pending or failed merge supplies no link.
 - These are ordinary standing links by `whatsapp-association`, with reason
   `image_on_case` for the photographs' messages and `image_correspondence`
   for the others. Even **No Case needed** or **Pre-Pegasus** keeps its mark
@@ -228,9 +238,10 @@ past retention with it and the system never links it again.
   sweep looks for retained, unrevoked messages with no Case link in any
   state. It takes up to 50 newest retained since three minutes before the
   last run (the newest 50 on restart), then up to 50 oldest first from
-  where it stopped, starting again after the last page. A message sent
-  inside the interval qualifies even when retained later. This also links
-  the still-retained correspondence of records merged before this rule
+  where it stopped, starting again after the last page. A message that is
+  not a picture, sent inside a stretch, qualifies even when retained later;
+  a picture that arrives later is not linked. This also links the
+  still-retained correspondence of records merged before this rule
   applied. Only a completed merge can give a marked message an automatic
   link. Expired text is gone.
 - A completed merge takes precedence over text and quoted replies.
@@ -381,7 +392,10 @@ outside a claimed burst settles as a burst of its own, a pending claim whose
 staged file is temporarily unavailable waits without blocking unrelated bursts
 or unlinking already-published receipts; a cached reader is asked for a missing
 claimed file again by its frozen hash, and the matching upload restores the
-same staged key so that the original claim can resume. Claimed messages and
+same staged key so that the original claim can resume. After an hour from the
+claim, a set with no received pictures releases missing pictures for later
+selection and files the pictures Pegasus holds, including when its submission
+group is empty. Once a picture has been received, the set is never shortened. Claimed messages and
 their pending staged files are held back from retention purge until settled. A
 claim skipped after a member's staged or processed receipt was recorded keeps
 that member's token and message until the receipt can be linked; skipped
@@ -390,6 +404,34 @@ are kept and never filed by themselves: a member of staff files one, or the
 Automation does as a follow-on of its link
 ([Work from a message](#work-from-a-message)). A video's or voice note's file
 is never taken: its message is kept without it.
+
+**Send to Vehicle images.** For the pictures of a chat that no automatic route
+brought in (the chat's files are not wanted, Automatic image intake is off, or
+a link was ended), casework staff select them on `/WhatsApp` and use the bulk
+bar's **Send to Vehicle images**. It works whether or not the chat's files are
+wanted. The selected received JPEG and PNG pictures, up to 100 messages at a
+click, are claimed in time order as one set, the same durable claim a settled
+burst has with no declared Case, and the Worker's minute step files it as channel
+*WhatsApp* with the chat's Image Source. It follows staff-upload identification
+([image-intake](image-intake.md#whatsapp-bursts)): a Case linked in the chat
+cannot confirm an unsure plate. One registration read from
+the pictures makes a Vehicle images record, none or conflicting readings make
+one Unidentified item whose registration staff set as they do for any upload.
+The set is not cut by a number of pictures: "a set is anything. defining it
+with a number is going to cause issues?" (operator, 15 December 2026). Only
+the files' sizes can cut it, where together they would pass what one
+submission may hold, and the notice then says how many sets. A picture whose file Pegasus does not yet hold is asked of
+the reader by its hash, as a claimed burst's missing file is, when the office PC
+has it cached; one the office PC does not hold is left unchanged. Left
+unchanged, with the notice's **Left unchanged:** clause: a message sent by
+Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
+already in Vehicle images (its message holds a burst key or an Image Intake
+receipt, so a second click or a retry never files a picture twice), one that
+stands linked to a Case (**File to Case** is its route) and a file not on the
+office PC. A link that was ended does not block a picture. An eligible picture
+marked **No Case needed** or **Pre-Pegasus** is sent and keeps its mark. Each
+message sent has one history entry naming the member of staff who sent it and when, as a mark has;
+the Intake log's reason is the burst's own, so it does not name them.
 
 ## Reading
 
@@ -678,11 +720,13 @@ from the contact of the chats its messages stand linked from.
   behind those contacts), read from the chat's messages and never stored, so
   linking the chat again later changes what an old record shows. On an
   Unidentified item, the record also shows any UK registrations named in chat
-  messages within fifteen minutes before the burst's first message through
-  fifteen minutes after its last message, and the messages naming them, to
+  messages within fifteen minutes before or after any of the burst's
+  photographs, and the messages naming them, to
   offer a plate-first prefill for **Register images**: a prefill only, since
-  a registration named in neighbouring messages never registers a burst or
-  links a message by itself, and staff confirm it. The table follows the
+  a registration named in neighbouring messages never links a message by
+  itself, and staff confirm it. (A registration the sender typed for an
+  automatic burst does identify the burst's vehicle: see
+  [image-intake](image-intake.md#whatsapp-bursts).) The table follows the
   page of messages on screen. Without script it lists all the messages
   naming a registration within the same interval. The intake tools the
   Automation reads carry the same only for a client that also holds the
@@ -728,8 +772,8 @@ from the contact of the chats its messages stand linked from.
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
   **Select** toggle revealing the bulk bar (**Link to Case**, **File to
-  Case**, **No Case needed**, **Pre-Pegasus**, and **Clear**, available to
-  all casework staff), and an Administrator-only
+  Case**, **No Case needed**, **Pre-Pegasus**, **Send to Vehicle images**
+  and **Clear**, available to all casework staff), and an Administrator-only
   **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
   **Add contact link** / **Link to contact**), suggested-contact decisions
   (**Confirm** omitted where that role is already linked, **Dismiss**), and

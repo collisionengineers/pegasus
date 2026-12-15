@@ -216,7 +216,8 @@ public static class CaseReportDeliveryNaming
         int sentCount,
         PrincipalReportNames names,
         CaseType? caseType,
-        CaseWorkKind workKind)
+        CaseWorkKind workKind,
+        bool hasAuditWork = false)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(names);
@@ -226,7 +227,7 @@ public static class CaseReportDeliveryNaming
             snapshot.Report.Vehicle.Registration,
             OutcomeWords(snapshot.Report.Outcome),
             sentCount,
-            names.For(caseType, workKind, sentCount, initial),
+            names.For(caseType, workKind, sentCount, initial, hasAuditWork),
             initial);
     }
 
@@ -1058,7 +1059,7 @@ public sealed class SendCaseReport(
             .. CaseReportDeliveryNaming.Named(
                 documents,
                 CaseReportDeliveryNaming.ReportName(
-                    generation.Snapshot, history.SentCount, facts.ReportNames, facts.CaseType, generation.WorkKind),
+                    generation.Snapshot, history.SentCount, facts.ReportNames, facts.CaseType, generation.WorkKind, facts.HasAuditWork),
                 attachedKinds,
                 request.AttachmentNames),
             .. caseFiles.Select((file, index) => CaseReportDeliveryNaming.CaseFileNamed(file.File, caseFileNames[index]))
@@ -1103,7 +1104,7 @@ public sealed class SendCaseReport(
                 .. CaseReportDeliveryNaming.Named(
                     secondAttachments,
                     CaseReportDeliveryNaming.ReportName(
-                        second.Snapshot, secondHistory.SentCount, facts.ReportNames, facts.CaseType, second.WorkKind),
+                        second.Snapshot, secondHistory.SentCount, facts.ReportNames, facts.CaseType, second.WorkKind, facts.HasAuditWork),
                     CaseReportDeliveryPolicy.AttachedKinds(second.Id, second.Artifacts, secondChoice),
                     secondReport.AttachmentNames)
             ];

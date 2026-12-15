@@ -3917,6 +3917,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<bool?>("CanFileBeforeInlineGrace")
+                        .HasColumnType("bit");
+
                     b.Property<long>("ContentLength")
                         .HasColumnType("bigint");
 
@@ -7336,6 +7339,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<string>("AuditWithSecondAuditReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("AuditWithSecondAuditReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
                     b.Property<string>("AuditWorkflow")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -7384,6 +7395,22 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<string>("FeeNoteVatNumber")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("InspectionAndAuditAuditReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditAuditReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditInspectionReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditInspectionReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
 
                     b.Property<string>("InspectionMode")
                         .IsRequired()
@@ -8028,6 +8055,46 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<string>("PollName")
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("PreClaimPlateBlobKey")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<double?>("PreClaimPlateConfidence")
+                        .HasColumnType("float");
+
+                    b.Property<string>("PreClaimPlateEngineKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PreClaimPlateEngineVersion")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("PreClaimPlateFailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PreClaimPlateFailureReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("PreClaimPlateModelHashes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("PreClaimPlateOutcome")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("PreClaimPlateRegistration")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("PreClaimPlateSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
 
                     b.Property<string>("ProviderMessageId")
                         .IsRequired()
@@ -9716,6 +9783,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<bool>("StaffChosen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -9726,6 +9798,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")
                         .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("TypedRegistration")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.HasKey("FirstMessageId");
 

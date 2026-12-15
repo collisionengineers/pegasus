@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.WhatsApp;
@@ -8,7 +10,11 @@ public sealed record WhatsAppBurstImage(
     DateTimeOffset TimestampUtc,
     string StagedBlobKey,
     string MimeType,
-    string FileName);
+    string FileName)
+{
+    /// <summary>The plate read taken before claim for this staged file, when there is one.</summary>
+    public WhatsAppStoredPlateRead? PlateRead { get; init; }
+}
 
 /// <summary>
 /// Images one sender sent together in a chat whose files Pegasus wants, quiet
@@ -19,7 +25,31 @@ public sealed record WhatsAppBurst(
     Guid FirstMessageId,
     Guid ChatId,
     IReadOnlyList<WhatsAppBurstImage> Images,
-    IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> LinkedCaseIds);
+    IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> LinkedCaseIds)
+{
+    /// <summary>
+    /// The registration the sender typed for these images (null when none was
+    /// typed or two were typed equally near), which identifies the set in place
+    /// of reading its plates.
+    /// </summary>
+    public string? TypedRegistration { get; init; }
+
+    /// <summary>
+    /// For each image, those of its eligible Cases linked by staff or
+    /// Automation. Null when the store does not tell staff's links from the
+    /// system's, so every link counts alike.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>? StaffLinkedCaseIds { get; init; }
+
+    /// <summary>The registration each linked Case carries now; absent when it carries none.</summary>
+    public IReadOnlyDictionary<Guid, string?>? CaseRegistrations { get; init; }
+
+    /// <summary>
+    /// The confirmed registrations of the Cases linked in the chat, which can
+    /// confirm an unsure plate read when the set is split by its plates.
+    /// </summary>
+    public IReadOnlyList<string>? ChatLinkedRegistrations { get; init; }
+}
 
 /// <summary>A message and the receipt token its image was submitted under.</summary>
 public sealed record WhatsAppBurstMember(Guid MessageId, string MemberToken);
@@ -51,13 +81,37 @@ public sealed record WhatsAppBurstClaim(
     DateTimeOffset FirstTimestampUtc,
     IReadOnlyList<WhatsAppBurstClaimMember> Members,
     DateTimeOffset ClaimedAtUtc = default,
-    DateTimeOffset? LastAttemptedAtUtc = null);
+    DateTimeOffset? LastAttemptedAtUtc = null,
+    string? TypedRegistration = null)
+{
+    /// <summary>
+    /// The registration the sender typed for the set as listed, whatever the
+    /// claim ended up declaring (a Case that carries it files the set without
+    /// the registration being kept). Never stored: the claim's own recheck uses
+    /// it to work out the destination again from the links it finds under lock.
+    /// </summary>
+    public string? TypedInput { get; init; }
+}
 
 /// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
 public sealed record WhatsAppBurstClaimPosition(
     DateTimeOffset? LastAttemptedAtUtc,
     DateTimeOffset ClaimedAtUtc,
     Guid FirstMessageId);
+
+/// <summary>
+/// What releasing the pictures of a pending claim whose files never came did.
+/// </summary>
+/// <param name="Released">
+/// False when the claim was left as it was: part of it is already in grouped
+/// intake, whose roster is fixed, or another pass changed it first.
+/// </param>
+/// <param name="Remaining">
+/// The claim of the pictures Pegasus holds, numbered from 0 under the first of
+/// them as a fresh claim of those pictures would be; null when it held none,
+/// so the claim ended.
+/// </param>
+public sealed record WhatsAppBurstClaimRelease(bool Released, WhatsAppBurstClaim? Remaining);
 
 public interface IWhatsAppBurstStore
 {
@@ -83,6 +137,16 @@ public interface IWhatsAppBurstStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Keeps the plate read of a picture on its message, for the staged file
+    /// the read names, while the message is not yet claimed. A read for a file
+    /// the message no longer holds is dropped, and so is one for bytes that
+    /// already have a read: the first read stands. Returns whether this read
+    /// was kept; when it was not, the caller leaves the set for the next pass,
+    /// which lists the read that stands.
+    /// </summary>
+    Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Atomically allocates every member of <paramref name="claim"/> to its
     /// immutable submission token and member ordinal and records each member's
     /// <c>MediaBurstKey</c>. Returns <see langword="null"/> without modifying
@@ -98,7 +162,7 @@ public interface IWhatsAppBurstStore
     Task CompleteClaimAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+        WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken);
 
     /// <summary>
     /// Marks a pending claim submitted when every frozen member already has a
@@ -108,7 +172,7 @@ public interface IWhatsAppBurstStore
     Task<bool> TryCompleteCommittedClaimAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+        WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records that a pending claim could not yet be recovered (for example
@@ -121,6 +185,22 @@ public interface IWhatsAppBurstStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Releases the members of a pending claim nothing of which was submitted
+    /// whose files never came (<paramref name="unheldMessageIds"/>): their
+    /// claim rows go and their messages keep no burst key, so staff can choose
+    /// them again, and a message still pointing at the missing file no longer
+    /// does. The claim is rewritten over the members Pegasus holds, under the
+    /// first of them. Nothing changes when <paramref name="claim"/> is no
+    /// longer the pending claim as stored, or part of it is already in grouped
+    /// intake.
+    /// </summary>
+    Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+        WhatsAppBurstClaim claim,
+        IReadOnlyCollection<Guid> unheldMessageIds,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Marks a pending claim skipped when grouped intake cannot accept it or a
     /// claimed file is permanently invalid, setting only members with no
     /// durable intake receipt to <see cref="WhatsAppBurstIntake.SkippedKey"/>.
@@ -128,7 +208,7 @@ public interface IWhatsAppBurstStore
     Task AbandonClaimAsSkippedAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+        WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken);
 
     /// <summary>
     /// Keeps on each message the token its image was submitted or set aside
@@ -163,8 +243,16 @@ public sealed class SettleWhatsAppMediaBursts(
     IWhatsAppBurstStore store,
     IWhatsAppMediaStaging staging,
     IGroupedIntakeSubmission submission,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IVrmRecognitionEngine? recognition = null)
 {
+    /// <summary>
+    /// Pictures whose plates are read before their sets are claimed in one
+    /// pass; a set with pictures still unread waits for the next pass, and
+    /// every read already taken is kept.
+    /// </summary>
+    internal const int MaximumPlateReadsPerPass = 20;
+
     /// <summary>Bounded page size for scanning pending burst claims.</summary>
     internal const int PendingPageSize = 4;
 
@@ -247,9 +335,10 @@ public sealed class SettleWhatsAppMediaBursts(
         if (remaining > 0)
         {
             var settled = await store.ListSettledAsync(now, remaining, cancellationToken);
+            var plateReads = new PlateReadBudget(MaximumPlateReadsPerPass);
             foreach (var burst in settled)
             {
-                var outcome = await SubmitBurstAsync(burst, now, cancellationToken);
+                var outcome = await SubmitBurstAsync(burst, plateReads, now, cancellationToken);
                 skipped += outcome.Skipped;
                 if (outcome.Submitted > 0)
                 {
@@ -271,24 +360,36 @@ public sealed class SettleWhatsAppMediaBursts(
         var ordered = claim.Members.OrderBy(member => member.Ordinal).ToList();
         if (ordered.Count == 0)
         {
-            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
+            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, claim, cancellationToken);
             return (0, 0);
         }
 
         // Reconcile claims whose members are already durably committed to the
         // grouped intake store before touching staging, so a crash right before
         // CompleteClaimAsync finishes even if staging blobs are gone.
-        if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, cancellationToken))
+        if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, claim, cancellationToken))
         {
             return (ordered.Count, 0);
         }
 
+        // A claimed set waits for a missing file up to the hour an automatic
+        // burst waits, from when it was claimed; then it goes with the
+        // pictures Pegasus holds and each one without a file is released.
+        var waited = now - claim.ClaimedAtUtc >= WhatsAppBurstIntake.FileWait;
         var loaded = new List<(WhatsAppBurstClaimMember Member, byte[] Content)>(ordered.Count);
+        var unheld = new List<Guid>();
+        var unreadable = false;
         foreach (var member in ordered)
         {
             var content = await staging.ReadAsync(member.StagedBlobKey, cancellationToken);
             if (content is null)
             {
+                if (waited)
+                {
+                    unheld.Add(member.MessageId);
+                    continue;
+                }
+
                 // Keep the claim Pending and preserve every member's
                 // MediaBurstKey so already-published receipts still link and
                 // remaining members recover under their original identities
@@ -300,18 +401,79 @@ public sealed class SettleWhatsAppMediaBursts(
 
             if (content.Value.Length == 0 || content.Value.Length > IntakeEnvelopeLimits.MaximumContentLength)
             {
-                await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
+                if (waited)
+                {
+                    unreadable = true;
+                    continue;
+                }
+
+                await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, claim, cancellationToken);
                 return (0, ordered.Count);
             }
 
             loaded.Add((member, content.Value.ToArray()));
         }
 
+        if (unheld.Count > 0)
+        {
+            return await ReleaseUnheldAsync(claim, unheld, loaded, unreadable, now, cancellationToken);
+        }
+
+        if (unreadable)
+        {
+            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, claim, cancellationToken);
+            return (0, ordered.Count);
+        }
+
         return await SubmitClaimedAsync(claim, loaded, now, cancellationToken);
+    }
+
+    private async Task<(int Submitted, int Skipped)> ReleaseUnheldAsync(
+        WhatsAppBurstClaim claim,
+        List<Guid> unheld,
+        List<(WhatsAppBurstClaimMember Member, byte[] Content)> loaded,
+        bool unreadable,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var release = await store.ReleaseUnheldMembersAsync(claim, unheld, now, cancellationToken);
+        if (!release.Released)
+        {
+            // Part of the set is already in grouped intake, whose roster is
+            // fixed, or another pass changed the claim first: it waits as before.
+            await store.DeferPendingClaimAsync(claim.FirstMessageId, now, cancellationToken);
+            return (0, 0);
+        }
+
+        if (release.Remaining is not { } remaining)
+        {
+            return (0, 0);
+        }
+
+        if (unreadable)
+        {
+            await store.AbandonClaimAsSkippedAsync(remaining.FirstMessageId, now, remaining, cancellationToken);
+            return (0, remaining.Members.Count);
+        }
+
+        var contents = loaded.ToDictionary(item => item.Member.MessageId, item => item.Content);
+        List<(WhatsAppBurstClaimMember Member, byte[] Content)> files =
+        [
+            .. remaining.Members
+                .OrderBy(member => member.Ordinal)
+                .Select(member => (Member: member, Content: contents[member.MessageId]))
+        ];
+        return await SubmitClaimedAsync(remaining, files, now, cancellationToken);
+    }
+
+    private sealed class PlateReadBudget(int remaining)
+    {
+        public int Remaining { get; set; } = remaining;
     }
 
     private async Task<(int Submitted, int Skipped)> SubmitBurstAsync(
         WhatsAppBurst burst,
+        PlateReadBudget plateReads,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -356,6 +518,125 @@ public sealed class SettleWhatsAppMediaBursts(
             return (0, setAside.Count);
         }
 
+        var destination = WhatsAppVehicleGrouping.DestinationOf(
+            burst.TypedRegistration,
+            [.. files.Select(file => file.Image.MessageId)],
+            burst.LinkedCaseIds,
+            burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+            burst.CaseRegistrations);
+        var runs = new List<List<(WhatsAppBurstImage Image, byte[] Content)>> { files };
+
+        // No typed registration and no staff or Automation link on every
+        // picture: the plates decide which vehicle each picture is of, and the
+        // set is cut by them before anything is claimed.
+        if (recognition is not null
+            && files.Count > 1
+            && destination is { DeclaredCaseId: null, TypedRegistration: null })
+        {
+            var reads = await ReadPlatesAsync(files, plateReads, cancellationToken);
+            if (reads is null)
+            {
+                return (0, setAside.Count);
+            }
+
+            runs =
+            [
+                .. WhatsAppVehicleGrouping.SplitByPlates(
+                        [.. files.Select(file => new WhatsAppPlatedPicture(
+                            file.Image.MessageId, file.Image.TimestampUtc, reads[file.Image.MessageId]))],
+                        burst.ChatLinkedRegistrations)
+                    .Select(cut => files.Where(file => cut.Contains(file.Image.MessageId)).ToList())
+            ];
+        }
+
+        var submitted = 0;
+        var skipped = setAside.Count;
+        foreach (var run in runs)
+        {
+            // Each set is judged on its own pictures: one cut from a larger run
+            // can be wholly staff-linked to a Case when the run was not.
+            var runDestination = runs.Count == 1
+                ? destination
+                : WhatsAppVehicleGrouping.DestinationOf(
+                    null,
+                    [.. run.Select(file => file.Image.MessageId)],
+                    burst.LinkedCaseIds,
+                    burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                    burst.CaseRegistrations);
+            var outcome = await ClaimAndSubmitAsync(burst, run, runDestination, now, cancellationToken);
+            submitted += outcome.Submitted;
+            skipped += outcome.Skipped;
+        }
+
+        return (submitted, skipped);
+    }
+
+    /// <summary>
+    /// The plate read of each picture, taken now and kept on its message when
+    /// it was not taken before; null when the pass's reading budget ran out
+    /// first, so the set waits for the next pass.
+    /// </summary>
+    private async Task<Dictionary<Guid, WhatsAppStoredPlateRead>?> ReadPlatesAsync(
+        List<(WhatsAppBurstImage Image, byte[] Content)> files,
+        PlateReadBudget plateReads,
+        CancellationToken cancellationToken)
+    {
+        var reads = new Dictionary<Guid, WhatsAppStoredPlateRead>(files.Count);
+        foreach (var (image, content) in files)
+        {
+            var sha256 = Convert.ToHexString(SHA256.HashData(content));
+            if (image.PlateRead is { } stored
+                && string.Equals(stored.BlobKey, image.StagedBlobKey, StringComparison.Ordinal)
+                && string.Equals(stored.Sha256, sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                reads[image.MessageId] = stored;
+                continue;
+            }
+
+            if (plateReads.Remaining == 0)
+            {
+                return null;
+            }
+
+            plateReads.Remaining--;
+            VrmRecognitionResult result;
+            try
+            {
+                result = await recognition!.RecognizeAsync(content, cancellationToken);
+            }
+            catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+            {
+                result = new(
+                    VrmRecognitionOutcomeKind.TechnicalFailure,
+                    [],
+                    "unavailable",
+                    "0",
+                    string.Empty,
+                    "recognition_failure",
+                    "Vehicle-registration recognition failed for this image.");
+            }
+
+            var read = ImageIntakeAutomation.OfferedRead(result, image.StagedBlobKey, sha256);
+            if (!await store.RecordPlateReadAsync(image.MessageId, read, cancellationToken))
+            {
+                // Another pass kept a read of these bytes first, and the group
+                // must be judged by the read that stands.
+                return null;
+            }
+
+            reads[image.MessageId] = read;
+        }
+
+        return reads;
+    }
+
+    private async Task<(int Submitted, int Skipped)> ClaimAndSubmitAsync(
+        WhatsAppBurst burst,
+        List<(WhatsAppBurstImage Image, byte[] Content)> files,
+        WhatsAppSetDestination destination,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         var first = files[0].Image.MessageId;
         var members = files
             .Select((file, ordinal) => new WhatsAppBurstClaimMember(
@@ -371,10 +652,13 @@ public sealed class SettleWhatsAppMediaBursts(
             first,
             burst.ChatId,
             WhatsAppBurstIntake.GroupToken(first),
-            WhatsAppBurstIntake.DeclaredCase(
-                [.. files.Select(file => burst.LinkedCaseIds.GetValueOrDefault(file.Image.MessageId) ?? [])]),
+            destination.DeclaredCaseId,
             files[0].Image.TimestampUtc,
-            members);
+            members)
+        {
+            TypedRegistration = destination.TypedRegistration,
+            TypedInput = burst.TypedRegistration
+        };
 
         // Freeze membership durably before any externally visible intake call.
         // If another pass claimed any member concurrently, abandon this pass
@@ -383,12 +667,11 @@ public sealed class SettleWhatsAppMediaBursts(
         var claimed = await store.ClaimAsync(claim, now, cancellationToken);
         if (claimed is null)
         {
-            return (0, setAside.Count);
+            return (0, 0);
         }
 
         var loaded = members.Zip(files, (member, file) => (member, file.Content)).ToList();
-        var outcome = await SubmitClaimedAsync(claimed, loaded, now, cancellationToken);
-        return (outcome.Submitted, outcome.Skipped + setAside.Count);
+        return await SubmitClaimedAsync(claimed, loaded, now, cancellationToken);
     }
 
     private async Task<(int Submitted, int Skipped)> SubmitClaimedAsync(
@@ -416,16 +699,20 @@ public sealed class SettleWhatsAppMediaBursts(
                             new(IntakeSourceChannel.WhatsApp, file.Member.MemberToken))))],
                     IntakeSourceChannel.WhatsApp,
                     null,
-                    claim.DeclaredCaseId),
+                    claim.DeclaredCaseId) { ExpectedClaimedAtUtc = claim.ClaimedAtUtc },
                 cancellationToken);
-            await store.CompleteClaimAsync(claim.FirstMessageId, now, cancellationToken);
+            await store.CompleteClaimAsync(claim.FirstMessageId, now, claim, cancellationToken);
             return (files.Count, 0);
+        }
+        catch (IntakeSubmissionGroupSupersededException)
+        {
+            return (0, 0);
         }
         catch (Exception exception) when (exception is InvalidDataException or IntakeSourceIdentityConflictException)
         {
             // If every member was already committed durably before this error,
             // complete the claim rather than abandoning already-published receipts.
-            if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, cancellationToken))
+            if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, claim, cancellationToken))
             {
                 return (files.Count, 0);
             }
@@ -434,7 +721,7 @@ public sealed class SettleWhatsAppMediaBursts(
             // members or files than these: it cannot be submitted again,
             // so its unsubmitted images are set aside rather than tried every
             // minute while any member with a durable receipt keeps its token.
-            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
+            await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, claim, cancellationToken);
             return (0, files.Count);
         }
     }

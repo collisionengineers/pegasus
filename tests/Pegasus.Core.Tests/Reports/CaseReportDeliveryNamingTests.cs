@@ -439,46 +439,93 @@ public sealed class CaseReportDeliveryNamingTests
     {
         Assert.Equal(
             "PK12TMZ Initial",
-            CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 0, PchNames.For(auditReport: false, resend: false)));
+            CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 0, PchNames.For(ReportNameGroup.InspectionOnly, resend: false)));
         // A re-send carries its own name, not the dots of the standard name.
         Assert.Equal(
             "PK12TMZ Supplementary",
-            CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 3, PchNames.For(auditReport: false, resend: true)));
+            CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 3, PchNames.For(ReportNameGroup.InspectionOnly, resend: true)));
         // The operator's example: a QDOS Audit named {REG}_{CASE REF}_AUDIT.
         Assert.Equal(
             "AB12CDE_a.QDOS26101-p_AUDIT",
-            CaseReportDeliveryNaming.ReportName("a.QDOS26101-p", "AB12CDE", "Total loss", 0, PchNames.For(auditReport: true, resend: false)));
+            CaseReportDeliveryNaming.ReportName("a.QDOS26101-p", "AB12CDE", "Total loss", 0, PchNames.For(ReportNameGroup.AuditOnly, resend: false)));
         Assert.Equal(
             "a.QDOS26101-p AB12CDE Total loss report.",
-            CaseReportDeliveryNaming.ReportName("a.QDOS26101-p", "AB12CDE", "Total loss", 1, PchNames.For(auditReport: true, resend: true)));
+            CaseReportDeliveryNaming.ReportName("a.QDOS26101-p", "AB12CDE", "Total loss", 1, PchNames.For(ReportNameGroup.AuditOnly, resend: true)));
     }
 
-    /// <summary>A standalone Audit's report and the Audit work's report take the Audit names; every other report the Inspection names.</summary>
+    /// <summary>Each of the six Case-type and work groups keeps its own First send and Re-send patterns and never borrows another row's (#2630).</summary>
     [Theory]
-    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, "PK12TMZ Initial")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, "PK12TMZ Initial")]
-    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, "PK12TMZ_QDOS26001_AUDIT")]
-    [InlineData(CaseType.Audit, CaseWorkKind.Primary, "PK12TMZ_QDOS26001_AUDIT")]
-    public void EachWorksReportTakesItsOwnName(CaseType caseType, CaseWorkKind workKind, string expected) =>
+    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, false, 0, "PK12TMZ InspectionOnly")]
+    [InlineData(CaseType.Inspection, CaseWorkKind.Primary, false, 1, "PK12TMZ InspectionOnly.")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Primary, false, 0, "PK12TMZ_QDOS26001_AUDIT_ONLY")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Primary, false, 1, "PK12TMZ_QDOS26001_AUDIT_ONLY.")]
+    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, false, 0, "PK12TMZ_IA_INSPECTION")]
+    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Primary, true, 1, "PK12TMZ_IA_INSPECTION.")]
+    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, true, 0, "PK12TMZ_QDOS26001_IA_AUDIT")]
+    [InlineData(CaseType.InspectionAndAudit, CaseWorkKind.Audit, true, 2, "PK12TMZ_QDOS26001_IA_AUDIT.")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Primary, true, 0, "PK12TMZ_QDOS26001_PAIRED_AUDIT")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Primary, true, 1, "PK12TMZ_QDOS26001_PAIRED_AUDIT.")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Audit, true, 0, "PK12TMZ_QDOS26001_SECOND")]
+    [InlineData(CaseType.Audit, CaseWorkKind.Audit, true, 1, "PK12TMZ_QDOS26001_SECOND.")]
+    public void EachWorksReportTakesItsOwnName(
+        CaseType caseType, CaseWorkKind workKind, bool hasAuditWork, int sentCount, string expected)
+    {
+        var six = new PrincipalReportNames(
+            "{REG} InspectionOnly", "{REG} InspectionOnly.",
+            "{REG}_{CASE REF}_AUDIT_ONLY", "{REG}_{CASE REF}_AUDIT_ONLY.",
+            "{REG}_{CASE REF}_INITIAL",
+            "{REG}_{CASE REF}_SECOND", "{REG}_{CASE REF}_SECOND.",
+            "{REG}_IA_INSPECTION", "{REG}_IA_INSPECTION.",
+            "{REG}_{CASE REF}_IA_AUDIT", "{REG}_{CASE REF}_IA_AUDIT.",
+            "{REG}_{CASE REF}_PAIRED_AUDIT", "{REG}_{CASE REF}_PAIRED_AUDIT.");
+
         Assert.Equal(
             expected,
-            CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 0, PchNames.For(caseType, workKind, 0)));
+            CaseReportDeliveryNaming.ReportName(
+                "QDOS26001", "PK12TMZ", "Repairable", sentCount,
+                six.For(caseType, workKind, sentCount, hasAuditWork: hasAuditWork)));
+    }
+
+    /// <summary>
+    /// Blank patterns on rows 3–5 take the standard name rather than borrowing
+    /// from Inspection only or Audit only (#2630).
+    /// </summary>
+    [Fact]
+    public void PairedAndInspectionAndAuditGroupsNeverBorrowFromStandaloneRows()
+    {
+        var names = new PrincipalReportNames(
+            "{REG} Initial", "{REG} Supplementary",
+            "{REG}_{CASE REF}_AUDIT", "{REG}_{CASE REF}_AUDIT.");
+
+        Assert.Null(names.For(CaseType.InspectionAndAudit, CaseWorkKind.Primary, 0));
+        Assert.Null(names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0, hasAuditWork: true));
+        Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Primary, 0, hasAuditWork: true));
+        Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Audit, 0, hasAuditWork: true));
+    }
 
     /// <summary>
     /// A standalone Audit's second Audit report (its ap. report) takes the
     /// Second Audit names, its First send before the work was sent and its
-    /// Re-send after; the first Audit's report keeps the Audit names (#2567).
+    /// Re-send after; the first Audit takes Audit only before pairing and
+    /// Audit with second Audit once paired, while Inspection + Audit takes its
+    /// own Audit group (#2567, #2630).
     /// </summary>
     [Fact]
     public void ASecondAuditsReportTakesTheSecondAuditNames()
     {
-        var names = PchNames with { SecondAuditFirst = "{REG}_{CASE REF}_SECOND", SecondAuditResend = "{REG}_{CASE REF}_SECOND." };
+        var names = PchNames with
+        {
+            SecondAuditFirst = "{REG}_{CASE REF}_SECOND",
+            SecondAuditResend = "{REG}_{CASE REF}_SECOND.",
+            InspectionAndAuditAuditFirst = "{REG}_{CASE REF}_IA_AUDIT",
+            AuditWithSecondAuditFirst = "{REG}_{CASE REF}_PAIRED_AUDIT"
+        };
 
         Assert.Equal("{REG}_{CASE REF}_SECOND", names.For(CaseType.Audit, CaseWorkKind.Audit, 0));
         Assert.Equal("{REG}_{CASE REF}_SECOND.", names.For(CaseType.Audit, CaseWorkKind.Audit, 2));
         Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
-        // An Inspection + Audit Case's Audit is no second Audit.
-        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0));
+        Assert.Equal("{REG}_{CASE REF}_PAIRED_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0, hasAuditWork: true));
+        Assert.Equal("{REG}_{CASE REF}_IA_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0, hasAuditWork: true));
         Assert.Equal(
             "AB12CDE_ap.QDOS26101-p_SECOND",
             CaseReportDeliveryNaming.ReportName(
@@ -583,23 +630,34 @@ public sealed class CaseReportDeliveryNamingTests
     /// First send and Re-send names are the real report's.
     /// </summary>
     [Fact]
-    public void AnInitialReportTakesThePrincipalsInitialName()
+    public void AnInitialReportTakesThePrincipalsInitialNameOnlyBeforePairing()
     {
         var names = PchNames with { AuditInitial = "{REG}_{CASE REF}_INITIAL" };
 
-        Assert.Equal("{REG}_{CASE REF}_INITIAL", names.For(auditReport: true, resend: false, initial: true));
+        Assert.Equal("{REG}_{CASE REF}_INITIAL", names.For(ReportNameGroup.AuditOnly, resend: false, initial: true));
         Assert.Equal("{REG}_{CASE REF}_INITIAL", names.For(CaseType.Audit, CaseWorkKind.Primary, 1, initial: true));
         Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
         Assert.Equal(
             "AB12CDE_a.QDOS26101-p_INITIAL",
             CaseReportDeliveryNaming.ReportName(
                 "a.QDOS26101-p", "AB12CDE", "Repairable", 0,
-                names.For(auditReport: true, resend: false, initial: true), initial: true));
+                names.For(ReportNameGroup.AuditOnly, resend: false, initial: true), initial: true));
         Assert.Equal(
             "a.QDOS26101-p AB12CDE Repairable initial report",
             CaseReportDeliveryNaming.ReportName(
                 "a.QDOS26101-p", "AB12CDE", "Repairable", 0,
-                PchNames.For(auditReport: true, resend: false, initial: true), initial: true));
+                PchNames.For(ReportNameGroup.AuditOnly, resend: false, initial: true), initial: true));
+        // Once paired, even an initial report on the primary work never borrows row 2's AuditInitial.
+        Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Primary, 1, initial: true, hasAuditWork: true));
+        Assert.Equal(
+            "a.QDOS26101-p AB12CDE Repairable initial report",
+            CaseReportDeliveryNaming.ReportName(
+                "a.QDOS26101-p", "AB12CDE", "Repairable", 1,
+                names.For(CaseType.Audit, CaseWorkKind.Primary, 1, initial: true, hasAuditWork: true), initial: true));
+        var withRow5 = names with { AuditWithSecondAuditResend = "{REG}_{CASE REF}_PAIRED." };
+        Assert.Equal(
+            "{REG}_{CASE REF}_PAIRED.",
+            withRow5.For(CaseType.Audit, CaseWorkKind.Primary, 1, initial: true, hasAuditWork: true));
     }
 
     [Fact]

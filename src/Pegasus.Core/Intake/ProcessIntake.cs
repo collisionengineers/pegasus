@@ -834,9 +834,11 @@ public sealed class ProcessIntake(
     {
         if (source.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
         {
-            return source.DeclaredCaseId is null
-                ? WhatsApp.WhatsAppBurstIntake.WaitingReason
-                : WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason;
+            return source.DeclaredCaseId is not null
+                ? WhatsApp.WhatsAppBurstIntake.DeclaredDestinationReason
+                : source.DeclaredRegistration is not null
+                    ? WhatsApp.WhatsAppBurstIntake.TypedRegistrationReason
+                    : WhatsApp.WhatsAppBurstIntake.WaitingReason;
         }
 
         if (source.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture)
@@ -1047,6 +1049,33 @@ public sealed class ProcessIntake(
                 : null);
         var mailRouteDecision = await EvaluateMailRouteAsync(
             readResult, sourceChannel, instructionSelection, cancellationToken);
+        if (sourceChannel == IntakeSourceChannel.Mailbox
+            && instructionSelection.Outcome == InstructionPolicySelectionOutcome.NotApplicable
+            && mailRouteDecision is
+            {
+                Disposition: MailRouteDisposition.NoMatch
+            } or
+            {
+                Disposition: MailRouteDisposition.Accepted,
+                SelectedRoute.PrincipalCode: PchInstructionExtractionPolicy.SupportedPrincipalCode
+            })
+        {
+            var provisionalPch = extractionPolicies.SelectProvisionalPchCandidate(readResult);
+            if (provisionalPch.Outcome == InstructionPolicySelectionOutcome.Selected)
+            {
+                var recheckedRoute = await EvaluateMailRouteAsync(
+                    readResult, sourceChannel, provisionalPch, cancellationToken);
+                mailRouteDecision = recheckedRoute;
+                if (recheckedRoute is
+                    {
+                        Disposition: MailRouteDisposition.Accepted,
+                        SelectedRoute.PrincipalCode: PchInstructionExtractionPolicy.SupportedPrincipalCode
+                    })
+                {
+                    instructionSelection = provisionalPch;
+                }
+            }
+        }
         if (mailRouteDecision is not null
             && mailRouteDecision.Disposition != MailRouteDisposition.Accepted)
         {

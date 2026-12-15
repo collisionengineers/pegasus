@@ -181,10 +181,16 @@
             {
                 var timing = Context.Request.HasFormContentType ? Context.Request.Form["sendTiming"].ToString() : null;
                 var time = Context.Request.HasFormContentType ? Context.Request.Form["sendAt"].ToString() : null;
-                <div class="cluster" data-send-timing>
-                    <label class="choice"><input type="radio" name="sendTiming" value="now" checked="@(timing != "later")" /> Immediately</label>
-                    <label class="choice"><input type="radio" name="sendTiming" value="later" checked="@(timing == "later")" /> At a specific time</label>
-                    <label>UK time <input type="datetime-local" name="sendAt" value="@time" /></label>
+                var later = timing == "later";
+                var laterLabelId = Model.Part("send-timing-later");
+                <div class="mail-compose-timing" data-send-timing>
+                    <div class="cluster">
+                        <label class="choice"><input type="radio" name="sendTiming" value="now" checked="@(!later)" /><span>Immediately</span></label>
+                        <label class="choice"><input type="radio" name="sendTiming" value="later" checked="@later" /><span id="@laterLabelId">At a specific time</span></label>
+                    </div>
+                    <span class="mail-compose-timing-at">
+                        <input type="datetime-local" name="sendAt" value="@(later ? time : null)" aria-labelledby="@laterLabelId" />
+                    </span>
                 </div>
             }
             @if (Model.AfterAttachments is { } afterAttachments)

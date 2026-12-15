@@ -1,6 +1,7 @@
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Tests.Support;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 
@@ -56,7 +57,7 @@ public sealed class TriageReplayTests
         var candidate = new TriageCaseLinkCandidate(created.CaseId, 0, Guid.NewGuid(), 0, "fixture-match", 1);
         var store = new ReplayStore { CreationResult = created, PairingCandidates = [candidate], FailFirstPairingWrite = true };
         var images = new RecordingImagePairing();
-        var command = new CreateTriageFromIntake(store, new TriageCasePairing(store), images);
+        var command = new CreateTriageFromIntake(store, new TriageCasePairing(store), images, new CommittedWorkPublisherDouble());
         var evidence = new IntakeEvidence(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
             IntakeEvidenceFinding.AcceptedTriageMatch, created.NormalizedVehicleRegistration,
             "Accepted creation replay fixture.", "fixture-match", 1);
@@ -69,6 +70,30 @@ public sealed class TriageReplayTests
         Assert.Equal(2, store.PairingActors.Count);
         // Each creation, replay included, asks for the vehicle images waiting for the Triage Case.
         Assert.Equal([created.CaseId, created.CaseId], images.CaseIds);
+    }
+
+    [Fact]
+    public async Task CreationPublishesCustodyOnceAndNeverOnReplay()
+    {
+        var created = CreateRecord(TriageState.Open, 0);
+        var custodyWorkId = Guid.NewGuid();
+        var store = new ReplayStore { CreationResult = created, CreationCustodyWorkId = custodyWorkId };
+        var publisher = new CommittedWorkPublisherDouble();
+        var command = new CreateTriageFromIntake(
+            store,
+            new TriageCasePairing(store),
+            new RecordingImagePairing(),
+            publisher);
+        var evidence = new IntakeEvidence(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
+            IntakeEvidenceFinding.AcceptedTriageMatch, created.NormalizedVehicleRegistration,
+            "Accepted creation replay fixture.", "fixture-match", 1);
+        var request = new CreateTriageFromIntakeRequest(created.Origin!, created.NormalizedVehicleRegistration,
+            evidence, ActionActor.SystemWorker("creation-replay"), "creation-custody-once");
+
+        await command.ExecuteAsync(request, CancellationToken.None);
+        await command.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.Equal([custodyWorkId], publisher.ExternalWorkIds);
     }
 
     private static ActionActor CreationActor(string key) => key switch
@@ -96,7 +121,7 @@ public sealed class TriageReplayTests
         var created = CreateRecord(TriageState.Open, 0);
         var store = new ReplayStore { CreationResult = created };
         var images = new RecordingImagePairing();
-        var command = new CreateTriageFromIntake(store, new TriageCasePairing(store), images);
+        var command = new CreateTriageFromIntake(store, new TriageCasePairing(store), images, new CommittedWorkPublisherDouble());
         var evidence = new IntakeEvidence(IntakeEvidenceSource.SystemDefault, IntakeEvidenceStrength.Strong,
             IntakeEvidenceFinding.AcceptedTriageMatch, created.NormalizedVehicleRegistration,
             "Accepted Triage fixture.", "fixture-match", 1);
@@ -488,6 +513,8 @@ public sealed class TriageReplayTests
             throw new NotSupportedException("Not used by these tests.");
 
         public TriageRecord? CreationResult { get; init; }
+        public Guid? CreationCustodyWorkId { get; init; }
+        private bool creationCalled;
         public List<TriageCaseLinkCandidate> PairingCandidates { get; init; } = [];
         public List<ActionActor> PairingActors { get; } = [];
         public bool FailFirstPairingWrite { get; set; }
@@ -607,10 +634,19 @@ public sealed class TriageReplayTests
             CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<TriageSentEvidenceReference>>([]);
 
-        public Task<TriageRecord> CreateAsync(
+        public Task<CreateTriageOutcome> CreateAsync(
             CreateTriageFromIntakeRequest request,
-            CancellationToken cancellationToken) => CreationResult is null
-                ? UnexpectedMutation<TriageRecord>() : Task.FromResult(CreationResult);
+            CancellationToken cancellationToken)
+        {
+            if (CreationResult is null)
+            {
+                return UnexpectedMutation<CreateTriageOutcome>();
+            }
+
+            var custodyWorkId = creationCalled ? null : CreationCustodyWorkId;
+            creationCalled = true;
+            return Task.FromResult(new CreateTriageOutcome(CreationResult, custodyWorkId));
+        }
 
         public Task<TriageRecord> AssignAsync(
             AssignTriageRequest request,

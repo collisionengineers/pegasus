@@ -285,30 +285,73 @@ Images from a chat whose files Pegasus wants ([whatsapp](whatsapp.md)) are
 filed by the Worker's minute step as one submission per burst, channel
 *WhatsApp*, never as single receipts.
 
-- A **burst** is one sender's images in a chat with no gap over 75 seconds
-  (or one WhatsApp album), at most 20. A group's image with no author is its
-  own burst. It settles once its last image is 90 seconds old and every
+- A **burst** is one sender's pictures in a chat for one vehicle, at most 20.
+  The vehicle is the registration the sender typed nearest to a picture: the
+  nearest message from the same sender in the same chat, within 15 minutes
+  before or after, that names exactly one registration (a picture's own
+  caption counts as nearest of all). Two different registrations exactly as
+  near leave the picture without one. Consecutive pictures with the same
+  typed registration are one burst however far apart they are; a picture
+  with a different typed registration starts a new burst. Pictures with no
+  typed registration are cut by the old rule: no gap over 75 seconds, or one
+  WhatsApp album. A group's image with no author is its own burst. It settles once its last image is 90 seconds old and every
   image's file has arrived; an unstaged file waits up to an hour from the
   message's time when a reader's PC has it cached, and never less than five
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- When every message in the burst has an eligible standing link and exactly one
-  Case is common to all of them, the pictures go to that Case as they
-  would for a staff choice. Pegasus
+- When every message in the burst has a standing link made by staff or
+  Automation and exactly one Case is common to all of them, the pictures go
+  to that Case as they would for a staff choice. Pegasus
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
-- The 75-second gap and album determine which pictures travel together.
-  Neither gives a picture the Case link of a neighbouring message.
-- At settlement and afterwards, staff and Automation links count. A system link
-  counts when the message itself points to the Case by a quoted reply,
-  a Case or claim reference or its own typed registration. A merge's own
-  links cannot send a record to the Case. Neighbour links made before
-  this release stand until staff end or confirm them. A link based solely
-  on a neighbour or album member cannot send the record to the Case until
-  confirmed. Staff confirm an old neighbour or album link or a merge's
-  nearby chat link by linking that message to the same Case.
+- The typed registration, or without one the 75-second gap and album,
+  determines which pictures travel together.
+  None of them gives a picture the Case link of a neighbouring message. A merge
+  links the record's own photographs and the messages that are not pictures
+  within 15 minutes before or after each of them, never another picture
+  (see [WhatsApp](whatsapp.md)).
+- A burst with a typed registration goes by it. The registration is stored
+  on the burst's claim and becomes the submission group's declared
+  registration, so the pictures register Vehicle images for that registration
+  and no plate is read; a typed registration wins over a conflicting plate.
+  A link that staff or Automation made on every picture in the burst to one
+  Case is never overridden: the burst goes to that Case. A system link to a
+  Case whose registration is not the typed one does not choose the Case for
+  the burst; it is ignored, and a late link check never moves the record to
+  such a Case. A system link to the Case that carries the typed registration
+  still files the burst there. A burst a staff member chose by hand keeps its
+  own rules. Staff linking or unlinking every picture between the listing and
+  the claim stops the claim, and the next pass reads the links again.
+- Only a link staff or Automation made files a burst to a Case, at
+  settlement and afterwards. A link the system made does not, whatever it
+  rests on (a quoted reply, a Case or claim reference or the message's own
+  registration): the burst is identified by its typed registration or, with
+  none, by its plates, and pairs with the Case that carries that
+  registration. The exception is a system link to the Case that carries the
+  burst's typed registration. A merge's own links cannot send a record to
+  the Case. Neighbour links made before this release stand until staff end or
+  confirm them. Staff confirm an old neighbour or album link, a system link
+  or a merge's nearby chat link by linking that message to the same Case.
+- A burst with no typed registration and no staff or Automation link on
+  every picture is cut by the plates its pictures read before it is
+  claimed. Each picture's plate is read once, from the staged file, and the
+  read is kept on the message; the group later records that same read
+  instead of reading the picture again, so the roster and the group's
+  identification agree. A read at or above 0.80 counts as usual, and an
+  unsure read can take the confirmed registration of the chat's linked
+  Cases as described below. Consecutive pictures of one vehicle are one
+  burst; a different vehicle starts a new one, and a vehicle that appears
+  again after another starts one of its own. A truncated read of a longer
+  plate is the same vehicle. A picture with no plate goes with the nearest
+  plated picture in time; when it is exactly as near two vehicles it goes
+  with the earlier one. A run whose pictures read no plate or one vehicle
+  stays one burst, and a run with no plate is one Unidentified item. If any
+  picture's read failed or the reader was unavailable, the run is not cut: it
+  is claimed whole and the group reports the failure. A run is read for at
+  most 20 pictures a minute across all bursts; a burst with pictures still
+  unread waits for the next minute. A burst staff chose by hand is never cut.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.
@@ -329,7 +372,8 @@ filed by the Worker's minute step as one submission per burst, channel
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves
   the pictures on the Case.
-- Pegasus identifies a burst without a declared Case from its photographs.
+- Pegasus identifies an automatic burst without a declared Case or typed
+  registration from its photographs.
   A read at or above 0.80 counts as usual. For a lower read of a photograph's
   largest plate, Pegasus checks the confirmed registrations of unarchived
   Cases with a standing message link in that chat at identification. As
@@ -348,7 +392,16 @@ filed by the Worker's minute step as one submission per burst, channel
   one Unidentified item. A later link leaves this identification in place
   and follows the separate linking rules above. Nothing creates a Case,
   and a one-image burst routes as a group. Its reason is "WhatsApp image:
-  identified from its photographs; no instruction was read."
+  identified from its photographs; no instruction was read." A burst
+  identified by its typed registration has the reason "WhatsApp image:
+  identified from the registration typed in the chat; no instruction was
+  read."
+- Staff can send selected chat pictures to Vehicle images
+  ([whatsapp](whatsapp.md#files-into-image-intake)) as one set, whether or not
+  the chat's files are wanted. The set uses staff-upload identification: an
+  unsure plate is not confirmed by a Case linked in the chat. The set is not
+  cut at the automatic burst's 20, and its Intake log keeps the burst's reason.
+  A message already claimed or filed is never claimed again.
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.
@@ -357,8 +410,11 @@ filed by the Worker's minute step as one submission per burst, channel
   the same transaction), so retries after a crash or overlapping passes replay
   the original burst rather than allocating a message twice; a pending claim
   whose staged file is temporarily missing waits without blocking other bursts
-  or overwriting tokens of already-published receipts, and claimed messages and
-  pending staged files are held back from retention purge. Once the receipt
+  or overwriting tokens of already-published receipts. After an hour from the
+  claim, a set with no received pictures releases missing pictures and files the
+  held pictures, including when its submission group is empty. A set with a
+  received picture is never shortened. Claimed messages and pending staged
+  files are held back from retention purge. Once the receipt
   exists, the message keeps it (`IntakeReceiptId`) so it is not filed twice and
   is not purged while the item exists.
 
@@ -625,8 +681,7 @@ There is no separate "blocked" outcome.
   reached a Case or an Image intake. The item resolves to that record. For an
   Unidentified item whose photographs came from a WhatsApp chat, the record
   shows any UK vehicle registration named in the chat within fifteen minutes
-  before the burst's first message through fifteen minutes after its last
-  message, together with the messages naming it. Register images prefills the
+  before or after any of the burst's photographs, together with the messages naming it. Register images prefills the
   one agreeing pending plate reading when the photographs produced one, stays
   blank when the photographs produced conflicting pending readings, and falls
   back to the chat's single registration only when the photographs offered no

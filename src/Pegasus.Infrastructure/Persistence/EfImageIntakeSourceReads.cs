@@ -10,8 +10,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The Image Source of a record's photographs: the chat its messages came
 /// from, who sent them, the chat's confirmed contacts with the active
-/// Principals behind them, and (when requested) any chat messages within the
-/// burst's ±15-minute window that name a vehicle registration. The messages
+/// Principals behind them, and (when requested) any chat messages within 15
+/// minutes before or after one of the burst's photographs
+/// (<see cref="ImageIntakeSource.CorrespondenceIntervals"/>) that name a vehicle
+/// registration. The messages
 /// are found by the member token each keeps as its mark or, for a burst
 /// published but not yet marked, through the first message the token names
 /// (<see cref="EfImageSourceResolution"/>), so the read answers before the
@@ -31,12 +33,23 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         // pairing has a Principal, workflow stage or report-sent restriction.
         var linkedCases = (
             from claim in context.Set<WhatsAppBurstClaimEntity>()
-            where claim.SubmissionToken == submissionToken && claim.DeclaredCaseId == null
+            where claim.SubmissionToken == submissionToken && claim.DeclaredCaseId == null && !claim.StaffChosen
             join message in context.Set<RetainedWhatsAppMessageEntity>() on claim.ChatId equals message.ChatId
             join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
             where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= identifiedAtUtc
             select link.CaseId).Distinct();
+        return await LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
+    }
 
+    /// <summary>
+    /// The confirmed registrations of the unarchived Cases among
+    /// <paramref name="linkedCases"/>: the one rule for what a chat's linked
+    /// Cases can confirm of an unsure plate read, whether a set's plates are read
+    /// before it is claimed or after.
+    /// </summary>
+    internal static async Task<string[]> LinkedRegistrationsAsync(
+        PegasusDbContext context, IQueryable<Guid> linkedCases, CancellationToken cancellationToken)
+    {
         // The matching index can include a suggestion. Use the same
         // accepted registration as a photo link, on the current work.
         var currentIds = CaseWorkScope.CurrentWorkIds(context);

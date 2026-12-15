@@ -5,6 +5,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -163,6 +164,43 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 Assert.Equal(item.Id, await db.UnidentifiedItems.Select(row => row.Id).SingleAsync());
             }
         }
+    }
+
+    [Fact]
+    public async Task StaffChosenPicturesDoNotUseLinkedChatToConfirmAnUnsurePlate()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, new SweepClock(),
+            recognitionEngine: new ForegroundPlate("AB12CDE"));
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var target = await CreateDestinationAsync(services, "AB12CDE");
+        await EarlierRequestAsync(database);
+        await LinkAsync(database, target, "request");
+        await ApplyAsync(database, Image("shot-0", At), Image("shot-1", At.AddSeconds(10)));
+        var staging = new InMemoryStaging();
+        await StageContentAsync(database, staging, "default", "shot-0", MultiFormatFixture.Photograph(1), At);
+        await StageContentAsync(database, staging, "default", "shot-1", MultiFormatFixture.Photograph(2), At.AddSeconds(10));
+        var first = await MessageIdAsync(database, "shot-0");
+        var second = await MessageIdAsync(database, "shot-1");
+        var chosen = await StoreOf(database).ClaimChosenAsync(
+            ChosenBy, "strict-upload", await ChatIdAsync(database), [first, second], At, default);
+        Assert.All(chosen, item => Assert.Equal(WhatsAppSendOutcome.Sent, item.Outcome));
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var settle = new SettleWhatsAppMediaBursts(bursts, staging, services.GetRequiredService<IGroupedIntakeSubmission>(),
+            new FixedTimeProvider(At.AddMinutes(10)));
+        Assert.Equal(2, (await settle.ExecuteAsync(5, default)).Images);
+        await using var db = await database.CreateContextAsync();
+        var staged = await db.IntakeSubmissionGroupMembers.Select(row => row.StagedReceiptId).ToArrayAsync();
+        foreach (var id in staged)
+        {
+            await IntakeWebDriver.DrainStagedAsync(services, id);
+        }
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(services);
+        Assert.True(await db.Set<WhatsAppBurstClaimEntity>().Select(row => row.StaffChosen).SingleAsync());
+        Assert.Empty(await db.ImageIntakes.ToListAsync());
+        Assert.Equal(nameof(UnidentifiedReasonCode.NoUsableIdentification),
+            (await db.UnidentifiedItems.SingleAsync()).ReasonCode);
     }
 
     [Theory]

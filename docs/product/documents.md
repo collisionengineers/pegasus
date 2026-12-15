@@ -466,10 +466,13 @@ files from 2; the numbers are part of their Box names.
   folder yet (through `pegasus_document_add`, WhatsApp filing, a Repair Spec
   estimate drop or an AI market research job completion: every direct filing
   other than Pegasus Desktop market research above) is likewise staged and
-  recorded pending for reconciliation. Confirmation in Box completes the
-  Case's images or ends a garage wait when the file qualifies. If someone
-  is editing the Case, the garage wait ends on a later sweep once the edit
-  lease is no longer held.
+  recorded pending for reconciliation. Mail-linked files and those directly
+  added files recorded for the Case's main folder while it has no Box folder
+  yet (and before any upload call begins) are filed on the next sweep once the
+  Case folder exists, without waiting the two-minute grace. Confirmation in
+  Box completes the Case's images or ends a garage wait when the file
+  qualifies. If someone is editing the Case, the garage wait ends on a later
+  sweep once the edit lease is no longer held.
 - When mail moves to another Case its pending records stay on the first
   Case. Once that Case has a Box folder, reconciliation records the move
   once and stops trying. Filing can resume if the mail returns and the
@@ -621,7 +624,7 @@ is the answer at once.
 | What | Retry |
 | --- | --- |
 | An upload of a new Case's initial files or a Vehicle images folder's files, a holding upload, and every read of a Case document's content from Box | Within the call, three attempts in all. The wait is 250 ms, then 500 ms, or Box's `Retry-After` when longer, never over 10 seconds. Reads also share a limit of four Box reads at a time per process. A read whose bytes fail their check is not retried. |
-| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first. |
+| Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first, except when a mail-linked or directly added file was recorded for the Case's main folder before that folder existed and before any upload began: the next sweep offers it once the folder is there, and if that upload does not complete the two-minute grace and failure waits apply as normal. |
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
@@ -817,7 +820,7 @@ The JSON is deterministic UTF-8 with these keys in this order:
 8. `Inspection Date` (the export date when blank, as a named system default)
 9. `Inspection Address`
 10. `Accident Circumstances`
-11. `VAT Status`
+11. `VAT Status` (Yes, No or empty)
 12. `Mileage`
 13. `Mileage Unit`
 

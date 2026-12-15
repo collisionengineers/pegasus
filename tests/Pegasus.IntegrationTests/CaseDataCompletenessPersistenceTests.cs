@@ -605,11 +605,33 @@ public sealed class CaseDataCompletenessPersistenceTests
             && item.Value == "1 Quay Road, Leeds");
     }
 
+    [Theory]
+    [InlineData("is VAT registered", "true")]
+    [InlineData("Not VAT registered", "false")]
+    [InlineData("Address:", null)]
+    [InlineData("unknown", null)]
+    public void ClaimantVatInstructionProducesOnlyRecognisedCaseFacts(string text, string? expected)
+    {
+        var snapshot = PhoneSnapshot(
+            [new("Claimant mobile telephone", "selected",
+                [new("selected", IntakeEvidenceSource.PdfContent, "selected-source")], false, false),
+             new("VAT status", text, [new(text, IntakeEvidenceSource.PdfContent, "vat-source")], false, false)],
+            vatStatus: text);
+        var vat = snapshot.Fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VatStatus);
+        Assert.Equal(expected, vat?.Value);
+        if (vat is not null)
+        {
+            Assert.Equal(CaseDataCodes.Fact, vat.ValueKind);
+            Assert.Contains("vat-source", vat.SourceLabel, StringComparison.Ordinal);
+        }
+    }
+
     private static CaseDataSnapshotEntity PhoneSnapshot(
         IReadOnlyList<InstructionReviewField> fields,
         EstablishedClaimSource? claimSource = null,
         IntakeMailRouteDecisionEntity? route = null,
-        EstablishedRepairer? repairer = null)
+        EstablishedRepairer? repairer = null,
+        string? vatStatus = null)
     {
         var receiptId = Guid.NewGuid();
         var receipt = new IntakeReceiptEntity
@@ -622,7 +644,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             Decision = "case_created", DecisionReason = "provenance-probe",
             EvidenceJson = "{\"version\":1,\"data\":[]}", OcrCandidatesJson = "{\"version\":1,\"data\":[]}",
             FieldsJson = EfIntakeReceiptStore.SerializeFields(fields),
-            InstructionDraft = new() { SuggestedPrincipalCode = "PCH", ClaimantContactNumber = "selected" },
+            InstructionDraft = new() { SuggestedPrincipalCode = "PCH", ClaimantContactNumber = "selected", VatStatus = vatStatus },
             MailRouteDecision = route
         };
         var accepted = new CaseEntity

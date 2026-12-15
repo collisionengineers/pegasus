@@ -1036,6 +1036,26 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.MutationStore.AutoLinks);
     }
 
+    /// <summary>
+    /// A WhatsApp set whose sender typed a registration for it reads as that
+    /// registration whatever its photographs show, and no plate is read.
+    /// </summary>
+    [Fact]
+    public async Task AWhatsAppSetTheSenderTypedARegistrationForRegistersItWithoutReadingAPlate()
+    {
+        var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.WhatsApp);
+        harness.GroupStore.Group = harness.GroupStore.Group! with { DeclaredRegistration = "AB12CDE" };
+        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26013", 1, "AB12CDE", DateTimeOffset.UnixEpoch)];
+
+        await harness.ApplyAsync(triggerOrdinal: 1);
+
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("AB12CDE", registration.NormalizedVehicleRegistration);
+        Assert.Equal(harness.GroupId, registration.SubmissionGroupId);
+        Assert.Empty(harness.MutationStore.AutoLinks);
+        Assert.Equal(0, harness.Engine.Calls);
+    }
+
     [Fact]
     public async Task AWhatsAppBurstWhosePhotographsReadNoRegistrationIsOneUnidentifiedItem()
     {
@@ -2657,7 +2677,7 @@ public sealed class AutomaticImageIntakeTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(
             Guid groupId,

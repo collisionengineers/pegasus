@@ -130,6 +130,10 @@ declared value as stated.
   VAT status) are optional. A missing claimant name or claim number, or
   other missing detail, leaves the Case Not ready, as for an e-mail
   instruction ([intake](intake.md)).
+- **Claimant VAT.** `vatStatus` accepts Yes, No, VAT registered, is VAT
+  registered, isn't VAT registered or Not VAT registered, ignoring case and
+  surrounding whitespace. Any other nonempty value is refused with 400; an
+  unrecognised e-mailed instruction leaves the Claim choice empty.
 - **Mileage unit.** `vehicle.mileageUnit` takes miles or kilometres in the
   spellings the Case odometer reads and is stored as `miles` or
   `kilometres`; anything else is 400.

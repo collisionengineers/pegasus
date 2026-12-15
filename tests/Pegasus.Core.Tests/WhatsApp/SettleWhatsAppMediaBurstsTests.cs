@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 
@@ -259,7 +261,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
             [
                 new(b.MessageId, 0, WhatsAppBurstIntake.MemberToken(b.MessageId, 0), b.TimestampUtc, b.StagedBlobKey, b.MimeType, b.FileName),
                 new(c.MessageId, 1, WhatsAppBurstIntake.MemberToken(b.MessageId, 1), c.TimestampUtc, c.StagedBlobKey, c.MimeType, c.FileName)
-            ]);
+            ], At);
         var staging = new FakeStaging(Bytes) { Missing = { c.StagedBlobKey } };
         var store = new FakeStore(Burst(unrelated.MessageId, [unrelated])) { PendingClaims = [pendingClaim] };
         var group = new FakeGroupSubmission();
@@ -272,6 +274,46 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Empty(store.Abandoned);
         Assert.Equal([unrelated.MessageId], store.Completed);
         Assert.Equal(WhatsAppBurstIntake.GroupToken(unrelated.MessageId), Assert.Single(group.Requests).SubmissionToken);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OneHourReleaseFilesHeldMembersOrEndsTheClaim(bool allMissing, bool unreadable)
+    {
+        var missing = Image(1, At);
+        var kept = Image(2, At.AddSeconds(1));
+        var claim = new WhatsAppBurstClaim(
+            missing.MessageId, ChatId, WhatsAppBurstIntake.GroupToken(missing.MessageId), null, At,
+            [new(missing.MessageId, 0, WhatsAppBurstIntake.MemberToken(missing.MessageId, 0), At, missing.StagedBlobKey, missing.MimeType, missing.FileName),
+             new(kept.MessageId, 1, WhatsAppBurstIntake.MemberToken(missing.MessageId, 1), kept.TimestampUtc, kept.StagedBlobKey, kept.MimeType, kept.FileName)], At);
+        var store = new FakeStore { PendingClaims = [claim] };
+        var staging = new FakeStaging(Bytes) { Missing = { missing.StagedBlobKey } };
+        if (allMissing) staging.Missing.Add(kept.StagedBlobKey);
+        if (unreadable) staging.Oversized.Add(kept.StagedBlobKey);
+        var group = new FakeGroupSubmission();
+
+        await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddHours(1)))
+            .ExecuteAsync(1, CancellationToken.None);
+
+        if (allMissing)
+        {
+            Assert.Empty(store.PendingClaims);
+            Assert.Empty(group.Requests);
+        }
+        else if (unreadable)
+        {
+            Assert.Equal(kept.MessageId, Assert.Single(store.Abandoned));
+            Assert.Empty(group.Requests);
+        }
+        else
+        {
+            var request = Assert.Single(group.Requests);
+            Assert.Equal(WhatsAppBurstIntake.GroupToken(kept.MessageId), request.SubmissionToken);
+            Assert.Single(request.Files);
+            Assert.Equal(kept.MessageId, Assert.Single(store.Completed));
+        }
     }
 
     [Fact]
@@ -359,6 +401,197 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Null(WhatsAppFileNames.Usable(null));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ABurstTheSenderTypedARegistrationForFilesToAnotherVehiclesCaseOnlyWhenStaffLinkedIt(
+        bool staffLinked, bool declared)
+    {
+        var first = Image(1, At);
+        var burst = Burst(first.MessageId, [first], CaseA) with
+        {
+            TypedRegistration = "EF34GHI",
+            StaffLinkedCaseIds = new Dictionary<Guid, IReadOnlyList<Guid>>
+            {
+                [first.MessageId] = staffLinked ? [CaseA] : []
+            },
+            CaseRegistrations = new Dictionary<Guid, string?> { [CaseA] = "AB12CDE" }
+        };
+        var store = new FakeStore(burst);
+        var group = new FakeGroupSubmission();
+
+        await new SettleWhatsAppMediaBursts(store, new FakeStaging(Bytes), group, new FixedTime(At.AddMinutes(5)))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        var claim = Assert.Single(store.Claimed);
+        Assert.Equal(declared ? CaseA : (Guid?)null, claim.DeclaredCaseId);
+        Assert.Equal(declared ? null : "EF34GHI", claim.TypedRegistration);
+        Assert.Equal(claim.DeclaredCaseId, Assert.Single(group.Requests).DeclaredCaseId);
+    }
+
+    [Fact]
+    public async Task ABurstTheSenderTypedARegistrationForCarriesItOnItsClaim()
+    {
+        var first = Image(1, At);
+        var burst = Burst(first.MessageId, [first]) with { TypedRegistration = "AB12CDE" };
+        var store = new FakeStore(burst);
+
+        await new SettleWhatsAppMediaBursts(store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        var claim = Assert.Single(store.Claimed);
+        Assert.Equal("AB12CDE", claim.TypedRegistration);
+        Assert.Null(claim.DeclaredCaseId);
+    }
+
+    [Fact]
+    public async Task AnUnlabelledBurstIsCutByItsPlatesBeforeAnythingIsClaimed()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        var group = new FakeGroupSubmission();
+        var engine = new SequenceEngine("AB12CDE", "AB12CDE", "EF34GHI", "EF34GHI");
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), group, new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(5, CancellationToken.None);
+
+        // One listed burst, cut into two sets by its plates.
+        Assert.Equal(1, summary.Bursts);
+        Assert.Equal(4, summary.Images);
+        Assert.Equal(
+            [[images[0].MessageId, images[1].MessageId], [images[2].MessageId, images[3].MessageId]],
+            store.Claimed.Select(claim => claim.Members.Select(member => member.MessageId).ToArray()).ToArray());
+        Assert.All(store.Claimed, claim =>
+        {
+            Assert.Null(claim.DeclaredCaseId);
+            Assert.Null(claim.TypedRegistration);
+        });
+        Assert.Equal(4, store.PlateReads.Count);
+    }
+
+    [Fact]
+    public async Task AReadAlreadyTakenOfTheSameFileIsNotTakenAgain()
+    {
+        var sha = Convert.ToHexString(SHA256.HashData(Bytes));
+        var images = Enumerable.Range(1, 2)
+            .Select(index =>
+            {
+                var image = Image(index, At.AddSeconds(index));
+                return image with
+                {
+                    PlateRead = new(image.StagedBlobKey, sha, VrmRecognitionOutcomeKind.Suggested, "AB12CDE", 0.95, "e", "1", "h", null, null)
+                };
+            })
+            .ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        var engine = new SequenceEngine();
+
+        await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(0, engine.Calls);
+        Assert.Empty(store.PlateReads);
+        Assert.Single(store.Claimed);
+    }
+
+    [Fact]
+    public async Task ABurstAStaffLinkOrATypedRegistrationDecidesIsNotReadBeforeClaim()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var linked = Burst(images[0].MessageId, images, CaseA);
+        var typed = Burst(images[0].MessageId, images) with { TypedRegistration = "AB12CDE" };
+        var engine = new SequenceEngine();
+
+        foreach (var burst in new[] { linked, typed })
+        {
+            var store = new FakeStore(burst);
+            await new SettleWhatsAppMediaBursts(
+                    store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), engine)
+                .ExecuteAsync(5, CancellationToken.None);
+            Assert.Single(store.Claimed);
+            Assert.Equal(2, store.Claimed[0].Members.Count);
+        }
+
+        Assert.Equal(0, engine.Calls);
+    }
+
+    [Fact]
+    public async Task ASetWhosePicturesOutrunThePassesReadingBudgetWaitsAndKeepsTheReadsTaken()
+    {
+        var first = Enumerable.Range(1, 15).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var second = Enumerable.Range(101, 15).Select(index => Image(index, At.AddMinutes(1).AddSeconds(index))).ToArray();
+        var store = new FakeStore(Burst(first[0].MessageId, first), Burst(second[0].MessageId, second));
+        var engine = new SequenceEngine(Enumerable.Repeat("AB12CDE", 30).ToArray());
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(1, summary.Bursts);
+        Assert.Single(store.Claimed);
+        Assert.Equal(SettleWhatsAppMediaBursts.MaximumPlateReadsPerPass, store.PlateReads.Count);
+    }
+
+    [Fact]
+    public async Task ASetWhoseReadAnotherPassKeptFirstWaitsForTheNextPass()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images)) { KeepPlateReads = false };
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "EF34GHI"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(0, summary.Bursts);
+        Assert.Empty(store.Claimed);
+    }
+
+    [Fact]
+    public async Task APlateCutSetStaffLinkedOnEveryPictureOfItIsDeclaredToThatCaseWhileItsNeighbourIsNot()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var burst = Burst(images[0].MessageId, images) with
+        {
+            StaffLinkedCaseIds = new Dictionary<Guid, IReadOnlyList<Guid>>
+            {
+                [images[0].MessageId] = [CaseA],
+                [images[1].MessageId] = [CaseA],
+                [images[2].MessageId] = [],
+                [images[3].MessageId] = []
+            }
+        };
+        var store = new FakeStore(burst);
+
+        await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "AB12CDE", "EF34GHI", "EF34GHI"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal([CaseA, (Guid?)null], store.Claimed.Select(claim => claim.DeclaredCaseId).ToArray());
+    }
+
+    private sealed class SequenceEngine(params string[] plates) : IVrmRecognitionEngine
+    {
+        private readonly Queue<string> queue = new(plates);
+
+        public int Calls { get; private set; }
+
+        public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var plate = queue.Dequeue();
+            return Task.FromResult(new VrmRecognitionResult(
+                VrmRecognitionOutcomeKind.Suggested,
+                [new VrmPlateCandidate(plate, plate, 0.95, null)],
+                "engine",
+                "1",
+                "hash"));
+        }
+    }
+
     private static WhatsAppBurst Burst(Guid first, WhatsAppBurstImage[] images, Guid? linkedCase = null) =>
         new(
             first,
@@ -387,6 +620,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
         public HashSet<Guid> CommittedClaims { get; } = [];
         public bool RejectClaims { get; init; }
         public List<WhatsAppBurstMember> Marked { get; } = [];
+        public List<WhatsAppBurstClaim> Claimed { get; } = [];
         public List<Guid> Completed { get; } = [];
         public List<Guid> Abandoned { get; } = [];
         public DateTimeOffset? MarkedAt { get; private set; }
@@ -428,6 +662,16 @@ public sealed class SettleWhatsAppMediaBurstsTests
             DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<WhatsAppBurst>>([.. bursts.Take(maximumBursts)]);
 
+        public List<(Guid MessageId, WhatsAppStoredPlateRead Read)> PlateReads { get; } = [];
+
+        public bool KeepPlateReads { get; init; } = true;
+
+        public Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken)
+        {
+            PlateReads.Add((messageId, read));
+            return Task.FromResult(KeepPlateReads);
+        }
+
         public Task<WhatsAppBurstClaim?> ClaimAsync(
             WhatsAppBurstClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
@@ -436,6 +680,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 return Task.FromResult<WhatsAppBurstClaim?>(null);
             }
 
+            Claimed.Add(claim);
             foreach (var member in claim.Members)
             {
                 Marked.Add(new(member.MessageId, member.MemberToken));
@@ -445,13 +690,13 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.FromResult<WhatsAppBurstClaim?>(claim);
         }
 
-        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Completed.Add(firstMessageId);
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             if (!CommittedClaims.Contains(firstMessageId))
             {
@@ -476,7 +721,33 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.CompletedTask;
         }
 
-        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+            WhatsAppBurstClaim claim, IReadOnlyCollection<Guid> unheldMessageIds,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            var kept = claim.Members.Where(member => !unheldMessageIds.Contains(member.MessageId)).ToList();
+            PendingClaims.Remove(claim);
+            if (kept.Count == 0)
+            {
+                return Task.FromResult(new WhatsAppBurstClaimRelease(true, null));
+            }
+
+            var first = kept[0];
+            var remaining = claim with
+            {
+                FirstMessageId = first.MessageId,
+                SubmissionToken = WhatsAppBurstIntake.GroupToken(first.MessageId),
+                Members = [.. kept.Select((member, ordinal) => member with
+                {
+                    Ordinal = ordinal,
+                    MemberToken = WhatsAppBurstIntake.MemberToken(first.MessageId, ordinal)
+                })]
+            };
+            PendingClaims.Add(remaining);
+            return Task.FromResult(new WhatsAppBurstClaimRelease(true, remaining));
+        }
+
+        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Abandoned.Add(firstMessageId);
             var claim = PendingClaims.FirstOrDefault(item => item.FirstMessageId == firstMessageId);

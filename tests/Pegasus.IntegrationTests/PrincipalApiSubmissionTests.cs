@@ -829,6 +829,26 @@ public sealed class PrincipalApiSubmissionTests
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
     }
 
+    [Fact]
+    public async Task UnrecognisedClaimantVatIsAFieldProblemAndRetainsNothing()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        using var request = new HttpRequestMessage(HttpMethod.Post, Submissions)
+        {
+            Content = new StringContent("""{"caseType":"inspection","vehicle":{"registration":"AB12CDE"},"vatStatus":"unknown"}""",
+                Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        request.Headers.Add("Idempotency-Key", "invalid-claimant-vat");
+        using var response = await client.SendAsync(request);
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest);
+        Assert.Equal("vatStatus", (await ReadJsonAsync(response)).GetProperty("field").GetString());
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
+    }
+
     /// <summary>
     /// A submission with no <c>vehicle.registration</c> is refused at
     /// the door for every case type, a Triage included: a 400 naming the

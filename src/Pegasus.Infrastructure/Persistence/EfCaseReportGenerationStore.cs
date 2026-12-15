@@ -242,6 +242,7 @@ public sealed class EfCaseReportGenerationStore(
             .Select(item => new
             {
                 item.Type,
+                HasAuditWork = context.CaseWorks.Any(work => work.CaseId == item.Id && work.Kind == CaseWorkKinds.Audit),
                 item.Principal.InspectionReportNameFirst,
                 item.Principal.InspectionReportNameResend,
                 item.Principal.AuditReportNameFirst,
@@ -249,6 +250,12 @@ public sealed class EfCaseReportGenerationStore(
                 item.Principal.AuditReportNameInitial,
                 item.Principal.SecondAuditReportNameFirst,
                 item.Principal.SecondAuditReportNameResend,
+                item.Principal.InspectionAndAuditInspectionReportNameFirst,
+                item.Principal.InspectionAndAuditInspectionReportNameResend,
+                item.Principal.InspectionAndAuditAuditReportNameFirst,
+                item.Principal.InspectionAndAuditAuditReportNameResend,
+                item.Principal.AuditWithSecondAuditReportNameFirst,
+                item.Principal.AuditWithSecondAuditReportNameResend,
             })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -266,9 +273,16 @@ public sealed class EfCaseReportGenerationStore(
                     naming.AuditReportNameResend,
                     naming.AuditReportNameInitial,
                     naming.SecondAuditReportNameFirst,
-                    naming.SecondAuditReportNameResend),
+                    naming.SecondAuditReportNameResend,
+                    naming.InspectionAndAuditInspectionReportNameFirst,
+                    naming.InspectionAndAuditInspectionReportNameResend,
+                    naming.InspectionAndAuditAuditReportNameFirst,
+                    naming.InspectionAndAuditAuditReportNameResend,
+                    naming.AuditWithSecondAuditReportNameFirst,
+                    naming.AuditWithSecondAuditReportNameResend),
                 CaseTypeCodes.Parse(naming.Type),
-                reportInputs.WorkKind) + CaseReportDeliveryNaming.Extension,
+                reportInputs.WorkKind,
+                naming.HasAuditWork) + CaseReportDeliveryNaming.Extension,
             // The guide the Engineer's Value came from, as the Original
             // report card names it.
             EngineerValueGuide = reportInputs.EngineerValueGuide,

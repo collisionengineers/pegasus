@@ -4,26 +4,22 @@ using Pegasus.Core.Cases;
 namespace Pegasus.Core.Reports;
 
 /// <summary>
-/// What a Principal's reports are called, filed and sent: one name for an
-/// Inspection report, one for an Audit report and one for a standalone Audit's
-/// second Audit report, each for a first send and for a re-send, and one for
-/// an Audit's initial report. A name is text with the tokens <c>{REG}</c>, <c>{CASE
+/// What a Principal's reports are called, filed and sent: six Case-type and
+/// work groups — Inspection only, Audit only, Inspection + Audit's Inspection
+/// and Audit reports, and Audit with second Audit's Audit and Second Audit
+/// reports — each for a first send and for a re-send, plus Audit only's
+/// initial report. A name is text with the tokens <c>{REG}</c>, <c>{CASE
 /// REF}</c> and <c>{OUTCOME}</c>, in any letter case. An empty name is the
 /// standard name
 /// (<see cref="CaseReportDeliveryNaming"/>).
 /// </summary>
 /// <remarks>
-/// The Inspection names apply to an Inspection Case's report and to the
-/// Inspection report of an Inspection + Audit Case; the Audit names to a
-/// standalone Audit's report and to the Audit report of an Inspection + Audit
-/// Case (<see cref="CaseWorkPolicy.IsAuditReport"/>), except a standalone
-/// Audit's second Audit report (its <c>ap.</c> report,
-/// <see cref="CaseWorkPolicy.IsSecondAuditReport"/>), which takes only the
-/// Second Audit names (operator, 8 December 2026). A report generated after
-/// its work was already sent is filed under its Re-send name; an attachment
-/// takes its Re-send name whenever its work was sent before. An initial
-/// report (<see cref="AssessmentReportSnapshot.InitialReport"/>) takes the
-/// Initial name, whatever was sent before: it is always an Audit report.
+/// A report generated after its work was already sent is filed under its
+/// Re-send name; an attachment takes its Re-send name whenever its work was
+/// sent before. An initial report (<see cref="AssessmentReportSnapshot.InitialReport"/>)
+/// on an Audit only Case takes its Initial name, whatever was sent before;
+/// once a second Audit exists, new generations and later sends of the first
+/// Audit take the Audit with second Audit name.
 /// </remarks>
 public sealed record PrincipalReportNames(
     string? InspectionFirst,
@@ -32,9 +28,15 @@ public sealed record PrincipalReportNames(
     string? AuditResend,
     string? AuditInitial = null,
     string? SecondAuditFirst = null,
-    string? SecondAuditResend = null)
+    string? SecondAuditResend = null,
+    string? InspectionAndAuditInspectionFirst = null,
+    string? InspectionAndAuditInspectionResend = null,
+    string? InspectionAndAuditAuditFirst = null,
+    string? InspectionAndAuditAuditResend = null,
+    string? AuditWithSecondAuditFirst = null,
+    string? AuditWithSecondAuditResend = null)
 {
-    public static PrincipalReportNames None { get; } = new(null, null, null, null, null, null, null);
+    public static PrincipalReportNames None { get; } = new(null, null, null, null);
 
     /// <summary>The tokens a name may use, as the Report generation tab offers them.</summary>
     public static IReadOnlyList<string> Tokens { get; } = [Registration, CaseReference, Outcome];
@@ -62,28 +64,38 @@ public sealed record PrincipalReportNames(
 
     private static readonly Regex TokenPattern = new(@"\{([^{}]*)\}", RegexOptions.CultureInvariant);
 
-    /// <summary>The name this report takes, or null for the standard name.</summary>
-    public string? For(bool auditReport, bool resend, bool initial = false) => (auditReport, resend) switch
+    /// <summary>Which report group names this report.</summary>
+    public static ReportNameGroup GroupFor(CaseType? caseType, CaseWorkKind workKind, bool hasAuditWork = false) =>
+        (caseType ?? CaseType.Inspection, workKind) switch
+        {
+            (CaseType.Audit, CaseWorkKind.Audit) => ReportNameGroup.SecondAudit,
+            (CaseType.Audit, _) => hasAuditWork ? ReportNameGroup.AuditWithSecondAudit : ReportNameGroup.AuditOnly,
+            (CaseType.InspectionAndAudit, CaseWorkKind.Audit) => ReportNameGroup.InspectionAndAuditAudit,
+            (CaseType.InspectionAndAudit, _) => ReportNameGroup.InspectionAndAuditInspection,
+            _ => ReportNameGroup.InspectionOnly,
+        };
+
+    /// <summary>The name this group takes, or null for the standard name.</summary>
+    public string? For(ReportNameGroup group, bool resend, bool initial = false) => group switch
     {
-        (true, _) when initial => AuditInitial,
-        (false, false) => InspectionFirst,
-        (false, true) => InspectionResend,
-        (true, false) => AuditFirst,
-        (true, true) => AuditResend,
+        ReportNameGroup.InspectionOnly => resend ? InspectionResend : InspectionFirst,
+        ReportNameGroup.AuditOnly when initial => AuditInitial,
+        ReportNameGroup.AuditOnly => resend ? AuditResend : AuditFirst,
+        ReportNameGroup.InspectionAndAuditInspection => resend ? InspectionAndAuditInspectionResend : InspectionAndAuditInspectionFirst,
+        ReportNameGroup.InspectionAndAuditAudit => resend ? InspectionAndAuditAuditResend : InspectionAndAuditAuditFirst,
+        ReportNameGroup.AuditWithSecondAudit => resend ? AuditWithSecondAuditResend : AuditWithSecondAuditFirst,
+        ReportNameGroup.SecondAudit => resend ? SecondAuditResend : SecondAuditFirst,
+        _ => throw new ArgumentOutOfRangeException(nameof(group))
     };
 
     /// <summary>The name this work's report takes, or null for the standard name.</summary>
-    public string? For(CaseType? caseType, CaseWorkKind workKind, int sentCount, bool initial = false)
-    {
-        var type = caseType ?? CaseType.Inspection;
-        // A second Audit never takes the Audit names, and has no initial
-        // report: a Garage authorisation Audit takes no second Audit.
-        if (CaseWorkPolicy.IsSecondAuditReport(type, workKind))
-        {
-            return sentCount > 0 ? SecondAuditResend : SecondAuditFirst;
-        }
-        return For(CaseWorkPolicy.IsAuditReport(type, workKind), sentCount > 0, initial);
-    }
+    public string? For(
+        CaseType? caseType,
+        CaseWorkKind workKind,
+        int sentCount,
+        bool initial = false,
+        bool hasAuditWork = false) =>
+        For(GroupFor(caseType, workKind, hasAuditWork), sentCount > 0, initial);
 
     /// <summary>
     /// The one shape stored names take: trimmed, empty as none, every token
@@ -96,13 +108,19 @@ public sealed record PrincipalReportNames(
             return None;
         }
         return new(
-            Name(names.InspectionFirst, ReportNameGroup.Inspection),
-            Name(names.InspectionResend, ReportNameGroup.Inspection),
-            Name(names.AuditFirst, ReportNameGroup.Audit),
-            Name(names.AuditResend, ReportNameGroup.Audit),
-            Name(names.AuditInitial, ReportNameGroup.Audit),
+            Name(names.InspectionFirst, ReportNameGroup.InspectionOnly),
+            Name(names.InspectionResend, ReportNameGroup.InspectionOnly),
+            Name(names.AuditFirst, ReportNameGroup.AuditOnly),
+            Name(names.AuditResend, ReportNameGroup.AuditOnly),
+            Name(names.AuditInitial, ReportNameGroup.AuditOnly),
             Name(names.SecondAuditFirst, ReportNameGroup.SecondAudit),
-            Name(names.SecondAuditResend, ReportNameGroup.SecondAudit));
+            Name(names.SecondAuditResend, ReportNameGroup.SecondAudit),
+            Name(names.InspectionAndAuditInspectionFirst, ReportNameGroup.InspectionAndAuditInspection),
+            Name(names.InspectionAndAuditInspectionResend, ReportNameGroup.InspectionAndAuditInspection),
+            Name(names.InspectionAndAuditAuditFirst, ReportNameGroup.InspectionAndAuditAudit),
+            Name(names.InspectionAndAuditAuditResend, ReportNameGroup.InspectionAndAuditAudit),
+            Name(names.AuditWithSecondAuditFirst, ReportNameGroup.AuditWithSecondAudit),
+            Name(names.AuditWithSecondAuditResend, ReportNameGroup.AuditWithSecondAudit));
     }
 
     /// <summary>
@@ -156,11 +174,14 @@ public enum ReportNamesRule
     TooLong
 }
 
-/// <summary>Which report's names a name is: the Report generation settings' three groups.</summary>
+/// <summary>Which report's names a name is: the Report generation settings' six groups.</summary>
 public enum ReportNameGroup
 {
-    Inspection,
-    Audit,
+    InspectionOnly,
+    AuditOnly,
+    InspectionAndAuditInspection,
+    InspectionAndAuditAudit,
+    AuditWithSecondAudit,
     SecondAudit
 }
 

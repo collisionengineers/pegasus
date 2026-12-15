@@ -69,6 +69,52 @@ public sealed class ImageIntakeSourceTests
     }
 
     [Fact]
+    public void PhotographsSentCloseTogetherTakeOneJoinedStretchOfTheChat()
+    {
+        var at = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+
+        var intervals = ImageIntakeSource.CorrespondenceIntervals([at.AddMinutes(20), at, at.AddMinutes(10)]);
+
+        var only = Assert.Single(intervals);
+        Assert.Equal(at.AddMinutes(-15), only.From);
+        Assert.Equal(at.AddMinutes(35), only.Through);
+    }
+
+    [Fact]
+    public void PhotographsSentFarApartLeaveTheGapBetweenThemOut()
+    {
+        var at = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+
+        var intervals = ImageIntakeSource.CorrespondenceIntervals([at.AddHours(2), at]);
+
+        Assert.Collection(
+            intervals,
+            first =>
+            {
+                Assert.Equal(at.AddMinutes(-15), first.From);
+                Assert.Equal(at.AddMinutes(15), first.Through);
+            },
+            second =>
+            {
+                Assert.Equal(at.AddHours(2).AddMinutes(-15), second.From);
+                Assert.Equal(at.AddHours(2).AddMinutes(15), second.Through);
+            });
+    }
+
+    [Fact]
+    public void PhotographsExactlyThirtyMinutesApartJoinAndOneSecondMoreDoNot()
+    {
+        var at = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+
+        Assert.Single(ImageIntakeSource.CorrespondenceIntervals([at, at.AddMinutes(30)]));
+        Assert.Equal(2, ImageIntakeSource.CorrespondenceIntervals([at, at.AddMinutes(30).AddSeconds(1)]).Count);
+    }
+
+    [Fact]
+    public void NoPhotographTakesNoChat() =>
+        Assert.Empty(ImageIntakeSource.CorrespondenceIntervals([]));
+
+    [Fact]
     public void ChatRegistrationsKeepDistinctOrderAndSingleChatRegistrationRequiresExactlyOne()
     {
         Assert.Equal(TimeSpan.FromMinutes(15), ImageIntakeSource.CorrespondenceWindow);

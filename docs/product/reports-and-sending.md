@@ -27,6 +27,11 @@ names and sending rules.
 - Staff choose **Immediately** (the default) or **At a specific time** for
   Send report, new messages, replies, reply-all and forwards. Automation
   and chasers remain immediate-only. Due chaser drafts never send themselves.
+  With script, the date and time box appears for **At a specific time**;
+  without script it remains visible and optional, so staff can clear it when
+  choosing **Immediately**. The dialogue and **Scheduled emails** show no
+  timezone suffix. Times are entered and displayed as UK local minutes and
+  stored in UTC. Invalid or past times are refused with **Choose a future time.**
 - Choose any future UK minute. A missing spring minute is refused and a
   repeated autumn minute uses the later occurrence. The Worker dispatches
   during that minute in the original staff member's name. A missed minute
@@ -391,24 +396,37 @@ attachment.
   (likewise its repeats, its `a.` Audit and its `ap.` second Audit).
 - **Initial report**: `{Case/PO} {REG} {Outcome} initial report.pdf`, the
   registration dropped likewise, never dotted.
-- **Principal's names** (Report generation settings): an Inspection, an
-  Audit and a Second Audit name, each with First send and Re-send patterns,
-  and the Audit an Initial pattern for its initial report, using `{REG}`,
-  `{CASE REF}` (the report's Our Ref, `a.`, `ap.` and `-p` included) and
-  `{OUTCOME}` in any case. The Second Audit name is the `ap.` report's, a
-  standalone Audit's second Audit, which never takes the Audit name; the
-  first Audit (`a.`) and an Inspection + Audit Case's Audit take the Audit
-  name. An empty token leaves nothing; an empty pattern, or one whose tokens
-  are all empty, gives the standard name (the standard initial name for
-  Initial). A report made after its work was sent is filed under Re-send,
-  and the attachment takes Re-send whenever its work was sent before. No
-  Principal is named apart: PCH's reports take PCH's names as any other's do.
+- **Principal's names** (Report generation settings): six independent First
+  send and Re-send pattern pairs plus one Initial pattern (`{REG}`,
+  `{CASE REF}` for the report's Our Ref with `a.`, `ap.` and `-p`, and
+  `{OUTCOME}` in any case):
+  - **Inspection only: Inspection report name**
+  - **Audit only: Audit report name** (plus **Initial** for its initial
+    report before `Create audit`)
+  - **Inspection + Audit: Inspection report name** (its primary work, even
+    before `Create audit`)
+  - **Inspection + Audit: Audit report name**
+  - **Audit with second Audit: Audit report name** (a paired standalone Audit's
+    first Audit once `Create audit` has added the second Audit)
+  - **Audit with second Audit: Second Audit report name** (the `ap.` report)
+
+  Each group never borrows another group's pattern: an Audit only Case uses
+  the `Audit only` pattern until `Create audit` adds its second Audit, after
+  which new generations and later sends of the first Audit (including an
+  initial report re-sent after pairing) use `Audit with second Audit: Audit
+  report name`. Already filed generations and copies stored in Box keep the
+  name they were filed under, and already prepared mail keeps its name. An
+  empty token leaves nothing; an empty pattern, or one whose tokens are all
+  empty, gives the standard name (the standard initial name for Initial). A
+  report generated after its work was sent is filed under Re-send, and the
+  attachment takes Re-send whenever its work was sent before. No Principal is
+  named apart: PCH's reports take PCH's names as any other's do.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
-  "Placeholders", and refusals "Inspection report name: use only {REG},
-  {CASE REF} and {OUTCOME}." and "Inspection report name: too long to name a
-  file." (Audit and Second Audit likewise).
+  "Placeholders", and refusals prefix the exact group heading (`"{Heading}: use
+  only {REG}, {CASE REF} and {OUTCOME}."` and `"{Heading}: too long to name a
+  file."`).
 
 ## Sending a report
 

@@ -34,7 +34,7 @@ internal static class AssessmentWorkspaceTestData
                 emptyString, emptyString, emptyString, emptyString,
                 new CaseField<long>(null, null, null), emptyString),
             new CaseAccidentData(emptyDate, emptyString),
-            new CaseInstructionData(new DateOnly(2026, 8, 2), emptyString),
+            new CaseInstructionData(new DateOnly(2026, 8, 2), new CaseField<bool>(null, null, null)),
             new CaseInspectionData(
                 emptyDate, emptyDate, emptyString,
                 new CaseField<CaseInspectionMode>(null, null, null),

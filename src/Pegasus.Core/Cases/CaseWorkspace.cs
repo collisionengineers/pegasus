@@ -229,7 +229,7 @@ public sealed record CaseWorkspaceOverview(
     string? ClaimNumber,
     DateOnly? IncidentDate,
     string? AccidentCircumstances,
-    string? VatStatus,
+    bool? VatStatus,
     string? RepairerAddress,
     CaseWorkspaceClaimSource? ClaimSource,
     CaseWorkspaceRepairer? Repairer = null,
@@ -689,7 +689,9 @@ public static class CaseWorkspaceChangeSummary
                 continue;
             }
 
-            parts.Add(Humanise(property.Name));
+            parts.Add(property.Name == nameof(CaseEditableData.VatStatus)
+                ? "Claimant VAT registered"
+                : Humanise(property.Name));
         }
 
         foreach (var name in beforeFields.Keys.Union(afterFields.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -875,6 +877,11 @@ public static class CaseWorkspacePolicy
         {
             throw new InvalidOperationException(
                 "Only a staff member or the Automation actor can save the Case workspace.");
+        }
+
+        if (request.Overview is not null)
+        {
+            StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         }
 
         if (request.IsEmpty)

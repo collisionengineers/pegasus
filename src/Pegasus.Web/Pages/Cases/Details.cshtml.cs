@@ -1891,7 +1891,11 @@ public sealed partial class DetailsModel(
                         Submitted(nameof(claimNumber), claimNumber, Accepted(data.Claim.Number)?.Value),
                         Submitted(nameof(incidentDate), incidentDate, Accepted(data.Accident.IncidentDate)?.Value),
                         Submitted(nameof(accidentCircumstances), accidentCircumstances, Accepted(data.Accident.Circumstances)?.Value),
-                        Submitted(nameof(vatStatus), vatStatus, Accepted(data.Instruction.VatStatus)?.Value),
+                        Submitted(nameof(vatStatus),
+                            string.IsNullOrWhiteSpace(vatStatus) ? (bool?)null :
+                                ClaimantVatPolicy.TryParseFlag(vatStatus, out var vatFlag) ? vatFlag :
+                                throw new InvalidOperationException(UnreadableValueMessage()),
+                            Accepted(data.Instruction.VatStatus)?.Value),
                         linkedRepairer?.Address
                             ?? Submitted(nameof(repairerAddress), repairerAddress,
                                 Accepted(data.Inspection.RepairerAddress)?.Value),
@@ -2531,7 +2535,7 @@ public sealed partial class DetailsModel(
             "dueBy" => (Case?.Workflow.DueWork?.DueBy
                     ?? Accepted(data.Inspection.Deadline)?.Value)
                 ?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            "vatStatus" => Accepted(data.Instruction.VatStatus)?.Value,
+            "vatStatus" => Accepted(data.Instruction.VatStatus)?.Value is { } vat ? (vat ? "Yes" : "No") : null,
             "inHire" => FrameLabels.InHireValue(Pegasus.Core.Cases.CaseInHire.Of(data.Workspace?.InHire)),
             "inspectionDate" => Accepted(data.Inspection.InspectionDate)?.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             "inspectionDeadline" => Accepted(data.Inspection.Deadline)?.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

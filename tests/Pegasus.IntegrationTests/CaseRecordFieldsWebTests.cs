@@ -101,13 +101,44 @@ public sealed class CaseRecordFieldsWebTests
         Assert.Matches("<option value=\"true\" selected=\"selected\">Yes</option>", select);
         Assert.Contains("<option value=\"\">Not told</option>", select, StringComparison.Ordinal);
         Assert.Contains("<option value=\"false\">No</option>", select, StringComparison.Ordinal);
-        var vatName = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered);
+        const string vatName = "vatStatus";
         Assert.InRange(claim.IndexOf("id=\"f-in-hire\"", StringComparison.Ordinal), claim.IndexOf($"name=\"{vatName}\"", StringComparison.Ordinal), claim.Length);
 
         using var response = await SaveAsync(workspace, ("inHire", "false"));
 
         AssertPrg(response, store.CaseId);
         Assert.False(Assert.Single(store.Saves).Overview!.InHire);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaimantVatIsOneClaimSelectAndAnOmittedValueKeepsTheFact(bool clear)
+    {
+        var store = new RecordingCaseDetailsStore();
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        store.DataOverride = data with
+        {
+            Instruction = data.Instruction with
+            {
+                VatStatus = new(new(true, CaseDataValueKind.Fact,
+                    new(CaseDataSourceKind.IntakeEvidence, "receipt", "instruction", "policy", 1)), null, null)
+            }
+        };
+        var ports = new RecordGapPorts(store);
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+        var claim = Between(await workspace.GetWorkspaceAsync(), "id=\"section-claim\"", "id=\"section-settlement\"");
+        Assert.Equal(1, Regex.Count(claim, "name=\"vatStatus\""));
+        Assert.Contains("Claimant VAT registered", claim, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"true\" selected=\"selected\">Yes</option>", claim, StringComparison.Ordinal);
+        Assert.DoesNotContain("settlement.claimant_vat_registered", claim, StringComparison.Ordinal);
+
+        using var response = clear
+            ? await SaveAsync(workspace, ("vatStatus", ""))
+            : await SaveAsync(workspace, ("claimantName", "VAT fixture"));
+        AssertPrg(response, store.CaseId);
+        if (clear) Assert.Null(Assert.Single(store.Saves).Overview!.VatStatus);
+        else Assert.True(Assert.Single(store.Saves).Overview!.VatStatus);
     }
 
     /// <summary>

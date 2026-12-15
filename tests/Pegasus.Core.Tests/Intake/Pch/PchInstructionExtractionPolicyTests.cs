@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Cases;
 
 namespace Pegasus.Core.Tests.Intake.Pch;
 
@@ -275,6 +276,15 @@ public sealed class PchInstructionExtractionPolicyTests
     }
 
     [Fact]
+    public void BlankVatBeforeAddressDoesNotBecomeARegistrationDecision()
+    {
+        var text = AuditInstruction.Replace("Policyholder VAT Status:\tisn't VAT registered\n",
+            "Policyholder VAT Status:\t\n", StringComparison.Ordinal);
+        var draft = Assert.IsType<InstructionDraft>(Extract(text).InstructionDraft);
+        Assert.False(ClaimantVatPolicy.TryParseInstruction(draft.VatStatus, out _));
+    }
+
+    [Fact]
     public void TheMessageDateRowIsNotACaseFact()
     {
         var result = Extract(AuditInstruction);
@@ -395,7 +405,7 @@ public sealed class PchInstructionExtractionPolicyTests
                 PchInstructionExtractionPolicy.LawshieldVariantKey
             ],
             policy.Variants.Select(variant => variant.Key));
-        Assert.Equal(4, policy.DocumentProfileVersion);
+        Assert.Equal(5, policy.DocumentProfileVersion);
         Assert.Equal(
             ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
             policy.AlternativeSignatures[0].RequiredSignals);

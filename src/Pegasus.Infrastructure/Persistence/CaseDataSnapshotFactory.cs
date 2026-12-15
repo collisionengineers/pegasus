@@ -479,7 +479,14 @@ internal static class CaseDataSnapshotFactory
             Date(draft.DateOfIncident));
         AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantContactNumber, CaseDataCodes.Text, draft.ClaimantContactNumber);
         AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantAddress, CaseDataCodes.Text, draft.ClaimantAddress);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VatStatus, CaseDataCodes.Text, draft.VatStatus);
+        if (ClaimantVatPolicy.TryParseInstruction(draft.VatStatus, out var claimantVat))
+        {
+            var vatFields = fields.Where(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VatStatus).ToArray();
+            var vatField = vatFields.Length == 1 ? vatFields[0] : vatFields.FirstOrDefault(field =>
+                string.Equals(field.SuggestedValue, draft.VatStatus, StringComparison.Ordinal));
+            AddExtractedValue(snapshot, receipt, vatField, CaseDataFieldNames.VatStatus, CaseDataCodes.Text,
+                claimantVat ? "true" : "false");
+        }
         var mileageField = fields.SingleOrDefault(
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
         // A picked reading's unit is the one it printed, not the draft's.

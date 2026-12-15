@@ -228,6 +228,16 @@ public sealed record TriageResponseEvidenceUnlinkRequest(
     public string EditLeaseToken { get; init; } = string.Empty;
 }
 
+/// <summary>
+/// What creating a Triage Case from intake committed: the persisted Triage
+/// record and, on the initial commit only, the standard Case custody work item
+/// that same transaction enqueued so the caller can publish it immediately
+/// instead of waiting for the reconciliation sweep.
+/// </summary>
+public sealed record CreateTriageOutcome(
+    TriageRecord Record,
+    Guid? CustodyWorkId);
+
 public interface ICreateTriageFromIntake
 {
     Task<TriageRecord> ExecuteAsync(
@@ -663,7 +673,7 @@ public interface ITriageStore : ITriageQueries, ITriageResponseEvidenceCandidate
         string note,
         CancellationToken cancellationToken);
 
-    Task<TriageRecord> CreateAsync(
+    Task<CreateTriageOutcome> CreateAsync(
         CreateTriageFromIntakeRequest request,
         CancellationToken cancellationToken);
 

@@ -33,11 +33,11 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
     {
         if (!DateTime.TryParseExact(value, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var local))
-            throw new ArgumentException("Choose a future time (UK time).");
+            throw new ArgumentException("Choose a future time.");
         var due = LondonCalendar.ToUtc(local);
         if (due <= now || LondonCalendar.TimeAt(due) != local)
         {
-            throw new ArgumentException("Choose a future time (UK time).");
+            throw new ArgumentException("Choose a future time.");
         }
         return due;
     }

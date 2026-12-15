@@ -97,7 +97,6 @@ public sealed class CaseReportFreshnessTests
     [InlineData(AssessmentVocabulary.VehicleBody)]
     [InlineData(AssessmentVocabulary.VehicleTaxExpiry)]
     [InlineData(AssessmentVocabulary.VehicleMotExpiry)]
-    [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered)]
     public void AFactTheReportDoesNotPrintDoesNotStale(string path)
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal)

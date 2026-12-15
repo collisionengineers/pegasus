@@ -14,6 +14,9 @@ public static class WhatsAppBurstIntake
     /// <summary>The Intake log's reason for a WhatsApp image that is identified from its photographs.</summary>
     public const string WaitingReason = "WhatsApp image: identified from its photographs; no instruction was read.";
 
+    /// <summary>The Intake log's reason for a WhatsApp image whose set is identified by the registration its sender typed in the chat (operator, 15 December 2026).</summary>
+    public const string TypedRegistrationReason = "WhatsApp image: identified from the registration typed in the chat; no instruction was read.";
+
     /// <summary>The Intake log's reason for a WhatsApp image filed on the Case its message is linked to.</summary>
     public const string DeclaredDestinationReason = "Destination: the Case the WhatsApp message is linked to.";
 
