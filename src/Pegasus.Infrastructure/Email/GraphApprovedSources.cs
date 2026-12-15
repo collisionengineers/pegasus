@@ -494,9 +494,10 @@ internal sealed class GraphMailClient(
 
     internal async Task<HttpResponseMessage> SendStaffAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null)
     {
-        var response = await SendAsync(request, cancellationToken);
+        var response = await SendAsync(request, cancellationToken, beforeSend);
         if ((int)response.StatusCode is >= 400 and < 500
             && response.StatusCode is not HttpStatusCode.RequestTimeout
             and not HttpStatusCode.TooManyRequests)
@@ -511,7 +512,8 @@ internal sealed class GraphMailClient(
 
     private async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null)
     {
         if (request.RequestUri is null || !HasConfiguredOrigin(request.RequestUri))
         {
@@ -520,6 +522,8 @@ internal sealed class GraphMailClient(
         }
         var token = await credential.GetTokenAsync(GraphToken.Context, cancellationToken);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        if (beforeSend is not null)
+            await beforeSend(cancellationToken);
         return await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 

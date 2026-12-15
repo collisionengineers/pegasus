@@ -245,6 +245,30 @@ public sealed class ProductionGraphSourceTests
     }
 
     [Fact]
+    public async Task ScheduledSendChecksAfterTokenAndBeforePosting()
+    {
+        var credential = new ObservedCredential();
+        var posted = false;
+        var sender = new GraphStaffMailSender(
+            new GraphMailClient(credential, Options().BaseUri, new HttpClient(new DelegateHandler(_ =>
+            {
+                posted = true;
+                return Response(HttpStatusCode.Accepted, string.Empty);
+            }))),
+            new HttpClient(new DelegateHandler(_ => throw new InvalidOperationException())),
+            new UploadProgressFake());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendDraftAsync(
+            new(Guid.NewGuid(), "mailbox-id", 2, 10_000_000), "immutable-draft", CancellationToken.None,
+            _ =>
+            {
+                Assert.True(credential.Requested);
+                throw new InvalidOperationException("deadline passed");
+            }));
+        Assert.False(posted);
+    }
+
+    [Fact]
     public async Task AttachmentRetryCompletesVerifiedExistingContentWithoutPostingDuplicate()
     {
         var bytes = new byte[] { 4, 3, 2, 1 };
@@ -2543,6 +2567,18 @@ public sealed class ProductionGraphSourceTests
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             new("token", DateTimeOffset.UtcNow.AddHours(1));
 
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class ObservedCredential : TokenCredential
+    {
+        public bool Requested { get; private set; }
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            Requested = true;
+            return new("token", DateTimeOffset.UtcNow.AddHours(1));
+        }
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }

@@ -105,7 +105,8 @@ public interface IStaffMailTransport
         ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
         StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken);
     Task<StaffMailSubmitResult> SendDraftAsync(
-        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken);
+        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null);
 }
 
 public interface IStaffMailSendStore
@@ -380,7 +381,7 @@ public sealed class StaffMailSend(
                 command.Actor.SubjectId, operation.Id, operation.Version,
                 StaffMailState.Sending, StaffMailAttemptStage.Send, draft.ImmutableDraftId,
                 null, null, null, cancellationToken);
-            var submitted = await transport.SendDraftAsync(mailbox, draft.ImmutableDraftId, cancellationToken);
+            var submitted = await transport.SendDraftAsync(mailbox, draft.ImmutableDraftId, cancellationToken, command.CheckSchedule);
             return await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
                 StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, draft.ImmutableDraftId,

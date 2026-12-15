@@ -36,6 +36,9 @@ names and sending rules.
   repeated autumn minute uses the later occurrence. The Worker dispatches
   during that minute in the original staff member's name. A missed minute
   requires review. Provider acceptance and Sent evidence can arrive later.
+  A missed minute is shown as **The scheduled time has passed.** A booking
+  that cannot be read is shown as **The scheduled email could not be read.**
+  A definite failure is shown as **The email was not sent.**
 - **Files → Correspondence → Scheduled emails** lists the reviewed message,
   recipients, file names and time. Staff with casework rights can cancel
   or reschedule before dispatch. To change content, cancel and compose again.

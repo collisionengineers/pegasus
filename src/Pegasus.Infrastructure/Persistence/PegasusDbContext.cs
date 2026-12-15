@@ -243,6 +243,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.ToTable("ScheduledMail");
             entity.Property(row => row.ActorSubjectId).HasMaxLength(200);
             entity.Property(row => row.OperationKey).HasMaxLength(100);
+            entity.Property(row => row.ReasonCode).HasMaxLength(60);
             entity.Property(row => row.State).HasConversion<string>().HasMaxLength(20);
             entity.HasIndex(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).IsUnique();
             entity.HasIndex(row => new { row.State, row.DueUtc });

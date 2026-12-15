@@ -17,6 +17,7 @@ internal sealed class ScheduledMailEntity
     public DateTimeOffset DueUtc { get; set; }
     public long Version { get; set; }
     public ScheduledMailState State { get; set; }
+    public string? ReasonCode { get; set; }
 }
 
 internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory) : IScheduledMailStore
@@ -35,7 +36,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             JsonSerializer.Serialize(writer, new Sender(Guid.Parse(value.SubjectId), value.Roles.Single()), options);
     }
 
-    private sealed record Sender(Guid Id, StaffRole Role);
+    private sealed record Sender([property: JsonRequired] Guid Id, [property: JsonRequired] StaffRole Role);
     private static readonly JsonSerializerOptions Options = new() { Converters = { new StaffConverter() } };
 
     public async Task BookAsync(ScheduledMail item, CancellationToken cancellationToken)
@@ -68,11 +69,29 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         db.Set<ScheduledMailEntity>().Where(row => row.ActorSubjectId == command.Actor.SubjectId
             && row.MailboxId == command.ApprovedMailboxId && row.OperationKey == command.OperationKey);
 
-    private static ScheduledMail Read(ScheduledMailEntity row) =>
-        JsonSerializer.Deserialize<ScheduledMail>(row.Payload, Options)! with
+    private static ScheduledMail Read(ScheduledMailEntity row)
+    {
+        try
         {
-            Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version
-        };
+            var item = JsonSerializer.Deserialize<ScheduledMail>(row.Payload, Options)
+                ?? throw new JsonException("Missing scheduled email.");
+            if (item.Mail is null || item.Mail.Actor is null || item.Mail.To is null || item.Mail.Cc is null
+                || item.Mail.Attachments is null || item.Mail.Subject is null || item.Mail.Body is null
+                || item.CaseId != row.CaseId || item.Mail.Actor.SubjectId != row.ActorSubjectId
+                || item.Mail.ApprovedMailboxId != row.MailboxId || item.Mail.OperationKey != row.OperationKey)
+                throw new JsonException("Incomplete scheduled email.");
+            return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version, ReasonCode = row.ReasonCode };
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            var actorId = Guid.TryParse(row.ActorSubjectId, out var parsed) && parsed != Guid.Empty ? parsed : row.Id;
+            var mail = new StaffMailSendCommand(ActionActor.Staff(actorId, [StaffRole.User]), row.MailboxId, 0,
+                StaffMailPurpose.GeneralCorrespondence, row.CaseId, 0, StaffMailComposeMode.New,
+                null, [], [], "", "", [], row.OperationKey);
+            return new(row.Id, row.CaseId, 0, row.DueUtc, row.Version, ScheduledMailState.Review, mail)
+                { Unreadable = true, ReasonCode = ScheduledMailReasons.Unreadable };
+        }
+    }
 
     public async Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken)
     {
@@ -102,15 +121,19 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && row.Version == version && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review))
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
                 .SetProperty(row => row.DueUtc, row => dueUtc ?? row.DueUtc)
+                .SetProperty(row => row.ReasonCode, (string?)null)
                 .SetProperty(row => row.Version, version + 1), cancellationToken) == 1;
     }
 
-    public async Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var rows = await db.Set<ScheduledMailEntity>().AsNoTracking()
-            .Where(row => row.State == ScheduledMailState.Pending && row.DueUtc <= now)
-            .OrderBy(row => row.DueUtc).ToListAsync(cancellationToken);
+        var query = db.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => row.State == ScheduledMailState.Pending && row.DueUtc <= now);
+        if (after is not null)
+            query = query.Where(row => row.DueUtc > after.DueUtc ||
+                (row.DueUtc == after.DueUtc && row.Id.CompareTo(after.Id) > 0));
+        var rows = await query.OrderBy(row => row.DueUtc).ThenBy(row => row.Id).Take(64).ToListAsync(cancellationToken);
         return rows.ConvertAll(Read);
     }
 
@@ -129,10 +152,11 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return await db.CaseWorkflows.AnyAsync(row => row.CaseId == caseId && row.Version == caseVersion, cancellationToken);
     }
 
-    public async Task FinishAsync(Guid id, ScheduledMailState state, CancellationToken cancellationToken)
+    public async Task FinishAsync(Guid id, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.State == ScheduledMailState.Dispatching)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state), cancellationToken);
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
+                .SetProperty(row => row.ReasonCode, reasonCode), cancellationToken);
     }
 }

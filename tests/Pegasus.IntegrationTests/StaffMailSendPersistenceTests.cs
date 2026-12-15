@@ -73,6 +73,47 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     [Fact]
+    public async Task CorruptScheduledPayloadDoesNotHideOrBlockOtherBookings()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.corrupt.schedule");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var store = new EfScheduledMailStore(factory);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Reviewed subject", "Reviewed body", [], "corrupt-one");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var bad = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
+        var good = bad with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "healthy-one" } };
+        var badRole = bad with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "bad-role" } };
+        await store.BookAsync(bad, CancellationToken.None);
+        await store.BookAsync(good, CancellationToken.None);
+        await store.BookAsync(badRole, CancellationToken.None);
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET Payload = {'{'} WHERE Id = {bad.Id}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET Payload = JSON_MODIFY(Payload, '$.Mail.Actor.Role', 99) WHERE Id = {badRole.Id}");
+        }
+
+        var listed = await store.ListAsync(fixture.CaseId, CancellationToken.None);
+        Assert.Equal(3, listed.Count);
+        Assert.True(Assert.Single(listed, row => row.Id == bad.Id).Unreadable);
+        Assert.True(Assert.Single(listed, row => row.Id == badRole.Id).Unreadable);
+        var dueRows = await store.DueAsync(due, null, CancellationToken.None);
+        Assert.Equal(3, dueRows.Count);
+        var unreadable = Assert.Single(dueRows, row => row.Id == bad.Id);
+        var worker = new DispatchScheduledMail(store, null!, null!, new ScheduleClock { Now = due });
+        await worker.ExecuteItemAsync(unreadable, CancellationToken.None);
+        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == bad.Id);
+        Assert.Equal(ScheduledMailState.Review, held.State);
+        Assert.Equal(ScheduledMailReasons.Unreadable, held.ReasonCode);
+        Assert.False(Assert.Single(dueRows, row => row.Id == good.Id).Unreadable);
+    }
+
+    [Fact]
     public async Task ScheduledReplySurvivesReloadAndOnlyOneClaimOrCancellationWins()
     {
         await using var database = await CreateDatabaseAsync();
@@ -85,8 +126,8 @@ public sealed class StaffMailSendPersistenceTests
         var token = CancellationToken.None;
         await store.BookAsync(item, token);
         await store.BookAsync(item with { Id = Guid.NewGuid() }, token);
-        Assert.Empty(await store.DueAsync(due.AddSeconds(-1), token));
-        var loaded = Assert.Single(await store.DueAsync(due, token));
+        Assert.Empty(await store.DueAsync(due.AddSeconds(-1), null, token));
+        var loaded = Assert.Single(await store.DueAsync(due, null, token));
         Assert.Equal(command.Actor.SubjectId, loaded.Mail.Actor.SubjectId);
         Assert.Equal(command.OriginalMessage, loaded.Mail.OriginalMessage);
         Assert.Equal(command.Body, loaded.Mail.Body);
@@ -98,7 +139,7 @@ public sealed class StaffMailSendPersistenceTests
         var results = await Task.WhenAll(store.ClaimAsync(changed, token), store.ClaimAsync(changed, token),
             store.ChangeAsync(item.CaseId, item.Id, changed.Version, null, token));
         Assert.Single(results, won => won);
-        Assert.Empty(await store.DueAsync(changed.DueUtc, token));
+        Assert.Empty(await store.DueAsync(changed.DueUtc, null, token));
     }
 
     [Fact]
@@ -2339,16 +2380,17 @@ public sealed class StaffMailSendPersistenceTests
             StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("No attachment is expected.");
 
-        public Task<StaffMailSubmitResult> SendDraftAsync(
+        public async Task<StaffMailSubmitResult> SendDraftAsync(
             ApprovedStaffSendMailbox mailbox, string immutableDraftId,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null)
         {
+            if (beforeSend is not null) await beforeSend(cancellationToken);
             Interlocked.Increment(ref this.sendDraftCount);
             if (RejectSendWith is { } failureCode)
             {
                 throw new StaffMailTransportRejectedException(failureCode);
             }
-            return Task.FromResult(new StaffMailSubmitResult(DateTimeOffset.UtcNow));
+            return new StaffMailSubmitResult(DateTimeOffset.UtcNow);
         }
     }
 }
