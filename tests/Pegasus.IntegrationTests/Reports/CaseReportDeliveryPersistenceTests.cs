@@ -145,7 +145,8 @@ public sealed class CaseReportDeliveryPersistenceTests
         await using (var db = await harness.Factory.CreateDbContextAsync())
             await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
                 .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state));
-        var other = report.Mail with { OperationKey = "other-report-send" };
+        var other = report.Mail with { Actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+            ApprovedMailboxId = Guid.NewGuid(), OperationKey = "other-report-send" };
         var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
             new EfStaffMailSendStore(harness.Factory).PrepareAsync(other, new string('A', 64), StartUtc, CancellationToken.None));
         Assert.Equal(expected, refusal.Message);
@@ -173,6 +174,11 @@ public sealed class CaseReportDeliveryPersistenceTests
             OperationKey = "ordinary-mail", SecondReport = null };
         var prepared = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(ordinary, new string('B', 64), StartUtc, CancellationToken.None);
         Assert.Equal(StaffMailState.Prepared, prepared.State);
+        var otherGeneration = await harness.SeedOtherGenerationAsync();
+        var otherCaseReport = report.Mail with { ContextId = otherGeneration, OperationKey = "other-case-report" };
+        var otherPrepared = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(
+            otherCaseReport, new string('C', 64), StartUtc, CancellationToken.None);
+        Assert.Equal(StaffMailState.Prepared, otherPrepared.State);
     }
 
     [Theory]
@@ -195,6 +201,78 @@ public sealed class CaseReportDeliveryPersistenceTests
         var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
             new EfScheduledMailStore(harness.Factory).BookAsync(item, CancellationToken.None));
         Assert.Equal(ScheduledReportConflictException.Sending, refusal.Message);
+    }
+
+    [Theory]
+    [InlineData(StaffMailState.Failed)]
+    [InlineData(StaffMailState.Cancelled)]
+    [InlineData(StaffMailState.Sent)]
+    [InlineData(StaffMailState.Unknown)]
+    public async Task SettledOrImmediateUnknownReportDoesNotBlockBooking(StaffMailState state)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var operation = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(
+            report.Mail, new string('A', 64), StartUtc, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state));
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail with { OperationKey = "new-booking" }, report.Report);
+        await new EfScheduledMailStore(harness.Factory).BookAsync(item, CancellationToken.None);
+        await using var verify = await harness.Factory.CreateDbContextAsync();
+        Assert.True(await verify.Set<ScheduledMailEntity>().AnyAsync(row => row.Id == item.Id));
+    }
+
+    [Fact]
+    public async Task CancellingABookingUnblocksReportPreparationAndRebooking()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var store = new EfScheduledMailStore(harness.Factory);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        Assert.True(await store.ChangeAsync(item.CaseId, item.Id, item.Version, null, CancellationToken.None));
+        var immediate = report.Mail with { OperationKey = "after-cancel-immediate" };
+        var prepared = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(immediate, new string('A', 64), StartUtc, CancellationToken.None);
+        Assert.Equal(StaffMailState.Prepared, prepared.State);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == prepared.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Failed));
+        var next = item with { Id = Guid.NewGuid(), Mail = report.Mail with { OperationKey = "after-cancel-booking" } };
+        await store.BookAsync(next, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SentJournalUnblocksTheBookingWhileSubmittedStillBlocks()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var store = new EfScheduledMailStore(harness.Factory);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        Assert.True(await store.ClaimAsync(item, CancellationToken.None));
+        var journal = new EfStaffMailSendStore(harness.Factory);
+        var operation = await journal.PrepareAsync(report.Mail with { ScheduleId = item.Id, ScheduleVersion = 2 },
+            new string('A', 64), StartUtc, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Submitted));
+        }
+        var other = report.Mail with { OperationKey = "after-observation" };
+        var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
+            journal.PrepareAsync(other, new string('B', 64), StartUtc, CancellationToken.None));
+        Assert.Equal(ScheduledReportConflictException.Sending, refusal.Message);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Sent));
+        var prepared = await journal.PrepareAsync(other, new string('B', 64), StartUtc, CancellationToken.None);
+        Assert.Equal(StaffMailState.Prepared, prepared.State);
     }
 
     [Fact]
@@ -1140,6 +1218,12 @@ public sealed class CaseReportDeliveryPersistenceTests
         public Task<ReportDispatchFacts?> FactsAsync(CaseWorkSelector work = CaseWorkSelector.Current) =>
             new EfReportRecipientSuggestionQueries(Factory).GetAsync(CaseId, work, CancellationToken.None);
 
+        public async Task<Guid> SeedOtherGenerationAsync()
+        {
+            var otherCase = await SeedCaseAsync(Factory, PrincipalReportSendingRules.Default, null, other: true);
+            return (await SeedConfirmedGenerationAsync(Factory, otherCase)).GenerationId;
+        }
+
         /// <summary>The dispatch facts of any Case in this database.</summary>
         public async Task<ReportDispatchFacts> FactsOfAsync(Guid caseId) =>
             (await new EfReportRecipientSuggestionQueries(Factory).GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None))!;
@@ -1590,7 +1674,8 @@ public sealed class CaseReportDeliveryPersistenceTests
         private static async Task<Guid> SeedCaseAsync(
             PooledDbContextFactory<PegasusDbContext> factory,
             PrincipalReportSendingRules rules,
-            string? sendFromMailbox)
+            string? sendFromMailbox,
+            bool other = false)
         {
             await using var context = await factory.CreateDbContextAsync();
             var organizationId = Guid.NewGuid();
@@ -1606,7 +1691,7 @@ public sealed class CaseReportDeliveryPersistenceTests
                     Id = principalId,
                     OrganizationId = organizationId,
                     SequenceLineageId = lineageId,
-                    Code = "DVRP",
+                    Code = other ? "DVRO" : "DVRP",
                     IsActive = true,
                     ReportSendingRulesJson = EfOrganizationAdministration.ToReportSendingJson(rules),
                     SendFromMailbox = sendFromMailbox,
@@ -1652,7 +1737,7 @@ public sealed class CaseReportDeliveryPersistenceTests
                     SequenceLineageId = lineageId,
                     Year = 2031,
                     Sequence = 1,
-                    Reference = "DVR-31001",
+                    Reference = other ? "DVO-31001" : "DVR-31001",
                     Type = "inspection",
                     InitialState = "NotReady",
                     CustodyState = "confirmed",

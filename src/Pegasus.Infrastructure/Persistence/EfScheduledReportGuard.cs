@@ -22,10 +22,19 @@ internal static class EfScheduledReportGuard
 
         var open = await db.Set<ScheduledMailEntity>().AsNoTracking().Where(row => row.CaseId == caseId
             && row.Id != command.ScheduleId && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Dispatching
-                || row.State == ScheduledMailState.Review || row.State == ScheduledMailState.Unknown)).ToListAsync(cancellationToken);
-        var matches = new List<ScheduledMailEntity>();
-        foreach (var row in open)
+                || row.State == ScheduledMailState.Review || row.State == ScheduledMailState.Unknown))
+            .Select(row => new
+            {
+                Row = row,
+                Sent = db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                    && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Sent),
+                Submitted = db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                    && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted)
+            }).Where(entry => !entry.Sent).ToListAsync(cancellationToken);
+        var matches = new List<(ScheduledMailState State, bool Submitted)>();
+        foreach (var entry in open)
         {
+            var row = entry.Row;
             var other = EfScheduledMailStore.Read(row);
             if (other.Unreadable || (other.Mail.Purpose == StaffMailPurpose.CaseReport) != (other.Report is not null)
                 || (other.Report is { } report && (report.CaseId != row.CaseId || report.GenerationId != other.Mail.ContextId))
@@ -35,12 +44,12 @@ internal static class EfScheduledReportGuard
                 throw new ScheduledReportConflictException(ScheduledReportConflictException.Unreadable);
             if (other.Mail.Purpose == StaffMailPurpose.CaseReport &&
                 (ids.Contains(other.Mail.ContextId) || other.Mail.SecondReport is { } otherSecond && ids.Contains(otherSecond.ContextId)))
-                matches.Add(row);
+                matches.Add((row.State, entry.Submitted));
         }
+        if (matches.Any(row => row.Submitted || row.State == ScheduledMailState.Dispatching))
+            throw new ScheduledReportConflictException(ScheduledReportConflictException.Sending);
         if (matches.Any(row => row.State == ScheduledMailState.Unknown))
             throw new ScheduledReportConflictException(ScheduledReportConflictException.Unknown);
-        if (matches.Any(row => row.State == ScheduledMailState.Dispatching))
-            throw new ScheduledReportConflictException(ScheduledReportConflictException.Sending);
         if (matches.Count > 0)
             throw new ScheduledReportConflictException(ScheduledReportConflictException.Booked);
 

@@ -619,12 +619,15 @@ Progress survives a restart without a second send.
 | Failed | Refused; nothing was sent |
 | Unknown | Ambiguous answer (server error, 408, 429, time-out) |
 
-- Unknown stays Unknown until the Sent Items check finds it. Nothing
-  settles, lists or counts it, and it is never resent; its key replays it.
+- Unknown stays Unknown until the Sent Items check finds it. It is never
+  resent automatically; its key replays it. An outstanding scheduled send
+  remains visible in Scheduled emails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
-- An Unknown send blocks nothing: staff send again under a new key. A send
-  still under way does block. Send status lines show the newest send.
+- An immediate Unknown send does not block a new key. An Unknown scheduled
+  report booking blocks another booking or immediate send of that report
+  until resolved. A send still under way also blocks a booking of that report.
+  Send status lines show the newest send.
 
 ## Sent evidence
 
