@@ -22,7 +22,11 @@ public enum WhatsAppAssociationSignal
     /// </summary>
     ImageOnCase,
 
-    /// <summary>A message in the chat window the merged record shows.</summary>
+    /// <summary>
+    /// A message that is not a picture, within the chat the merged record
+    /// shows. Another picture there reaches a Case only through its own set,
+    /// its own evidence or staff.
+    /// </summary>
     ImageCorrespondence
 }
 
@@ -73,7 +77,7 @@ public static class WhatsAppCaseAssociationPolicy
     public const string ImageCorrespondenceReason = "image_correspondence";
 
     public const string PolicyKey = "whatsapp_case_association";
-    public const int PolicyVersion = 4;
+    public const int PolicyVersion = 5;
 
     /// <summary>The gap Image Intake uses to group one sender's photographs.</summary>
     public const int BurstSeconds = 75;

@@ -209,13 +209,19 @@ past retention with it and the system never links it again.
   confirms the standing link. It records who chose it, when and why,
   adds the usual History entry and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
-  record shows. In the merge transaction Pegasus links the photographs'
-  own messages and the retained conversation in that chat from 15 minutes
-  before the burst's first message through 15 minutes after its last,
-  both ends included. The burst's members set the times, including those
-  whose receipt is ready before the reader has marked the message. A
-  neighbour never extends the interval. A pending or failed merge supplies
-  no link.
+  record shows: the record's own photographs and the text, video, voice
+  notes, files and other messages that are not pictures sent near them.
+  In the merge transaction Pegasus links the photographs' own messages and
+  the retained conversation in that chat within 15 minutes before or after
+  each of the record's photographs, both ends included. Overlapping
+  stretches join into one; photographs sent far apart take the chat near
+  each and nothing in the time between them. The record's members set the
+  times, including those whose receipt is ready before the reader has
+  marked the message. **Another picture is never linked by a merge**, even
+  inside a stretch: an image, whether sent as a photograph or as a file of
+  any image media type, reaches a Case only through its own set, its own evidence or staff.
+  A sticker is not a picture. A neighbour never extends a stretch. A
+  pending or failed merge supplies no link.
 - These are ordinary standing links by `whatsapp-association`, with reason
   `image_on_case` for the photographs' messages and `image_correspondence`
   for the others. Even **No Case needed** or **Pre-Pegasus** keeps its mark
@@ -228,9 +234,10 @@ past retention with it and the system never links it again.
   sweep looks for retained, unrevoked messages with no Case link in any
   state. It takes up to 50 newest retained since three minutes before the
   last run (the newest 50 on restart), then up to 50 oldest first from
-  where it stopped, starting again after the last page. A message sent
-  inside the interval qualifies even when retained later. This also links
-  the still-retained correspondence of records merged before this rule
+  where it stopped, starting again after the last page. A message that is
+  not a picture, sent inside a stretch, qualifies even when retained later;
+  a picture that arrives later is not linked. This also links the
+  still-retained correspondence of records merged before this rule
   applied. Only a completed merge can give a marked message an automatic
   link. Expired text is gone.
 - A completed merge takes precedence over text and quoted replies.
@@ -678,8 +685,8 @@ from the contact of the chats its messages stand linked from.
   behind those contacts), read from the chat's messages and never stored, so
   linking the chat again later changes what an old record shows. On an
   Unidentified item, the record also shows any UK registrations named in chat
-  messages within fifteen minutes before the burst's first message through
-  fifteen minutes after its last message, and the messages naming them, to
+  messages within fifteen minutes before or after any of the burst's
+  photographs, and the messages naming them, to
   offer a plate-first prefill for **Register images**: a prefill only, since
   a registration named in neighbouring messages never registers a burst or
   links a message by itself, and staff confirm it. The table follows the

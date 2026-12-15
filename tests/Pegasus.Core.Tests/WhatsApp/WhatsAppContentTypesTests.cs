@@ -26,4 +26,21 @@ public sealed class WhatsAppContentTypesTests
         Assert.False(WhatsAppContentTypes.IsNonContent($" {type} "));
         Assert.False(WhatsAppContentTypes.IsNonContent(type.ToUpperInvariant()));
     }
+
+    [Theory]
+    [InlineData("image", null, true)]
+    [InlineData("image", "image/jpeg", true)]
+    [InlineData("IMAGE", null, true)]
+    [InlineData("document", "image/png", true)]
+    [InlineData("document", "IMAGE/JPEG", true)]
+    [InlineData("sticker", "image/webp", false)]
+    [InlineData("sticker", null, false)]
+    [InlineData("video", "video/mp4", false)]
+    [InlineData("document", "application/pdf", false)]
+    [InlineData("document", null, false)]
+    [InlineData("text", null, false)]
+    [InlineData("album", null, false)]
+    [InlineData(null, null, false)]
+    public void OnlyAnImageOrAnImageFileIsAPicture(string? messageType, string? mimeType, bool picture) =>
+        Assert.Equal(picture, WhatsAppContentTypes.IsPicture(messageType, mimeType));
 }

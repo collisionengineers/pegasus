@@ -300,7 +300,10 @@ filed by the Worker's minute step as one submission per burst, channel
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
 - The 75-second gap and album determine which pictures travel together.
-  Neither gives a picture the Case link of a neighbouring message.
+  Neither gives a picture the Case link of a neighbouring message. A merge
+  links the record's own photographs and the messages that are not pictures
+  within 15 minutes before or after each of them, never another picture
+  (see [WhatsApp](whatsapp.md)).
 - At settlement and afterwards, staff and Automation links count. A system link
   counts when the message itself points to the Case by a quoted reply,
   a Case or claim reference or its own typed registration. A merge's own
@@ -625,8 +628,7 @@ There is no separate "blocked" outcome.
   reached a Case or an Image intake. The item resolves to that record. For an
   Unidentified item whose photographs came from a WhatsApp chat, the record
   shows any UK vehicle registration named in the chat within fifteen minutes
-  before the burst's first message through fifteen minutes after its last
-  message, together with the messages naming it. Register images prefills the
+  before or after any of the burst's photographs, together with the messages naming it. Register images prefills the
   one agreeing pending plate reading when the photographs produced one, stays
   blank when the photographs produced conflicting pending readings, and falls
   back to the chat's single registration only when the photographs offered no

@@ -307,9 +307,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Empty(failures);
         var secondId = await db.Set<RetainedWhatsAppMessageEntity>().Where(row => row.ProviderMessageId == "second-car")
             .Select(row => row.Id).SingleAsync();
-        var link = await db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().SingleAsync(row => row.MessageId == secondId);
-        Assert.Equal(target, link.CaseId);
-        Assert.Equal(WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason, link.LinkReason);
+        // The merge links the first car's own picture and no other picture.
+        Assert.Empty(await db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            .Where(row => row.MessageId == secondId).ToArrayAsync());
 
         var secondTick = new SettleWhatsAppMediaBursts(bursts, staging, submission, new FixedTimeProvider(At.AddMinutes(11)));
         Assert.Equal(1, (await secondTick.ExecuteAsync(5, default)).Images);
@@ -419,7 +419,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task MergingOneCarCannotPullInTheNextUntilStaffConfirmTheNearbyLink()
+    public async Task MergingOneCarLinksNoOtherPictureAndAnOldNearbyLinkNeedsStaffToConfirm()
     {
         var clock = new SweepClock();
         using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new TwoPlates());
@@ -441,6 +441,19 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var messageId = await db.Set<RetainedWhatsAppMessageEntity>().Where(row => row.ProviderMessageId == "shot-1")
             .Select(row => row.Id).SingleAsync();
         var links = db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().Where(row => row.MessageId == messageId);
+        // The merge and the sweep link the first car's own picture and never the
+        // other car's picture.
+        Assert.Empty(await links.ToArrayAsync());
+        Assert.Equal(0, await RunAsync());
+        Assert.Empty(await links.ToArrayAsync());
+        // A nearby link made before the merge only linked text is kept as it
+        // stands (a system link, not eligible to declare) until staff confirm it.
+        await LinkAsync(database, target, "shot-1");
+        await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.MessageId == messageId).ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+            .SetProperty(row => row.LinkReason, WhatsAppCaseAssociationPolicy.ImageCorrespondenceReason)
+            .SetProperty(row => row.PolicyKey, WhatsAppCaseAssociationPolicy.PolicyKey)
+            .SetProperty(row => row.PolicyVersion, WhatsAppCaseAssociationPolicy.PolicyVersion));
         var nearby = await links.SingleAsync();
         Assert.Equal("image_correspondence", nearby.LinkReason);
         Assert.Equal(target, nearby.CaseId);

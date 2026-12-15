@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -16,14 +17,38 @@ internal sealed record ResolvedBurstMessage(
     string? SenderDisplayName,
     string? SenderPhoneNormalized);
 
-/// <summary>The retained, unrevoked chat the record shows. A triage mark is immaterial.</summary>
+/// <summary>
+/// The retained, unrevoked chat the record shows: its chat within the
+/// correspondence intervals of the record's photographs
+/// (<see cref="ImageIntakeSource.CorrespondenceIntervals"/>). A triage mark is
+/// immaterial.
+/// </summary>
 internal sealed record IntakeChatWindow(
-    Guid ChatId, DateTimeOffset From, DateTimeOffset Through, HashSet<Guid> Members, Guid[] DefiningMessages)
+    Guid ChatId, IReadOnlyList<ImageIntakeChatInterval> Intervals, HashSet<Guid> Members,
+    (Guid Id, DateTimeOffset Sent)[] DefiningMessages)
 {
-    public IQueryable<RetainedWhatsAppMessageEntity> Messages(PegasusDbContext context) =>
-        context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
-            .Where(message => message.ChatId == ChatId && message.RevokedAtUtc == null
-                && message.TimestampUtc >= From && message.TimestampUtc <= Through);
+    public bool Contains(Guid chatId, DateTimeOffset sent) =>
+        chatId == ChatId && Intervals.Any(interval => sent >= interval.From && sent <= interval.Through);
+
+    // The intervals go in as one JSON parameter, so a set of photographs far
+    // apart cannot reach the parameter limit, and each interval seeks its own
+    // stretch of the chat on (ChatId, TimestampUtc): the time between two
+    // far-apart photographs is not read.
+    public IQueryable<RetainedWhatsAppMessageEntity> Messages(PegasusDbContext context)
+    {
+        var intervals = JsonSerializer.Serialize(Intervals);
+        return context.Set<RetainedWhatsAppMessageEntity>().FromSqlInterpolated($"""
+            SELECT [m].*
+            FROM OPENJSON({intervals}) WITH (
+                [From] datetimeoffset '$.From',
+                [Through] datetimeoffset '$.Through') AS [i]
+            CROSS APPLY (
+                SELECT [r].*
+                FROM [RetainedWhatsAppMessages] AS [r] WITH (FORCESEEK)
+                WHERE [r].[ChatId] = {ChatId} AND [r].[RevokedAtUtc] IS NULL
+                    AND [r].[TimestampUtc] >= [i].[From] AND [r].[TimestampUtc] <= [i].[Through]) AS [m]
+            """).AsNoTracking();
+    }
 }
 
 /// <summary>
@@ -138,7 +163,7 @@ internal static class EfImageSourceResolution
     {
         var missing = MissingTokens(tokens, chatBurst);
         var pending = await PendingMembersAsync(context, missing, cancellationToken);
-        return Window(tokens, chatBurst, pending.Values);
+        return Window(chatBurst, pending.Values);
     }
 
     internal static async Task<Dictionary<Guid, IntakeChatWindow>> WindowsAsync(
@@ -150,11 +175,11 @@ internal static class EfImageSourceResolution
         var missing = bursts.ToDictionary(pair => pair.Key, pair => MissingTokens(byRecord[pair.Key], pair.Value));
         var pending = await PendingMembersAsync(context, missing.Values.SelectMany(keys => keys).Distinct().ToArray(),
             cancellationToken);
-        return bursts.ToDictionary(pair => pair.Key, pair => Window(byRecord[pair.Key], pair.Value,
+        return bursts.ToDictionary(pair => pair.Key, pair => Window(pair.Value,
             missing[pair.Key].Where(pending.ContainsKey).Select(key => pending[key])));
     }
 
-    // A burst published before all of its messages are marked still spans
+    // A burst published before all of its messages are marked still takes
     // the actual image times. Only the anchored burst's own receipts count.
     private static string[] MissingTokens(IReadOnlyCollection<string> tokens, ResolvedBurstMessage[] chatBurst)
     {
@@ -198,35 +223,25 @@ internal static class EfImageSourceResolution
         tokens.Select(token => WhatsAppBurstIntake.TryReadFirstMessageId(token, out var id) ? id : (Guid?)null)
             .Where(id => id.HasValue).Select(id => id!.Value).Distinct();
 
-    private static IntakeChatWindow Window(
-        IReadOnlyCollection<string> tokens, ResolvedBurstMessage[] chatBurst, IEnumerable<PendingMember> pending)
+    private static IntakeChatWindow Window(ResolvedBurstMessage[] chatBurst, IEnumerable<PendingMember> pending)
     {
-        var members = chatBurst.Select(message => message.Id).ToHashSet();
-        // Only these retained rows establish the chat and its time limits.
-        // A pending receipt's time is already fixed by its own allocation.
-        var defining = FirstMessageIds(tokens).Where(members.Contains)
-            .Append(chatBurst[0].Id).Append(chatBurst[^1].Id).Distinct().ToArray();
-        var first = chatBurst[0].TimestampUtc;
-        var last = chatBurst[^1].TimestampUtc;
+        // Every retained member, the anchor among them, establishes the chat
+        // and one stretch of it. A pending receipt's time is already fixed by
+        // its own allocation.
+        // Each is kept with the time its stretch was taken from, so a merge
+        // can tell that a reader has since corrected a photograph's time.
+        var defining = chatBurst.Select(message => (message.Id, Sent: message.TimestampUtc)).ToArray();
+        var members = defining.Select(item => item.Id).ToHashSet();
+        var sent = chatBurst.Select(message => message.TimestampUtc).ToList();
         foreach (var member in pending)
         {
-            if (member.Sent < first)
-            {
-                first = member.Sent;
-            }
-            if (member.Sent > last)
-            {
-                last = member.Sent;
-            }
+            sent.Add(member.Sent);
             if (member.MessageId is { } id)
             {
                 members.Add(id);
             }
         }
-        return new(chatBurst[0].ChatId,
-            first - ImageIntakeSource.CorrespondenceWindow,
-            last + ImageIntakeSource.CorrespondenceWindow,
-            members, defining);
+        return new(chatBurst[0].ChatId, ImageIntakeSource.CorrespondenceIntervals(sent), members, defining);
     }
 
     internal static async Task<Dictionary<Guid, string>> TokensByReceiptAsync(
