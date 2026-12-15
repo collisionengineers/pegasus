@@ -64,7 +64,7 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(shared with { ImageCorrespondenceCaseIds = [CaseA, CaseB] }));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA, CaseB])));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [])));
-        Assert.Equal(4, WhatsAppCaseAssociationPolicy.PolicyVersion);
+        Assert.Equal(5, WhatsAppCaseAssociationPolicy.PolicyVersion);
     }
 
     [Fact]

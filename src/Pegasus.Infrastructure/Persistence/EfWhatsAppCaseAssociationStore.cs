@@ -19,7 +19,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
 {
     internal const string SystemActorId = WhatsAppCaseAssociationPolicy.SystemActorId;
     private const string DefaultManualReason = "staff";
-    private const string PolicyVersion = "whatsapp-case-association/v4";
+    private const string PolicyVersion = "whatsapp-case-association/v5";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
 
     // A mark still excludes ordinary association. It cannot exclude a message
@@ -106,7 +106,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 item.Body,
                 item.Caption,
                 item.FileName,
-                item.IntakeReceiptId
+                item.IntakeReceiptId,
+                item.MessageType,
+                item.MimeType
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (message is null)
@@ -122,7 +124,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 context.Set<RetainedWhatsAppMessageEntity>().Where(row => row.Id == messageId),
                 message.TimestampUtc, cancellationToken);
             var evidence = MergeEvidence(message.Id, message.ChatId, message.TimestampUtc,
-                message.IntakeReceiptId, windows);
+                message.IntakeReceiptId, WhatsAppContentTypes.IsPicture(message.MessageType, message.MimeType), windows);
             if (evidence is not null)
             {
                 return evidence;
@@ -197,7 +199,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
 
     internal sealed record LockedMessage(
         Guid Id, Guid ChatId, DateTimeOffset TimestampUtc, Guid? IntakeReceiptId,
-        DateTimeOffset? RevokedAtUtc, string TriageDisposition);
+        DateTimeOffset? RevokedAtUtc, string TriageDisposition, string MessageType, string? MimeType);
 
     /// <summary>
     /// Discover the burst, its neighbours and competing windows before the
@@ -277,9 +279,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         // Time alone can match a different chat. Take no message locks for
         // unrelated rows and no write transaction for an empty intersection.
         windows = windows.Where(window => positions.Any(position =>
-            Contains(window.Chat, position.ChatId, position.TimestampUtc))).ToArray();
+            window.Chat.Contains(position.ChatId, position.TimestampUtc))).ToArray();
         var matching = positions.Where(position => windows.Any(window =>
-                Contains(window.Chat, position.ChatId, position.TimestampUtc)))
+                window.Chat.Contains(position.ChatId, position.TimestampUtc)))
             .Select(position => position.MessageId).ToArray();
         if (matching.Length == 0)
         {
@@ -357,24 +359,30 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .Select(item => new MergeWindow(item.CaseId, windows[item.Id], receipts[item.Id])).ToArray();
     }
 
-    private static bool Contains(IntakeChatWindow chat, Guid chatId, DateTimeOffset sent) =>
-        chat.ChatId == chatId && sent >= chat.From && sent <= chat.Through;
-
+    // A merge links its own photographs and the conversation near them. A
+    // picture that is not one of its own is left as it was: it reaches a Case
+    // only through its own set, its own evidence or staff.
     private static WhatsAppAssociationEvidence? MergeEvidence(
-        Guid messageId, Guid chatId, DateTimeOffset sent, Guid? receiptId, MergeWindow[] windows)
+        Guid messageId, Guid chatId, DateTimeOffset sent, Guid? receiptId, bool picture, MergeWindow[] windows)
     {
         var photos = new List<Guid>();
         var nearby = new List<Guid>();
         foreach (var window in windows)
         {
             var chat = window.Chat;
-            if (!Contains(chat, chatId, sent))
+            if (!chat.Contains(chatId, sent))
             {
                 continue;
             }
-            var member = chat.Members.Contains(messageId)
-                || (receiptId.HasValue && window.Receipts.Contains(receiptId.Value));
-            (member ? photos : nearby).Add(window.CaseId);
+            if (chat.Members.Contains(messageId)
+                || (receiptId.HasValue && window.Receipts.Contains(receiptId.Value)))
+            {
+                photos.Add(window.CaseId);
+            }
+            else if (!picture)
+            {
+                nearby.Add(window.CaseId);
+            }
         }
 
         return photos.Count == 0 && nearby.Count == 0 ? null
@@ -388,10 +396,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var defining = windows.SelectMany(window => window.Chat.DefiningMessages).ToHashSet();
         var messages = await WhatsAppMessageEligibility.Locked(context, [.. messageIds, .. defining])
             .Select(row => new LockedMessage(
-                row.Id, row.ChatId, row.TimestampUtc, row.IntakeReceiptId, row.RevokedAtUtc, row.TriageDisposition))
+                row.Id, row.ChatId, row.TimestampUtc, row.IntakeReceiptId, row.RevokedAtUtc, row.TriageDisposition,
+                row.MessageType, row.MimeType))
             .ToArrayAsync(cancellationToken);
-        // A revoke or retention pass may have removed the anchor or a
-        // boundary photograph since discovery. Recompute the window before
+        // A revoke or retention pass may have removed the anchor or another
+        // photograph since discovery. Recompute the window before
         // writing any links. Extra locked keys never expand the sweep page.
         if (!defining.IsSubsetOf(messages.Where(row => row.RevokedAtUtc == null).Select(row => row.Id)))
         {
@@ -417,7 +426,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             {
                 continue;
             }
-            var evidence = MergeEvidence(message.Id, message.ChatId, message.TimestampUtc, message.IntakeReceiptId, windows);
+            var evidence = MergeEvidence(message.Id, message.ChatId, message.TimestampUtc, message.IntakeReceiptId,
+                WhatsAppContentTypes.IsPicture(message.MessageType, message.MimeType), windows);
             if (evidence is null)
             {
                 if (message.TriageDisposition != EfWhatsAppStore.UndecidedDisposition)

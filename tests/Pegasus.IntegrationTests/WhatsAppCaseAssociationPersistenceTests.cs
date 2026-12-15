@@ -58,7 +58,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v4'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v5'"));
     }
 
     [Fact]
@@ -353,7 +353,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal("whatsapp-association", link.LinkedByActor);
         Assert.Equal("image_on_case", link.LinkReason);
         Assert.Equal(WhatsAppCaseAssociationPolicy.PolicyKey, link.PolicyKey);
-        Assert.Equal(4, link.PolicyVersion);
+        Assert.Equal(5, link.PolicyVersion);
         var nearby = Assert.Single(await LinksOfAsync(database, "m-chatter"));
         Assert.Equal(caseId, nearby.CaseId);
         Assert.Equal("image_correspondence", nearby.LinkReason);
@@ -361,7 +361,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             2,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v4'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v5'"));
     }
 
     [Fact]
