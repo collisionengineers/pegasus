@@ -978,6 +978,8 @@ public sealed class StaffCorrespondenceWebTests
         var files = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
         Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
+        Assert.Contains("Scheduled emails (1)", files, StringComparison.Ordinal);
+        Assert.Contains("#case-files-correspondence", files, StringComparison.Ordinal);
         Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Cancel and compose again.", files, StringComparison.Ordinal);
         Assert.DoesNotContain($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);

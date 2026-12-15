@@ -344,6 +344,7 @@ public sealed record CaseSectionFrame(
     CaseWorkSet? Works = null,
     Guid? StandaloneAuditEvidenceId = null)
 {
+    public int ScheduledEmailCount { get; init; }
     /// <summary>
     /// The request to edit standing against <see cref="ActiveEditLease"/>,
     /// read with the lease; null when none stands.

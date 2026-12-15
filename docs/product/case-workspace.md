@@ -10,6 +10,9 @@ Lifecycle is in [cases](cases.md), findings in
 [estimates](estimates.md) and sending in
 [reports-and-sending](reports-and-sending.md).
 
+A Case with outstanding scheduled emails has a **Scheduled emails** link
+and count in its ribbon, opening Files → Correspondence.
+
 ## In short
 
 - One scrolling page of sections, Queries last; every section can always be

@@ -50,6 +50,12 @@ public partial class IndexModel(
     public const string SystemActionsTab = "system-actions";
     public const string AiActionsTab = "ai-actions";
     public const string AttentionTab = "attention";
+    public const string ScheduledEmailsTab = "scheduled-emails";
+
+    public ScheduledMailWorkPage? ScheduledEmails { get; private set; }
+    public bool ScheduledEmailsUnavailable { get; private set; }
+    public bool ShowScheduledEmails => ScheduledEmailsUnavailable || ScheduledEmails?.TotalCount > 0
+        || (Tab == ScheduledEmailsTab && Search is not null);
 
     public DateTimeOffset NowUtc { get; private set; }
 
@@ -143,7 +149,7 @@ public partial class IndexModel(
         || AiFilter != WorkCentreAiActionFilter.All || (Tab == AiActionsTab && Search is not null);
 
     /// <summary>The whole page has nothing to show and no read failed to say so.</summary>
-    public bool NothingToShow => !ShowAttention && !ShowNewCases && !ShowSystemActions && !ShowAiJobs;
+    public bool NothingToShow => !ShowAttention && !ShowNewCases && !ShowSystemActions && !ShowAiJobs && !ShowScheduledEmails;
 
     public IReadOnlyList<string> VisibleTabs =>
         new[]
@@ -151,6 +157,7 @@ public partial class IndexModel(
             (NewCasesTab, ShowNewCases),
             (SystemActionsTab, ShowSystemActions),
             (AiActionsTab, ShowAiJobs),
+            (ScheduledEmailsTab, ShowScheduledEmails),
             (AttentionTab, ShowAttention)
         }
             .Where(tab => tab.Item2)
@@ -188,12 +195,12 @@ public partial class IndexModel(
     public bool ActivityFailed => ActivityUnavailable || Activity is null;
 
     /// <summary>True when one or more independently rendered live sections could not be read.</summary>
-    public bool HasReadFailure => IsUnavailable || NewCasesUnavailable || SystemActionsUnavailable || AiJobsUnavailable || ActivityUnavailable;
+    public bool HasReadFailure => IsUnavailable || NewCasesUnavailable || SystemActionsUnavailable || AiJobsUnavailable || ActivityUnavailable || ScheduledEmailsUnavailable;
 
     /// <summary>The fragment outcome is failed only when no independently rendered section was read.</summary>
     public string RefreshOutcome => !HasReadFailure
         ? "current"
-        : IsUnavailable && NewCasesUnavailable && SystemActionsUnavailable && AiJobsUnavailable && ActivityUnavailable
+        : IsUnavailable && NewCasesUnavailable && SystemActionsUnavailable && AiJobsUnavailable && ActivityUnavailable && ScheduledEmailsUnavailable
             ? "failed"
             : "partial";
 
@@ -503,6 +510,7 @@ public partial class IndexModel(
         NewCasesTab => Labels.NewCases,
         SystemActionsTab => Labels.SystemActions,
         AiActionsTab => Labels.AiActions,
+        ScheduledEmailsTab => Labels.ScheduledEmails,
         _ => Labels.NeedsAttention
     };
 
@@ -512,6 +520,7 @@ public partial class IndexModel(
         NewCasesTab => NewCasesFailed ? "—" : NewCasesWindowCount.ToString(CultureInfo.InvariantCulture),
         SystemActionsTab => SystemActionsFailed ? "—" : SystemActionsWindowCount.ToString(CultureInfo.InvariantCulture),
         AiActionsTab => AiJobsUnavailable ? "—" : AiJobs.Count.ToString(CultureInfo.InvariantCulture),
+        ScheduledEmailsTab => ScheduledEmailsUnavailable ? "—" : (ScheduledEmails?.TotalCount ?? 0).ToString(CultureInfo.InvariantCulture),
         _ => AttentionFailed ? "—" : ScopeTotal.ToString(CultureInfo.InvariantCulture)
     };
 
@@ -538,6 +547,7 @@ public partial class IndexModel(
     {
         SystemActionsTab => SystemActionsTab,
         AiActionsTab => AiActionsTab,
+        ScheduledEmailsTab => ScheduledEmailsTab,
         AttentionTab => AttentionTab,
         _ => NewCasesTab
     };
@@ -664,9 +674,10 @@ public partial class IndexModel(
         var systemActionsRead = ReadSystemActionsAsync(actor, cancellationToken);
         var aiJobsRead = ReadAiJobsAsync(actor, clientId, sharedRead, dismissals, cancellationToken);
         var activityRead = ReadActivityAsync(actor, cancellationToken);
+        var scheduledRead = ReadScheduledEmailsAsync(actor, cancellationToken);
         try
         {
-            await Task.WhenAll(attentionRead, newCasesRead, systemActionsRead, aiJobsRead, activityRead);
+            await Task.WhenAll(attentionRead, newCasesRead, systemActionsRead, aiJobsRead, activityRead, scheduledRead);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -732,6 +743,20 @@ public partial class IndexModel(
             ActivityUnavailable = true;
         }
 
+        try
+        {
+            ScheduledEmails = await scheduledRead;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogSectionFailed(logger, "scheduled_emails", exception);
+            ScheduledEmailsUnavailable = true;
+        }
+
         var caseIds = (Attention?.Items.Select(item => item.CaseId) ?? [])
             .Concat(NewCases?.Page.Items.Select(item => (Guid?)item.CaseId) ?? [])
             .Concat(SystemActions?.Items.Select(item => (Guid?)item.CaseId) ?? [])
@@ -769,6 +794,10 @@ public partial class IndexModel(
 
         return null;
     }
+
+    private async Task<ScheduledMailWorkPage> ReadScheduledEmailsAsync(ActionActor actor, CancellationToken cancellationToken) =>
+        await HttpContext.RequestServices.GetRequiredService<ScheduleMail>().ListWorkAsync(actor,
+            Tab == ScheduledEmailsTab ? Search : null, Tab == ScheduledEmailsTab ? CurrentPage : 1, cancellationToken);
 
     /// <summary>What the Needs attention section read, set on the page together.</summary>
     private sealed record AttentionRead(

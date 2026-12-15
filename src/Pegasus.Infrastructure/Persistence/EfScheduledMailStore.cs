@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
@@ -122,26 +123,108 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         catch (JsonException) { return []; }
     }
 
+    internal static IQueryable<ScheduledMailEntity> OpenRows(PegasusDbContext db) =>
+        db.Set<ScheduledMailEntity>().AsNoTracking().Where(row =>
+            (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review
+                || row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown
+                || (row.State == ScheduledMailState.Accepted && db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                    && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted)))
+            && !db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey
+                && operation.State == StaffMailState.Sent));
+
+    public async Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var total = await OpenRows(db).CountAsync(cancellationToken);
+        if (total == 0)
+            return new([], 0, 0, 1);
+        page = Math.Min(page, Math.Max(1, (total + ScheduledMailWorkPage.Size - 1) / ScheduledMailWorkPage.Size));
+        const string sql = """
+            WITH open_rows AS (
+              SELECT s.Id, s.CaseId, c.Reference AS CaseReference, s.ActorSubjectId, s.MailboxId,
+                     s.OperationKey, s.Payload, s.DueUtc, s.Version, s.State, s.ReasonCode,
+                     s.BookingEvidenceJson, s.HoldReasonsJson, COALESCE(u.UserName, s.ActorSubjectId) AS Owner,
+                     CASE WHEN ISJSON(s.Payload) = 1 THEN JSON_VALUE(s.Payload, '$.Mail.Subject') ELSE NULL END AS Subject,
+                     CAST(CASE WHEN EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                       AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Submitted') THEN 1 ELSE 0 END AS bit) AS Submitted
+              FROM ScheduledMail s JOIN Cases c ON c.Id = s.CaseId
+              LEFT JOIN AspNetUsers u ON u.Id = TRY_CONVERT(uniqueidentifier, s.ActorSubjectId)
+              WHERE (s.State IN (N'Pending', N'Review', N'Dispatching', N'Unknown') OR
+                     (s.State = N'Accepted' AND EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                       AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Submitted')))
+                AND NOT EXISTS (SELECT 1 FROM StaffMailSendOperations o WHERE o.ActorSubjectId = s.ActorSubjectId
+                    AND o.MailboxId = s.MailboxId AND o.OperationKey = s.OperationKey AND o.State = N'Sent')
+            )
+            SELECT *, COUNT(*) OVER() AS FilteredCount FROM open_rows
+            WHERE @search IS NULL OR CHARINDEX(@search, CaseReference) > 0 OR CHARINDEX(@search, COALESCE(Subject, N'')) > 0
+               OR CHARINDEX(@search, Owner) > 0
+            ORDER BY DueUtc, Id OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
+            """;
+        async Task<List<ScheduledMailWorkSqlRow>> ReadPageAsync(int selectedPage) => await db.Database.SqlQueryRaw<ScheduledMailWorkSqlRow>(sql,
+            new SqlParameter("@search", (object?)search ?? DBNull.Value),
+            new SqlParameter("@skip", checked((selectedPage - 1) * ScheduledMailWorkPage.Size)),
+            new SqlParameter("@take", ScheduledMailWorkPage.Size)).ToListAsync(cancellationToken);
+        var rows = await ReadPageAsync(page);
+        if (rows.Count == 0 && page > 1) { page = 1; rows = await ReadPageAsync(page); }
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        var items = rows.Select(row =>
+        {
+            var entity = new ScheduledMailEntity { Id = row.Id, CaseId = row.CaseId, ActorSubjectId = row.ActorSubjectId,
+                MailboxId = row.MailboxId, OperationKey = row.OperationKey, Payload = row.Payload, DueUtc = row.DueUtc,
+                Version = row.Version, State = Enum.Parse<ScheduledMailState>(row.State), ReasonCode = row.ReasonCode,
+                BookingEvidenceJson = row.BookingEvidenceJson, HoldReasonsJson = row.HoldReasonsJson };
+            var item = Read(entity);
+            var state = row.Submitted ? ScheduledMailState.Dispatching : item.State == ScheduledMailState.Dispatching
+                && now - item.DueUtc >= ScheduledMail.Window ? ScheduledMailState.Unknown : item.State;
+            var reasons = item.HoldReasons.ToList();
+            if (item.ReasonCode is { } reason) reasons.Insert(0, reason);
+            return new ScheduledMailWorkRow(row.CaseId, row.CaseReference, item.Mail.Subject, row.Owner, row.DueUtc, state, reasons);
+        }).ToArray();
+        return new(items, total, rows.Count == 0 ? 0 : rows[0].FilteredCount, page);
+    }
+
+    private sealed class ScheduledMailWorkSqlRow
+    {
+        public Guid Id { get; init; }
+        public Guid CaseId { get; init; }
+        public required string CaseReference { get; init; }
+        public required string ActorSubjectId { get; init; }
+        public Guid MailboxId { get; init; }
+        public required string OperationKey { get; init; }
+        public required string Payload { get; init; }
+        public DateTimeOffset DueUtc { get; init; }
+        public long Version { get; init; }
+        public required string State { get; init; }
+        public string? ReasonCode { get; init; }
+        public string? BookingEvidenceJson { get; init; }
+        public string? HoldReasonsJson { get; init; }
+        public required string Owner { get; init; }
+        public string? Subject { get; init; }
+        public bool Submitted { get; init; }
+        public int FilteredCount { get; init; }
+    }
+
     public async Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var rows = await db.Set<ScheduledMailEntity>().AsNoTracking().Where(row => row.CaseId == caseId
-            && row.State != ScheduledMailState.Cancelled && row.State != ScheduledMailState.Accepted)
-            .Where(row => !db.Set<StaffMailSendOperationEntity>().Any(operation =>
-                operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
-                && operation.OperationKey == row.OperationKey
-                && (operation.State == StaffMailState.Submitted || operation.State == StaffMailState.Sent)))
+        var rows = await OpenRows(db).Where(row => row.CaseId == caseId)
             .OrderBy(row => row.DueUtc)
             .Select(row => new
             {
                 Row = row,
+                Submitted = db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                    && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted),
                 From = db.ApprovedMailboxes.Where(mailbox => mailbox.Id == row.MailboxId)
                     .Select(mailbox => mailbox.Address).FirstOrDefault()
             }).ToListAsync(cancellationToken);
         var result = new List<ScheduledMail>(rows.Count);
         foreach (var entry in rows)
         {
-            var item = Read(entry.Row) with { FromAddress = entry.From };
+            var item = Read(entry.Row) with { FromAddress = entry.From, AwaitingSent = entry.Submitted,
+                State = entry.Submitted ? ScheduledMailState.Dispatching : Read(entry.Row).State };
             result.Add(item with { CanReschedule = await CanRescheduleAsync(db, entry.Row, item, cancellationToken) });
         }
         return result;

@@ -30,6 +30,49 @@ public sealed class WorkCentreWebTests
     private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     [Fact]
+    public async Task ScheduledEmailsAreOfficeWideSearchableAndLinkToCorrespondence()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new ScheduledWorkStore(new([new(caseId, "QDOS26123", "Reviewed subject", "booker",
+            Now, ScheduledMailState.Review, [ScheduledMailReasons.Held])], 1, 1, 1));
+        using var host = Host(new FakeSnapshot(), configure: services =>
+        {
+            services.RemoveAll<IScheduledMailStore>();
+            services.AddSingleton<IScheduledMailStore>(store);
+        });
+        using var client = Client(host);
+
+        var html = await GetOkAsync(client, "/?scope=mine&tab=scheduled-emails&q=Reviewed");
+
+        Assert.Equal("Reviewed", store.Search);
+        Assert.Contains("Scheduled emails", html, StringComparison.Ordinal);
+        Assert.Contains("QDOS26123", html, StringComparison.Ordinal);
+        Assert.Contains("Reviewed subject", html, StringComparison.Ordinal);
+        Assert.Contains("booker", html, StringComparison.Ordinal);
+        Assert.Contains("Review required", html, StringComparison.Ordinal);
+        Assert.Contains("The Case is on hold.", html, StringComparison.Ordinal);
+        Assert.Contains("case-files-correspondence", html, StringComparison.Ordinal);
+    }
+
+    private sealed class ScheduledWorkStore(ScheduledMailWorkPage page) : IScheduledMailStore
+    {
+        public string? Search { get; private set; }
+        public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int selectedPage, CancellationToken token)
+        {
+            Search = search;
+            return Task.FromResult(page);
+        }
+        public Task BookAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken token) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken token) => throw new NotSupportedException();
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken token) => throw new NotSupportedException();
+    }
+
+    [Fact]
     public async Task NeedsAttentionGroupsByDueDayAndOmitsEmptyGroups()
     {
         var snapshot = new FakeSnapshot

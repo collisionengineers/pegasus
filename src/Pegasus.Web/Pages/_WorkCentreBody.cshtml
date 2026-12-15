@@ -243,6 +243,49 @@
         </form>
     </div>
 
+    <div role="tabpanel" id="wc-panel-scheduled-emails" aria-labelledby="wc-tab-scheduled-emails"
+         data-wc-refresh-section="scheduled-emails" data-wc-refresh-state="@(Model.ScheduledEmailsUnavailable ? "unavailable" : "current")"
+         hidden="@(Model.Tab != IndexModel.ScheduledEmailsTab || !Model.ShowScheduledEmails)">
+        @if (Model.ScheduledEmailsUnavailable)
+        {
+            <p>@Labels.ScheduledEmailsUnavailable</p>
+        }
+        else if (Model.ScheduledEmails is { } scheduled)
+        {
+            @if (scheduled.Items.Count == 0)
+            {
+                <p>@Labels.NoMatches</p>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table class="table wc-ledger-table" aria-label="@Labels.ScheduledEmails">
+                        <thead><tr><th>Case</th><th>Subject</th><th>Owner</th><th>Due</th><th>Status</th><th>Reason</th></tr></thead>
+                        <tbody>
+                        @foreach (var mail in scheduled.Items)
+                        {
+                            <tr>
+                                <td><a asp-page="/Cases/Details" asp-route-id="@mail.CaseId" asp-route-section="files" asp-fragment="case-files-correspondence">@mail.CaseReference</a></td>
+                                <td>@mail.Subject</td><td>@mail.Owner</td>
+                                <td>@Pegasus.Core.LondonCalendar.TimeAt(mail.DueUtc).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture)</td>
+                                <td>@ScheduledMailPresentation.Status(mail.State)</td>
+                                <td>@foreach (var reason in mail.Reasons) { @if (ScheduledMailPresentation.Reason(reason) is { } text) { <div>@text</div> } }</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="pagination" data-wc-paging>
+                <span>@Labels.AttentionPaging(scheduled.Page, scheduled.PageCount)</span>
+                <div class="button-row">
+                    @if (scheduled.Page > 1) { <a class="btn btn--small" href="@Model.PageUrl(page: scheduled.Page - 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Previous</a> }
+                    @if (scheduled.Page < scheduled.PageCount) { <a class="btn btn--small" href="@Model.PageUrl(page: scheduled.Page + 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Next</a> }
+                </div>
+            </div>
+        }
+    </div>
+
     <div role="tabpanel" id="wc-panel-attention" aria-labelledby="wc-tab-attention" data-wc-attention
          data-wc-refresh-section="attention" data-wc-refresh-state="@attentionState"
          hidden="@(Model.Tab != IndexModel.AttentionTab || !Model.ShowAttention)">

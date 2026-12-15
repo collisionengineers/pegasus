@@ -65,7 +65,34 @@ public sealed class StaffMailSendPersistenceTests
         var sent = await db.Set<StaffMailSendOperationEntity>().SingleAsync();
         Assert.Equal(actor.SubjectId, sent.ActorSubjectId);
         Assert.Equal(StaffMailState.Submitted, sent.State);
+        var awaiting = Assert.Single(await store.ListAsync(fixture.CaseId, token));
+        Assert.True(awaiting.AwaitingSent);
+        Assert.Equal(ScheduledMailState.Dispatching, awaiting.State);
+        var work = await store.ListWorkAsync("Reviewed subject", 1, token);
+        var visible = Assert.Single(work.Items);
+        Assert.Equal(fixture.CaseId, visible.CaseId);
+        Assert.Equal(ScheduledMailState.Dispatching, visible.State);
+        Assert.Equal(1, work.TotalCount);
+        Assert.Empty((await store.ListWorkAsync("no such subject", 1, token)).Items);
+        await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == sent.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, StaffMailState.Sent));
         Assert.Empty(await store.ListAsync(fixture.CaseId, token));
+        Assert.Empty((await store.ListWorkAsync(null, 1, token)).Items);
+        var original = await db.Set<ScheduledMailEntity>().SingleAsync();
+        for (var i = 0; i < 26; i++)
+        {
+            var key = $"scheduled-page-{i}";
+            db.Add(new ScheduledMailEntity { Id = Guid.NewGuid(), CaseId = original.CaseId,
+                ActorSubjectId = original.ActorSubjectId, MailboxId = original.MailboxId, OperationKey = key,
+                Payload = original.Payload.Replace("scheduled-new", key, StringComparison.Ordinal),
+                DueUtc = original.DueUtc.AddDays(-30), Version = 1, State = ScheduledMailState.Pending });
+        }
+        await db.SaveChangesAsync(token);
+        var secondPage = await store.ListWorkAsync("Reviewed", 2, token);
+        Assert.Equal(26, secondPage.TotalCount);
+        Assert.Equal(26, secondPage.FilteredCount);
+        Assert.Equal(2, secondPage.PageCount);
+        Assert.Single(secondPage.Items);
     }
 
     private sealed class ScheduleClock : TimeProvider

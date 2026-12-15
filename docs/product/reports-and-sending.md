@@ -45,6 +45,11 @@ names and sending rules.
   or reschedule before dispatch when the original booking can still be sent.
   Otherwise **Cancel and compose again.** is shown beside **Cancel**. To change
   content, cancel and compose again.
+- A Case with outstanding bookings has a **Scheduled emails** link and count
+  to Correspondence. The Work Centre's **Scheduled emails** tab shows all
+  outstanding bookings to casework staff, including the owner, due time,
+  status and reason; the list has search and paging and is independent of Mine.
+  A submitted send stays visible until matching Sent evidence arrives.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
   checks the Case version, report readiness, mailbox and sender eligibility
