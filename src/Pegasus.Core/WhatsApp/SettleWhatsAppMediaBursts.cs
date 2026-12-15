@@ -577,9 +577,29 @@ public sealed class SettleWhatsAppMediaBursts(
         // however many pictures there are, each lands in a set once the
         // vehicles are told apart, and a set past the submission's size is cut
         // into several in picture order.
+        var ordered = burst.Images.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId).ToList();
+
+        // First gate, before any file is measured or any plate is read: a set
+        // every picture of which Pegasus already holds creates nothing. A mixed
+        // set goes through whole.
+        List<BurstFile> everyPicture = [.. ordered.Select(image => new BurstFile(image, 0))];
+        var destination = WhatsAppVehicleGrouping.DestinationOf(
+            burst.TypedRegistration,
+            [.. ordered.Select(image => image.MessageId)],
+            burst.LinkedCaseIds,
+            burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+            burst.CaseRegistrations);
+        var held = await HeldHashesAsync(everyPicture, destination.DeclaredCaseId, cancellationToken);
+        if (AllHeld(everyPicture, held))
+        {
+            return await MarkHeldAsync(everyPicture, destination.DeclaredCaseId, burst.TypedRegistration, now, cancellationToken)
+                ? (0, 0, everyPicture.Count)
+                : (0, 0, 0);
+        }
+
         var files = new List<BurstFile>();
         var setAside = new List<WhatsAppBurstMember>();
-        foreach (var image in burst.Images.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId))
+        foreach (var image in ordered)
         {
             var length = await staging.LengthAsync(image.StagedBlobKey, cancellationToken);
             if (length is not { } size || size <= 0 || size > IntakeEnvelopeLimits.MaximumContentLength)
@@ -601,21 +621,23 @@ public sealed class SettleWhatsAppMediaBursts(
             return (0, setAside.Count, 0);
         }
 
-        var destination = WhatsAppVehicleGrouping.DestinationOf(
-            burst.TypedRegistration,
-            [.. files.Select(file => file.Image.MessageId)],
-            burst.LinkedCaseIds,
-            burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
-            burst.CaseRegistrations);
-
-        // First gate, before any plate is read: a set every picture of which
-        // Pegasus already holds creates nothing. A mixed set goes through whole.
-        var held = await HeldHashesAsync(files, destination.DeclaredCaseId, cancellationToken);
-        if (AllHeld(files, held))
+        if (setAside.Count > 0)
         {
-            return await MarkHeldAsync(files, destination.DeclaredCaseId, burst.TypedRegistration, now, cancellationToken)
-                ? (0, setAside.Count, files.Count)
-                : (0, setAside.Count, 0);
+            // What is left once the unfilable files are out is judged again: the
+            // destination and the held pictures are those of the pictures that remain.
+            destination = WhatsAppVehicleGrouping.DestinationOf(
+                burst.TypedRegistration,
+                [.. files.Select(file => file.Image.MessageId)],
+                burst.LinkedCaseIds,
+                burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                burst.CaseRegistrations);
+            held = await HeldHashesAsync(files, destination.DeclaredCaseId, cancellationToken);
+            if (AllHeld(files, held))
+            {
+                return await MarkHeldAsync(files, destination.DeclaredCaseId, burst.TypedRegistration, now, cancellationToken)
+                    ? (0, setAside.Count, files.Count)
+                    : (0, setAside.Count, 0);
+            }
         }
 
         var runs = new List<List<BurstFile>> { files };

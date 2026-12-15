@@ -26,13 +26,17 @@ public sealed partial class WhatsAppBurstPersistenceTests
         bool archived = false,
         bool removed = false,
         string state = "NotReady",
-        DocumentCustodyStatus status = DocumentCustodyStatus.Confirmed)
+        DocumentCustodyStatus status = DocumentCustodyStatus.Confirmed,
+        string? pendingContentKey = null,
+        bool workflow = true)
     {
         var caseId = await SeedCaseAsync(database, sequence);
         await using var context = await database.CreateContextAsync();
         var documentId = Guid.NewGuid();
-        context.AddRange(
-            new CaseWorkflowEntity
+        if (workflow)
+        {
+            // A Triage Case has no workflow row, and is held unless a workflow archived it.
+            context.Add(new CaseWorkflowEntity
             {
                 CaseId = caseId,
                 State = state,
@@ -43,7 +47,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 ArchivedBySubjectId = archived ? "staff:test" : null,
                 ArchivedByRolesJson = archived ? "[]" : null,
                 ArchiveReason = archived ? "test" : null
-            },
+            });
+        }
+
+        context.AddRange(
             new CaseDocumentEntity
             {
                 Id = documentId,
@@ -61,6 +68,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 ContentLength = 4,
                 Sha256 = sha,
                 CustodyStatus = status,
+                PendingContentStorageKey = pendingContentKey,
                 CreatedAtUtc = At,
                 CreatedBy = "test",
                 IsCurrent = !removed,
@@ -221,20 +229,23 @@ public sealed partial class WhatsAppBurstPersistenceTests
     public async Task AnyCaseNotArchivedHoldsItsPicturesWhateverItsStateOrCustodyAndTheOnesStaffTookOff()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        string[] shas = [Sha(Picture(1)), Sha(Picture(2)), Sha(Picture(3)), Sha(Picture(4)), Sha(Picture(5)), Sha(Picture(6))];
+        string[] shas = [Sha(Picture(1)), Sha(Picture(2)), Sha(Picture(3)), Sha(Picture(4)), Sha(Picture(5)), Sha(Picture(6)), Sha(Picture(7)), Sha(Picture(8))];
         await HoldOnCaseAsync(database, 71, shas[0], state: "ReportSent");
         await HoldOnCaseAsync(database, 72, shas[1], archived: true);
         await HoldOnCaseAsync(database, 73, shas[2], removed: true);
         await HoldOnCaseAsync(database, 74, shas[3], status: DocumentCustodyStatus.Failed);
-        await HoldOnCaseAsync(database, 75, shas[4], status: DocumentCustodyStatus.Pending);
+        await HoldOnCaseAsync(database, 75, shas[4], status: DocumentCustodyStatus.Pending, pendingContentKey: "pending/held-copy");
+        await HoldOnCaseAsync(database, 77, shas[6], status: DocumentCustodyStatus.Pending);
+        await HoldOnCaseAsync(database, 78, shas[7], workflow: false);
 
         var held = await StoreOf(database).FindHeldHashesAsync(
-            [shas[0], shas[1], shas[2], shas[3], shas[4], shas[5].ToUpperInvariant()], null, CancellationToken.None);
+            [shas[0], shas[1], shas[2], shas[3], shas[4], shas[5].ToUpperInvariant(), shas[6], shas[7]], null, CancellationToken.None);
 
-        // Held: a report-sent Case, a picture staff removed, one still pending custody. Not held:
-        // an archived Case, a failed version, and a picture no Case has. The hash is matched as
-        // lowercase or uppercase hex.
-        Assert.Equal(new[] { shas[0], shas[2], shas[4] }.Order().ToArray(), held.Order().ToArray());
+        // Held: a report-sent Case, a picture staff removed, a pending copy whose content is kept, a
+        // Case with no workflow row (Triage). Not held: an archived Case, a failed version, a pending
+        // row with no content kept, and a picture no Case has. The hash is matched as lowercase or
+        // uppercase hex.
+        Assert.Equal(new[] { shas[0], shas[2], shas[4], shas[7] }.Order().ToArray(), held.Order().ToArray());
     }
 
     [Fact]
@@ -506,6 +517,31 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(
             outcomes.Single(outcome => outcome.MessageId == skippedId).Outcome,
             outcomes.Single(outcome => outcome.MessageId == heldId).Outcome);
+    }
+
+    [Fact]
+    public async Task FreshBytesPublishedAfterTheMarkListTheMessageAgainAndTheSameBytesDoNot()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (staging, held) = await StageTwoAsync(database, "rs");
+        Assert.True(await StoreOf(database).MarkAlreadyHeldAsync(held, At.AddMinutes(11), CancellationToken.None));
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.SkippedKey}' WHERE ProviderMessageId = N'rs-1'");
+
+        // The same bytes again (a retry) leave the mark; a skipped message keeps its own mark whatever is published.
+        await StageContentAsync(database, staging, "default", "rs-0", Picture(21), At.AddMinutes(12));
+        await StageContentAsync(database, staging, "default", "rs-1", Picture(24), At.AddMinutes(12));
+        Assert.Equal(WhatsAppBurstIntake.AlreadyHeldKey, await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rs-0'"));
+        Assert.Equal(WhatsAppBurstIntake.SkippedKey, await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rs-1'"));
+
+        // Different bytes published for a message that was marked held: the mark described the old file.
+        await StageContentAsync(database, staging, "default", "rs-0", Picture(25), At.AddMinutes(13));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rs-0' AND MediaBurstKey IS NOT NULL"));
+        Assert.Equal(Sha(Picture(25)), (await database.ScalarAsync<string>(
+            "SELECT StagedBlobSha256 FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rs-0'")).ToLowerInvariant());
     }
 
     private sealed class CountingSubmission : IGroupedIntakeSubmission

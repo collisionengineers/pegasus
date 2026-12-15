@@ -426,6 +426,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Empty(group.Requests);
         Assert.Equal(0, engine.Calls);
         Assert.Equal(0, staging.Reads);
+        Assert.Equal(0, staging.Lengths);
         Assert.Equal(0, summary.Bursts);
         Assert.Equal(3, summary.AlreadyHeld);
     }

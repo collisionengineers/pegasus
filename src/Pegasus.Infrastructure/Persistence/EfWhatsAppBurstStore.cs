@@ -328,17 +328,30 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             return held;
         }
 
+        // Candidates by the hash index, then the Case picture lookup the filing
+        // paths use decides which of them a Case actually holds (a confirmed
+        // copy, or a pending one with its content kept; a picture staff removed
+        // still counts). A Case with no workflow row (a Triage Case) is held
+        // unless a workflow archived it.
         var failed = DocumentCustodyStatus.Failed;
-        var onCases = await (
+        var candidates = await (
                 from version in context.Set<DocumentVersionEntity>().AsNoTracking()
                 where hashes.Contains(version.Sha256) && version.CustodyStatus != failed
                 join document in context.Set<CaseDocumentEntity>().AsNoTracking() on version.DocumentId equals document.Id
-                join workflow in context.Set<CaseWorkflowEntity>().AsNoTracking() on document.CaseId equals workflow.CaseId
-                where workflow.ArchivedAtUtc == null
-                    && (declaredCaseId == null || document.CaseId == declaredCaseId)
-                select version.Sha256)
+                where (declaredCaseId == null || document.CaseId == declaredCaseId)
+                    && !context.Set<CaseWorkflowEntity>().Any(
+                        workflow => workflow.CaseId == document.CaseId && workflow.ArchivedAtUtc != null)
+                select new { document.CaseId, version.Sha256 })
             .Distinct()
             .ToListAsync(cancellationToken);
+        List<string> onCases = candidates.Count == 0
+            ? []
+            : (await EfDocumentCustodyStore.HeldImagesAsync(
+                    context,
+                    [.. candidates.Select(pair => new EfDocumentCustodyStore.HeldImage(pair.CaseId, pair.Sha256))],
+                    cancellationToken))
+                .Select(pair => pair.Sha256)
+                .ToList();
         held.UnionWith(onCases.Select(hash => hash.ToLowerInvariant()));
         if (declaredCaseId is not null)
         {
@@ -398,7 +411,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // Serializable, so the holdings read under the locks cannot change before
+        // the commit: a Case archived or a record closed after the check would
+        // otherwise leave a mark no point of the transaction justified.
+        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
         try
         {
             // Rows are locked in MessageId order as a claim locks them, so two

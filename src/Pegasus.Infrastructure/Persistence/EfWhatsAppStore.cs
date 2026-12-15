@@ -1213,6 +1213,15 @@ internal sealed class EfWhatsAppStore(
             {
                 message.StagedBlobKey = storageKey;
                 message.StagedBlobSha256 = sha256;
+                if (message.IntakeReceiptId is null
+                    && string.Equals(message.MediaBurstKey, WhatsAppBurstIntake.AlreadyHeldKey, StringComparison.Ordinal))
+                {
+                    // Fresh bytes were published after the old ones were judged
+                    // already held: the mark described the old file, so the
+                    // message is listed again. Any other mark stays.
+                    message.MediaBurstKey = null;
+                }
+
                 message.UpdatedAtUtc = nowUtc;
                 message.Version++;
             }

@@ -344,9 +344,14 @@ filed by the Worker's minute step as one submission per burst, channel
   or a merge's nearby chat link by linking that message to the same Case.
 - Before anything is created for it (no plate read, no claim, no Vehicle
   images record, no Box folder), a burst every picture of which Pegasus
-  already holds is marked and left alone. A picture is held when its bytes
+  already holds is marked and left alone. The check comes before the files'
+  sizes are read and before any plate is. A picture is held when its bytes
   (SHA-256) are on any Case that is not archived (one whose report was sent or
-  that is closed included, and a picture staff took off the Case still counts)
+  that is closed included, a Triage Case included, and a picture staff took off
+  the Case still counts) as the Case's own held-picture lookup finds it: a
+  confirmed copy, or a pending one whose content is kept. A reservation with no
+  copy yet, or a pending version with no stored content, does not count, so the
+  set goes through
   or among the photographs a Vehicle images record still awaiting instruction
   shows (its own and its registered members', as its page lists them: a staged
   sibling that never registered on it does not count, and a photograph an e-mail
@@ -360,13 +365,17 @@ filed by the Worker's minute step as one submission per burst, channel
   held and another not file only the other; a run cut by size is judged as the
   whole run it is. A picture with no hash recorded is never judged held. The
   mark (`wa-already-held`, distinct from the mark of a file that can never be
-  filed) is taken under the same row conditions and lock order as a claim, and
-  only while every picture is still held and the destination is still the one
-  judged; when a picture was restaged, claimed, revoked or linked since, or a
-  Case archived, nothing is marked and the burst is judged again on the next
-  pass. A burst marked this way takes none of a pass's slots or plate reads (up
-  to 50 such bursts are passed over in a pass), so a backlog of pictures already
-  filed does not hold back new ones. Only the automatic route is stopped: staff
+  filed) is taken under the same row conditions and lock order as a claim, in a
+  serializable transaction, and only while every picture is still held and the
+  destination is still the one judged; a skip is only ever taken on proof, so
+  when a picture was restaged, claimed, revoked or linked since, or a Case
+  archived or a record closed, nothing is marked and the burst is judged again
+  on the next pass. A picture whose file is published afresh (different bytes)
+  after it was marked loses the mark and is listed again; the same bytes again
+  change nothing. A burst marked this way takes none of a pass's slots or plate
+  reads: a pass lists 50 more bursts than it has slots, and every one of those
+  that is held is marked, so a backlog of pictures already filed does not hold
+  back new ones. Only the automatic route is stopped: staff
   can still send the pictures by hand with **Send to Vehicle images**.
 - A burst with no typed registration and no staff or Automation link on
   every picture is cut by the plates its pictures read before it is

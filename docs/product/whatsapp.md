@@ -375,8 +375,9 @@ shown. Other files and the message's Case link are unaffected.
 
 Before a set is claimed at all, automatic intake also skips a set every
 picture of which Pegasus already holds, on any Case that is not archived (a
-picture staff took off the Case included) or on a Vehicle images record still
-awaiting instruction ([image-intake](image-intake.md#whatsapp-bursts)): no
+confirmed copy or a pending one with its content kept; a picture staff took off
+the Case included) or among the photographs a Vehicle images record still
+awaiting instruction shows ([image-intake](image-intake.md#whatsapp-bursts)): no
 plate is read and no Vehicle images record, Box folder or Unidentified item is
 created. A set with one picture not held goes through whole. Staff can still
 send such pictures by hand with **Send to Vehicle images**.
