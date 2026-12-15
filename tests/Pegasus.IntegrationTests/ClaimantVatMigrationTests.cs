@@ -70,8 +70,28 @@ public sealed class ClaimantVatMigrationTests
         Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VatStatus));
     }
 
+    [Fact]
+    public async Task AddressLabelFactIsDeletedAndOtherConfirmedAddressIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await using var db = await harness.Factory.CreateDbContextAsync();
+        await db.CaseDataFields.Where(row => row.WorkId == harness.CaseId && row.FieldName == CaseDataFieldNames.VatStatus)
+            .ExecuteDeleteAsync();
+        db.CaseDataFields.Add(new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "fact",
+            ValueType = "text", Value = " Address: ", SourceKind = "intake_evidence", SourceIdentity = "receipt",
+            SourceLabel = "PCH instruction", PolicyKey = "pch_instruction", PolicyVersion = 2
+        });
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync(UnifyClaimantVatRegistration.Sql);
+        Assert.False(await db.CaseDataFields.AsNoTracking().AnyAsync(row => row.WorkId == harness.CaseId
+            && row.FieldName == CaseDataFieldNames.VatStatus));
+    }
+
     [Theory]
     [InlineData("unknown", false)]
+    [InlineData("Address:", false)]
     [InlineData("", true)]
     public async Task UnknownValuesAndConflictingClearsRefuseWithoutRewriting(string fieldValue, bool assessment)
     {

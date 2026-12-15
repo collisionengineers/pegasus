@@ -1,8 +1,6 @@
 @*
-    Claim (v28 P26): the claimant's cells, four across, in their own section
-    between Case details and Inspection details, with the Engineer's decision
-    on the claimant's VAT registration beside them (v28 P38), so one place says
-    who the claim is for and how VAT applies to them.
+    Claim: the claimant's cells, including their VAT registration, sit between
+    Case details and Inspection details.
 *@
 @model Pegasus.Web.Pages.Cases.DetailsModel
 @using Pegasus.Web.Pages
@@ -30,7 +28,6 @@
     string ValueClass(string? text) => string.IsNullOrWhiteSpace(text) ? "fv empty" : "fv";
     // A cell without a control is .ro, so its value stays while the record edits.
     string? Ro() => mayEdit ? null : "ro";
-
 }
 
 <section class="record-section panel @Model.CollapsedClass("case.claim") @(Model.IsEditing && !Model.SectionIsEditable("claim") ? "is-locked" : null)" id="section-claim" data-section="claim" data-collapse="case.claim" aria-labelledby="section-claim-title">

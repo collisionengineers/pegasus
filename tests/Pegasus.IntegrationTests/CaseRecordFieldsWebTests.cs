@@ -110,6 +110,37 @@ public sealed class CaseRecordFieldsWebTests
         Assert.False(Assert.Single(store.Saves).Overview!.InHire);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaimantVatIsOneClaimSelectAndAnOmittedValueKeepsTheFact(bool clear)
+    {
+        var store = new RecordingCaseDetailsStore();
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        store.DataOverride = data with
+        {
+            Instruction = data.Instruction with
+            {
+                VatStatus = new(new(true, CaseDataValueKind.Fact,
+                    new(CaseDataSourceKind.IntakeEvidence, "receipt", "instruction", "policy", 1)), null, null)
+            }
+        };
+        var ports = new RecordGapPorts(store);
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+        var claim = Between(await workspace.GetWorkspaceAsync(), "id=\"section-claim\"", "id=\"section-settlement\"");
+        Assert.Equal(1, Regex.Matches(claim, "name=\"vatStatus\"").Count);
+        Assert.Contains("Claimant VAT registered", claim, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"true\" selected=\"selected\">Yes</option>", claim, StringComparison.Ordinal);
+        Assert.DoesNotContain("settlement.claimant_vat_registered", claim, StringComparison.Ordinal);
+
+        using var response = clear
+            ? await SaveAsync(workspace, ("vatStatus", ""))
+            : await SaveAsync(workspace, ("claimantName", "VAT fixture"));
+        AssertPrg(response, store.CaseId);
+        if (clear) Assert.Null(Assert.Single(store.Saves).Overview!.VatStatus);
+        else Assert.True(Assert.Single(store.Saves).Overview!.VatStatus);
+    }
+
     /// <summary>
     /// The third party insurer is filled by intake alone (operator, 4 December
     /// 2026): a value in the Claim section in and out of edit mode, tagged as

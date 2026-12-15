@@ -5,16 +5,17 @@ namespace Pegasus.Core.Tests.Cases;
 public sealed class ClaimantVatPolicyTests
 {
     [Theory]
-    [InlineData("Yes", true)]
-    [InlineData("VAT Registered", true)]
-    [InlineData("is VAT registered", true)]
-    [InlineData("VAT registered", true)]
-    [InlineData("isn't VAT registered", false)]
-    [InlineData("No", false)]
-    [InlineData("Not VAT Registered", false)]
-    [InlineData("Not VAT registered", false)]
-    public void InstructionPhrasesAreReadAsTheirDecisions(string input, bool expected)
+    [InlineData("yes", "Yes", true)]
+    [InlineData("vat-title", "VAT Registered", true)]
+    [InlineData("is-vat", "is VAT registered", true)]
+    [InlineData("vat-lower", "VAT registered", true)]
+    [InlineData("isnt-vat", "isn't VAT registered", false)]
+    [InlineData("no", "No", false)]
+    [InlineData("not-title", "Not VAT Registered", false)]
+    [InlineData("not-lower", "Not VAT registered", false)]
+    public void InstructionPhrasesAreReadAsTheirDecisions(string key, string input, bool expected)
     {
+        Assert.NotEmpty(key);
         Assert.True(ClaimantVatPolicy.TryParseInstruction(input, out var value));
         Assert.Equal(expected, value);
     }
@@ -22,6 +23,7 @@ public sealed class ClaimantVatPolicyTests
     [Theory]
     [InlineData("")]
     [InlineData("unknown")]
+    [InlineData("Address:")]
     [InlineData("true")]
     public void UnknownInstructionIsNotANegativeDecision(string input) =>
         Assert.False(ClaimantVatPolicy.TryParseInstruction(input, out _));

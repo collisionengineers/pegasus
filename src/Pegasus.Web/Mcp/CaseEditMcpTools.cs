@@ -118,7 +118,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Claim number.")] string? claimNumber = null,
         [Description("Incident date, yyyy-MM-dd.")] string? incidentDate = null,
         [Description("Accident circumstances.")] string? accidentCircumstances = null,
-        [Description("VAT status text.")] string? vatStatus = null,
+        [Description("Claimant VAT registered: Yes or No (also true or false); omit to keep, empty to clear.")] string? vatStatus = null,
         [Description("Repairer name.")] string? repairerName = null,
         [Description("Repairer address.")] string? repairerAddress = null,
         [Description("Links the Case's repairer to an active directory Repairer (pegasus_directory_search, role Repairer): its name, address and version are copied onto the Case, so a later directory edit never rewrites it. Naming the Repairer the Case is already linked to keeps that link and its copy as they are. The empty identifier 00000000-0000-0000-0000-000000000000 removes the link and keeps the typed name.")] Guid? repairerDirectoryId = null,

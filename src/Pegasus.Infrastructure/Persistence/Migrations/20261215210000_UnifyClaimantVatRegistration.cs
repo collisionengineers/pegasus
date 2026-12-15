@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -5,6 +6,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Pegasus.Infrastructure.Persistence.Migrations;
 
 /// <summary>Moves the claimant VAT decision to the Case field. Forward-only on the destructive route.</summary>
+[DbContext(typeof(PegasusDbContext))]
+[Migration("20261215210000_UnifyClaimantVatRegistration")]
 public partial class UnifyClaimantVatRegistration : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql(Sql);
@@ -16,6 +19,7 @@ public partial class UnifyClaimantVatRegistration : Migration
         IF EXISTS (
             SELECT 1 FROM [CaseDataFields]
             WHERE [FieldName] = N'vat_status' AND LTRIM(RTRIM([Value])) <> N''
+              AND NOT ([ValueKind] = N'fact' AND LOWER(LTRIM(RTRIM([Value]))) = N'address:')
               AND LOWER(LTRIM(RTRIM([Value]))) NOT IN
                 (N'true', N'false', N'yes', N'no', N'vat registered', N'is vat registered',
                  N'isn''t vat registered', N'not vat registered'))
@@ -39,6 +43,10 @@ public partial class UnifyClaimantVatRegistration : Migration
                     WHEN N'isn''t vat registered' THEN N'false' WHEN N'not vat registered' THEN N'false'
                     ELSE N'' END <> LOWER(LTRIM(RTRIM(a.[Value]))))
             THROW 51000, 'Conflicting claimant VAT decisions.', 1;
+
+        DELETE FROM [CaseDataFields]
+        WHERE [FieldName] = N'vat_status' AND [ValueKind] = N'fact'
+          AND LOWER(LTRIM(RTRIM([Value]))) = N'address:';
 
         UPDATE [CaseDataFields]
         SET [Value] = CASE LOWER(LTRIM(RTRIM([Value])))

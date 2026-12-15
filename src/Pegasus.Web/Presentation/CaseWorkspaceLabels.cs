@@ -308,9 +308,7 @@ public static class CaseWorkspaceLabels
         /// </summary>
         public static string? SectionOf(string field)
         {
-            // Fields shown outside the section their editor list names: the
-            // claimant's VAT answer is on Claim, and the report's Retail and
-            // Trade come from Valuation's chosen guide card.
+            // The report's Retail and Trade come from Valuation's chosen guide card.
             var shownElsewhere = field switch
             {
                 AssessmentVocabulary.ValueRetail

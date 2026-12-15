@@ -51,6 +51,46 @@ public sealed class AutomationCaseDetailsParityIngressTests
     }
 
     [Fact]
+    public async Task ClaimantVatCanBeSetKeptClearedAndReadThroughTheCaseTools()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var lease = await BeginEditAsync(client, token, caseId, await GetWorkflowVersionAsync(mcpFactory, caseId), rpcId: 20);
+        var version = lease.CaseVersion;
+
+        async Task UpdateAsync(int id, object fields)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_update_details", fields));
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        }
+        async Task<JsonElement> ReadVatAsync(int id)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(id, "pegasus_case_get", new { caseId }));
+            return (await ReadStructuredContentAsync(response)).GetProperty("details").GetProperty("vatStatus");
+        }
+
+        await UpdateAsync(21, new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:vat-yes", vatStatus = "Yes" });
+        Assert.True((await ReadVatAsync(22)).GetBoolean());
+        await UpdateAsync(23, new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:vat-omit", claimantName = "VAT fixture" });
+        Assert.True((await ReadVatAsync(24)).GetBoolean());
+        await UpdateAsync(25, new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:vat-no", vatStatus = "false" });
+        Assert.False((await ReadVatAsync(26)).GetBoolean());
+        await UpdateAsync(27, new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+            operationKey = "mcp:vat-clear", vatStatus = "" });
+        Assert.Equal(JsonValueKind.Null, (await ReadVatAsync(28)).ValueKind);
+        using var refused = await PostMcpAsync(client, token, ToolCallPayload(29, "pegasus_case_update_details",
+            new { caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken,
+                operationKey = "mcp:vat-invalid", vatStatus = "unknown" }));
+        Assert.Contains("The value is invalid.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ALinkedRepairerIsListedFirstAndTheLinkTheCaseHoldsIsKeptAsHeld()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

@@ -2884,6 +2884,35 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     /// though the recorded card and the recorded VAT position say otherwise.
     /// </summary>
     [Fact]
+    public async Task ValuationReadsConfirmedClaimantVatOverTheInstructionFact()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseDataFields.Where(row => row.WorkId == harness.CaseId && row.FieldName == CaseDataFieldNames.VatStatus)
+                .ExecuteDeleteAsync();
+            context.CaseDataFields.AddRange(
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "fact", ValueType = "text",
+                    Value = "true", SourceKind = "intake_evidence", SourceIdentity = "receipt", SourceLabel = "instruction",
+                    PolicyKey = "instruction", PolicyVersion = 1
+                },
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VatStatus, ValueKind = "confirmed", ValueType = "text",
+                    Value = "false", SourceKind = "staff_correction", SourceIdentity = "staff", SourceLabel = "staff case-data correction",
+                    PolicyKey = "case-data-edit", PolicyVersion = 1, ConfirmedByActor = "staff", ConfirmedAtUtc = harness.TimeProvider.GetUtcNow()
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var basis = await new EfValuationStore(harness.Factory)
+            .ReadCalculationContextAsync(harness.CaseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.False(basis.ClaimantVatRegistered);
+    }
+
+    [Fact]
     public async Task ThePreviewFromUnsavedFiguresIsTheCalculationTheSaveRecords()
     {
         await using var harness = await Harness.CreateAsync(database);

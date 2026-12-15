@@ -454,7 +454,7 @@ public sealed class VehicleHistoryCheckTests
                     number,
                     text),
                 new(date, text),
-                new(new DateOnly(1970, 1, 1), text),
+                new(new DateOnly(1970, 1, 1), new CaseField<bool>(null, null, null)),
                 new(date, date, text, new(null, null, null))));
         }
     }

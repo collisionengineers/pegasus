@@ -1014,6 +1014,13 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Null(preview.Requests[1].GuideRetailValue);
         Assert.Null(preview.Requests[1].ClaimantVatRegistered);
 
+        // An explicitly blank VAT select means no registered claimant in the calculation.
+        using var blankVat = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=PreviewValuation",
+            Form(workspace.AntiforgeryToken, ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), ("vatStatus", "")));
+        Assert.Equal(HttpStatusCode.OK, blankVat.StatusCode);
+        Assert.False(preview.Requests[2].ClaimantVatRegistered);
+
         // A retail box the Engineer cleared is posted empty and means "no
         // retail", as the Save reads it: never the recorded card's figure.
         using var cleared = await workspace.Client.PostAsync(
@@ -1023,7 +1030,7 @@ public sealed partial class CaseValuationSectionWebTests
                 ("selection.GuideValuationId", glasses.ValuationId.ToString("D")),
                 ("basisRetail", "")));
         Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
-        Assert.Equal(0m, preview.Requests[2].GuideRetailValue);
+        Assert.Equal(0m, preview.Requests[3].GuideRetailValue);
     }
 
     /// <summary>

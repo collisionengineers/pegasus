@@ -43,6 +43,26 @@ public sealed class CaseExportEvidenceReaderTests
         Assert.Equal(new DateOnly(2031, 5, 1), evidence.ReceivedDate);
     }
 
+    [Theory]
+    [InlineData(true, "Yes")]
+    [InlineData(false, "No")]
+    public void ClaimantVatExportsAsYesOrNo(bool registered, string expected)
+    {
+        var data = CaseData(Fact("Ford"), Fact("Focus"));
+        var source = new CaseDataSource(CaseDataSourceKind.IntakeEvidence, "instruction", "instruction", "test", 1);
+        data = data with { Instruction = data.Instruction with
+        {
+            VatStatus = new(new(registered, CaseDataValueKind.Fact, source), null, null)
+        } };
+        Assert.Equal(expected, CaseExportEvidenceReader.Build(data, null).VatStatus.Value);
+    }
+
+    [Fact]
+    public void MissingClaimantVatExportsEmpty()
+    {
+        Assert.True(string.IsNullOrEmpty(CaseExportEvidenceReader.Build(CaseData(Fact("Ford"), Fact("Focus")), null).VatStatus.Value));
+    }
+
     private static CaseDataProjection CaseData(CaseField<string> make, CaseField<string> model)
     {
         var caseId = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -76,7 +96,7 @@ public sealed class CaseExportEvidenceReaderTests
             new(Empty<string>()),
             new(Accepted("AB12CDE"), make, model, Empty<string>(), Empty<long>(), Empty<string>()),
             new(Empty<DateOnly>(), Empty<string>()),
-            new(new DateOnly(2031, 5, 1), Empty<string>()),
+            new(new DateOnly(2031, 5, 1), Empty<bool>()),
             new(Empty<DateOnly>(), Empty<DateOnly>(), Empty<string>(), Empty<CaseInspectionMode>()));
     }
 
