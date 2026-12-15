@@ -13,6 +13,8 @@ public sealed record ScheduledMail(
     bool IsInitial = false)
 {
     public string? FromAddress { get; init; }
+    public string? ReasonCode { get; init; }
+    public bool Unreadable { get; init; }
     internal static TimeSpan Window => TimeSpan.FromMinutes(1);
 }
 
@@ -21,10 +23,19 @@ public interface IScheduledMailStore
     Task BookAsync(ScheduledMail item, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken);
     Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken);
-    Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken);
     Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken);
     Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken);
-    Task FinishAsync(Guid id, ScheduledMailState state, CancellationToken cancellationToken);
+    Task FinishAsync(Guid id, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken);
+}
+
+public sealed record ScheduledMailCursor(DateTimeOffset DueUtc, Guid Id);
+
+public static class ScheduledMailReasons
+{
+    public const string TimePassed = "time_passed";
+    public const string Unreadable = "unreadable";
+    public const string NotSent = "not_sent";
 }
 
 public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
@@ -98,24 +109,46 @@ public sealed class DispatchScheduledMail(
     IScheduledMailStore store, IStaffMailSend mail, SendCaseReport reports, TimeProvider clock)
 {
     public async Task ExecuteAsync(CancellationToken cancellationToken)
-    {
-        var due = await store.DueAsync(clock.GetUtcNow(), cancellationToken);
-        foreach (var item in due)
-        {
-            if (item.DueUtc > clock.GetUtcNow() || !await store.ClaimAsync(item, cancellationToken))
-                continue;
+        => await ExecuteAsync(ExecuteItemAsync, cancellationToken);
 
-            var state = await DispatchAsync(item, cancellationToken);
-            await store.FinishAsync(item.Id, state, cancellationToken);
+    public async Task ExecuteAsync(Func<ScheduledMail, CancellationToken, Task> dispatch, CancellationToken cancellationToken)
+    {
+        ScheduledMailCursor? cursor = null;
+        var cutoff = clock.GetUtcNow();
+        while (true)
+        {
+            var due = await store.DueAsync(cutoff, cursor, cancellationToken);
+            if (due.Count == 0) break;
+            foreach (var batch in due.Chunk(8))
+                await Task.WhenAll(batch.Select(item => RunIsolatedAsync(item, dispatch, cancellationToken)));
+            var last = due[^1];
+            cursor = new(last.DueUtc, last.Id);
         }
     }
 
-    private async Task<ScheduledMailState> DispatchAsync(ScheduledMail item, CancellationToken cancellationToken)
+    private static async Task RunIsolatedAsync(ScheduledMail item, Func<ScheduledMail, CancellationToken, Task> dispatch,
+        CancellationToken cancellationToken)
     {
+        try { await dispatch(item, cancellationToken); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { /* Another due booking must still get its turn. */ }
+    }
+
+    public async Task ExecuteItemAsync(ScheduledMail item, CancellationToken cancellationToken)
+    {
+        if (item.DueUtc > clock.GetUtcNow() || !await store.ClaimAsync(item, cancellationToken)) return;
+        var (state, reason) = await DispatchAsync(item, cancellationToken);
+        await store.FinishAsync(item.Id, state, reason, cancellationToken);
+    }
+
+    private async Task<(ScheduledMailState State, string? Reason)> DispatchAsync(ScheduledMail item, CancellationToken cancellationToken)
+    {
+        if (item.Unreadable) return (ScheduledMailState.Review, ScheduledMailReasons.Unreadable);
+        var expired = false;
         async Task CheckAsync(CancellationToken token)
         {
-            if (clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window
-                || !await store.CurrentAsync(item.CaseId, item.CaseVersion, token))
+            expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
+            if (expired || !await store.CurrentAsync(item.CaseId, item.CaseVersion, token))
                 throw new ReportSendNotReadyException("Scheduled email requires review.");
         }
 
@@ -128,20 +161,21 @@ public sealed class DispatchScheduledMail(
                 : await reports.DispatchAsync(new(new(command, item.Report, item.Second), item.IsInitial), cancellationToken);
             return operation.State switch
             {
-                StaffMailState.Submitted or StaffMailState.Sent => ScheduledMailState.Accepted,
-                StaffMailState.Failed or StaffMailState.Cancelled => ScheduledMailState.Review,
-                _ => ScheduledMailState.Unknown
+                StaffMailState.Submitted or StaffMailState.Sent => (ScheduledMailState.Accepted, null),
+                StaffMailState.Failed or StaffMailState.Cancelled => (ScheduledMailState.Review,
+                    expired ? ScheduledMailReasons.TimePassed : ScheduledMailReasons.NotSent),
+                _ => (ScheduledMailState.Unknown, null)
             };
         }
         catch (Exception error) when (error is ReportSendNotReadyException or UnauthorizedAccessException
             or StaffAuthorizationException or ArgumentException)
         {
-            return ScheduledMailState.Review;
+            return (ScheduledMailState.Review, expired ? ScheduledMailReasons.TimePassed : null);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Never replay a provider attempt whose outcome may be unknown.
-            return ScheduledMailState.Unknown;
+            return (ScheduledMailState.Unknown, null);
         }
     }
 }

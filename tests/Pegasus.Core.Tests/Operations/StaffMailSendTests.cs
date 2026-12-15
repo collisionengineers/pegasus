@@ -376,6 +376,32 @@ public sealed class StaffMailSendTests
         Assert.Equal(StaffMailAttemptStage.Attach, store.Operation.AttemptStage);
     }
 
+    [Fact]
+    public async Task ScheduledDeadlineRefusalAtTransportBoundaryMarksSendingFailed()
+    {
+        var checks = 0;
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])) with
+        {
+            ScheduleId = Guid.NewGuid(),
+            CheckSchedule = _ => ++checks == 1
+                ? Task.CompletedTask
+                : throw new ReportSendNotReadyException("expired")
+        };
+        var store = new Store();
+        var transport = new Transport();
+        var send = new StaffMailSend(store,
+            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            new Reader([], new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), 1,
+                "unused", "application/octet-stream")), transport, TimeProvider.System,
+            new ExecutionLock(), NoJobs, NoConfirm);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+        Assert.Equal(2, checks);
+        Assert.Equal(0, transport.SendCount);
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal(StaffMailAttemptStage.Send, operation.AttemptStage);
+    }
+
     /// <summary>
     /// A provider refusal (a Graph 4xx such as a missing mailbox grant) is an
     /// outcome: the operation is recorded Failed with the exact code and
@@ -939,8 +965,9 @@ public sealed class StaffMailSendTests
             AttachedNames.Add(attachment.FileName);
             Attached.Add(buffer.ToArray());
         }
-        public async Task<StaffMailSubmitResult> SendDraftAsync(ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken)
+        public async Task<StaffMailSubmitResult> SendDraftAsync(ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null)
         {
+            if (beforeSend is not null) await beforeSend(cancellationToken);
             SendCount++;
             SendEntered.SetResult();
             if (BlockSend) await ReleaseSend.Task.WaitAsync(cancellationToken);

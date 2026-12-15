@@ -19,6 +19,17 @@
             };
             <details>
                 <summary>@local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) · @status · @item.Mail.Subject</summary>
+                @if (item.ReasonCode is { } reason)
+                {
+                    var message = reason switch
+                    {
+                        ScheduledMailReasons.TimePassed => "The scheduled time has passed.",
+                        ScheduledMailReasons.Unreadable => "The scheduled email could not be read.",
+                        ScheduledMailReasons.NotSent => "The email was not sent.",
+                        _ => null
+                    };
+                    @if (message is not null) { <p>@message</p> }
+                }
                 @if (item.FromAddress is { } fromAddress)
                 {
                     <p>From @fromAddress</p>
