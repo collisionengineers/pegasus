@@ -790,6 +790,7 @@ public sealed class UnidentifiedRecordWebTests
             "test-actor",
             at,
             null,
+            null,
             CancellationToken.None);
         var workStore = services.GetRequiredService<IIntakeWorkStore>();
         var receiptStore = services.GetRequiredService<IIntakeReceiptStore>();
@@ -1163,6 +1164,7 @@ public sealed class UnidentifiedRecordWebTests
             2,
             "test-actor",
             receivedAt,
+            null,
             null,
             CancellationToken.None);
 

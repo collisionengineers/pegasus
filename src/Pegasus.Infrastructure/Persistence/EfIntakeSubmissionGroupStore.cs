@@ -196,7 +196,7 @@ public sealed class EfIntakeSubmissionGroupStore(
         string actor,
         DateTimeOffset receivedAtUtc,
         Guid? parentReceiptId,
-        CancellationToken cancellationToken = default) =>
+        DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) =>
         // Same concurrent-insert window as AddMemberWithRetryAsync below: two
         // requests replaying the same (channel, token) can both read "no
         // existing group" and race the unique (SourceChannel, SubmissionToken)
@@ -210,9 +210,10 @@ public sealed class EfIntakeSubmissionGroupStore(
                 actor,
                 receivedAtUtc,
                 parentReceiptId,
+                expectedClaimedAtUtc,
                 token),
             cancellationToken,
-            StoreConcurrencyRetry.IsDeadlockOrKeyCollision);
+            exception => exception is TimeoutException || StoreConcurrencyRetry.IsDeadlockOrKeyCollision(exception));
 
     private async Task<IntakeSubmissionGroup> GetOrCreateCoreAsync(
         Guid groupId,
@@ -222,10 +223,22 @@ public sealed class EfIntakeSubmissionGroupStore(
         string actor,
         DateTimeOffset receivedAtUtc,
         Guid? parentReceiptId,
+        DateTimeOffset? expectedClaimedAtUtc,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (expectedClaimedAtUtc is { } claimedAt)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(transaction, "whatsapp-burst-submission:" + submissionToken,
+                "Could not acquire the WhatsApp submission lock.", cancellationToken);
+            var valid = channel == IntakeSourceChannel.WhatsApp && await context.Set<WhatsAppBurstClaimEntity>()
+                .AnyAsync(claim => claim.SubmissionToken == submissionToken
+                    && claim.State == WhatsAppBurstClaimStates.Pending && claim.ClaimedAtUtc == claimedAt
+                    && context.Set<WhatsAppBurstClaimMemberEntity>().Count(member => member.FirstMessageId == claim.FirstMessageId) == expectedMemberCount,
+                    cancellationToken);
+            if (!valid) throw new IntakeSubmissionGroupSupersededException();
+        }
         var group = await GetOrAddGroupAsync(
             context,
             groupId,

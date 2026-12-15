@@ -71,7 +71,7 @@ allows 120 calls a minute from one address.
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
   files asked for. When both sources have files waiting, up to 50 slots are
-  reserved for messages linked to a Case and up to 50 for first missing files
+  reserved for messages linked to a Case and up to 50 for missing files
   in deferred pending claims; unused slots go to the other source. Recovery
   files are asked for by their frozen hashes, independent of the message's
   current cache flag or Case link. A claim whose file already exists does not
@@ -388,7 +388,10 @@ outside a claimed burst settles as a burst of its own, a pending claim whose
 staged file is temporarily unavailable waits without blocking unrelated bursts
 or unlinking already-published receipts; a cached reader is asked for a missing
 claimed file again by its frozen hash, and the matching upload restores the
-same staged key so that the original claim can resume. Claimed messages and
+same staged key so that the original claim can resume. After an hour from the
+claim, a set with no received pictures releases missing pictures for later
+selection and files the pictures Pegasus holds, including when its submission
+group is empty. Once a picture has been received, the set is never shortened. Claimed messages and
 their pending staged files are held back from retention purge until settled. A
 claim skipped after a member's staged or processed receipt was recorded keeps
 that member's token and message until the receipt can be linked; skipped
@@ -397,6 +400,34 @@ are kept and never filed by themselves: a member of staff files one, or the
 Automation does as a follow-on of its link
 ([Work from a message](#work-from-a-message)). A video's or voice note's file
 is never taken: its message is kept without it.
+
+**Send to Vehicle images.** For the pictures of a chat that no automatic route
+brought in (the chat's files are not wanted, Automatic image intake is off, or
+a link was ended), casework staff select them on `/WhatsApp` and use the bulk
+bar's **Send to Vehicle images**. It works whether or not the chat's files are
+wanted. The selected received JPEG and PNG pictures, up to 100 messages at a
+click, are claimed in time order as one set, the same durable claim a settled
+burst has with no declared Case, and the Worker's minute step files it as channel
+*WhatsApp* with the chat's Image Source. It follows staff-upload identification
+([image-intake](image-intake.md#whatsapp-bursts)): a Case linked in the chat
+cannot confirm an unsure plate. One registration read from
+the pictures makes a Vehicle images record, none or conflicting readings make
+one Unidentified item whose registration staff set as they do for any upload.
+The set is not cut by a number of pictures: "a set is anything. defining it
+with a number is going to cause issues?" (operator, 15 December 2026). Only
+the files' sizes can cut it, where together they would pass what one
+submission may hold, and the notice then says how many sets. A picture whose file Pegasus does not yet hold is asked of
+the reader by its hash, as a claimed burst's missing file is, when the office PC
+has it cached; one the office PC does not hold is left unchanged. Left
+unchanged, with the notice's **Left unchanged:** clause: a message sent by
+Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
+already in Vehicle images (its message holds a burst key or an Image Intake
+receipt, so a second click or a retry never files a picture twice), one that
+stands linked to a Case (**File to Case** is its route) and a file not on the
+office PC. A link that was ended does not block a picture. An eligible picture
+marked **No Case needed** or **Pre-Pegasus** is sent and keeps its mark. Each
+message sent has one history entry naming the member of staff who sent it and when, as a mark has;
+the Intake log's reason is the burst's own, so it does not name them.
 
 ## Reading
 
@@ -735,8 +766,8 @@ from the contact of the chats its messages stand linked from.
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
   **Select** toggle revealing the bulk bar (**Link to Case**, **File to
-  Case**, **No Case needed**, **Pre-Pegasus**, and **Clear**, available to
-  all casework staff), and an Administrator-only
+  Case**, **No Case needed**, **Pre-Pegasus**, **Send to Vehicle images**
+  and **Clear**, available to all casework staff), and an Administrator-only
   **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
   **Add contact link** / **Link to contact**), suggested-contact decisions
   (**Confirm** omitted where that role is already linked, **Dismiss**), and

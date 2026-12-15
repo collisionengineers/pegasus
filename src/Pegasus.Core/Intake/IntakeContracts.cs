@@ -54,7 +54,8 @@ public static class IntakeEnvelopeLimits
     /// member reproducing that job manually is not capped below it.
     ///
     /// The manual Upload and Case creation surfaces accept up to 75 files.
-    /// The independent Principal API and WhatsApp burst counts remain 20.
+    /// The Principal API's count remains 20, and an automatic WhatsApp
+    /// burst is cut at 20 before it is claimed.
     /// The file count and byte budget are independent facts rather than two
     /// halves of one multiplication.
     /// </summary>
@@ -63,7 +64,10 @@ public static class IntakeEnvelopeLimits
     /// <summary>The Principal API's maximum files in one submission.</summary>
     public const int MaximumPrincipalApiFileCount = 20;
 
-    /// <summary>The WhatsApp burst's maximum images in one submission.</summary>
+    /// <summary>
+    /// The most images an automatic WhatsApp burst holds. A set staff chose
+    /// on the WhatsApp page is not cut by count.
+    /// </summary>
     public const int MaximumWhatsAppBurstFileCount = 20;
 
     /// <summary>
@@ -442,7 +446,11 @@ public sealed record StreamedIntakeSource(
     DateTimeOffset ReceivedAtUtc, string Actor, IntakeSourceIdentity SourceIdentity,
     Guid? DeclaredCaseId = null,
     DocumentSemanticRole? DeclaredDocumentType = null,
-    string? ContentSha256 = null);
+    string? ContentSha256 = null)
+{
+    public Guid? ExpectedSubmissionGroupId { get; init; }
+    public string? ExpectedSubmissionToken { get; init; }
+}
 
 /// <summary>One uploaded source whose immutable bytes can be reopened without materialising them in Web memory.</summary>
 

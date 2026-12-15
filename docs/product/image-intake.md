@@ -332,7 +332,7 @@ filed by the Worker's minute step as one submission per burst, channel
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves
   the pictures on the Case.
-- Pegasus identifies a burst without a declared Case from its photographs.
+- Pegasus identifies an automatic burst without a declared Case from its photographs.
   A read at or above 0.80 counts as usual. For a lower read of a photograph's
   largest plate, Pegasus checks the confirmed registrations of unarchived
   Cases with a standing message link in that chat at identification. As
@@ -352,6 +352,12 @@ filed by the Worker's minute step as one submission per burst, channel
   and follows the separate linking rules above. Nothing creates a Case,
   and a one-image burst routes as a group. Its reason is "WhatsApp image:
   identified from its photographs; no instruction was read."
+- Staff can send selected chat pictures to Vehicle images
+  ([whatsapp](whatsapp.md#files-into-image-intake)) as one set, whether or not
+  the chat's files are wanted. The set uses staff-upload identification: an
+  unsure plate is not confirmed by a Case linked in the chat. The set is not
+  cut at the automatic burst's 20, and its Intake log keeps the burst's reason.
+  A message already claimed or filed is never claimed again.
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.
@@ -360,8 +366,11 @@ filed by the Worker's minute step as one submission per burst, channel
   the same transaction), so retries after a crash or overlapping passes replay
   the original burst rather than allocating a message twice; a pending claim
   whose staged file is temporarily missing waits without blocking other bursts
-  or overwriting tokens of already-published receipts, and claimed messages and
-  pending staged files are held back from retention purge. Once the receipt
+  or overwriting tokens of already-published receipts. After an hour from the
+  claim, a set with no received pictures releases missing pictures and files the
+  held pictures, including when its submission group is empty. A set with a
+  received picture is never shortened. Claimed messages and pending staged
+  files are held back from retention purge. Once the receipt
   exists, the message keeps it (`IntakeReceiptId`) so it is not filed twice and
   is not purged while the item exists.
 

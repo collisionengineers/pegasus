@@ -33,7 +33,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         // pairing has a Principal, workflow stage or report-sent restriction.
         var linkedCases = (
             from claim in context.Set<WhatsAppBurstClaimEntity>()
-            where claim.SubmissionToken == submissionToken && claim.DeclaredCaseId == null
+            where claim.SubmissionToken == submissionToken && claim.DeclaredCaseId == null && !claim.StaffChosen
             join message in context.Set<RetainedWhatsAppMessageEntity>() on claim.ChatId equals message.ChatId
             join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
             where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= identifiedAtUtc

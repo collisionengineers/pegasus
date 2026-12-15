@@ -776,7 +776,6 @@ internal sealed class EfWhatsAppStore(
         var candidates = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
         var position = startingPosition;
         var visitedClaims = new HashSet<Guid>();
-        var claimsWithMissingMember = new HashSet<Guid>();
         var probes = 0;
         var stopped = requestCapacity <= 0;
 
@@ -785,10 +784,6 @@ internal sealed class EfWhatsAppStore(
             int? afterOrdinal,
             int? throughOrdinal)
         {
-            if (claimsWithMissingMember.Contains(firstMessageId))
-            {
-                return false;
-            }
             if (!visitedClaims.Contains(firstMessageId))
             {
                 if (visitedClaims.Count == RecoveryClaimGroupBudget)
@@ -920,20 +915,21 @@ internal sealed class EfWhatsAppStore(
                     continue;
                 }
 
-                claimsWithMissingMember.Add(firstMessageId);
-
+                // Every missing member of a claim is asked for in one answer,
+                // so its set can go whole within the hour it waits; a healthy
+                // sibling is never asked for. A full answer resumes after
+                // this member.
                 if (FileHashOf(item.StagedBlobKey) is { } frozenHash
                     && alreadySelected.Add((item.ProviderMessageId, frozenHash)))
                 {
                     candidates.Add((item.MessageId, item.ProviderMessageId, frozenHash, item.TimestampUtc));
                 }
 
-                // The Worker always stops at this first missing member. Once
-                // advertised, advance to the next claim rather than asking for
-                // healthy siblings from this group.
-                position = new(item.FirstMessageId, item.Ordinal, AtEndOfGroup: true);
-                stopped = candidates.Count == requestCapacity;
-                return stopped;
+                if (candidates.Count >= requestCapacity)
+                {
+                    stopped = true;
+                    return true;
+                }
             }
 
             if (page.Count > toProbe)

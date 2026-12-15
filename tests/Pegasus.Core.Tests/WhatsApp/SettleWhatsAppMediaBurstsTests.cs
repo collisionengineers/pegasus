@@ -259,7 +259,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
             [
                 new(b.MessageId, 0, WhatsAppBurstIntake.MemberToken(b.MessageId, 0), b.TimestampUtc, b.StagedBlobKey, b.MimeType, b.FileName),
                 new(c.MessageId, 1, WhatsAppBurstIntake.MemberToken(b.MessageId, 1), c.TimestampUtc, c.StagedBlobKey, c.MimeType, c.FileName)
-            ]);
+            ], At);
         var staging = new FakeStaging(Bytes) { Missing = { c.StagedBlobKey } };
         var store = new FakeStore(Burst(unrelated.MessageId, [unrelated])) { PendingClaims = [pendingClaim] };
         var group = new FakeGroupSubmission();
@@ -272,6 +272,46 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Empty(store.Abandoned);
         Assert.Equal([unrelated.MessageId], store.Completed);
         Assert.Equal(WhatsAppBurstIntake.GroupToken(unrelated.MessageId), Assert.Single(group.Requests).SubmissionToken);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OneHourReleaseFilesHeldMembersOrEndsTheClaim(bool allMissing, bool unreadable)
+    {
+        var missing = Image(1, At);
+        var kept = Image(2, At.AddSeconds(1));
+        var claim = new WhatsAppBurstClaim(
+            missing.MessageId, ChatId, WhatsAppBurstIntake.GroupToken(missing.MessageId), null, At,
+            [new(missing.MessageId, 0, WhatsAppBurstIntake.MemberToken(missing.MessageId, 0), At, missing.StagedBlobKey, missing.MimeType, missing.FileName),
+             new(kept.MessageId, 1, WhatsAppBurstIntake.MemberToken(missing.MessageId, 1), kept.TimestampUtc, kept.StagedBlobKey, kept.MimeType, kept.FileName)], At);
+        var store = new FakeStore { PendingClaims = [claim] };
+        var staging = new FakeStaging(Bytes) { Missing = { missing.StagedBlobKey } };
+        if (allMissing) staging.Missing.Add(kept.StagedBlobKey);
+        if (unreadable) staging.Oversized.Add(kept.StagedBlobKey);
+        var group = new FakeGroupSubmission();
+
+        await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddHours(1)))
+            .ExecuteAsync(1, CancellationToken.None);
+
+        if (allMissing)
+        {
+            Assert.Empty(store.PendingClaims);
+            Assert.Empty(group.Requests);
+        }
+        else if (unreadable)
+        {
+            Assert.Equal(kept.MessageId, Assert.Single(store.Abandoned));
+            Assert.Empty(group.Requests);
+        }
+        else
+        {
+            var request = Assert.Single(group.Requests);
+            Assert.Equal(WhatsAppBurstIntake.GroupToken(kept.MessageId), request.SubmissionToken);
+            Assert.Single(request.Files);
+            Assert.Equal(kept.MessageId, Assert.Single(store.Completed));
+        }
     }
 
     [Fact]
@@ -445,13 +485,13 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.FromResult<WhatsAppBurstClaim?>(claim);
         }
 
-        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Completed.Add(firstMessageId);
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             if (!CommittedClaims.Contains(firstMessageId))
             {
@@ -476,7 +516,33 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.CompletedTask;
         }
 
-        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+            WhatsAppBurstClaim claim, IReadOnlyCollection<Guid> unheldMessageIds,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            var kept = claim.Members.Where(member => !unheldMessageIds.Contains(member.MessageId)).ToList();
+            PendingClaims.Remove(claim);
+            if (kept.Count == 0)
+            {
+                return Task.FromResult(new WhatsAppBurstClaimRelease(true, null));
+            }
+
+            var first = kept[0];
+            var remaining = claim with
+            {
+                FirstMessageId = first.MessageId,
+                SubmissionToken = WhatsAppBurstIntake.GroupToken(first.MessageId),
+                Members = [.. kept.Select((member, ordinal) => member with
+                {
+                    Ordinal = ordinal,
+                    MemberToken = WhatsAppBurstIntake.MemberToken(first.MessageId, ordinal)
+                })]
+            };
+            PendingClaims.Add(remaining);
+            return Task.FromResult(new WhatsAppBurstClaimRelease(true, remaining));
+        }
+
+        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Abandoned.Add(firstMessageId);
             var claim = PendingClaims.FirstOrDefault(item => item.FirstMessageId == firstMessageId);

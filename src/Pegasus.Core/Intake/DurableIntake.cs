@@ -44,7 +44,11 @@ public sealed record IntakeStagedReceipt(
     string StorageKey,
     DateTimeOffset StagedAtUtc,
     Guid? DeclaredCaseId = null,
-    DocumentSemanticRole? DeclaredDocumentType = null);
+    DocumentSemanticRole? DeclaredDocumentType = null)
+{
+    public Guid? ExpectedSubmissionGroupId { get; init; }
+    public string? ExpectedSubmissionToken { get; init; }
+}
 
 public sealed record IntakeWorkItem(
     Guid Id,
@@ -568,6 +572,18 @@ public sealed class ReceiveIntake(
             cancellationToken);
         if (existing is not null)
         {
+            if (source.ExpectedSubmissionGroupId is not null)
+            {
+                var fenced = existing with
+                {
+                    SourceHash = hash,
+                    ExpectedSubmissionGroupId = source.ExpectedSubmissionGroupId,
+                    ExpectedSubmissionToken = source.ExpectedSubmissionToken
+                };
+                var result = await workStore.ReceiveAsync(fenced, operationKey, cancellationToken);
+                RequireSameDeclaredDestination(existing, source.DeclaredCaseId, source.DeclaredDocumentType);
+                return result;
+            }
             if (!string.Equals(existing.SourceHash, hash, StringComparison.Ordinal))
             {
                 throw new IntakeSourceIdentityConflictException(existing.SourceHash, hash);
@@ -608,7 +624,11 @@ public sealed class ReceiveIntake(
             staged.StorageKey,
             now,
             source.DeclaredCaseId,
-            source.DeclaredDocumentType);
+            source.DeclaredDocumentType)
+        {
+            ExpectedSubmissionGroupId = source.ExpectedSubmissionGroupId,
+            ExpectedSubmissionToken = source.ExpectedSubmissionToken
+        };
         return await workStore.ReceiveAsync(receipt, operationKey, cancellationToken);
     }
 

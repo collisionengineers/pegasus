@@ -40,6 +40,9 @@ public static partial class OperatorLabels
         public const string SelectMessagesShortHint = "Select messages";
         public const string NoCaseNeeded = "No Case needed";
         public const string PrePegasus = "Pre-Pegasus";
+
+        /// <summary>The bulk bar action that sends selected pictures to Vehicle images.</summary>
+        public const string SendToImageIntake = "Send to Vehicle images";
         public const string Retry = "Retry";
         public const string Query = "Query";
         public const string SystemNotice = "System notice";
@@ -327,6 +330,53 @@ public static partial class OperatorLabels
             }
 
             return (ActionNotApplied, true);
+        }
+
+        /// <summary>
+        /// The notice after Send to Vehicle images, including any unchanged pictures.
+        /// </summary>
+        public static (string Text, bool IsWarning) SendToImageIntakeNotice(IReadOnlyList<WhatsAppSentMessage> outcomes)
+        {
+            ArgumentNullException.ThrowIfNull(outcomes);
+            var sent = outcomes.Count(item => item.Outcome == WhatsAppSendOutcome.Sent);
+            var sets = outcomes.Where(item => item.Set is not null).Select(item => item.Set).Distinct().Count();
+            var skips = new List<string>(7);
+            void Skip(WhatsAppSendOutcome outcome, string one, string many)
+            {
+                var count = outcomes.Count(item => item.Outcome == outcome);
+                if (count > 0)
+                {
+                    skips.Add(count == 1 ? one : string.Create(CultureInfo.InvariantCulture, $"{count} {many}"));
+                }
+            }
+
+            Skip(WhatsAppSendOutcome.FromCollisionEngineers, "1 sent by Collision Engineers", "sent by Collision Engineers");
+            Skip(WhatsAppSendOutcome.NotAPicture, "1 not a JPEG or PNG picture", "not JPEG or PNG pictures");
+            Skip(WhatsAppSendOutcome.Revoked, "1 message deleted", "messages deleted");
+            Skip(WhatsAppSendOutcome.AlreadyInImageIntake, "1 already in Vehicle images", "already in Vehicle images");
+            Skip(WhatsAppSendOutcome.StandsLinked, "1 stands linked to a Case", "stand linked to a Case");
+            Skip(WhatsAppSendOutcome.FileNotAvailable, "1 file not on office PC", "files not on office PC");
+            if (outcomes.Any(item => item.Outcome == WhatsAppSendOutcome.NotFound))
+            {
+                return (CaseLinkErrorText(WhatsAppCaseLinkError.MessageNotFound), true);
+            }
+
+            if (sent == 0)
+            {
+                return skips.Count == 0
+                    ? (ActionNotApplied, true)
+                    : ($"Nothing sent to Vehicle images: {string.Join(", ", skips)}.", true);
+            }
+
+            var pictures = sent == 1
+                ? "1 picture"
+                : string.Create(CultureInfo.InvariantCulture, $"{sent} pictures");
+            var head = sets > 1
+                ? string.Create(CultureInfo.InvariantCulture, $"Sent {pictures} to Vehicle images as {sets} sets.")
+                : $"Sent {pictures} to Vehicle images.";
+            return skips.Count == 0
+                ? (head, false)
+                : ($"{head} Left unchanged: {string.Join(", ", skips)}.", true);
         }
 
         public static (string Text, bool IsWarning) FileToCaseOutcomeNotice(

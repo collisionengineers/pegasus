@@ -521,19 +521,23 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             throw new InvalidOperationException();
 
         public Task CompleteClaimAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task<bool> TryCompleteCommittedClaimAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             Task.FromResult(false);
 
         public Task DeferPendingClaimAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
+        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaimRelease> ReleaseUnheldMembersAsync(
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, IReadOnlyCollection<Guid> unheldMessageIds,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new InvalidOperationException();
+
         public Task AbandonClaimAsSkippedAsync(
-            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Guid firstMessageId, DateTimeOffset nowUtc, Pegasus.Core.WhatsApp.WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task MarkSubmittedAsync(
@@ -1221,7 +1225,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default) =>
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default) =>
             throw UnexpectedCall();
 
         public Task<IntakeSubmissionGroupMember> AddMemberAsync(

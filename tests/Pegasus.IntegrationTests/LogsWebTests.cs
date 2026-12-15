@@ -41,6 +41,14 @@ public sealed class LogsWebTests
         Assert.Equal(expected, OperatorLabels.ActionLogAction(code));
 
     [Fact]
+    public void WhatsAppSendActionUsesVehicleImagesInTheActionLog()
+    {
+        var label = OperatorLabels.ActionLogAction("whatsapp_message_sent_to_vehicle_images");
+        Assert.Contains("vehicle images", label, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("intake", label, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ATimeoutShowsTheExistingUnavailableNoticeAndKeepsTheFilters()
     {
         var logs = new ActionLogTestLogger();
