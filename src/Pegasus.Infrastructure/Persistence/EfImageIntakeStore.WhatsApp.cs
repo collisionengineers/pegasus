@@ -48,6 +48,14 @@ public sealed partial class EfImageIntakeStore
                 && submission.DiscardedAtUtc == null
                 && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
                     && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId))
+                // A set the sender named a registration for goes to a Case that
+                // carries it, unless staff or Automation linked every picture there.
+                && (claim.TypedRegistration == null
+                    || db.CaseMatchIndex.Any(index => index.CaseId == destination.CaseId
+                        && index.NormalizedVrm == claim.TypedRegistration)
+                    || !members.Any(member => member.FirstMessageId == claim.FirstMessageId
+                        && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId
+                            && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
                 && !links.Any(other => other.MessageId == destination.MessageId && other.CaseId != destination.CaseId
                     && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
                         && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == other.CaseId)))
@@ -156,11 +164,12 @@ public sealed partial class EfImageIntakeStore
         }
 
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
-        var links = (await WhatsAppDestinationLinks.Query(db)
-            .Where(row => ids.Contains(row.MessageId))
-            .Select(row => new { row.MessageId, row.CaseId }).ToArrayAsync(cancellationToken))
-            .ToLookup(row => row.MessageId, row => row.CaseId);
-        if (WhatsAppBurstIntake.DeclaredCase([.. ids.Select(id => links[id].ToArray())]) != authority.Case.Id)
+        var typed = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+            .Where(claim => claim.FirstMessageId == burst.FirstMessageId)
+            .Select(claim => claim.TypedRegistration).SingleAsync(cancellationToken);
+        var facts = await WhatsAppDestinationLinks.ReadAsync(db, ids, cancellationToken);
+        if (WhatsAppVehicleGrouping.DestinationOf(typed, ids, facts.Linked, facts.Staff, facts.Registrations)
+                .DeclaredCaseId != authority.Case.Id)
         {
             throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");
         }

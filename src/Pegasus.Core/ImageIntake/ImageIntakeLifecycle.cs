@@ -67,6 +67,19 @@ public sealed class CorrectImageIntakeRegistration(
 
 public static class ImageIntakeLifecycleRules
 {
+    /// <summary>
+    /// A photo link's group, or a WhatsApp set, carries the registration its
+    /// sender typed, which stands in for plate recognition in the group's
+    /// routing (operator, 9 November 2026 for photo links, 15 December 2026
+    /// for WhatsApp): every image member reads as that registration.
+    /// </summary>
+    public static bool UsesDeclaredRegistration(IntakeSubmissionGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        return group.Channel is IntakeSourceChannel.PhotoCapture or IntakeSourceChannel.WhatsApp
+            && group.DeclaredRegistration is not null;
+    }
+
     /// <summary>Staff can supply a missing registration at merge. A photo link's typed registration only routes it.</summary>
     public static bool SuppliesRegistration(bool staffDecision, IntakeSourceChannel channel) =>
         staffDecision && channel != IntakeSourceChannel.PhotoCapture;

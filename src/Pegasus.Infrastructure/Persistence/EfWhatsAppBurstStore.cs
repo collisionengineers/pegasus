@@ -94,7 +94,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                             member.FileName))
                 ],
                 claim.ClaimedAtUtc,
-                claim.LastAttemptedAtUtc))
+                claim.LastAttemptedAtUtc,
+                claim.TypedRegistration))
         ];
     }
 
@@ -145,21 +146,21 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var readEnd = candidates.Count == CandidateLimit
             ? candidates[^1].TimestampUtc - WhatsAppBurstIntake.Gap
             : DateTimeOffset.MaxValue;
-        var settled = new List<List<Candidate>>();
-        foreach (var burst in Split(candidates))
+        var settled = new List<(List<Candidate> Burst, string? Typed)>();
+        foreach (var (burst, typed) in await SplitAsync(context, candidates, cancellationToken))
         {
             var last = burst[^1].TimestampUtc;
             var quiet = last + WhatsAppBurstIntake.Quiet <= nowUtc;
             var waiting = burst.Any(item => item.StagedBlobKey is null);
             if (quiet && !waiting && last < readEnd)
             {
-                settled.Add(burst);
+                settled.Add((burst, typed));
             }
         }
 
         var chosen = settled
-            .OrderBy(burst => burst[0].TimestampUtc)
-            .ThenBy(burst => burst[0].MessageId)
+            .OrderBy(item => item.Burst[0].TimestampUtc)
+            .ThenBy(item => item.Burst[0].MessageId)
             .Take(maximumBursts)
             .ToList();
         if (chosen.Count == 0)
@@ -167,27 +168,30 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             return [];
         }
 
-        var ids = chosen.SelectMany(burst => burst.Select(item => item.MessageId)).ToList();
-        var links = (await WhatsAppDestinationLinks.Query(context)
-                .AsNoTracking()
-                .Where(link => ids.Contains(link.MessageId))
-                .Select(link => new { link.MessageId, link.CaseId })
-                .ToListAsync(cancellationToken))
-            .ToLookup(link => link.MessageId, link => link.CaseId);
+        var facts = await WhatsAppDestinationLinks.ReadAsync(
+            context, [.. chosen.SelectMany(item => item.Burst.Select(image => image.MessageId))], cancellationToken);
+        IReadOnlyList<Guid> noCases = [];
         return
         [
-            .. chosen.Select(burst => new WhatsAppBurst(
-                burst[0].MessageId,
-                burst[0].ChatId,
-                [.. burst.Select(item => new WhatsAppBurstImage(
-                    item.MessageId,
-                    item.TimestampUtc,
-                    item.StagedBlobKey!,
-                    item.MimeType,
-                    FileNameOf(item)))],
-                burst.ToDictionary(
-                    item => item.MessageId,
-                    item => (IReadOnlyList<Guid>)[.. links[item.MessageId].Distinct()])))
+            .. chosen.Select(item => new WhatsAppBurst(
+                item.Burst[0].MessageId,
+                item.Burst[0].ChatId,
+                [.. item.Burst.Select(image => new WhatsAppBurstImage(
+                    image.MessageId,
+                    image.TimestampUtc,
+                    image.StagedBlobKey!,
+                    image.MimeType,
+                    FileNameOf(image)))],
+                item.Burst.ToDictionary(
+                    image => image.MessageId,
+                    image => facts.Linked.GetValueOrDefault(image.MessageId) ?? noCases))
+            {
+                TypedRegistration = item.Typed,
+                StaffLinkedCaseIds = item.Burst.ToDictionary(
+                    image => image.MessageId,
+                    image => facts.Staff.GetValueOrDefault(image.MessageId) ?? noCases),
+                CaseRegistrations = facts.Registrations
+            })
         ];
     }
 
@@ -227,6 +231,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 ChatId = claim.ChatId,
                 SubmissionToken = claim.SubmissionToken,
                 DeclaredCaseId = claim.DeclaredCaseId,
+                TypedRegistration = claim.TypedRegistration,
                 FirstTimestampUtc = claim.FirstTimestampUtc,
                 State = WhatsAppBurstClaimStates.Pending,
                 ClaimedAtUtc = nowUtc
@@ -271,6 +276,24 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 {
                     return null;
                 }
+            }
+
+            // The messages are locked now, and a link is written under its
+            // message's lock. Staff or Automation may have linked every picture
+            // to a Case, or ended that link, since the set was listed: its
+            // destination is then not the one the claim would freeze. Leave
+            // without committing, and the next pass reads the links afresh.
+            var facts = await WhatsAppDestinationLinks.ReadAsync(context, memberIds, cancellationToken);
+            var destination = WhatsAppVehicleGrouping.DestinationOf(
+                claim.TypedInput ?? claim.TypedRegistration,
+                memberIds,
+                facts.Linked,
+                facts.Staff,
+                facts.Registrations);
+            if (destination.DeclaredCaseId != claim.DeclaredCaseId
+                || !string.Equals(destination.TypedRegistration, claim.TypedRegistration, StringComparison.Ordinal))
+            {
+                return null;
             }
 
             await transaction.CommitAsync(cancellationToken);
@@ -618,7 +641,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var stored = await context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
             .Where(item => item.FirstMessageId == firstMessageId)
-            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.ClaimedAtUtc })
+            .Select(item => new { item.ChatId, item.SubmissionToken, item.DeclaredCaseId, item.StaffChosen, item.TypedRegistration, item.ClaimedAtUtc })
             .SingleAsync(cancellationToken);
         var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
             .AsNoTracking()
@@ -742,13 +765,15 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     member.FileName))
             ],
             stored.ClaimedAtUtc,
-            nowUtc);
+            nowUtc,
+            stored.TypedRegistration);
         context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
         {
             FirstMessageId = remaining.FirstMessageId,
             ChatId = remaining.ChatId,
             SubmissionToken = remaining.SubmissionToken,
             DeclaredCaseId = remaining.DeclaredCaseId,
+            TypedRegistration = remaining.TypedRegistration,
             StaffChosen = stored.StaffChosen,
             FirstTimestampUtc = remaining.FirstTimestampUtc,
             State = WhatsAppBurstClaimStates.Pending,
@@ -891,38 +916,44 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     }
 
     /// <summary>
-    /// Unsubmitted images in time order, cut into bursts: one sender's images
-    /// in one chat with no gap longer than <see cref="WhatsAppBurstIntake.Gap"/>,
-    /// or of one album, at most
-    /// <see cref="IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount"/> to a burst. A
-    /// group's image with no author starts its own burst: anyone may have sent it.
+    /// Unsubmitted images in time order, cut into sets by
+    /// <see cref="WhatsAppVehicleGrouping"/>: the registration each sender
+    /// typed nearest to a picture groups it, and pictures with none typed keep
+    /// the old rule, one sender's images in one chat with no gap longer than
+    /// <see cref="WhatsAppBurstIntake.Gap"/> or of one album, at most
+    /// <see cref="IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount"/> to a set.
+    /// A group's image with no author starts its own set: anyone may have sent it.
     /// </summary>
-    private static List<List<Candidate>> Split(List<Candidate> images)
+    private static async Task<List<(List<Candidate> Burst, string? Typed)>> SplitAsync(
+        PegasusDbContext context, List<Candidate> images, CancellationToken cancellationToken)
     {
-        var bursts = new List<List<Candidate>>();
-        var open = new Dictionary<(Guid ChatId, string Sender), List<Candidate>>();
-        foreach (var image in images)
+        if (images.Count == 0)
         {
-            var sender = image.IsGroup && image.AuthorJid is null
-                ? "message:" + image.MessageId.ToString("N")
-                : "author:" + image.AuthorJid;
-            var joins = open.TryGetValue((image.ChatId, sender), out var current)
-                && current.Count < IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount
-                && (image.TimestampUtc - current[^1].TimestampUtc <= WhatsAppBurstIntake.Gap
-                    || (image.AlbumKey is not null && image.AlbumKey == current[^1].AlbumKey));
-            if (joins)
-            {
-                current!.Add(image);
-            }
-            else
-            {
-                var started = new List<Candidate> { image };
-                open[(image.ChatId, sender)] = started;
-                bursts.Add(started);
-            }
+            return [];
         }
 
-        return bursts;
+        var typedMessages = await EfWhatsAppTypedRegistrations.ReadAsync(
+            context,
+            [.. images.Select(image => image.ChatId).Distinct()],
+            images.Min(image => image.TimestampUtc),
+            images.Max(image => image.TimestampUtc),
+            cancellationToken);
+        var byId = images.ToDictionary(image => image.MessageId);
+        var sets = WhatsAppVehicleGrouping.Split(
+            [.. images.Select(image => new WhatsAppGroupingPicture(
+                image.MessageId,
+                image.ChatId,
+                EfWhatsAppTypedRegistrations.SenderKey(image.IsGroup, image.AuthorJid, image.MessageId),
+                image.AlbumKey,
+                image.TimestampUtc))],
+            typedMessages,
+            IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount);
+        return
+        [
+            .. sets.Select(set => (
+                Burst: set.Pictures.Select(picture => byId[picture.MessageId]).ToList(),
+                Typed: set.TypedRegistration))
+        ];
     }
 
     private static string FileNameOf(Candidate item) =>

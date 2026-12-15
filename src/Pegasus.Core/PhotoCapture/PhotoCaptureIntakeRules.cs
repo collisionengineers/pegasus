@@ -173,15 +173,4 @@ public static class PhotoCaptureIntakeRules
         ArgumentNullException.ThrowIfNull(receipt);
         return receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture;
     }
-
-    /// <summary>
-    /// A capture's group carries the registration its sender typed, which
-    /// stands in for plate recognition in the group's routing (operator,
-    /// 9 November 2026): every image member reads as that registration.
-    /// </summary>
-    public static bool UsesDeclaredRegistration(IntakeSubmissionGroup group)
-    {
-        ArgumentNullException.ThrowIfNull(group);
-        return group.Channel == IntakeSourceChannel.PhotoCapture && group.DeclaredRegistration is not null;
-    }
 }

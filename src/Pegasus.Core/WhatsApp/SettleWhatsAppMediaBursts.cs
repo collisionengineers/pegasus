@@ -19,7 +19,25 @@ public sealed record WhatsAppBurst(
     Guid FirstMessageId,
     Guid ChatId,
     IReadOnlyList<WhatsAppBurstImage> Images,
-    IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> LinkedCaseIds);
+    IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> LinkedCaseIds)
+{
+    /// <summary>
+    /// The registration the sender typed for these images (null when none was
+    /// typed or two were typed equally near), which identifies the set in place
+    /// of reading its plates.
+    /// </summary>
+    public string? TypedRegistration { get; init; }
+
+    /// <summary>
+    /// For each image, those of its eligible Cases linked by staff or
+    /// Automation. Null when the store does not tell staff's links from the
+    /// system's, so every link counts alike.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>? StaffLinkedCaseIds { get; init; }
+
+    /// <summary>The registration each linked Case carries now; absent when it carries none.</summary>
+    public IReadOnlyDictionary<Guid, string?>? CaseRegistrations { get; init; }
+}
 
 /// <summary>A message and the receipt token its image was submitted under.</summary>
 public sealed record WhatsAppBurstMember(Guid MessageId, string MemberToken);
@@ -51,7 +69,17 @@ public sealed record WhatsAppBurstClaim(
     DateTimeOffset FirstTimestampUtc,
     IReadOnlyList<WhatsAppBurstClaimMember> Members,
     DateTimeOffset ClaimedAtUtc = default,
-    DateTimeOffset? LastAttemptedAtUtc = null);
+    DateTimeOffset? LastAttemptedAtUtc = null,
+    string? TypedRegistration = null)
+{
+    /// <summary>
+    /// The registration the sender typed for the set as listed, whatever the
+    /// claim ended up declaring (a Case that carries it files the set without
+    /// the registration being kept). Never stored: the claim's own recheck uses
+    /// it to work out the destination again from the links it finds under lock.
+    /// </summary>
+    public string? TypedInput { get; init; }
+}
 
 /// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
 public sealed record WhatsAppBurstClaimPosition(
@@ -464,14 +492,23 @@ public sealed class SettleWhatsAppMediaBursts(
                 file.Image.MimeType,
                 file.Image.FileName))
             .ToList();
+        var destination = WhatsAppVehicleGrouping.DestinationOf(
+            burst.TypedRegistration,
+            [.. files.Select(file => file.Image.MessageId)],
+            burst.LinkedCaseIds,
+            burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+            burst.CaseRegistrations);
         var claim = new WhatsAppBurstClaim(
             first,
             burst.ChatId,
             WhatsAppBurstIntake.GroupToken(first),
-            WhatsAppBurstIntake.DeclaredCase(
-                [.. files.Select(file => burst.LinkedCaseIds.GetValueOrDefault(file.Image.MessageId) ?? [])]),
+            destination.DeclaredCaseId,
             files[0].Image.TimestampUtc,
-            members);
+            members)
+        {
+            TypedRegistration = destination.TypedRegistration,
+            TypedInput = burst.TypedRegistration
+        };
 
         // Freeze membership durably before any externally visible intake call.
         // If another pass claimed any member concurrently, abandon this pass
