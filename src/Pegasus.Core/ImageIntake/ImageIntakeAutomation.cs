@@ -531,6 +531,30 @@ public sealed class ImageIntakeAutomation(
             recognitions,
             imageReceipts.Length,
             linkedRegistrations);
+        if (group.Channel == IntakeSourceChannel.WhatsApp
+            && !declared
+            && !receipt.HasDeclaredDestination
+            && routing.Decision is (ImageIntakeGroupRoutingDecision.HandOffToImageIntake
+                or ImageIntakeGroupRoutingDecision.RouteToUnidentified)
+            && await sourceReads.ReadSplitRunAsync(group.SubmissionToken, cancellationToken) is { } splitRun)
+        {
+            if (splitRun.Unresolved)
+            {
+                // A plate read of the run this part was cut from failed, so
+                // its vehicles were never told apart: every part goes to staff
+                // as the whole run would have, whatever its own pictures read.
+                routing = new(ImageIntakeGroupRoutingDecision.TechnicalFailure, null, "group_recognition_failure");
+            }
+            else if (routing.ReasonCode == "group_no_accepted_vrm" && splitRun.InheritedPlate is { } inheritedPlate)
+            {
+                routing = ImageIntakeGroupRoutingPolicy.Evaluate(
+                    recognitions,
+                    imageReceipts.Length,
+                    linkedRegistrations,
+                    inheritedPlate);
+            }
+        }
+
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {
@@ -665,7 +689,9 @@ public sealed class ImageIntakeAutomation(
                     routing.NormalizedRegistration!,
                     actor,
                     $"image-intake-register:group:{group.Id:N}",
-                    "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+                    group.Channel == IntakeSourceChannel.WhatsApp && group.DeclaredRegistration is not null
+                        ? Pegasus.Core.WhatsApp.WhatsAppBurstIntake.TypedRegistrationHistoryReason
+                        : "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
                     SubmissionGroupId: group.Id,
                     AllowManualDuplicateSettlement: group.Channel == IntakeSourceChannel.ManualUpload),
                 cancellationToken);

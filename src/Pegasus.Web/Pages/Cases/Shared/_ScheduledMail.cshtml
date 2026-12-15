@@ -19,6 +19,48 @@
             };
             <details>
                 <summary>@local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) · @status · @item.Mail.Subject</summary>
+                @if (item.State == ScheduledMailState.Unknown)
+                {
+                    <p>The send result is not yet known.</p>
+                    @if (item.CanCheckSent)
+                    {
+                        <form method="post" asp-page="/Cases/Details" asp-page-handler="CheckScheduledSent" asp-route-id="@item.CaseId">
+                            <input type="hidden" name="scheduleId" value="@item.Id" />
+                            <input type="hidden" name="version" value="@item.Version" />
+                            <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Working">Check Sent Items</button>
+                        </form>
+                    }
+                }
+                @if (item.ReasonCode is { } reason)
+                {
+                    var message = reason switch
+                    {
+                        ScheduledMailReasons.TimePassed => "The scheduled time has passed.",
+                        ScheduledMailReasons.Unreadable => "The scheduled email could not be read.",
+                        ScheduledMailReasons.NotSent => "The email was not sent.",
+                        ScheduledMailReasons.Refused => "The email was refused.",
+                        _ => null
+                    };
+                    @if (message is not null) { <p>@message</p> }
+                }
+                @foreach (var hold in item.HoldReasons)
+                {
+                    var message = hold switch
+                    {
+                        ScheduledMailReasons.Closed => "The Case is closed.",
+                        ScheduledMailReasons.Held => "The Case is on hold.",
+                        ScheduledMailReasons.Changed => "The Case has changed.",
+                        ScheduledMailReasons.Recipients => "The recipients' details have changed.",
+                        ScheduledMailReasons.Rules => "The Principal's report sending rules have changed.",
+                        ScheduledMailReasons.Report => "The report is no longer ready to send.",
+                        ScheduledMailReasons.Attachments => "One or more selected attachments changed or are no longer available.",
+                        ScheduledMailReasons.Staff => "The staff account is no longer available.",
+                        ScheduledMailReasons.Mailbox => "The mailbox has changed or is no longer available.",
+                        ScheduledMailReasons.Original => "The original message is no longer available.",
+                        _ => null
+                    };
+                    @if (message is not null) { <p>@message</p> }
+                }
                 @if (item.FromAddress is { } fromAddress)
                 {
                     <p>From @fromAddress</p>
@@ -39,8 +81,15 @@
                     <form method="post" asp-page="/Cases/Details" asp-page-handler="ScheduledMail" asp-route-id="@item.CaseId" class="cluster scheduled-mail-actions">
                         <input type="hidden" name="scheduleId" value="@item.Id" />
                         <input type="hidden" name="version" value="@item.Version" />
-                        <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" aria-labelledby="@rescheduleId" required />
-                        <button type="submit" id="@rescheduleId" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        @if (item.CanReschedule)
+                        {
+                            <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" aria-labelledby="@rescheduleId" required />
+                            <button type="submit" id="@rescheduleId" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        }
+                        else
+                        {
+                            <span>Cancel and compose again.</span>
+                        }
                         <button type="submit" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small btn--danger" name="change" value="cancel" formnovalidate>Cancel</button>
                     </form>
                 }

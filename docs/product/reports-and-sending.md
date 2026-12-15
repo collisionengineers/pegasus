@@ -36,14 +36,58 @@ names and sending rules.
   repeated autumn minute uses the later occurrence. The Worker dispatches
   during that minute in the original staff member's name. A missed minute
   requires review. Provider acceptance and Sent evidence can arrive later.
+  A missed minute is shown as **The scheduled time has passed.** A booking
+  that cannot be read is shown as **The scheduled email could not be read.**
+  A definite failure is shown as **The email was not sent.**
+  A definite provider refusal is shown as **The email was refused.**
 - **Files → Correspondence → Scheduled emails** lists the reviewed message,
   recipients, file names and time. Staff with casework rights can cancel
-  or reschedule before dispatch. To change content, cancel and compose again.
+  or reschedule before dispatch when the original booking can still be sent.
+  Otherwise **Cancel and compose again.** is shown beside **Cancel**. To change
+  content, cancel and compose again.
+- A Case with outstanding bookings has a **Scheduled emails** link and count
+  to Correspondence. The Work Centre's **Scheduled emails** tab shows all
+  outstanding bookings to casework staff, including the owner, due time,
+  status and reason; the list has search and paging and is independent of Mine.
+  A submitted send stays visible until matching Sent evidence arrives.
+- An unknown outcome offers **Check Sent Items**. Until the exact sent email
+  is found, it stays **Send outcome unknown** with **The send result is not yet
+  known.** and the report remains blocked. Where the recorded attempt proves
+  it stopped before sending, it becomes **Review required** with its reason.
+  Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
   checks the Case version, report readiness, mailbox and sender eligibility
   again. Changes hold the send for review. Rescheduling changes time alone.
   An uncertain provider outcome must never be sent again automatically.
+  If a scheduled attempt is interrupted, the recorded send stage determines
+  whether it needs review or its outcome is unknown. A send that may have
+  reached the provider is not retried; later matching Sent evidence resolves it.
+- A booking holds if the Case is closed, on hold or changed, the matched
+  suggested recipients or Principal's report sending rules changed, the report
+  is no longer ready, or a selected attachment changed or is unavailable.
+  All applicable reasons are shown; closed or on hold replaces the general
+  Case-changed reason. Addresses that did not match a suggestion stay as typed;
+  nothing is replaced automatically. Rejection replies and new rejection
+  messages are immediate only; a scheduling attempt or existing booking is
+  held with **The Case is closed.**
+  The other hold reasons are **The Case is on hold.**, **The Case has changed.**,
+  **The recipients' details have changed.**, **The Principal's report sending rules have changed.**,
+  **The report is no longer ready to send.**, and
+  **One or more selected attachments changed or are no longer available.**
+  A sender, mailbox or original-message hold says **The staff account is no longer available.**,
+  **The mailbox has changed or is no longer available.**,
+  or **The original message is no longer available.**
+- A second booking or immediate send of either exact generated report is
+  refused while that report has an outstanding booking. A fresh generation is
+  a different report. The refusals are **This report is already scheduled.
+  Cancel the scheduled email first.**, **This report is already being sent.**,
+  or **Send outcome unknown. Check Sent Items first.**, according to its state.
+  A booking is also refused while an immediate send of that report is underway
+  or accepted but not yet matched in Sent Items, with **This report is already
+  being sent.** An unreadable booking blocks report sends on that Case with
+  **The scheduled email could not be read. Check Scheduled emails first.**
+  Other Cases and ordinary correspondence are unaffected.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content
@@ -613,12 +657,15 @@ Progress survives a restart without a second send.
 | Failed | Refused; nothing was sent |
 | Unknown | Ambiguous answer (server error, 408, 429, time-out) |
 
-- Unknown stays Unknown until the Sent Items check finds it. Nothing
-  settles, lists or counts it, and it is never resent; its key replays it.
+- Unknown stays Unknown until the Sent Items check finds it. It is never
+  resent automatically; its key replays it. An outstanding scheduled send
+  remains visible in Scheduled emails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
-- An Unknown send blocks nothing: staff send again under a new key. A send
-  still under way does block. Send status lines show the newest send.
+- An immediate Unknown send does not block a new key. An Unknown scheduled
+  report booking blocks another booking or immediate send of that report
+  until resolved. A send still under way also blocks a booking of that report.
+  Send status lines show the newest send.
 
 ## Sent evidence
 
@@ -668,6 +715,10 @@ sets it).
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
+  For a scheduled send, Pegasus freezes the eligible correspondence and
+  forwarding originals when staff book it. Messages that arrive or are linked
+  after booking stay where they are; before moving a frozen item, Pegasus
+  checks that it is still eligible. Rescheduling does not change the selection.
 - A staff forward in instructions@ (or the test instance's mailbox) takes its
   original (named by its In-Reply-To, else its last References entry), found
   in the forwarding mailbox by Message-ID wherever filed, if a move may run in

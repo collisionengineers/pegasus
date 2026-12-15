@@ -520,8 +520,8 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Guid messageId, Pegasus.Core.WhatsApp.WhatsAppStoredPlateRead read, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
-        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaim?> ClaimAsync(
-            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>?> ClaimAllAsync(
+            IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim> claims, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
         public Task CompleteClaimAsync(

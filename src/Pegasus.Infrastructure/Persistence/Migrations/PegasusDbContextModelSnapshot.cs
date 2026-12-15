@@ -8357,11 +8357,26 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<DateTimeOffset?>("BookedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("BookingEvidenceJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid>("CaseId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("CheckNotBeforeUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("CheckRequestedUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset>("DueUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("HoldReasonsJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<Guid>("MailboxId")
                         .HasColumnType("uniqueidentifier");
@@ -8375,10 +8390,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TidyEligibilityJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<long>("Version")
                         .HasColumnType("bigint");
@@ -9780,8 +9802,20 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstTimestampUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("InheritedPlateRegistration")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("RunKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("RunUnresolved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("StaffChosen")
                         .ValueGeneratedOnAdd()

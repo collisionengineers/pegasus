@@ -285,7 +285,7 @@ Images from a chat whose files Pegasus wants ([whatsapp](whatsapp.md)) are
 filed by the Worker's minute step as one submission per burst, channel
 *WhatsApp*, never as single receipts.
 
-- A **burst** is one sender's pictures in a chat for one vehicle, at most 20.
+- A **burst** is one sender's pictures in a chat for one vehicle, however many.
   The vehicle is the registration the sender typed nearest to a picture: the
   nearest message from the same sender in the same chat, within 15 minutes
   before or after, that names exactly one registration (a picture's own
@@ -294,7 +294,10 @@ filed by the Worker's minute step as one submission per burst, channel
   typed registration are one burst however far apart they are; a picture
   with a different typed registration starts a new burst. Pictures with no
   typed registration are cut by the old rule: no gap over 75 seconds, or one
-  WhatsApp album. A group's image with no author is its own burst. It settles once its last image is 90 seconds old and every
+  WhatsApp album. A group's image with no author is its own burst. The pass
+  reads the list of unfiled pictures by pages of 600 until it ends, so a
+  burst is judged on all its pictures: no page edge cuts one and no limit on
+  the pages can stall one. It settles once its last image is 90 seconds old and every
   image's file has arrived; an unstaged file waits up to an hour from the
   message's time when a reader's PC has it cached, and never less than five
   minutes from when Pegasus retained it, before being left out of that burst
@@ -316,6 +319,11 @@ filed by the Worker's minute step as one submission per burst, channel
   on the burst's claim and becomes the submission group's declared
   registration, so the pictures register Vehicle images for that registration
   and no plate is read; a typed registration wins over a conflicting plate.
+  The record's History shows "Automatic registration of the whole submission
+  group from the registration typed in the chat." for such a set; a set
+  identified by its plates, and a photo link's set, keep "Automatic
+  registration of the whole submission group from a confident
+  vehicle-registration read on its retained image evidence."
   A link that staff or Automation made on every picture in the burst to one
   Case is never overridden: the burst goes to that Case. A system link to a
   Case whose registration is not the typed one does not choose the Case for
@@ -352,6 +360,26 @@ filed by the Worker's minute step as one submission per burst, channel
   is claimed whole and the group reports the failure. A run is read for at
   most 20 pictures a minute across all bursts; a burst with pictures still
   unread waits for the next minute. A burst staff chose by hand is never cut.
+  Only when every picture of a vehicle has been assigned to it is a set too
+  large for one submission (200 MB with its multipart overhead) cut, in
+  picture order, into as many submissions as it needs; the sizes come from the
+  staged files' properties, not from downloading them. A size cut is transport,
+  not grouping: a staff or Automation link decides a destination only when it
+  stands on every surviving picture of the run as it was grouped before the cut (the
+  vehicle's set where the plates cut it, the whole burst where not), so a link
+  on some pictures never files one part, and the late-link sweep files a
+  part of a cut run only when the links stand on every surviving picture of all
+  its parts, never by the links of its own pictures. Every part of a burst is
+  claimed in one step before any is filed, so a stop in between leaves each
+  part pending, and each is filed with the same typed registration or Case. A
+  part cut from an unlabelled vehicle's run keeps that vehicle's plate read
+  from the whole run, so a part whose own pictures show no readable plate
+  still files for the vehicle by its photographs ("identified from its
+  photographs"), never as typed text. When any picture of the run failed to
+  read or the reader was unavailable, the run is checked by staff as it is
+  when whole: every part of it becomes an Unidentified item (technical
+  processing failure), whichever side of the cut the failed read is on; no
+  part files by a plate and none takes a plate from the run.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.
@@ -400,7 +428,7 @@ filed by the Worker's minute step as one submission per burst, channel
   ([whatsapp](whatsapp.md#files-into-image-intake)) as one set, whether or not
   the chat's files are wanted. The set uses staff-upload identification: an
   unsure plate is not confirmed by a Case linked in the chat. The set is not
-  cut at the automatic burst's 20, and its Intake log keeps the burst's reason.
+  cut by count, and its Intake log keeps the burst's reason.
   A message already claimed or filed is never claimed again.
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
@@ -433,7 +461,7 @@ reference"; the record's page is `/VehicleImages/{id}`.
 | Staff-closed | Closed by staff with a reason | Terminal |
 
 Lists and chips show these labels, with Staff-closed as "Closed"; the
-record page reads "Awaiting definitive instruction" and "Merged into
+record page reads "Awaiting instruction" and "Merged into
 Instruction-initiated Case".
 
 - Registration is the pipeline's automatic act (system worker) or a reasoned

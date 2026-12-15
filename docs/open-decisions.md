@@ -155,7 +155,7 @@ once its answer is written into the doc that owns it.
   - Whether the audit's well-evidenced chat attributions start as confirmed
     links in production or all start as suggestions.
   - Image bursts: a gap of 75 seconds, 90 seconds of quiet before a burst
-    settles, at most 20 images, received JPEG and PNG only; a file not yet
+    settles, any number of images, received JPEG and PNG only; a file not yet
     sent is waited for up to an hour from the message's time when a
     reader's PC holds it, and never less than five minutes from when Pegasus
     kept the message, and a file that comes after its burst settled goes

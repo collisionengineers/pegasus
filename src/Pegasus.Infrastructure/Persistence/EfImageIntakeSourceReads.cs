@@ -41,6 +41,23 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         return await LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
     }
 
+    public async Task<ImageIntakeSplitRun?> ReadSplitRunAsync(
+        string submissionToken, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var claim = await context.Set<WhatsAppBurstClaimEntity>()
+            .AsNoTracking()
+            .Where(item => item.SubmissionToken == submissionToken
+                && item.DeclaredCaseId == null
+                && !item.StaffChosen
+                && item.TypedRegistration == null)
+            .Select(item => new { item.InheritedPlateRegistration, item.RunUnresolved })
+            .FirstOrDefaultAsync(cancellationToken);
+        return claim is { InheritedPlateRegistration: not null } or { RunUnresolved: true }
+            ? new ImageIntakeSplitRun(claim.InheritedPlateRegistration, claim.RunUnresolved)
+            : null;
+    }
+
     /// <summary>
     /// The confirmed registrations of the unarchived Cases among
     /// <paramref name="linkedCases"/>: the one rule for what a chat's linked

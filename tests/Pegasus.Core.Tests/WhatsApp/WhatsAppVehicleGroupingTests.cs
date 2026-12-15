@@ -29,7 +29,7 @@ public sealed class WhatsAppVehicleGroupingTests
             Typed(1250, "JK56LMN")
         ];
 
-        var sets = WhatsAppVehicleGrouping.Split(pictures, typed, 20);
+        var sets = WhatsAppVehicleGrouping.Split(pictures, typed);
 
         Assert.Equal([11, 7, 11], sets.Select(set => set.Pictures.Count).ToArray());
         Assert.Equal(["AB12CDE", "EF34GHI", "JK56LMN"], sets.Select(set => set.TypedRegistration!).ToArray());
@@ -39,7 +39,7 @@ public sealed class WhatsAppVehicleGroupingTests
     public void ARegistrationTypedAfterThePicturesGroupsThemAsOneTypedBeforeWould()
     {
         var sets = WhatsAppVehicleGrouping.Split(
-            [Picture(0, 0), Picture(1, 20)], [Typed(300, "AB12CDE")], 20);
+            [Picture(0, 0), Picture(1, 20)], [Typed(300, "AB12CDE")]);
 
         var only = Assert.Single(sets);
         Assert.Equal("AB12CDE", only.TypedRegistration);
@@ -145,8 +145,7 @@ public sealed class WhatsAppVehicleGroupingTests
     {
         var sets = WhatsAppVehicleGrouping.Split(
             [Picture(0, 0), Picture(1, 600), Picture(2, 1200), Picture(3, 1210)],
-            [Typed(0, "AB12CDE"), Typed(600, "AB12CDE"), Typed(1200, "EF34GHI")],
-            20);
+            [Typed(0, "AB12CDE"), Typed(600, "AB12CDE"), Typed(1200, "EF34GHI")]);
 
         Assert.Equal([2, 2], sets.Select(set => set.Pictures.Count).ToArray());
         Assert.Equal(["AB12CDE", "EF34GHI"], sets.Select(set => set.TypedRegistration!).ToArray());
@@ -163,8 +162,7 @@ public sealed class WhatsAppVehicleGroupingTests
                 Picture(3, 5000, album: "a"),
                 Picture(4, 9000, album: "a")
             ],
-            [],
-            20);
+            []);
 
         Assert.Equal([2, 1, 2], sets.Select(set => set.Pictures.Count).ToArray());
         Assert.All(sets, set => Assert.Null(set.TypedRegistration));
@@ -181,21 +179,22 @@ public sealed class WhatsAppVehicleGroupingTests
                 Picture(3, 15),
                 Picture(4, 20) with { SenderKey = "author:pat" }
             ],
-            [],
-            20);
+            []);
 
         Assert.Equal([1, 1, 2, 1], sets.Select(set => set.Pictures.Count).ToArray());
     }
 
     [Fact]
-    public void NoSetExceedsTheMaximumSetSize()
+    public void ASetIsNotCutByItsNumberOfPictures()
     {
-        var pictures = Enumerable.Range(0, 7).Select(index => Picture(index, index)).ToList();
+        var pictures = Enumerable.Range(0, 60).Select(index => Picture(index, index)).ToList();
 
-        var sets = WhatsAppVehicleGrouping.Split(pictures, [Typed(0, "AB12CDE")], 3);
+        var typed = WhatsAppVehicleGrouping.Split(pictures, [Typed(0, "AB12CDE")]);
+        var untyped = WhatsAppVehicleGrouping.Split(pictures, []);
 
-        Assert.Equal([3, 3, 1], sets.Select(set => set.Pictures.Count).ToArray());
-        Assert.All(sets, set => Assert.Equal("AB12CDE", set.TypedRegistration));
+        Assert.Equal([60], typed.Select(set => set.Pictures.Count).ToArray());
+        Assert.Equal("AB12CDE", Assert.Single(typed).TypedRegistration);
+        Assert.Equal([60], untyped.Select(set => set.Pictures.Count).ToArray());
     }
 
     [Fact]

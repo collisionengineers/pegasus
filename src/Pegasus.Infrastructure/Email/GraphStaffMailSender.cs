@@ -480,11 +480,12 @@ internal sealed class GraphStaffMailSender(
     }
 
     public async Task<StaffMailSubmitResult> SendDraftAsync(
-        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken)
+        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null)
     {
         using var response = await client.SendStaffAsync(
             new(HttpMethod.Post, BuildMailboxUri(mailbox, $"messages/{Escape(immutableDraftId)}/send")),
-            cancellationToken);
+            cancellationToken, beforeSend);
         if (response.StatusCode != HttpStatusCode.Accepted)
         {
             throw new HttpRequestException("Microsoft Graph did not accept the draft send.");

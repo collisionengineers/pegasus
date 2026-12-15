@@ -175,7 +175,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     public async Task ASetIsNotCutAtTwentyAndEachSentMessageIsOnRecordWithWhoSentIt()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        var count = Pegasus.Core.Intake.IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 5;
+        var count = 25;
         await ApplyAsync(
             database,
             [.. Enumerable.Range(0, count).Select(i => Image($"m-{i:00}", At.AddSeconds(i)))]);

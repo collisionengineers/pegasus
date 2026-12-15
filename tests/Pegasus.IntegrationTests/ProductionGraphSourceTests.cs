@@ -245,6 +245,30 @@ public sealed class ProductionGraphSourceTests
     }
 
     [Fact]
+    public async Task ScheduledSendChecksAfterTokenAndBeforePosting()
+    {
+        var credential = new ObservedCredential();
+        var posted = false;
+        var sender = new GraphStaffMailSender(
+            new GraphMailClient(credential, Options().BaseUri, new HttpClient(new DelegateHandler(_ =>
+            {
+                posted = true;
+                return Response(HttpStatusCode.Accepted, string.Empty);
+            }))),
+            new HttpClient(new DelegateHandler(_ => throw new InvalidOperationException())),
+            new UploadProgressFake());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendDraftAsync(
+            new(Guid.NewGuid(), "mailbox-id", 2, 10_000_000), "immutable-draft", CancellationToken.None,
+            _ =>
+            {
+                Assert.True(credential.Requested);
+                throw new InvalidOperationException("deadline passed");
+            }));
+        Assert.False(posted);
+    }
+
+    [Fact]
     public async Task AttachmentRetryCompletesVerifiedExistingContentWithoutPostingDuplicate()
     {
         var bytes = new byte[] { 4, 3, 2, 1 };
@@ -1468,6 +1492,103 @@ public sealed class ProductionGraphSourceTests
     }
 
     [Fact]
+    public async Task ScheduledSentCheckFindsAnExactPageTwoHitWithoutReadingOtherMime()
+    {
+        var operation = Guid.NewGuid();
+        var messageId = StaffMailCorrelationHeaders.MessageId(operation);
+        var mimeReads = 0;
+        string? filterQuery = null;
+        var handler = new DelegateHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/$value", StringComparison.Ordinal))
+            {
+                mimeReads++;
+                return Response(HttpStatusCode.OK, $"Message-Id: <{messageId}>\r\nContent-Type: text/plain\r\n\r\nBody\r\n", "message/rfc822");
+            }
+            if (!request.RequestUri.Query.Contains("skiptoken", StringComparison.Ordinal))
+                filterQuery = Uri.UnescapeDataString(request.RequestUri.Query);
+            return request.RequestUri.Query.Contains("skiptoken", StringComparison.Ordinal)
+                ? Response(HttpStatusCode.OK, $$$"""{"value":[{"id":"match","parentFolderId":"sent-items","sentDateTime":"2026-09-06T10:00:00Z","conversationId":"conversation","internetMessageId":"<{{{messageId}}}>"}]}""")
+                : Response(HttpStatusCode.OK, """{"value":[{"id":"other","parentFolderId":"sent-items","sentDateTime":"2026-09-06T10:00:00Z","conversationId":"other","internetMessageId":"<other@example.test>"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users/mailbox-id/mailFolders/sent-items/messages?$skiptoken=next"}""");
+        });
+        var source = new GraphApprovedSentSource(new GraphMailClient(new FixedCredential(), Options().BaseUri,
+            new HttpClient(handler)), new KeptOriginals());
+        var from = new DateTimeOffset(2026, 9, 6, 10, 0, 0, 500, TimeSpan.Zero);
+        var lease = new ApprovedSentPollLease("mailbox-id", DefaultMailboxAddress, "sent-items", "cursor", "lease",
+            Guid.NewGuid(), 3, from.AddDays(-1));
+
+        var hit = await source.FindExactAsync(lease, operation, from, from.AddMinutes(3), CancellationToken.None);
+
+        Assert.Equal(operation, hit!.Provenance!.StaffMailOperationId);
+        Assert.Equal($"check:{operation:D}", hit.NextCursor);
+        Assert.Equal(1, mimeReads);
+        Assert.Contains("sentDateTime ge 2026-09-06T10:00:00Z", filterQuery!, StringComparison.Ordinal);
+        Assert.Contains("sentDateTime le 2026-09-06T10:03:01Z", filterQuery!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScheduledSentCheckRefusesDuplicateOrTruncatedMatches(bool truncated)
+    {
+        var operation = Guid.NewGuid();
+        var messageId = StaffMailCorrelationHeaders.MessageId(operation);
+        var mimeReads = 0;
+        var handler = new DelegateHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/$value", StringComparison.Ordinal))
+            {
+                mimeReads++;
+                return Response(HttpStatusCode.OK, "", "message/rfc822");
+            }
+            var item = $$$"""{"id":"one","parentFolderId":"sent-items","sentDateTime":"2026-09-06T10:00:00Z","conversationId":"conversation","internetMessageId":"<{{{messageId}}}>"}""";
+            var second = item.Replace("\"one\"", "\"two\"", StringComparison.Ordinal);
+            return truncated
+                ? Response(HttpStatusCode.OK, $$$"""{"value":[{{{item}}}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users/mailbox-id/mailFolders/sent-items/messages?$skiptoken=next"}""")
+                : Response(HttpStatusCode.OK, $$$"""{"value":[{{{item}}},{{{second}}}]}""");
+        });
+        var source = new GraphApprovedSentSource(new GraphMailClient(new FixedCredential(), Options().BaseUri,
+            new HttpClient(handler)), new KeptOriginals());
+        var from = new DateTimeOffset(2026, 9, 6, 9, 59, 0, TimeSpan.Zero);
+        var lease = new ApprovedSentPollLease("mailbox-id", DefaultMailboxAddress, "sent-items", null, "lease",
+            Guid.NewGuid(), 3, from.AddDays(-1));
+        Assert.Null(await source.FindExactAsync(lease, operation, from, from.AddMinutes(3), CancellationToken.None));
+        Assert.Equal(0, mimeReads);
+    }
+
+    [Fact]
+    public async Task ScheduledSentCheckMayMissThenFindALaterExactItemButRejectsConflictingMarkers()
+    {
+        var operation = Guid.NewGuid();
+        var messageId = StaffMailCorrelationHeaders.MessageId(operation);
+        var phase = 0;
+        var mimeReads = 0;
+        var handler = new DelegateHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/$value", StringComparison.Ordinal))
+            {
+                mimeReads++;
+                return Response(HttpStatusCode.OK, $"Message-Id: <{messageId}>\r\nContent-Type: text/plain\r\n\r\nBody\r\n", "message/rfc822");
+            }
+            if (phase == 0) return Response(HttpStatusCode.OK, """{"value":[]}""");
+            var marker = phase == 1 ? $",\"internetMessageHeaders\":[{{\"name\":\"X-Pegasus-Operation-Id\",\"value\":\"{Guid.NewGuid():D}\"}}]" : string.Empty;
+            return Response(HttpStatusCode.OK, "{\"value\":[{\"id\":\"match\",\"parentFolderId\":\"sent-items\",\"sentDateTime\":\"2026-09-06T10:00:00Z\",\"conversationId\":\"conversation\",\"internetMessageId\":\"<" + messageId + ">\"" + marker + "}]}");
+        });
+        var source = new GraphApprovedSentSource(new GraphMailClient(new FixedCredential(), Options().BaseUri,
+            new HttpClient(handler)), new KeptOriginals());
+        var from = new DateTimeOffset(2026, 9, 6, 9, 59, 0, TimeSpan.Zero);
+        var lease = new ApprovedSentPollLease("mailbox-id", DefaultMailboxAddress, "sent-items", null, "lease",
+            Guid.NewGuid(), 3, from.AddDays(-1));
+        Assert.Null(await source.FindExactAsync(lease, operation, from, from.AddMinutes(3), CancellationToken.None));
+        phase = 1;
+        Assert.Null(await source.FindExactAsync(lease, operation, from, from.AddMinutes(3), CancellationToken.None));
+        Assert.Equal(0, mimeReads);
+        phase = 2;
+        Assert.Equal(operation, (await source.FindExactAsync(lease, operation, from, from.AddMinutes(3), CancellationToken.None))!.Provenance!.StaffMailOperationId);
+        Assert.Equal(1, mimeReads);
+    }
+
+    [Fact]
     public async Task SentDeltaParsesOperationMarkerAndExactMimeAttachmentHash()
     {
         var operationId = Guid.NewGuid();
@@ -2543,6 +2664,18 @@ public sealed class ProductionGraphSourceTests
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             new("token", DateTimeOffset.UtcNow.AddHours(1));
 
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class ObservedCredential : TokenCredential
+    {
+        public bool Requested { get; private set; }
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            Requested = true;
+            return new("token", DateTimeOffset.UtcNow.AddHours(1));
+        }
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }

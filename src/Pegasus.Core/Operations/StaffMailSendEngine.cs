@@ -105,7 +105,8 @@ public interface IStaffMailTransport
         ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
         StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken);
     Task<StaffMailSubmitResult> SendDraftAsync(
-        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken);
+        ApprovedStaffSendMailbox mailbox, string immutableDraftId, CancellationToken cancellationToken,
+        Func<CancellationToken, Task>? beforeSend = null);
 }
 
 public interface IStaffMailSendStore
@@ -134,7 +135,7 @@ public interface IStaffMailSendStore
         string actorSubjectId, Guid operationId, long expectedVersion,
         StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId,
         DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc,
-        string? failureCode, CancellationToken cancellationToken);
+        string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null);
     Task<StaffMailOperation> SetReconciliationContinuationAsync(
         string actorSubjectId, Guid operationId, long expectedVersion,
         string? continuation, CancellationToken cancellationToken);
@@ -143,6 +144,8 @@ public interface IStaffMailSendStore
         string immutableMessageId, DateTimeOffset providerSentAtUtc,
         DateTimeOffset observedAtUtc, CancellationToken cancellationToken);
 }
+
+public sealed record ScheduledMailFence(Guid Id, long Version);
 
 public sealed class StaffReportSend(
     IReportSendReadiness readiness,
@@ -379,8 +382,10 @@ public sealed class StaffMailSend(
             operation = await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
                 StaffMailState.Sending, StaffMailAttemptStage.Send, draft.ImmutableDraftId,
-                null, null, null, cancellationToken);
-            var submitted = await transport.SendDraftAsync(mailbox, draft.ImmutableDraftId, cancellationToken);
+                null, null, null, cancellationToken,
+                command.ScheduleId is { } scheduleId && command.ScheduleVersion is { } scheduleVersion
+                    ? new(scheduleId, scheduleVersion) : null);
+            var submitted = await transport.SendDraftAsync(mailbox, draft.ImmutableDraftId, cancellationToken, command.CheckSchedule);
             return await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
                 StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, draft.ImmutableDraftId,

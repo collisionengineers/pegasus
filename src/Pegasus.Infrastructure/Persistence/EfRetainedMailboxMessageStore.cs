@@ -2268,7 +2268,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         _ => throw new InvalidOperationException($"Unknown mail folder scope '{(int)value}'.")
     };
 
-    private static MailFolderScope ParseFolderScope(string value) => value switch
+    internal static MailFolderScope ParseFolderScope(string value) => value switch
     {
         "inbox" => MailFolderScope.Inbox,
         "sent" => MailFolderScope.Sent,

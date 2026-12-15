@@ -177,7 +177,13 @@
                     @Html.ValidationMessage(Model.AttachmentName)
                 </fieldset>
             }
-            @if (Model.OffersScheduling)
+            @if (Model.ImmediateOnly)
+            {
+                <div class="mail-compose-timing">
+                    <div class="cluster"><label class="choice"><input type="radio" name="sendTiming" value="now" checked /><span>Immediately</span></label></div>
+                </div>
+            }
+            else if (Model.OffersScheduling)
             {
                 var timing = Context.Request.HasFormContentType ? Context.Request.Form["sendTiming"].ToString() : null;
                 var time = Context.Request.HasFormContentType ? Context.Request.Form["sendAt"].ToString() : null;

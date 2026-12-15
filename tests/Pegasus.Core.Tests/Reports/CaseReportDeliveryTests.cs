@@ -1788,13 +1788,14 @@ public sealed class CaseReportDeliveryTests
     }
 
     [Theory]
-    [InlineData(-1, true, null)]
+    [InlineData(-1000, true, null)]
     [InlineData(0, true, ScheduledMailState.Accepted)]
-    [InlineData(59, true, ScheduledMailState.Accepted)]
-    [InlineData(60, true, ScheduledMailState.Review)]
+    [InlineData(59000, true, ScheduledMailState.Accepted)]
+    [InlineData(59999, true, ScheduledMailState.Accepted)]
+    [InlineData(60000, true, ScheduledMailState.Review)]
     [InlineData(0, false, ScheduledMailState.Review)]
     public async Task ScheduledReportUsesReviewedMailOnceWithinItsMinute(
-        int secondsLate, bool current, ScheduledMailState? expected)
+        int millisecondsLate, bool current, ScheduledMailState? expected)
     {
         var send = new RecordingSend { State = StaffMailState.Submitted };
         var reports = Use(new FixedGenerations(Generation()), send);
@@ -1802,13 +1803,17 @@ public sealed class CaseReportDeliveryTests
         var prepared = await reports.PrepareAsync(request, CancellationToken.None);
         Assert.Empty(send.Commands);
         var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
-            GeneratedAtUtc.AddSeconds(-secondsLate), 1, ScheduledMailState.Pending,
+            GeneratedAtUtc.AddMilliseconds(-millisecondsLate), 1, ScheduledMailState.Pending,
             prepared.Command.Mail, prepared.Command.Report);
         var store = new ScheduleStore(item, current);
         var worker = new DispatchScheduledMail(store, null!, reports, new FixedTime());
         await worker.ExecuteAsync(CancellationToken.None);
         await worker.ExecuteAsync(CancellationToken.None);
         Assert.Equal(expected, store.Outcome);
+        if (millisecondsLate == 60000)
+            Assert.Equal(ScheduledMailReasons.TimePassed, store.Reason);
+        if (millisecondsLate == 59999)
+            Assert.Null(store.Reason);
         if (expected == ScheduledMailState.Accepted)
         {
             var actual = Assert.Single(send.Commands);
@@ -1819,6 +1824,46 @@ public sealed class CaseReportDeliveryTests
         }
         else
             Assert.Empty(send.Commands);
+    }
+
+    [Theory]
+    [InlineData(StaffMailState.Failed, StaffMailAttemptStage.Send, "graph_rejected_403", false, ScheduledMailState.Review, ScheduledMailReasons.Refused)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft, null, false, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.Attach, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, null, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
+    [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.Send, null, true, ScheduledMailState.Unknown, null)]
+    [InlineData(StaffMailState.Cancelled, StaffMailAttemptStage.Send, null, false, ScheduledMailState.Unknown, null)]
+    public async Task ScheduledOutcomeReflectsWhetherTheSendCouldHaveStarted(
+        StaffMailState state, StaffMailAttemptStage? stage, string? failure, bool throws,
+        ScheduledMailState expected, string? reason)
+    {
+        var send = new RecordingSend { State = state, Stage = stage, FailureCode = failure,
+            ProviderFault = throws ? new HttpRequestException() : null };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, true);
+        await new DispatchScheduledMail(store, null!, reports, new FixedTime()).ExecuteAsync(CancellationToken.None);
+        Assert.Equal(expected, store.Outcome);
+        Assert.Equal(reason, store.Reason);
+    }
+
+    [Fact]
+    public async Task ScheduledReportHoldsAllCurrentReasonsBeforeSending()
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, true, [ScheduledMailReasons.Held, ScheduledMailReasons.Rules]);
+        await new DispatchScheduledMail(store, null!, reports, new FixedTime()).ExecuteAsync(CancellationToken.None);
+        Assert.Equal(ScheduledMailState.Review, store.Outcome);
+        Assert.Equal([ScheduledMailReasons.Held, ScheduledMailReasons.Rules], store.Holds);
+        Assert.Empty(send.Commands);
     }
 
     [Fact]
@@ -1832,21 +1877,93 @@ public sealed class CaseReportDeliveryTests
         Assert.Equal(1, ScheduleMail.FutureMinute("2026-10-25T01:30", now).UtcDateTime.Hour);
     }
 
-    private sealed class ScheduleStore(ScheduledMail item, bool current) : IScheduledMailStore
+    [Fact]
+    public async Task AFailedBookingDoesNotStopOtherDueBookings()
+    {
+        var request = Request();
+        var reports = Use(new FixedGenerations(Generation()), new RecordingSend());
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var bad = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail);
+        var good = bad with { Id = Guid.NewGuid() };
+        var store = new BatchScheduleStore([bad, good]);
+        var dispatched = new List<Guid>();
+        var worker = new DispatchScheduledMail(store, null!, null!, new FixedTime());
+
+        await worker.ExecuteAsync((item, _) =>
+        {
+            if (item.Id == bad.Id) throw new InvalidOperationException("claim failed");
+            dispatched.Add(item.Id);
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+
+        Assert.Equal(good.Id, Assert.Single(dispatched));
+    }
+
+    [Fact]
+    public async Task ScheduledDispatchPropagatesCallerCancellation()
+    {
+        var request = Request();
+        var reports = Use(new FixedGenerations(Generation()), new RecordingSend());
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail);
+        var worker = new DispatchScheduledMail(new BatchScheduleStore([item]), null!, null!, new FixedTime());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.ExecuteAsync(
+            (_, token) => Task.FromCanceled(token), cancellation.Token));
+    }
+
+    [Fact]
+    public void ScheduledWorkListRejectsConnectorsAndNonStaff()
+    {
+        var use = new ScheduleMail(new BatchScheduleStore([]), new FixedTime());
+        foreach (var actor in new[] { ActionActor.StaffViaConnector(Guid.NewGuid(), [StaffRole.User], "grant"),
+                     ActionActor.Automation("connector"), ActionActor.Principal(Guid.NewGuid()) })
+        {
+            Assert.Throws<StaffAuthorizationException>(() => { _ = use.ListWorkAsync(actor, null, 1, CancellationToken.None); });
+            Assert.Throws<StaffAuthorizationException>(() => { _ = use.RequestCheckAsync(actor, Guid.NewGuid(), Guid.NewGuid(), 1, CancellationToken.None); });
+        }
+    }
+
+    private sealed class BatchScheduleStore(IReadOnlyList<ScheduledMail> items) : IScheduledMailStore
+    {
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? items : []);
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class ScheduleStore(ScheduledMail item, bool current, IReadOnlyList<string>? holds = null) : IScheduledMailStore
     {
         public ScheduledMailState? Outcome { get; private set; }
-        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<ScheduledMail>>([item]);
+        public string? Reason { get; private set; }
+        public IReadOnlyList<string> Holds { get; private set; } = [];
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? [item] : []);
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
             Task.FromResult(Outcome is null);
-        public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) =>
-            Task.FromResult(current && caseId == item.CaseId && caseVersion == item.CaseVersion);
-        public Task FinishAsync(Guid id, ScheduledMailState state, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
         {
             Outcome = state;
+            Reason = reasonCode;
+            Holds = holdReasons;
             return Task.CompletedTask;
         }
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
@@ -2230,6 +2347,8 @@ public sealed class CaseReportDeliveryTests
 
         /// <summary>The state the engine returns the send in.</summary>
         public StaffMailState State { get; init; } = StaffMailState.Unknown;
+        public StaffMailAttemptStage? Stage { get; init; }
+        public string? FailureCode { get; init; }
 
         public Task<StaffMailOperation> SendAsync(
             StaffReportSendCommand command, CancellationToken cancellationToken)
@@ -2239,6 +2358,8 @@ public sealed class CaseReportDeliveryTests
             var operation = Result with
             {
                 State = State,
+                AttemptStage = Stage,
+                FailureCode = FailureCode,
                 Purpose = command.Mail.Purpose,
                 ContextId = command.Mail.ContextId,
                 ExpectedContextVersion = command.Mail.ExpectedContextVersion,

@@ -1989,8 +1989,13 @@ public sealed class MessageModel(
                 MarksQueryDone: MarkQueryDone && OffersMarkQueryDone,
                 AiJobId: AiJobId is { } aiJobId && aiJobId != Guid.Empty ? aiJobId : null,
                 TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply));
+            if (IsRejectionInstructionReply && Request.HasFormContentType &&
+                (Request.Form["sendTiming"].ToString() is not ("" or "now") || Request.Form["sendAt"].ToString().Length != 0))
+                throw new ArgumentException("The Case is closed.");
             if (MailTiming.Requested(Request, out var time))
             {
+                if (IsRejectionInstructionReply)
+                    throw new ArgumentException("The Case is closed.");
                 await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
                     .BookAsync(command, time, cancellationToken);
                 TempData["CaseStatus"] = "Email scheduled.";

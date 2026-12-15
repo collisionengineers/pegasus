@@ -62,7 +62,7 @@ public sealed class GroupedIntakeTests
     public async Task AWhatsAppSetStaffChoseIsNotCutByCountBeforeItsBytes()
     {
         var submission = new FakeSubmission();
-        var count = IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 5;
+        var count = 25;
         var files = Enumerable.Range(0, count)
             .Select(index => new StreamedGroupedIntakeFile(
                 index,

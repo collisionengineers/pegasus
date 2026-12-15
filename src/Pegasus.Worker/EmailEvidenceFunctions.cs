@@ -7,6 +7,7 @@ namespace Pegasus.Worker;
 
 public sealed partial class SentEvidencePollFunction(
     PollSentEvidence pollSentEvidence,
+    ICheckScheduledMail checkScheduledMail,
     ILogger<SentEvidencePollFunction> logger)
 {
     private static readonly ActionActor WorkerActor =
@@ -17,6 +18,16 @@ public sealed partial class SentEvidencePollFunction(
         [TimerTrigger("%SentEvidencePollSchedule%", RunOnStartup = false, UseMonitor = false)] TimerInfo timer,
         CancellationToken cancellationToken)
     {
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            budget.CancelAfter(TimeSpan.FromSeconds(10));
+            try { await checkScheduledMail.ExecuteAsync(budget.Token); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogCheckFailed(logger, exception);
+            }
+        }
         var result = await pollSentEvidence.ExecuteBatchAsync(
             maximumMailboxes: 25,
             maximumPages: 5,
@@ -35,6 +46,9 @@ public sealed partial class SentEvidencePollFunction(
             result.ReportEvidenceRetained,
             result.FirstFailure);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A scheduled Sent Items check failed.")]
+    private static partial void LogCheckFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(
         Message = "Polled {MailboxCount} approved Sent mailboxes ({FailureCount} failed), read {PageCount} pages, handled {ItemCount} immutable items, and retained {ReportEvidenceCount} report evidence items. First failure: {FirstFailure}. No outbound email was sent and no receipt or delivery was claimed.")]

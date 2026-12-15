@@ -186,6 +186,10 @@ internal sealed class SendMcpTools(
                     // Recorded Unknown: answered as a returned Unknown is.
                     operation = OutcomeUnknown(unknown);
                 }
+                catch (ScheduledReportConflictException exception)
+                {
+                    throw new McpException(exception.Message);
+                }
                 catch (KeyNotFoundException)
                 {
                     throw new McpException("The case was not found.");

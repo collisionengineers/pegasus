@@ -121,7 +121,7 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
     [Fact]
     public void ChosenPicturesAreOneSetInTimeOrderWhateverTheirNumber()
     {
-        var count = IntakeEnvelopeLimits.MaximumWhatsAppBurstFileCount + 30;
+        var count = 50;
         var messages = Enumerable.Range(0, count)
             .Select(i => Message() with { Id = Guid.NewGuid(), TimestampUtc = Now.AddSeconds(-i) })
             .ToList();

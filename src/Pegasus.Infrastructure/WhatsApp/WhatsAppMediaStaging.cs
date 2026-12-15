@@ -66,6 +66,20 @@ public sealed class AzureBlobWhatsAppMediaStaging(
         return (await container.GetBlobClient(storageKey).ExistsAsync(cancellationToken)).Value;
     }
 
+    public async Task<long?> LengthAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        EnsureKey(storageKey);
+        try
+        {
+            return (await container.GetBlobClient(storageKey).GetPropertiesAsync(cancellationToken: cancellationToken))
+                .Value.ContentLength;
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            return null;
+        }
+    }
+
     public async Task DeleteAsync(string storageKey, CancellationToken cancellationToken)
     {
         EnsureKey(storageKey);
@@ -159,6 +173,14 @@ public sealed class FileSystemWhatsAppMediaStaging(string rootPath) : IWhatsAppM
         }
 
         return await File.ReadAllBytesAsync(path, cancellationToken);
+    }
+
+    public Task<long?> LengthAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        AzureBlobWhatsAppMediaStaging.EnsureKey(storageKey);
+        var file = new FileInfo(PathOf(storageKey));
+        return Task.FromResult(file.Exists ? file.Length : (long?)null);
     }
 
     public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken)
