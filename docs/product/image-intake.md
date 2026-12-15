@@ -300,9 +300,9 @@ filed by the Worker's minute step as one submission per burst, channel
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- When every message in the burst has an eligible standing link and exactly one
-  Case is common to all of them, the pictures go to that Case as they
-  would for a staff choice. Pegasus
+- When every message in the burst has a standing link made by staff or
+  Automation and exactly one Case is common to all of them, the pictures go
+  to that Case as they would for a staff choice. Pegasus
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
@@ -324,14 +324,34 @@ filed by the Worker's minute step as one submission per burst, channel
   still files the burst there. A burst a staff member chose by hand keeps its
   own rules. Staff linking or unlinking every picture between the listing and
   the claim stops the claim, and the next pass reads the links again.
-- At settlement and afterwards, staff and Automation links count. A system link
-  counts when the message itself points to the Case by a quoted reply,
-  a Case or claim reference or its own typed registration. A merge's own
-  links cannot send a record to the Case. Neighbour links made before
-  this release stand until staff end or confirm them. A link based solely
-  on a neighbour or album member cannot send the record to the Case until
-  confirmed. Staff confirm an old neighbour or album link or a merge's
-  nearby chat link by linking that message to the same Case.
+- Only a link staff or Automation made files a burst to a Case, at
+  settlement and afterwards. A link the system made does not, whatever it
+  rests on (a quoted reply, a Case or claim reference or the message's own
+  registration): the burst is identified by its typed registration or, with
+  none, by its plates, and pairs with the Case that carries that
+  registration. The exception is a system link to the Case that carries the
+  burst's typed registration. A merge's own links cannot send a record to
+  the Case. Neighbour links made before this release stand until staff end or
+  confirm them. Staff confirm an old neighbour or album link, a system link
+  or a merge's nearby chat link by linking that message to the same Case.
+- A burst with no typed registration and no staff or Automation link on
+  every picture is cut by the plates its pictures read before it is
+  claimed. Each picture's plate is read once, from the staged file, and the
+  read is kept on the message; the group later records that same read
+  instead of reading the picture again, so the roster and the group's
+  identification agree. A read at or above 0.80 counts as usual, and an
+  unsure read can take the confirmed registration of the chat's linked
+  Cases as described below. Consecutive pictures of one vehicle are one
+  burst; a different vehicle starts a new one, and a vehicle that appears
+  again after another starts one of its own. A truncated read of a longer
+  plate is the same vehicle. A picture with no plate goes with the nearest
+  plated picture in time; when it is exactly as near two vehicles it goes
+  with the earlier one. A run whose pictures read no plate or one vehicle
+  stays one burst, and a run with no plate is one Unidentified item. If any
+  picture's read failed or the reader was unavailable, the run is not cut: it
+  is claimed whole and the group reports the failure. A run is read for at
+  most 20 pictures a minute across all bursts; a burst with pictures still
+  unread waits for the next minute. A burst staff chose by hand is never cut.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.

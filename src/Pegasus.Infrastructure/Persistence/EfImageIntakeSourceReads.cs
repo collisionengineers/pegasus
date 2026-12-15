@@ -38,7 +38,18 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
             join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
             where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= identifiedAtUtc
             select link.CaseId).Distinct();
+        return await LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
+    }
 
+    /// <summary>
+    /// The confirmed registrations of the unarchived Cases among
+    /// <paramref name="linkedCases"/>: the one rule for what a chat's linked
+    /// Cases can confirm of an unsure plate read, whether a set's plates are read
+    /// before it is claimed or after.
+    /// </summary>
+    internal static async Task<string[]> LinkedRegistrationsAsync(
+        PegasusDbContext context, IQueryable<Guid> linkedCases, CancellationToken cancellationToken)
+    {
         // The matching index can include a suggestion. Use the same
         // accepted registration as a photo link, on the current work.
         var currentIds = CaseWorkScope.CurrentWorkIds(context);

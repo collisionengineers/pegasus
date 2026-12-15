@@ -1,3 +1,5 @@
+using Pegasus.Core.ImageIntake;
+
 namespace Pegasus.Core.WhatsApp;
 
 /// <summary>
@@ -44,6 +46,9 @@ public sealed record WhatsAppPictureSet(
 /// it. The typed registration is kept only when no Case was declared.
 /// </summary>
 public sealed record WhatsAppSetDestination(Guid? DeclaredCaseId, string? TypedRegistration);
+
+/// <summary>A picture of a run to be cut by its plates, and the read taken of it.</summary>
+public sealed record WhatsAppPlatedPicture(Guid MessageId, DateTimeOffset TimestampUtc, WhatsAppStoredPlateRead Read);
 
 /// <summary>
 /// The one owner of how a chat's unsubmitted pictures divide into vehicles
@@ -165,11 +170,101 @@ public static class WhatsAppVehicleGrouping
     }
 
     /// <summary>
+    /// Cuts a run of pictures with no typed registration and no staff or
+    /// Automation link, oldest first, by the plates they read: consecutive
+    /// pictures of one vehicle are one set, a picture with no plate goes with
+    /// the nearest plated picture in time (an exact tie with the earlier one),
+    /// and a run whose pictures read none or one vehicle is one set. A read
+    /// that failed or was unavailable on any picture keeps the run whole, so
+    /// the group reports it. An unsure read takes the confirmed registration
+    /// the chat's linked Cases share, as it does when the group is routed.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<Guid>> SplitByPlates(
+        IReadOnlyList<WhatsAppPlatedPicture> pictures, IReadOnlyList<string>? linkedRegistrations)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+        IReadOnlyList<IReadOnlyList<Guid>> Whole() => [[.. pictures.Select(picture => picture.MessageId)]];
+        if (pictures.Count < 2
+            || pictures.Any(picture => picture.Read.Outcome is VrmRecognitionOutcomeKind.TechnicalFailure
+                or VrmRecognitionOutcomeKind.Unavailable))
+        {
+            return Whole();
+        }
+
+        var members = pictures
+            .Select(picture => new ImageIntakeGroupMemberRecognition(
+                picture.MessageId,
+                true,
+                picture.Read.Outcome,
+                picture.Read.Registration,
+                picture.Read.Confidence))
+            .ToArray();
+        var vehicles = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(members, linkedRegistrations);
+        if (vehicles.Length < 2)
+        {
+            return Whole();
+        }
+
+        // The vehicle each picture shows: its own accepted plate, or the
+        // longer plate a truncated read is part of.
+        var vehicleOf = new string?[pictures.Count];
+        for (var index = 0; index < pictures.Count; index++)
+        {
+            var own = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(
+                new[] { members[index] }, linkedRegistrations);
+            vehicleOf[index] = own is [var plate]
+                ? vehicles.FirstOrDefault(vehicle => vehicle.Contains(plate, StringComparison.Ordinal))
+                : null;
+        }
+
+        var plated = Enumerable.Range(0, pictures.Count).Where(index => vehicleOf[index] is not null).ToArray();
+        var assigned = new string[pictures.Count];
+        for (var index = 0; index < pictures.Count; index++)
+        {
+            if (vehicleOf[index] is { } own)
+            {
+                assigned[index] = own;
+                continue;
+            }
+
+            var before = plated.LastOrDefault(other => other < index, -1);
+            var after = plated.FirstOrDefault(other => other > index, -1);
+            var pick = (before, after) switch
+            {
+                (-1, var next) => next,
+                (var previous, -1) => previous,
+                var (previous, next) =>
+                    pictures[next].TimestampUtc - pictures[index].TimestampUtc
+                        < pictures[index].TimestampUtc - pictures[previous].TimestampUtc
+                        ? next
+                        : previous
+            };
+            assigned[index] = vehicleOf[pick]!;
+        }
+
+        var sets = new List<IReadOnlyList<Guid>>();
+        List<Guid>? current = null;
+        for (var index = 0; index < pictures.Count; index++)
+        {
+            if (current is null || !string.Equals(assigned[index], assigned[index - 1], StringComparison.Ordinal))
+            {
+                current = [];
+                sets.Add(current);
+            }
+
+            current.Add(pictures[index].MessageId);
+        }
+
+        return sets;
+    }
+
+    /// <summary>
     /// Where an automatic set files without being read. A Case every picture
     /// was linked to by staff or Automation is never overridden. Otherwise, when
     /// the sender typed a registration, links made by the system count only to a
     /// Case that carries it, so a set whose pictures a system link took to
-    /// another vehicle's Case is read by its typed registration instead.
+    /// another vehicle's Case is read by its typed registration instead. With
+    /// no typed registration a system link files nothing: the plates decide.
     /// </summary>
     /// <param name="linkedCaseIds">Per picture, the Cases its eligible links name.</param>
     /// <param name="staffLinkedCaseIds">Per picture, those linked by staff or Automation.</param>
@@ -209,7 +304,8 @@ public static class WhatsAppVehicleGrouping
 
         if (typedRegistration is null)
         {
-            return new(WhatsAppBurstIntake.DeclaredCase(Lists(linkedCaseIds, _ => true)), null);
+            // A link the system made alone does not file a set: its plates decide.
+            return new(null, null);
         }
 
         var agreeing = WhatsAppBurstIntake.DeclaredCase(Lists(linkedCaseIds, caseId =>

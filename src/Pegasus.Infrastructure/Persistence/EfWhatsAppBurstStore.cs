@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 
@@ -136,7 +137,17 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     message.TimestampUtc,
                     message.StagedBlobKey,
                     message.MimeType!,
-                    message.FileName))
+                    message.FileName,
+                    message.PreClaimPlateBlobKey,
+                    message.PreClaimPlateSha256,
+                    message.PreClaimPlateOutcome,
+                    message.PreClaimPlateRegistration,
+                    message.PreClaimPlateConfidence,
+                    message.PreClaimPlateEngineKey,
+                    message.PreClaimPlateEngineVersion,
+                    message.PreClaimPlateModelHashes,
+                    message.PreClaimPlateFailureCode,
+                    message.PreClaimPlateFailureReason))
             .Take(CandidateLimit)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -171,6 +182,25 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         var facts = await WhatsAppDestinationLinks.ReadAsync(
             context, [.. chosen.SelectMany(item => item.Burst.Select(image => image.MessageId))], cancellationToken);
         IReadOnlyList<Guid> noCases = [];
+
+        // What the chat's linked Cases can confirm of an unsure plate read, for
+        // the sets that will be cut by their plates (a staff-linked set, a set
+        // with a typed registration and a lone picture are not).
+        var linkedRegistrations = new Dictionary<Guid, IReadOnlyList<string>>();
+        foreach (var chatId in chosen
+            .Where(item => item.Typed is null && item.Burst.Count > 1)
+            .Select(item => item.Burst[0].ChatId).Distinct())
+        {
+            var linkedCases = (
+                from message in context.Set<RetainedWhatsAppMessageEntity>()
+                where message.ChatId == chatId
+                join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
+                where link.UnlinkedAtUtc == null
+                select link.CaseId).Distinct();
+            linkedRegistrations[chatId] =
+                await EfImageIntakeSourceReads.LinkedRegistrationsAsync(context, linkedCases, cancellationToken);
+        }
+
         return
         [
             .. chosen.Select(item => new WhatsAppBurst(
@@ -181,7 +211,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     image.TimestampUtc,
                     image.StagedBlobKey!,
                     image.MimeType,
-                    FileNameOf(image)))],
+                    FileNameOf(image))
+                {
+                    PlateRead = image.PlateRead
+                })],
                 item.Burst.ToDictionary(
                     image => image.MessageId,
                     image => facts.Linked.GetValueOrDefault(image.MessageId) ?? noCases))
@@ -190,9 +223,41 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 StaffLinkedCaseIds = item.Burst.ToDictionary(
                     image => image.MessageId,
                     image => facts.Staff.GetValueOrDefault(image.MessageId) ?? noCases),
-                CaseRegistrations = facts.Registrations
+                CaseRegistrations = facts.Registrations,
+                ChatLinkedRegistrations = linkedRegistrations.GetValueOrDefault(item.Burst[0].ChatId)
             })
         ];
+    }
+
+    public async Task<bool> RecordPlateReadAsync(
+        Guid messageId, WhatsAppStoredPlateRead read, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Only the file the message still holds and no claim has taken, and
+        // only when these bytes have no read yet: two passes can read the same
+        // picture, and the first read to be kept is the one both go by.
+        var kept = await context.Set<RetainedWhatsAppMessageEntity>()
+            .Where(message => message.Id == messageId
+                && message.StagedBlobKey == read.BlobKey
+                && message.MediaBurstKey == null
+                && (message.PreClaimPlateSha256 == null
+                    || message.PreClaimPlateBlobKey != read.BlobKey
+                    || message.PreClaimPlateSha256 != read.Sha256))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(message => message.PreClaimPlateBlobKey, read.BlobKey)
+                    .SetProperty(message => message.PreClaimPlateSha256, read.Sha256)
+                    .SetProperty(message => message.PreClaimPlateOutcome, read.Outcome.ToString())
+                    .SetProperty(message => message.PreClaimPlateRegistration, read.Registration)
+                    .SetProperty(message => message.PreClaimPlateConfidence, read.Confidence)
+                    .SetProperty(message => message.PreClaimPlateEngineKey, read.EngineKey)
+                    .SetProperty(message => message.PreClaimPlateEngineVersion, read.EngineVersion)
+                    .SetProperty(message => message.PreClaimPlateModelHashes, read.ModelHashes)
+                    .SetProperty(message => message.PreClaimPlateFailureCode, read.FailureCode)
+                    .SetProperty(message => message.PreClaimPlateFailureReason, read.FailureReason),
+                cancellationToken);
+        return kept == 1;
     }
 
     public async Task<WhatsAppBurstClaim?> ClaimAsync(
@@ -981,5 +1046,35 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         DateTimeOffset TimestampUtc,
         string? StagedBlobKey,
         string MimeType,
-        string? FileName);
+        string? FileName,
+        string? PlateBlobKey,
+        string? PlateSha256,
+        string? PlateOutcome,
+        string? PlateRegistration,
+        double? PlateConfidence,
+        string? PlateEngineKey,
+        string? PlateEngineVersion,
+        string? PlateModelHashes,
+        string? PlateFailureCode,
+        string? PlateFailureReason)
+    {
+        /// <summary>The read taken before claim, when it is of the file the message holds now.</summary>
+        public WhatsAppStoredPlateRead? PlateRead =>
+            PlateBlobKey is not null
+            && PlateSha256 is not null
+            && string.Equals(PlateBlobKey, StagedBlobKey, StringComparison.Ordinal)
+            && Enum.TryParse<VrmRecognitionOutcomeKind>(PlateOutcome, out var outcome)
+                ? new WhatsAppStoredPlateRead(
+                    PlateBlobKey,
+                    PlateSha256,
+                    outcome,
+                    PlateRegistration,
+                    PlateConfidence,
+                    PlateEngineKey ?? string.Empty,
+                    PlateEngineVersion ?? string.Empty,
+                    PlateModelHashes ?? string.Empty,
+                    PlateFailureCode,
+                    PlateFailureReason)
+                : null;
+    }
 }
