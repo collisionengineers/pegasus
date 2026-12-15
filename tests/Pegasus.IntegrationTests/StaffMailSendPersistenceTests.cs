@@ -114,6 +114,82 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     [Fact]
+    public async Task RecoverySkipsAnActiveSendAndFencesTheExpiredClaim()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.recovery.fence");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var schedules = new EfScheduledMailStore(factory);
+        var journal = new EfStaffMailSendStore(factory);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "recovery-fence");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
+        await schedules.BookAsync(item, CancellationToken.None);
+        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
+        var claimed = command with { ScheduleId = item.Id, ScheduleVersion = 2 };
+        var operation = await journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None);
+        await using (await new SqlStaffMailExecutionLock(factory).AcquireAsync(operation.Id, CancellationToken.None))
+        {
+            await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
+            Assert.Equal(ScheduledMailState.Dispatching,
+                Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None)).State);
+        }
+
+        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
+        var held = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Review, held.State);
+        Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
+        Assert.Equal(StaffMailState.Failed, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.TransitionAsync(actor.SubjectId, operation.Id,
+            operation.Version, StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null,
+            CancellationToken.None, new(item.Id, 2)));
+    }
+
+    [Fact]
+    public async Task InterruptedSendingRemainsUnknownUntilTheExactJournalIsSubmitted()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.recovery.unknown");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var schedules = new EfScheduledMailStore(factory);
+        var journal = new EfStaffMailSendStore(factory);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "recovery-unknown");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
+        await schedules.BookAsync(item, CancellationToken.None);
+        Assert.True(await schedules.ClaimAsync(item, CancellationToken.None));
+        var claimed = command with { ScheduleId = item.Id, ScheduleVersion = 2 };
+        var operation = await journal.PrepareAsync(claimed, new string('A', 64), due, CancellationToken.None);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, CancellationToken.None);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, CancellationToken.None, new(item.Id, 2));
+
+        await schedules.RecoverExpiredAsync(due.AddMinutes(1), CancellationToken.None);
+        Assert.Equal(ScheduledMailState.Unknown,
+            Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None)).State);
+        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, "draft", due, null, null, CancellationToken.None);
+        await schedules.RecoverExpiredAsync(due.AddMinutes(2), CancellationToken.None);
+        await using var db = await factory.CreateDbContextAsync();
+        Assert.Equal(ScheduledMailState.Accepted,
+            (await db.Set<ScheduledMailEntity>().SingleAsync(row => row.Id == item.Id)).State);
+    }
+
+    [Fact]
     public async Task ScheduledReplySurvivesReloadAndOnlyOneClaimOrCancellationWins()
     {
         await using var database = await CreateDatabaseAsync();

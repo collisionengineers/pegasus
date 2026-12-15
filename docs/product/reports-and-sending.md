@@ -39,6 +39,7 @@ names and sending rules.
   A missed minute is shown as **The scheduled time has passed.** A booking
   that cannot be read is shown as **The scheduled email could not be read.**
   A definite failure is shown as **The email was not sent.**
+  A definite provider refusal is shown as **The email was refused.**
 - **Files → Correspondence → Scheduled emails** lists the reviewed message,
   recipients, file names and time. Staff with casework rights can cancel
   or reschedule before dispatch. To change content, cancel and compose again.
@@ -47,6 +48,9 @@ names and sending rules.
   checks the Case version, report readiness, mailbox and sender eligibility
   again. Changes hold the send for review. Rescheduling changes time alone.
   An uncertain provider outcome must never be sent again automatically.
+  If a scheduled attempt is interrupted, the recorded send stage determines
+  whether it needs review or its outcome is unknown. A send that may have
+  reached the provider is not retried; later matching Sent evidence resolves it.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content

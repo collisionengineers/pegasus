@@ -1839,7 +1839,8 @@ public sealed class CaseReportDeliveryTests
             Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? items : []);
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task FinishAsync(Guid id, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -1854,11 +1855,12 @@ public sealed class CaseReportDeliveryTests
             Task.FromResult(Outcome is null);
         public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) =>
             Task.FromResult(current && caseId == item.CaseId && caseVersion == item.CaseVersion);
-        public Task FinishAsync(Guid id, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
         {
             Outcome = state;
             return Task.CompletedTask;
         }
+        public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

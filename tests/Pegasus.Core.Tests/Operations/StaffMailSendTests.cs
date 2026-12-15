@@ -1103,7 +1103,7 @@ public sealed class StaffMailSendTests
         }
         public Task<StaffMailExecution?> GetExecutionForObservationAsync(ActionActor systemActor, Guid operationId, CancellationToken cancellationToken) => Task.FromResult<StaffMailExecution?>(null);
         public Task RequireCurrentStaffAsync(string actorSubjectId, CancellationToken cancellationToken) { CurrentStaffChecks++; return RejectCurrentStaff ? Task.FromException(new UnauthorizedAccessException()) : Task.CompletedTask; }
-        public Task<StaffMailOperation> TransitionAsync(string actorSubjectId, Guid operationId, long expectedVersion, StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId, DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc, string? failureCode, CancellationToken cancellationToken)
+        public Task<StaffMailOperation> TransitionAsync(string actorSubjectId, Guid operationId, long expectedVersion, StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId, DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc, string? failureCode, CancellationToken cancellationToken, ScheduledMailFence? schedule = null)
         {
             var current = operation!;
             StaffMailStatePolicy.RequireTransition(current.State, state);
