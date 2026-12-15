@@ -403,6 +403,182 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.All(store.Claimed, claim => Assert.Equal(CaseA, claim.DeclaredCaseId));
     }
 
+    private static WhatsAppBurstImage Hashed(WhatsAppBurstImage image) =>
+        image with { Sha256 = image.MessageId.ToString("N") + image.MessageId.ToString("N") };
+
+    [Fact]
+    public async Task ASetEveryPictureOfWhichIsHeldCreatesNothingAndReadsNoPlate()
+    {
+        var images = Enumerable.Range(1, 3).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        store.Held.UnionWith(images.Select(image => image.Sha256!));
+        var engine = new SequenceEngine();
+        var staging = new FakeStaging(Bytes);
+        var group = new FakeGroupSubmission();
+
+        var summary = await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(5, CancellationToken.None);
+
+        var marked = Assert.Single(store.HeldSets);
+        Assert.Equal(images.Select(image => image.MessageId), marked.Pictures.Select(picture => picture.MessageId));
+        Assert.Null(marked.DeclaredCaseId);
+        Assert.Empty(store.Claimed);
+        Assert.Empty(group.Requests);
+        Assert.Equal(0, engine.Calls);
+        Assert.Equal(0, staging.Reads);
+        Assert.Equal(0, summary.Bursts);
+        Assert.Equal(3, summary.AlreadyHeld);
+    }
+
+    [Fact]
+    public async Task AMixedSetGoesThroughWholeAndIsNotMarked()
+    {
+        var images = Enumerable.Range(1, 3).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        store.Held.UnionWith(images.Take(2).Select(image => image.Sha256!));
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine("AB12CDE", "AB12CDE", "AB12CDE"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Empty(store.HeldSets);
+        Assert.Equal(3, Assert.Single(store.Claimed).Members.Count);
+        Assert.Equal(1, summary.Bursts);
+        Assert.Equal(0, summary.AlreadyHeld);
+    }
+
+    [Fact]
+    public async Task APictureWithNoHashIsNeverJudgedHeld()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+
+        await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine("AB12CDE", "AB12CDE"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Empty(store.HeldQueries);
+        Assert.Empty(store.HeldSets);
+        Assert.Single(store.Claimed);
+    }
+
+    [Fact]
+    public async Task ATwoVehicleRunWithOneVehicleHeldMarksThatVehicleAndFilesTheOther()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images));
+        store.Held.UnionWith(images.Take(2).Select(image => image.Sha256!));
+        var group = new FakeGroupSubmission();
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), group, new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "AB12CDE", "XY34ZZZ", "XY34ZZZ"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(
+            images.Take(2).Select(image => image.MessageId),
+            Assert.Single(store.HeldSets).Pictures.Select(picture => picture.MessageId));
+        var claim = Assert.Single(store.Claimed);
+        Assert.Equal(images.Skip(2).Select(image => image.MessageId), claim.Members.Select(member => member.MessageId));
+        Assert.Equal(2, summary.AlreadyHeld);
+        Assert.Equal(1, summary.Bursts);
+    }
+
+    [Fact]
+    public async Task ASetLinkedToACaseIsJudgedAgainstThatCaseAlone()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var linked = images.ToDictionary(image => image.MessageId, _ => (IReadOnlyList<Guid>)[CaseA]);
+        var burst = new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = linked };
+
+        // Another Case holds the bytes: the link to this Case still files them.
+        var elsewhere = new FakeStore(burst);
+        elsewhere.Held.UnionWith(images.Select(image => image.Sha256!));
+        await new SettleWhatsAppMediaBursts(
+                elsewhere, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+            .ExecuteAsync(5, CancellationToken.None);
+        Assert.Empty(elsewhere.HeldSets);
+        Assert.Equal(CaseA, Assert.Single(elsewhere.Claimed).DeclaredCaseId);
+        Assert.All(elsewhere.HeldQueries, query => Assert.Equal(CaseA, query.DeclaredCaseId));
+
+        // The linked Case holds them: nothing is created.
+        var onTheCase = new FakeStore(burst);
+        onTheCase.HeldOnCase[CaseA] = [.. images.Select(image => image.Sha256!)];
+        await new SettleWhatsAppMediaBursts(
+                onTheCase, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+            .ExecuteAsync(5, CancellationToken.None);
+        Assert.Equal(CaseA, Assert.Single(onTheCase.HeldSets).DeclaredCaseId);
+        Assert.Empty(onTheCase.Claimed);
+    }
+
+    [Fact]
+    public async Task SetsAlreadyHeldDoNotUseTheSlotsOrPlateReadsOfNewSets()
+    {
+        var held = Enumerable.Range(1, 6)
+            .Select(index => new[] { Hashed(Image(index * 10, At.AddSeconds(index))), Hashed(Image((index * 10) + 1, At.AddSeconds(index))) })
+            .ToArray();
+        var fresh = new[] { Hashed(Image(100, At.AddSeconds(30))), Hashed(Image(101, At.AddSeconds(30))) };
+        var bursts = held.Select(images => Burst(images[0].MessageId, images)).Append(Burst(fresh[0].MessageId, fresh)).ToArray();
+        var store = new FakeStore(bursts);
+        foreach (var images in held)
+        {
+            store.Held.UnionWith(images.Select(image => image.Sha256!));
+        }
+
+        var engine = new SequenceEngine("AB12CDE", "AB12CDE");
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), engine)
+            .ExecuteAsync(1, CancellationToken.None);
+
+        // One slot, six held sets ahead of the new one: the new set still files.
+        Assert.Equal(6, store.HeldSets.Count);
+        Assert.Equal(fresh.Select(image => image.MessageId), Assert.Single(store.Claimed).Members.Select(member => member.MessageId));
+        Assert.Equal(2, engine.Calls);
+        Assert.Equal(1, summary.Bursts);
+        Assert.Equal(12, summary.AlreadyHeld);
+    }
+
+    [Fact]
+    public async Task ASetThatChangedUnderneathIsLeftForTheNextPass()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images)) { RejectHeldMarks = true };
+        store.Held.UnionWith(images.Select(image => image.Sha256!));
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Empty(store.HeldSets);
+        Assert.Empty(store.Claimed);
+        Assert.Equal(0, summary.AlreadyHeld);
+    }
+
+    [Fact]
+    public async Task ARunCutBySizeIsJudgedHeldAsTheWholeRun()
+    {
+        var images = Enumerable.Range(1, 9).Select(index => Hashed(Image(index, At.AddSeconds(index * 5)))).ToArray();
+        var plates = Enumerable.Repeat("AB12CDE", 9).ToArray();
+
+        // Eight of nine held: the run is not held, and goes through cut 8 + 1.
+        var partly = new FakeStore(Burst(images[0].MessageId, images));
+        partly.Held.UnionWith(images.Take(8).Select(image => image.Sha256!));
+        await new SettleWhatsAppMediaBursts(
+                partly, EightAndOneStaging(images), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine(plates))
+            .ExecuteAsync(5, CancellationToken.None);
+        Assert.Empty(partly.HeldSets);
+        Assert.Equal([8, 1], partly.Claimed.Select(claim => claim.Members.Count).ToArray());
+
+        // All nine held: one mark of the whole run, nothing claimed.
+        var wholly = new FakeStore(Burst(images[0].MessageId, images));
+        wholly.Held.UnionWith(images.Select(image => image.Sha256!));
+        await new SettleWhatsAppMediaBursts(
+                wholly, EightAndOneStaging(images), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+            .ExecuteAsync(5, CancellationToken.None);
+        Assert.Equal(9, Assert.Single(wholly.HeldSets).Pictures.Count);
+        Assert.Empty(wholly.Claimed);
+    }
+
     [Theory]
     [InlineData("none")]
     [InlineData("someX")]
@@ -901,6 +1077,39 @@ public sealed class SettleWhatsAppMediaBurstsTests
         public List<Guid> Completed { get; } = [];
         public List<Guid> Abandoned { get; } = [];
         public DateTimeOffset? MarkedAt { get; private set; }
+
+        /// <summary>The hashes Pegasus holds on any Case or open record (no Case declared).</summary>
+        public HashSet<string> Held { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The hashes Pegasus holds on one Case, asked about when a Case is declared.</summary>
+        public Dictionary<Guid, HashSet<string>> HeldOnCase { get; } = [];
+
+        public bool RejectHeldMarks { get; init; }
+        public List<(string[] Hashes, Guid? DeclaredCaseId)> HeldQueries { get; } = [];
+        public List<WhatsAppAlreadyHeldSet> HeldSets { get; } = [];
+
+        public Task<IReadOnlySet<string>> FindHeldHashesAsync(
+            IReadOnlyCollection<string> sha256s, Guid? declaredCaseId, CancellationToken cancellationToken)
+        {
+            HeldQueries.Add(([.. sha256s], declaredCaseId));
+            var source = declaredCaseId is { } declared
+                ? HeldOnCase.GetValueOrDefault(declared) ?? []
+                : Held;
+            return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
+                sha256s.Where(source.Contains), StringComparer.Ordinal));
+        }
+
+        public Task<bool> MarkAlreadyHeldAsync(
+            WhatsAppAlreadyHeldSet held, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            if (RejectHeldMarks)
+            {
+                return Task.FromResult(false);
+            }
+
+            HeldSets.Add(held);
+            return Task.FromResult(true);
+        }
 
         public Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
             int maximumClaims, WhatsAppBurstClaimPosition? after, CancellationToken cancellationToken)

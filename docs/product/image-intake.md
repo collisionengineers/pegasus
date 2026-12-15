@@ -342,6 +342,29 @@ filed by the Worker's minute step as one submission per burst, channel
   the Case. Neighbour links made before this release stand until staff end or
   confirm them. Staff confirm an old neighbour or album link, a system link
   or a merge's nearby chat link by linking that message to the same Case.
+- Before anything is created for it (no plate read, no claim, no Vehicle
+  images record, no Box folder), a burst every picture of which Pegasus
+  already holds is marked and left alone. A picture is held when its bytes
+  (SHA-256) are on any Case that is not archived (one whose report was sent or
+  that is closed included, and a picture staff took off the Case still counts)
+  or on a Vehicle images record still awaiting instruction. A burst linked to a
+  Case is judged on that Case's pictures alone, so a staff link is never
+  skipped because another Case holds the bytes. A burst with even one picture
+  not held goes through whole, as before, so the new pictures keep the plate
+  picture that identifies them, and the duplicates are left out when it merges
+  into the Case. Where the plates cut a burst into vehicles, each vehicle's run
+  is judged the same way after the cut and before any size cut, so one vehicle
+  held and another not file only the other; a run cut by size is judged as the
+  whole run it is. A picture with no hash recorded is never judged held. The
+  mark (`wa-already-held`, distinct from the mark of a file that can never be
+  filed) is taken under the same row conditions and lock order as a claim, and
+  only while every picture is still held and the destination is still the one
+  judged; when a picture was restaged, claimed, revoked or linked since, or a
+  Case archived, nothing is marked and the burst is judged again on the next
+  pass. A burst marked this way takes none of a pass's slots or plate reads (up
+  to 50 such bursts are passed over in a pass), so a backlog of pictures already
+  filed does not hold back new ones. Only the automatic route is stopped: staff
+  can still send the pictures by hand with **Send to Vehicle images**.
 - A burst with no typed registration and no staff or Automation link on
   every picture is cut by the plates its pictures read before it is
   claimed. Each picture's plate is read once, from the staged file, and the

@@ -373,6 +373,14 @@ that reaches a Case through Vehicle images, **File to Case** and **File
 ready media to Case**. No duplicate notice, History line or override is
 shown. Other files and the message's Case link are unaffected.
 
+Before a set is claimed at all, automatic intake also skips a set every
+picture of which Pegasus already holds, on any Case that is not archived (a
+picture staff took off the Case included) or on a Vehicle images record still
+awaiting instruction ([image-intake](image-intake.md#whatsapp-bursts)): no
+plate is read and no Vehicle images record, Box folder or Unidentified item is
+created. A set with one picture not held goes through whole. Staff can still
+send such pictures by hand with **Send to Vehicle images**.
+
 Where a reader has sent the files of a chat whose files are wanted, its
 received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
@@ -430,7 +438,9 @@ has it cached; one the office PC does not hold is left unchanged. Left
 unchanged, with the notice's **Left unchanged:** clause: a message sent by
 Collision Engineers, one that is not a JPEG or PNG picture, a deleted one, one
 already in Vehicle images (its message holds a burst key or an Image Intake
-receipt, so a second click or a retry never files a picture twice), one that
+receipt, so a second click or a retry never files a picture twice; a picture
+the automatic route left alone because Pegasus already holds it is not one of
+these), one that
 stands linked to a Case (**File to Case** is its route) and a file not on the
 office PC. A link that was ended does not block a picture. Each message sent has one
 history entry naming the member of staff who sent it and when, as a mark has;
