@@ -395,6 +395,7 @@ internal static class AudatexEstimatePdfParser
         private bool sawAudatexFooter;
 
         // The Calculation block's totals and its Additional Costs list.
+        private VisualRow? calculationLabel;
         private bool inAdditionalCosts;
         private bool sawAdditionalCostsHeading;
         private readonly List<(string Label, decimal Amount)> additionalCosts = [];
@@ -476,6 +477,7 @@ internal static class AudatexEstimatePdfParser
             var lastState = sections.GetValueOrDefault(current);
             ResolveBare(lastState);
             FlushPending(lastState);
+            FlushCalculationLabel();
             if (!sawAudatexFooter || sections.Values.All(state => state.Lines.Count == 0))
             {
                 throw new EstimateParseRejectedException(
@@ -698,11 +700,61 @@ internal static class AudatexEstimatePdfParser
         /// labour and paint rates are worked out from by
         /// <see cref="DerivedRate"/> when a heading prints no rate. The rows
         /// indented under "Additional Costs" are its Additional Costs list,
-        /// and the block's totals are kept for <see cref="VerifyGrandTotal"/>. Any other row ("Fixed", "Excess",
-        /// the date) is not read; a money row among them makes the Grand Total
-        /// miss.
+        /// and the block's totals are kept for <see cref="VerifyGrandTotal"/>.
+        /// Any other row ("Fixed", "Excess", the date) is not read; a money row
+        /// among them makes the Grand Total miss.
+        ///
+        /// A full report prints an indented row's amount in a larger font on
+        /// its own baseline about a point below the label ("Total
+        /// Panel/Mechanical", then "£1,264.00"; "VAT @ 20 %", then its VAT),
+        /// where the margin rows share one baseline with theirs. An indented
+        /// row with no amount is therefore held until the next row: a lone
+        /// amount within <see cref="ValuePairingTolerance"/> below it is its
+        /// amount; anything else leaves the label to be read alone.
         /// </summary>
         private void CaptureCalculation(VisualRow row)
+        {
+            if (calculationLabel is { } label)
+            {
+                calculationLabel = null;
+                if (row.Page == label.Page
+                    && label.Y - row.Y is > 0d and <= ValuePairingTolerance
+                    && row.Words.Count == 1
+                    && ParseAmount(row.Words[0].Text) is not null)
+                {
+                    var amount = row.Words[0];
+                    ReadCalculationRow(label with
+                    {
+                        Words = [.. label.Words, amount],
+                        JoinedText = $"{label.JoinedText} {amount.Text}",
+                    });
+                    return;
+                }
+                ReadCalculationRow(label);
+            }
+            if (row.Words[0].X >= CalculationIndent && ParseAmount(row.Words[^1].Text) is null)
+            {
+                calculationLabel = row;
+                return;
+            }
+            ReadCalculationRow(row);
+        }
+
+        /// <summary>
+        /// A held indented label with no amount after it is read on its own,
+        /// as it would have been before.
+        /// </summary>
+        private void FlushCalculationLabel()
+        {
+            if (calculationLabel is { } label)
+            {
+                calculationLabel = null;
+                ReadCalculationRow(label);
+            }
+        }
+
+        /// <summary>One Calculation row, with its amount as its last word where it has one.</summary>
+        private void ReadCalculationRow(VisualRow row)
         {
             var text = row.JoinedText;
             // The list's rows print indented under its heading; a row at the
@@ -1164,6 +1216,7 @@ internal static class AudatexEstimatePdfParser
             var previousState = sections.GetValueOrDefault(current);
             ResolveBare(previousState);
             FlushPending(previousState);
+            FlushCalculationLabel();
             current = target;
             if (target is Section.Labour or Section.Paint && ReadTimeBasis(row) is { } unitsPerHour)
             {

@@ -35,7 +35,10 @@ internal static class AudatexEstimateFixture
     /// + "Fixed" rows or a standard report's "Total Paint/Material" row.
     /// <paramref name="calculation"/> adds the block's totals under it: Total
     /// Labour, Total Parts, the Additional Costs list indented under its
-    /// heading, and the Grand Total, VAT and Grand Total Incl VAT rows.
+    /// heading, and the Grand Total, VAT and Grand Total Incl VAT rows. The
+    /// block prints the real reports' geometry: an indented row's amount on
+    /// its own baseline 1.2 points below its label, a margin row's on its
+    /// label's baseline.
     /// </summary>
     internal static byte[] Build(
         string partsSubTotal = "£620.20",
@@ -218,12 +221,15 @@ internal static class AudatexEstimateFixture
 
         if (calculationPaintMaterials is not null || calculation is not null)
         {
+            // As on the real reports, an indented row prints its amount on its
+            // own baseline about a point below the label; a row at the margin
+            // shares its baseline with its amount.
             Text(20, 390, "Calculation");
             Text(20, 378, "Labour");
             Text(159, 366, "Total Panel/Mechanical");
-            Text(490, 366, "£168.00");
+            Text(379, 364.8, "£168.00");
             Text(159, 354, "Total Paintwork");
-            Text(490, 354, "£129.60");
+            Text(390, 352.8, "£129.60");
             if (calculationPaintMaterials is { } calcPaint)
             {
                 Text(20, 342, calcPaint.Label);
@@ -237,7 +243,11 @@ internal static class AudatexEstimateFixture
             void CalculationRow(double x, string label, string? amount)
             {
                 Text(x, y, label);
-                if (amount is not null)
+                if (amount is not null && x > 40)
+                {
+                    Text(369, y - 1.2, amount);
+                }
+                else if (amount is not null)
                 {
                     Text(490, y, amount);
                 }
