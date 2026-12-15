@@ -650,6 +650,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var failed = EfIntakeWorkStore.ToCode(IntakeWorkState.Failed);
         var image = WhatsAppContentTypes.Image;
         var skipped = WhatsAppBurstIntake.SkippedKey;
+        var alreadyHeld = WhatsAppBurstIntake.AlreadyHeldKey;
 
         // The submission groups a processed receipt belongs to: through the
         // evaluation of the staged receipt of each of their members.
@@ -664,6 +665,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         // and every member a group declares must have arrived.
         return messages.Where(message => message.MessageType != image
             || message.MediaBurstKey == skipped
+            || message.MediaBurstKey == alreadyHeld
             || (message.IntakeReceiptId != null
                 && !records.Any(record =>
                     (record.OriginReceiptId == message.IntakeReceiptId

@@ -3998,6 +3998,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("DocumentId", "Version")
                         .IsUnique();
 
+                    b.HasIndex("Sha256");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Sha256"), new[] { "DocumentId", "CustodyStatus" });
+
                     b.ToTable("DocumentVersions", null, t =>
                         {
                             t.HasCheckConstraint("CK_DocumentVersions_ContentLength", "[ContentLength] >= 0");
@@ -5304,6 +5308,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ContentHash");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ContentHash"), new[] { "IntakeReceiptId" });
 
                     b.HasIndex("IntakeReceiptId", "ContentHash");
 

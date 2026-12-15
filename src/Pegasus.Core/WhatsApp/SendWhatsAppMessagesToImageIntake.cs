@@ -115,7 +115,11 @@ public static class WhatsAppChosenImages
             return WhatsAppSendOutcome.NotAPicture;
         }
 
-        if (message.MediaBurstKey is not null || message.IntakeReceiptId is not null)
+        // A picture the automatic route left alone because Pegasus already holds
+        // it can still be sent by hand: only the automatic route is stopped.
+        if ((message.MediaBurstKey is not null
+                && !string.Equals(message.MediaBurstKey, WhatsAppBurstIntake.AlreadyHeldKey, StringComparison.Ordinal))
+            || message.IntakeReceiptId is not null)
         {
             return WhatsAppSendOutcome.AlreadyInImageIntake;
         }

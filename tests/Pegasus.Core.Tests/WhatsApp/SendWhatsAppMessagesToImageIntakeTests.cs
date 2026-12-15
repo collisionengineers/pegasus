@@ -86,6 +86,19 @@ public sealed class SendWhatsAppMessagesToImageIntakeTests
     }
 
     [Fact]
+    public void APictureTheAutomaticRouteLeftAloneAsAlreadyHeldCanStillBeSentButAFileSetAsideCannot()
+    {
+        Assert.Null(WhatsAppChosenImages.Classify(Message() with { MediaBurstKey = WhatsAppBurstIntake.AlreadyHeldKey }));
+        Assert.Equal(
+            WhatsAppSendOutcome.AlreadyInImageIntake,
+            WhatsAppChosenImages.Classify(Message() with { MediaBurstKey = WhatsAppBurstIntake.SkippedKey }));
+        Assert.Equal(
+            WhatsAppSendOutcome.AlreadyInImageIntake,
+            WhatsAppChosenImages.Classify(
+                Message() with { MediaBurstKey = WhatsAppBurstIntake.AlreadyHeldKey, IntakeReceiptId = Guid.NewGuid() }));
+    }
+
+    [Fact]
     public void AFileNeitherHeldNorCachedByTheReaderIsLeftUnchanged()
     {
         var unheld = Message() with { StagedBlobKey = null };

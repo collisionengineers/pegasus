@@ -160,7 +160,9 @@ internal static class WhatsAppMessageEligibility
         RetainedWhatsAppMessageEntity message,
         CancellationToken cancellationToken)
     {
-        if (message.MessageType != WhatsAppContentTypes.Image || message.MediaBurstKey == WhatsAppBurstIntake.SkippedKey)
+        if (message.MessageType != WhatsAppContentTypes.Image
+            || message.MediaBurstKey == WhatsAppBurstIntake.SkippedKey
+            || message.MediaBurstKey == WhatsAppBurstIntake.AlreadyHeldKey)
         {
             return true;
         }

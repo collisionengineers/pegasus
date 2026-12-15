@@ -342,6 +342,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.BoxParentFolderId).HasMaxLength(200);
             entity.Property(item => item.CustodyStatus).HasMaxLength(40);
             entity.HasIndex(item => new { item.IntakeReceiptId, item.ContentHash });
+            entity.HasIndex(item => item.ContentHash).IncludeProperties(item => item.IntakeReceiptId);
             entity.HasOne(item => item.IntakeReceipt)
                 .WithMany(item => item.Assets)
                 .HasForeignKey(item => item.IntakeReceiptId)

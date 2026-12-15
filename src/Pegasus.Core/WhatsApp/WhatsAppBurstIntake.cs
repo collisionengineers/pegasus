@@ -42,6 +42,15 @@ public static class WhatsAppBurstIntake
     /// </summary>
     public const string SkippedKey = "wa-skipped";
 
+    /// <summary>
+    /// The mark a message takes when every picture of its set is already held
+    /// (on a Case that is not archived, or on an open Vehicle images record), so
+    /// the automatic route creates nothing for it. Unlike <see cref="SkippedKey"/>
+    /// (a file that can never be filed), staff can still send such a picture by
+    /// hand.
+    /// </summary>
+    public const string AlreadyHeldKey = "wa-already-held";
+
     /// <summary>The submission token of one burst, named by its first message.</summary>
     public static string GroupToken(Guid firstMessageId) =>
         string.Create(CultureInfo.InvariantCulture, $"{GroupTokenPrefix}{firstMessageId:N}");
