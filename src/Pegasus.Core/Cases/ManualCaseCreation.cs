@@ -57,7 +57,7 @@ public static class ManualCaseCreationPolicy
 public sealed record ManualCaseCreationOutcome(
     CaseIdentity Identity,
     Guid? VehicleLookupWorkId,
-    Guid? CustodyWorkId = null);
+    Guid? CustodyWorkId);
 
 public interface ICreateManualCase
 {
