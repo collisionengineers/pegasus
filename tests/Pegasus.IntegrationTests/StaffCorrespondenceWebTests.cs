@@ -1007,6 +1007,31 @@ public sealed class StaffCorrespondenceWebTests
         var changed = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, denied.Headers.Location!.OriginalString));
         Assert.Contains("The scheduled email has changed.", changed, StringComparison.Ordinal);
 
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == scheduledId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
+        }
+        var unknown = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
+        Assert.Contains("The send result is not yet known.", unknown, StringComparison.Ordinal);
+        Assert.Contains("Check Sent Items", unknown, StringComparison.Ordinal);
+        using var check = await client.PostAsync($"/Cases/{caseId:D}?handler=CheckScheduledSent", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = InputValue(unknown, "__RequestVerificationToken"),
+                ["scheduleId"] = scheduledId.ToString("D"),
+                ["version"] = "1"
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, check.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            Assert.NotNull((await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == scheduledId)).CheckRequestedUtc);
+        }
+
         var status = await IntakeWebDriver.GetHtmlAsync(
             client,
             $"/Cases/{caseId:D}/NewMessage?handler=Dialog&mailOperationId={ExtractOperationId(response.Headers.Location):D}");

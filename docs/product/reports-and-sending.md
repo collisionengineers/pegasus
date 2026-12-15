@@ -50,6 +50,11 @@ names and sending rules.
   outstanding bookings to casework staff, including the owner, due time,
   status and reason; the list has search and paging and is independent of Mine.
   A submitted send stays visible until matching Sent evidence arrives.
+- An unknown outcome offers **Check Sent Items**. Until the exact sent email
+  is found, it stays **Send outcome unknown** with **The send result is not yet
+  known.** and the report remains blocked. Where the recorded attempt proves
+  it stopped before sending, it becomes **Review required** with its reason.
+  Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
   checks the Case version, report readiness, mailbox and sender eligibility

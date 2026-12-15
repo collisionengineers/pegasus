@@ -1070,7 +1070,10 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(optionsFactory);
         services.AddSingleton<LocalApprovedSentOptions>(optionsFactory);
         services.AddSingleton<IApprovedSentSource, LocalDurableApprovedSentSource>();
+        services.AddSingleton<IApprovedSentCheckSource, UnavailableSentCheckSource>();
         services.AddScoped<ISentEvidencePollStore, EfSentEvidencePollStore>();
+        services.AddScoped<ISentEvidenceCheckLeaseStore>(provider => (EfSentEvidencePollStore)provider.GetRequiredService<ISentEvidencePollStore>());
+        services.AddScoped<ICheckScheduledMail, CheckScheduledMail>();
         services.AddScoped<PollSentEvidence>();
         return services;
     }
@@ -1505,9 +1508,13 @@ public static class DependencyInjection
             provider.GetRequiredService<GraphApprovedMailboxOptions>().BaseUri,
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GraphMailClient))));
         services.AddSingleton<IApprovedInboxSource, GraphApprovedInboxSource>();
-        services.AddSingleton<IApprovedSentSource, GraphApprovedSentSource>();
+        services.AddSingleton<GraphApprovedSentSource>();
+        services.AddSingleton<IApprovedSentSource>(provider => provider.GetRequiredService<GraphApprovedSentSource>());
+        services.AddSingleton<IApprovedSentCheckSource>(provider => provider.GetRequiredService<GraphApprovedSentSource>());
         services.AddScoped<IApprovedInboxPollStore, EfApprovedInboxPollStore>();
         services.AddScoped<ISentEvidencePollStore, EfSentEvidencePollStore>();
+        services.AddScoped<ISentEvidenceCheckLeaseStore>(provider => (EfSentEvidencePollStore)provider.GetRequiredService<ISentEvidencePollStore>());
+        services.AddScoped<ICheckScheduledMail, CheckScheduledMail>();
         services.AddSingleton<IOwnReplyDropLog>(provider => new OwnReplyDropLog(
             provider.GetService<ILogger<OwnReplyDropLog>>() ?? NullLogger<OwnReplyDropLog>.Instance));
         services.AddScoped<PollApprovedInbox>();

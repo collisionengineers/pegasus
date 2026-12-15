@@ -20,6 +20,8 @@ public sealed record ScheduledMail(
     [JsonIgnore]
     public bool AwaitingSent { get; init; }
     [JsonIgnore]
+    public bool CanCheckSent { get; init; }
+    [JsonIgnore]
     public string? BookingEvidenceJson { get; init; }
     [JsonIgnore]
     public IReadOnlyList<string> HoldReasons { get; init; } = [];
@@ -31,6 +33,7 @@ public interface IScheduledMailStore
     Task BookAsync(ScheduledMail item, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken);
     Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken);
+    Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken);
     Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken);
     Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken);
@@ -66,6 +69,7 @@ public static class ScheduledMailReasons
     public const string Staff = "staff";
     public const string Mailbox = "mailbox";
     public const string Original = "original";
+    public const string OutcomeUnknown = "outcome_unknown";
 }
 
 public static class ScheduledMailRecovery
@@ -130,6 +134,12 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
     {
         RequireStaff(actor);
         return store.ListWorkAsync(string.IsNullOrWhiteSpace(search) ? null : search.Trim(), Math.Max(1, page), cancellationToken);
+    }
+
+    public Task<bool> RequestCheckAsync(ActionActor actor, Guid caseId, Guid id, long version, CancellationToken cancellationToken)
+    {
+        RequireStaff(actor);
+        return store.RequestCheckAsync(caseId, id, version, clock.GetUtcNow(), cancellationToken);
     }
 
     public Task<bool> ChangeAsync(ActionActor actor, Guid caseId, Guid id, long version,

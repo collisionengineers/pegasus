@@ -19,6 +19,18 @@
             };
             <details>
                 <summary>@local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) · @status · @item.Mail.Subject</summary>
+                @if (item.State == ScheduledMailState.Unknown)
+                {
+                    <p>The send result is not yet known.</p>
+                    @if (item.CanCheckSent)
+                    {
+                        <form method="post" asp-page="/Cases/Details" asp-page-handler="CheckScheduledSent" asp-route-id="@item.CaseId">
+                            <input type="hidden" name="scheduleId" value="@item.Id" />
+                            <input type="hidden" name="version" value="@item.Version" />
+                            <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Working">Check Sent Items</button>
+                        </form>
+                    }
+                }
                 @if (item.ReasonCode is { } reason)
                 {
                     var message = reason switch

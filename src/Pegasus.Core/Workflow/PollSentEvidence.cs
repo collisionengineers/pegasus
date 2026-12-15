@@ -142,6 +142,24 @@ public interface IApprovedSentSource
         CancellationToken cancellationToken);
 }
 
+public interface IApprovedSentCheckSource
+{
+    Task<ApprovedSentItem?> FindExactAsync(ApprovedSentPollLease lease, Guid operationId,
+        DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken);
+}
+
+public interface ISentEvidenceCheckLeaseStore
+{
+    Task<ApprovedSentPollLease?> ClaimForCheckAsync(Guid approvedMailboxId, DateTimeOffset nowUtc,
+        TimeSpan leaseDuration, CancellationToken cancellationToken);
+    Task ReleaseCheckAsync(ApprovedSentPollLease lease, CancellationToken cancellationToken);
+}
+
+public interface ICheckScheduledMail
+{
+    Task ExecuteAsync(CancellationToken cancellationToken);
+}
+
 public interface ISentEvidencePollStore
 {
     Task<SentEvidencePollReplay?> FindCompletedAsync(
@@ -225,6 +243,15 @@ public sealed class PollSentEvidence(
     // transaction, so two claims at once would contend for the same rows. Only
     // the claim waits here; the polls that follow it run together.
     private readonly SemaphoreSlim claimGate = new(1, 1);
+
+    public async Task ObserveCheckAsync(ApprovedSentPollLease lease, ApprovedSentItem item, Guid operationId,
+        ActionActor actor, CancellationToken cancellationToken)
+    {
+        ValidateRequest(1, 1, actor);
+        if (item.Provenance?.StaffMailOperationId != operationId)
+            throw new InvalidDataException("The Sent item does not identify the requested operation.");
+        await HandleItemAsync(lease, item, actor, cancellationToken, replayStaffObservation: true);
+    }
 
     public void Dispose() => claimGate.Dispose();
 
@@ -511,7 +538,8 @@ public sealed class PollSentEvidence(
         ApprovedSentPollLease lease,
         ApprovedSentItem item,
         ActionActor actor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool replayStaffObservation = false)
     {
         ValidateItemEnvelope(item);
         var operationKey = CreateOperationKey(lease.MailboxId, item);
@@ -571,7 +599,9 @@ public sealed class PollSentEvidence(
             lease.MailboxId, lease.LeaseToken, outcomeId, operationKey, item, cancellationToken);
         if (completed is not null
             && (completed.Kind != SentEvidencePollOutcomeKind.TriageResponseRecorded
-                || provenance.StaffMailOperationId is null))
+                || provenance.StaffMailOperationId is null)
+            && (!replayStaffObservation || provenance.StaffMailOperationId is null
+                || completed.Kind == SentEvidencePollOutcomeKind.Ambiguous))
         {
             return new(completed.Kind, completed.Kind is SentEvidencePollOutcomeKind.ReportEvidenceRetainedUnlinked
                 or SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked
