@@ -1497,6 +1497,7 @@ public sealed class ProductionGraphSourceTests
         var operation = Guid.NewGuid();
         var messageId = StaffMailCorrelationHeaders.MessageId(operation);
         var mimeReads = 0;
+        string? filterQuery = null;
         var handler = new DelegateHandler(request =>
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/$value", StringComparison.Ordinal))
@@ -1504,13 +1505,15 @@ public sealed class ProductionGraphSourceTests
                 mimeReads++;
                 return Response(HttpStatusCode.OK, $"Message-Id: <{messageId}>\r\nContent-Type: text/plain\r\n\r\nBody\r\n", "message/rfc822");
             }
+            if (!request.RequestUri.Query.Contains("skiptoken", StringComparison.Ordinal))
+                filterQuery = Uri.UnescapeDataString(request.RequestUri.Query);
             return request.RequestUri.Query.Contains("skiptoken", StringComparison.Ordinal)
                 ? Response(HttpStatusCode.OK, $$$"""{"value":[{"id":"match","parentFolderId":"sent-items","sentDateTime":"2026-09-06T10:00:00Z","conversationId":"conversation","internetMessageId":"<{{{messageId}}}>"}]}""")
                 : Response(HttpStatusCode.OK, """{"value":[{"id":"other","parentFolderId":"sent-items","sentDateTime":"2026-09-06T10:00:00Z","conversationId":"other","internetMessageId":"<other@example.test>"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users/mailbox-id/mailFolders/sent-items/messages?$skiptoken=next"}""");
         });
         var source = new GraphApprovedSentSource(new GraphMailClient(new FixedCredential(), Options().BaseUri,
             new HttpClient(handler)), new KeptOriginals());
-        var from = new DateTimeOffset(2026, 9, 6, 9, 59, 0, TimeSpan.Zero);
+        var from = new DateTimeOffset(2026, 9, 6, 10, 0, 0, 500, TimeSpan.Zero);
         var lease = new ApprovedSentPollLease("mailbox-id", DefaultMailboxAddress, "sent-items", "cursor", "lease",
             Guid.NewGuid(), 3, from.AddDays(-1));
 
@@ -1519,6 +1522,8 @@ public sealed class ProductionGraphSourceTests
         Assert.Equal(operation, hit!.Provenance!.StaffMailOperationId);
         Assert.Equal($"check:{operation:D}", hit.NextCursor);
         Assert.Equal(1, mimeReads);
+        Assert.Contains("sentDateTime ge 2026-09-06T10:00:00Z", filterQuery!, StringComparison.Ordinal);
+        Assert.Contains("sentDateTime le 2026-09-06T10:03:01Z", filterQuery!, StringComparison.Ordinal);
     }
 
     [Theory]

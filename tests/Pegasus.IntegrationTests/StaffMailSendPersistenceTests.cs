@@ -16,6 +16,7 @@ using Pegasus.Core.Tasks;
 using Pegasus.Core.Assessment;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.Email;
+using Pegasus.Infrastructure;
 using Pegasus.IntegrationTests.Reports;
 
 namespace Pegasus.IntegrationTests;
@@ -99,6 +100,140 @@ public sealed class StaffMailSendPersistenceTests
     {
         public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 15, 59, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, false, false, true)]
+    public async Task CheckingSentEvidenceSettlesExactlyOnceAndPreservesThePoll(bool replay, bool mismatched, bool throttled, bool stale)
+    {
+        var mailboxId = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailboxId, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.check.exact");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPegasusInfrastructure((_, options) => options.UseSqlServer(database.ConnectionString));
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddScoped<IStaffMailSendStore, EfStaffMailSendStore>();
+        services.AddLocalApprovedSent(_ => new(LocalApprovedSentOptions.RequiredRuntimeProfile,
+            "check-exact-mailbox", "check-exact@collisionengineers.co.uk", "sent", Path.GetTempPath()));
+        var transport = new RecordingStaffMailTransport();
+        services.AddSingleton<IStaffMailTransport>(transport);
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var scoped = scope.ServiceProvider;
+        var factory = scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var schedules = new EfScheduledMailStore(factory);
+        var journal = new EfStaffMailSendStore(factory);
+        var now = DateTimeOffset.UtcNow;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var mailbox = StaffSendMailbox(mailboxId, "check-exact", true, "sent");
+            mailbox.ActivatedAtUtc = now.AddMinutes(-5);
+            db.ApprovedMailboxes.Add(mailbox);
+            await db.SaveChangesAsync();
+        }
+        var command = new StaffMailSendCommand(actor, mailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "check-exact-operation");
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, now, 1, ScheduledMailState.Pending, command);
+        await schedules.BookAsync(item, default);
+        Assert.True(await schedules.ClaimAsync(item, default));
+        var operation = await journal.PrepareAsync(command with { ScheduleId = item.Id, ScheduleVersion = 2 },
+            new string('A', 64), now, default);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default, new(item.Id, 2));
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
+        Assert.True(await schedules.RequestCheckAsync(item.CaseId, item.Id, 2, now, default));
+
+        var pollStore = scoped.GetRequiredService<ISentEvidencePollStore>();
+        var regular = Assert.IsType<ApprovedSentPollLease>(await pollStore.ClaimMailboxAsync(mailboxId, now, TimeSpan.FromMinutes(1), default));
+        var observedId = mismatched ? Guid.NewGuid() : operation.Id;
+        var sourceItem = new ApprovedSentItem("check-exact-occurrence", new string('B', 64), "sent",
+            ApprovedSentItemObservationKind.Discovered,
+            new("check-exact-mailbox", "check-exact@collisionengineers.co.uk", "sent", "immutable-check",
+                $"<{StaffMailCorrelationHeaders.MessageId(observedId)}>", "conversation", "reply-chain", [], [],
+                now, new string('C', 64), StaffMailOperationId: observedId), null, $"check:{operation.Id:D}");
+        if (replay)
+        {
+            var material = $"{regular.MailboxId}\n{sourceItem.SourceOccurrenceIdentity}\n{sourceItem.SourceSha256}\n{sourceItem.ObservationKind}\n{sourceItem.CurrentLocationIdentity}\n{sourceItem.OriginalSourceSha256}\n{sourceItem.ObservedSourceSha256}\n{sourceItem.EvidenceMarker}";
+            var key = "sent-poll:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material)));
+            var outcomeId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
+            await pollStore.RecordOutcomeAsync(regular.MailboxId, regular.LeaseToken,
+                new(outcomeId, SentEvidencePollOutcomeKind.Unmatched, sourceItem, null, null, now, key), default);
+        }
+        await pollStore.CompleteAsync(regular.MailboxId, regular.LeaseToken, "original-cursor", now, false, default);
+        DateTimeOffset dueBefore;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var state = await db.ApprovedSentPollStates.SingleAsync(row => row.MailboxId == regular.MailboxId);
+            state.LastFailureCode = "earlier-poll-failure";
+            dueBefore = state.DueAtUtc;
+            await db.SaveChangesAsync();
+        }
+        async Task ChangeJournalAsync(CancellationToken token)
+        {
+            await using var execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(operation.Id, token);
+            await using var changed = await factory.CreateDbContextAsync(token);
+            await changed.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, row => row.Version + 1), token);
+        }
+        var source = new ExactCheckSource(sourceItem, throttled, stale ? ChangeJournalAsync : null);
+        var check = new CheckScheduledMail(factory, schedules, (ISentEvidenceCheckLeaseStore)pollStore,
+            source, scoped.GetRequiredService<PollSentEvidence>(), TimeProvider.System);
+        if (mismatched)
+            await Assert.ThrowsAsync<InvalidDataException>(() => check.ExecuteAsync(default));
+        else
+            await check.ExecuteAsync(default);
+        if (!mismatched && !throttled && !stale) await check.ExecuteAsync(default);
+
+        Assert.Equal(1, source.Calls);
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var schedule = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == item.Id);
+            var storedOperation = await db.Set<StaffMailSendOperationEntity>().AsNoTracking().SingleAsync(row => row.Id == operation.Id);
+            var state = await db.ApprovedSentPollStates.AsNoTracking().SingleAsync(row => row.MailboxId == regular.MailboxId);
+            Assert.Equal(mismatched || throttled || stale ? ScheduledMailState.Unknown : ScheduledMailState.Accepted, schedule.State);
+            Assert.Equal(mismatched || throttled || stale ? 3L : 4L, schedule.Version);
+            if (throttled)
+            {
+                Assert.NotNull(schedule.CheckRequestedUtc);
+                Assert.True(schedule.CheckNotBeforeUtc >= now.AddSeconds(120));
+            }
+            else Assert.Null(schedule.CheckRequestedUtc);
+            Assert.Equal(mismatched || throttled || stale ? StaffMailState.Sending : StaffMailState.Sent, storedOperation.State);
+            Assert.Equal("original-cursor", state.Cursor);
+            Assert.Equal(dueBefore, state.DueAtUtc);
+            Assert.Equal("earlier-poll-failure", state.LastFailureCode);
+            Assert.Null(state.LeaseToken);
+            Assert.Equal(mismatched || throttled || stale ? 0 : 1, await db.ActionHistory.CountAsync(row => row.AggregateId == operation.Id.ToString("D")
+                && row.EventKind == "staff-mail-sent-observed"));
+        }
+        Assert.Equal(0, transport.CreateDraftCount);
+        Assert.Equal(0, transport.SendDraftCount);
+    }
+
+    private sealed class ExactCheckSource(ApprovedSentItem item, bool throttled, Func<CancellationToken, Task>? onRead) : IApprovedSentCheckSource
+    {
+        public int Calls { get; private set; }
+        public async Task<ApprovedSentItem?> FindExactAsync(ApprovedSentPollLease lease, Guid operationId,
+            DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (throttled) throw new ApprovedSentSourceThrottledException(TimeSpan.FromSeconds(120));
+            if (onRead is not null) await onRead(cancellationToken);
+            return item;
+        }
     }
 
     [Fact]

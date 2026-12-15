@@ -430,8 +430,8 @@ internal sealed class GraphMailClient(
 
     public Uri InitialSentCheckUri(string mailboxId, string folderId, DateTimeOffset fromUtc, DateTimeOffset toUtc)
     {
-        var from = fromUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-        var to = toUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var from = fromUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var to = toUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var filter = Uri.EscapeDataString($"sentDateTime ge {from} and sentDateTime le {to}");
         return new(baseUri, $"users/{Uri.EscapeDataString(mailboxId)}/mailFolders/{Uri.EscapeDataString(folderId)}" +
             $"/messages?$select=id,parentFolderId,sentDateTime,conversationId,internetMessageId,internetMessageHeaders&$filter={filter}&$top=25");
@@ -1355,6 +1355,9 @@ internal sealed partial class GraphApprovedSentSource(
         DateTimeOffset fromUtc, DateTimeOffset toUtc, CancellationToken cancellationToken)
     {
         ValidateLease(lease);
+        fromUtc = DateTimeOffset.FromUnixTimeSeconds(fromUtc.ToUnixTimeSeconds());
+        var ceiling = DateTimeOffset.FromUnixTimeSeconds(toUtc.ToUnixTimeSeconds());
+        toUtc = ceiling < toUtc ? ceiling.AddSeconds(1) : ceiling;
         var candidates = new Dictionary<string, GraphDeltaItem>(StringComparer.Ordinal);
         var next = client.InitialSentCheckUri(lease.MailboxId, lease.SentFolderIdentity, fromUtc, toUtc);
         for (var pageNumber = 0; pageNumber < 2 && next is not null; pageNumber++)

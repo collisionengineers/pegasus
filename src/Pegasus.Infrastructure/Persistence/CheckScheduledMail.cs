@@ -37,6 +37,7 @@ internal sealed class CheckScheduledMail(
             IAsyncDisposable execution;
             try { execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(observed.Id, cancellationToken); }
             catch (InvalidOperationException) { defer = true; return; }
+            DateTimeOffset started;
             await using (execution)
             {
                 if (!await CurrentAsync(claim, observed, false, cancellationToken)) return;
@@ -50,20 +51,26 @@ internal sealed class CheckScheduledMail(
                 }
                 if (observed.State is not (StaffMailState.Sending or StaffMailState.Unknown)) return;
                 if (!await CurrentAsync(claim, observed, true, cancellationToken)) return;
-                lease = await leases.ClaimForCheckAsync(claim.MailboxId, clock.GetUtcNow(), TimeSpan.FromMinutes(1), cancellationToken);
-                if (lease is null) { defer = true; return; }
-                if (lease.Generation != observed.MailboxGeneration) return;
                 var aggregate = observed.Id.ToString("D");
-                var started = await db.ActionHistory.AsNoTracking().Where(history => history.AggregateType == "StaffMailSend"
+                started = await db.ActionHistory.AsNoTracking().Where(history => history.AggregateType == "StaffMailSend"
                     && history.AggregateId == aggregate && history.EventKind == "staff-mail-sending")
                     .OrderByDescending(history => history.OccurredAtUtc).Select(history => (DateTimeOffset?)history.OccurredAtUtc)
                     .FirstOrDefaultAsync(cancellationToken) ?? observed.RequestedAtUtc;
-                var from = started.AddMinutes(-2) > lease.StartBoundaryUtc ? started.AddMinutes(-2) : lease.StartBoundaryUtc;
-                var now = clock.GetUtcNow();
-                var to = started.AddMinutes(15) < now ? started.AddMinutes(15) : now;
-                if (from > to) return;
-                var item = await source.FindExactAsync(lease, observed.Id, from, to, cancellationToken);
-                if (item is null || !await CurrentAsync(claim, observed, true, cancellationToken, lease)) return;
+            }
+            lease = await leases.ClaimForCheckAsync(claim.MailboxId, clock.GetUtcNow(), TimeSpan.FromMinutes(1), cancellationToken);
+            if (lease is null) { defer = true; return; }
+            if (lease.Generation != observed.MailboxGeneration) return;
+            var from = started.AddMinutes(-2) > lease.StartBoundaryUtc ? started.AddMinutes(-2) : lease.StartBoundaryUtc;
+            var now = clock.GetUtcNow();
+            var to = started.AddMinutes(15) < now ? started.AddMinutes(15) : now;
+            if (from > to) return;
+            var item = await source.FindExactAsync(lease, observed.Id, from, to, cancellationToken);
+            if (item is null) return;
+            try { execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(observed.Id, cancellationToken); }
+            catch (InvalidOperationException) { defer = true; return; }
+            await using (execution)
+            {
+                if (!await CurrentAsync(claim, observed, true, cancellationToken, lease)) return;
                 await poll.ObserveCheckAsync(lease, item, observed.Id, Worker, cancellationToken);
                 settle = true;
             }
