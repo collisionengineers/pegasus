@@ -44,8 +44,9 @@ public sealed partial class EfImageIntakeStore
                 .OrderBy(member => member.Ordinal).Select(member => (Guid?)member.MessageId).FirstOrDefault()
                 equals (Guid?)destination.MessageId
             where claim.State == WhatsAppBurstClaimStates.Submitted && submission.SourceChannel == "whatsapp"
-                // A part of a run whose plate read failed goes to staff, whatever links its pictures have.
-                && !claim.RunUnresolved
+                // A part of a run cut by size is judged with the whole run, which
+                // this sweep cannot see: it never files a part by its own links.
+                && !claim.SizeCutRun
                 && (claim.LastAttemptedAtUtc == null || claim.LastAttemptedAtUtc <= retryBefore)
                 && submission.DiscardedAtUtc == null
                 && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
@@ -171,8 +172,8 @@ public sealed partial class EfImageIntakeStore
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
         var claimed = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
             .Where(claim => claim.FirstMessageId == burst.FirstMessageId)
-            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.RunUnresolved }).SingleAsync(cancellationToken);
-        if (claimed.RunUnresolved)
+            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.SizeCutRun }).SingleAsync(cancellationToken);
+        if (claimed.SizeCutRun)
         {
             throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");
         }

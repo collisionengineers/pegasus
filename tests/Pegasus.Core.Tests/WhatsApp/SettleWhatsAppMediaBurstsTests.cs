@@ -353,9 +353,13 @@ public sealed class SettleWhatsAppMediaBurstsTests
         });
     }
 
-    [Fact]
-    public async Task ALinkOnOnePartOfAFailedRunNeverDeclaresACaseForThatPart()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASizeCutNeverCreatesAUnanimityTheRunDidNotHave(bool failedRead)
     {
+        // 4 pictures, two to a part; only the last is linked by staff: the cut
+        // must not make the second part a set linked on every picture.
         var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
         var linked = images.ToDictionary(
             image => image.MessageId,
@@ -367,15 +371,31 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 LargeStaging(images),
                 new FakeGroupSubmission(),
                 new FixedTime(At.AddMinutes(5)),
-                new SequenceEngine("!", "AB12CDE", "", ""))
+                new SequenceEngine(failedRead ? "!" : "AB12CDE", "AB12CDE", "", ""))
             .ExecuteAsync(5, CancellationToken.None);
 
         Assert.Equal(2, store.Claimed.Count);
         Assert.All(store.Claimed, claim =>
         {
             Assert.Null(claim.DeclaredCaseId);
-            Assert.True(claim.RunUnresolved);
+            Assert.True(claim.SizeCutRun);
+            Assert.Equal(failedRead, claim.RunUnresolved);
         });
+    }
+
+    [Fact]
+    public async Task ALinkOnEveryPictureOfARunCutBySizeDeclaresItsCaseOnEveryPart()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var linked = images.ToDictionary(image => image.MessageId, _ => (IReadOnlyList<Guid>)[CaseA]);
+        var store = new FakeStore(new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = linked });
+
+        await new SettleWhatsAppMediaBursts(
+                store, LargeStaging(images), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(2, store.Claimed.Count);
+        Assert.All(store.Claimed, claim => Assert.Equal(CaseA, claim.DeclaredCaseId));
     }
 
     [Fact]

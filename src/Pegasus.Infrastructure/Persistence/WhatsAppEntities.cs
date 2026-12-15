@@ -37,6 +37,13 @@ internal sealed class WhatsAppBurstClaimEntity
     /// part goes to staff to check.
     /// </summary>
     public bool RunUnresolved { get; set; }
+
+    /// <summary>
+    /// True for each claim that is one part of a run cut by size. A link decides
+    /// a destination only when it stands on every picture of the whole run, so
+    /// no part is filed by the late-link sweep on the links of its own pictures.
+    /// </summary>
+    public bool SizeCutRun { get; set; }
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
@@ -530,6 +537,7 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.TypedRegistration).HasMaxLength(20);
             entity.Property(item => item.InheritedPlateRegistration).HasMaxLength(20);
             entity.Property(item => item.RunUnresolved).HasDefaultValue(false);
+            entity.Property(item => item.SizeCutRun).HasDefaultValue(false);
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
             entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");

@@ -9765,6 +9765,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("SizeCutRun")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("StaffChosen")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

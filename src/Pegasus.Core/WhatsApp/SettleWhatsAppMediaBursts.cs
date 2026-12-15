@@ -106,6 +106,21 @@ public sealed record WhatsAppBurstClaim(
     /// so the part goes to staff to check, as the whole run would have.
     /// </summary>
     public bool RunUnresolved { get; init; }
+
+    /// <summary>
+    /// True when this claim is one part of a run cut by size. A cut is
+    /// transport, not grouping: a link decides the destination only when it
+    /// stands on every picture of the whole run, so the parts of a run are
+    /// claimed together under that rule and none is filed later by the links
+    /// of its own pictures alone.
+    /// </summary>
+    public bool SizeCutRun { get; init; }
+
+    /// <summary>
+    /// Names the run the parts claimed together were cut from (its first
+    /// message). Never stored; the claim step uses it to judge the parts as one.
+    /// </summary>
+    public Guid? RunKey { get; init; }
 }
 
 /// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
@@ -578,33 +593,26 @@ public sealed class SettleWhatsAppMediaBursts(
             // Only now, with each vehicle's pictures settled, is a run too large
             // for one submission cut by its size, in picture order.
             var chunks = Chunks(run, budget);
-            var cutBySize = chunks.Count > 1 && reads is not null;
-            var unresolved = cutBySize && RunFailed(run, reads!);
-            var inherited = cutBySize && !unresolved
-                ? PlateOf(run, reads!, burst.ChatLinkedRegistrations)
+            var isCut = chunks.Count > 1;
+
+            // A size cut is transport, not grouping: the run's destination is
+            // judged on every picture of the run as grouped before the cut (the
+            // vehicle's set where the plates cut it, the whole burst where not),
+            // and every part takes it, whichever part a link touches.
+            var runDestination = WhatsAppVehicleGrouping.DestinationOf(
+                typedInput,
+                [.. run.Select(file => file.Image.MessageId)],
+                burst.LinkedCaseIds,
+                burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                burst.CaseRegistrations);
+            var identifiedByPlate = runDestination is { DeclaredCaseId: null, TypedRegistration: null };
+            var unresolved = isCut && identifiedByPlate && reads is not null && RunFailed(run, reads);
+            var inherited = isCut && identifiedByPlate && !unresolved && reads is not null
+                ? PlateOf(run, reads, burst.ChatLinkedRegistrations)
                 : null;
             foreach (var chunk in chunks)
             {
-                // Each set is judged on its own pictures: one cut from a larger
-                // run can be wholly staff-linked to a Case when the run was not.
-                // A run whose plate read failed is judged whole, whichever part
-                // a link touches: a partial link never declares a Case for one part.
-                var chunkDestination = unresolved
-                    ? destination
-                    : WhatsAppVehicleGrouping.DestinationOf(
-                        typedInput,
-                        [.. chunk.Select(file => file.Image.MessageId)],
-                        burst.LinkedCaseIds,
-                        burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
-                        burst.CaseRegistrations);
-                var identifiedByPlate = chunkDestination is { DeclaredCaseId: null, TypedRegistration: null };
-                parts.Add(ClaimOf(
-                    burst,
-                    chunk,
-                    chunkDestination,
-                    typedInput,
-                    identifiedByPlate ? inherited : null,
-                    identifiedByPlate && unresolved));
+                parts.Add(ClaimOf(burst, chunk, runDestination, typedInput, inherited, unresolved, isCut, isCut ? run[0].Image.MessageId : null));
             }
         }
 
@@ -747,7 +755,9 @@ public sealed class SettleWhatsAppMediaBursts(
         WhatsAppSetDestination destination,
         string? typedInput,
         string? inheritedPlate,
-        bool runUnresolved)
+        bool runUnresolved,
+        bool sizeCutRun,
+        Guid? runKey)
     {
         var first = files[0].Image.MessageId;
         var members = files
@@ -771,7 +781,9 @@ public sealed class SettleWhatsAppMediaBursts(
             TypedRegistration = destination.TypedRegistration,
             TypedInput = typedInput,
             InheritedPlateRegistration = inheritedPlate,
-            RunUnresolved = runUnresolved
+            RunUnresolved = runUnresolved,
+            SizeCutRun = sizeCutRun,
+            RunKey = runKey
         };
     }
 
