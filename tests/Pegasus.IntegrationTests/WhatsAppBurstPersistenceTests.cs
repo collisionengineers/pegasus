@@ -1806,7 +1806,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                     scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
                     staging,
                     scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
-                    new FixedTimeProvider(At.AddHours(4)));
+                    new FixedTimeProvider(At.AddHours(3).AddMinutes(30)));
                 var summary = await settle.ExecuteAsync(1, CancellationToken.None);
                 Assert.Equal(1, summary.Bursts);
                 Assert.Equal(1, summary.Images);
@@ -1828,7 +1828,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                     scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
                     staging,
                     scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
-                    new FixedTimeProvider(At.AddHours(4).AddMinutes(1)));
+                    new FixedTimeProvider(At.AddHours(3).AddMinutes(31)));
                 var summary = await settle.ExecuteAsync(1, CancellationToken.None);
                 Assert.Equal(0, summary.Bursts);
                 Assert.Equal(0, summary.Images);
@@ -1842,7 +1842,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                     scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
                     staging,
                     scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
-                    new FixedTimeProvider(At.AddHours(4).AddMinutes(2)));
+                    new FixedTimeProvider(At.AddHours(3).AddMinutes(32)));
                 var summary = await settle.ExecuteAsync(1, CancellationToken.None);
                 Assert.Equal(1, summary.Bursts);
                 Assert.Equal(1, summary.Images);
