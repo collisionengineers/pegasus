@@ -106,7 +106,8 @@ public sealed class ImageIntakeAutomation(
     IIntakeSubmissionGroupStore? groupStore = null,
     ICaseStaffNotifier? caseNotifier = null,
     RecordedVehicleCaptureReading? captureReadings = null,
-    Pegasus.Core.Triage.ITriageQueries? triageQueries = null) : IImageIntakeAutomation
+    Pegasus.Core.Triage.ITriageQueries? triageQueries = null,
+    Pegasus.Core.WhatsApp.IWhatsAppPlateReads? whatsAppPlateReads = null) : IImageIntakeAutomation
 {
     public const string ActorId = "image-intake-automation";
     public const string MatchPolicyKey = "image_registration_match";
@@ -791,25 +792,27 @@ public sealed class ImageIntakeAutomation(
                 continue;
             }
 
-            var result = await RecognizeAsync(asset, cancellationToken);
-            var best = VrmRecognitionProvisionalBar.OfferedCandidate(result.Candidates
-                .Where(candidate => IsUsableRegistration(candidate.NormalizedRegistration))
-                .ToArray());
+            var carried = receipt.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+                && whatsAppPlateReads is not null
+                ? await whatsAppPlateReads.FindAsync(
+                    receipt.SourceIdentity.ExternalReceiptToken, asset.ContentHash, cancellationToken)
+                : null;
+            // A WhatsApp picture read before its set was claimed keeps that
+            // read: the roster was cut by it, so the group is judged by it.
+            var read = carried ?? ToRead(await RecognizeAsync(asset, cancellationToken), asset);
             var draft = new ImageVrmSuggestionDraft(
                 receipt.Id,
                 asset.Id,
                 asset.StorageKey,
                 asset.ContentHash,
-                result.EngineKey,
-                result.EngineVersion,
-                result.ModelHashes,
-                best is null && result.Kind == VrmRecognitionOutcomeKind.Suggested
-                    ? VrmRecognitionOutcomeKind.NoReadableResult
-                    : result.Kind,
-                best?.NormalizedRegistration,
-                best?.Confidence,
-                result.FailureCode,
-                result.FailureReason,
+                read.EngineKey,
+                read.EngineVersion,
+                read.ModelHashes,
+                read.Outcome,
+                read.Registration,
+                read.Confidence,
+                read.FailureCode,
+                read.FailureReason,
                 $"vrm-scan:{receipt.Id:N}:{asset.Id:N}");
             // Recognition is only a completed decision once its asset-scoped
             // outcome is durable. Omitting a failed write would let a later
@@ -819,6 +822,36 @@ public sealed class ImageIntakeAutomation(
         }
 
         return results;
+    }
+
+    private static Pegasus.Core.WhatsApp.WhatsAppPlateRead ToRead(VrmRecognitionResult result, IntakeAssetRecord asset) =>
+        OfferedRead(result, asset.StorageKey, asset.ContentHash);
+
+    /// <summary>
+    /// What a recognition result offers as a picture's read: the largest usable
+    /// plate (digits alone, such as a taxi licence plate, never is), and a
+    /// suggestion with no usable plate is no readable result. The one rule for
+    /// the group's scan and for a WhatsApp picture read before its set is claimed.
+    /// </summary>
+    internal static Pegasus.Core.WhatsApp.WhatsAppPlateRead OfferedRead(
+        VrmRecognitionResult result, string blobKey, string sha256)
+    {
+        var best = VrmRecognitionProvisionalBar.OfferedCandidate(result.Candidates
+            .Where(candidate => IsUsableRegistration(candidate.NormalizedRegistration))
+            .ToArray());
+        return new(
+            blobKey,
+            sha256,
+            best is null && result.Kind == VrmRecognitionOutcomeKind.Suggested
+                ? VrmRecognitionOutcomeKind.NoReadableResult
+                : result.Kind,
+            best?.NormalizedRegistration,
+            best?.Confidence,
+            result.EngineKey,
+            result.EngineVersion,
+            result.ModelHashes,
+            result.FailureCode,
+            result.FailureReason);
     }
 
     private async Task<VrmRecognitionResult> RecognizeAsync(

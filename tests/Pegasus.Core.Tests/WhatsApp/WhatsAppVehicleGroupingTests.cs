@@ -199,16 +199,16 @@ public sealed class WhatsAppVehicleGroupingTests
     }
 
     [Fact]
-    public void WithNoTypedRegistrationEveryEligibleLinkCountsAsItDid()
+    public void WithNoTypedRegistrationOnlyAStaffOrAutomationLinkFilesTheSet()
     {
         var ids = Ids(2);
 
+        Assert.Null(WhatsAppVehicleGrouping.DestinationOf(null, ids, Links(ids, CaseA), null, null).DeclaredCaseId);
+        Assert.Null(WhatsAppVehicleGrouping.DestinationOf(
+            null, ids, Links(ids, CaseA), Links(ids[..1], CaseA), null).DeclaredCaseId);
         Assert.Equal(
             CaseA,
-            WhatsAppVehicleGrouping.DestinationOf(null, ids, Links(ids, CaseA), null, null).DeclaredCaseId);
-        Assert.Null(
-            WhatsAppVehicleGrouping.DestinationOf(
-                null, ids, Links(ids[..1], CaseA), null, null).DeclaredCaseId);
+            WhatsAppVehicleGrouping.DestinationOf(null, ids, Links(ids, CaseA), Links(ids, CaseA), null).DeclaredCaseId);
     }
 
     [Fact]
