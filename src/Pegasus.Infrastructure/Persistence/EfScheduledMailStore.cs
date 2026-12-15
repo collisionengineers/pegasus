@@ -186,7 +186,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         if (row is null) return false;
         var item = Read(row);
         if (dueUtc.HasValue && !await CanRescheduleAsync(db, row, item, cancellationToken))
-            throw new UnauthorizedAccessException("The scheduled email cannot be rescheduled.");
+            return false;
         var state = dueUtc.HasValue ? ScheduledMailState.Pending : ScheduledMailState.Cancelled;
         var query = db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.CaseId == caseId
                 && row.Version == version && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review))
