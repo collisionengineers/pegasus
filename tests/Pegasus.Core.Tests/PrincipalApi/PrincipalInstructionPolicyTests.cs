@@ -79,6 +79,15 @@ public sealed class PrincipalInstructionPolicyTests
     }
 
     [Fact]
+    public void UnrecognisedClaimantVatIsRefusedAtTheDoor()
+    {
+        var error = Assert.Throws<PrincipalInstructionValidationException>(() =>
+            Parse("""{"caseType":"inspection","vehicle":{"registration":"AB12CDE"},"vatStatus":"unknown"}"""));
+        Assert.Equal("vatStatus", error.Field);
+        Assert.Equal("The value is invalid.", error.Message);
+    }
+
+    [Fact]
     public void NormalisationIsTheCaseStoresOwn()
     {
         var draft = Parse(Complete).Instruction.Draft;

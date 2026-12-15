@@ -537,7 +537,7 @@ components:
         vatStatus:
           type: [string, 'null']
           maxLength: 100
-          description: Optional VAT status. Single-line whitespace is normalised.
+          description: Optional claimant VAT status; recognised Yes/No and VAT registered wording is accepted, other nonempty values are refused with 400.
           examples: [Not VAT registered]
         notes:
           type: [string, 'null']

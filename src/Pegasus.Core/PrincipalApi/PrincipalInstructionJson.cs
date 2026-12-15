@@ -161,6 +161,12 @@ public static class PrincipalInstructionJson
                     "The mileage unit must be miles or kilometres.");
         }
 
+        if (!string.IsNullOrWhiteSpace(body.VatStatus)
+            && !ClaimantVatPolicy.TryParseInstruction(body.VatStatus, out _))
+        {
+            throw new PrincipalInstructionValidationException("vatStatus", "The value is invalid.");
+        }
+
         // The case store's own normalisation and bounds, reporting the field by
         // its path in the request body.
         PrincipalInstruction instruction;

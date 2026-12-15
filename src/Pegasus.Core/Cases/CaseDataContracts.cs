@@ -135,7 +135,7 @@ public sealed record CaseAccidentData(
 /// </summary>
 public sealed record CaseInstructionData(
     DateOnly ReceivedDate,
-    CaseField<string> VatStatus);
+    CaseField<bool> VatStatus);
 
 public sealed record CaseInspectionData(
     CaseField<DateOnly> InspectionDate,
@@ -259,7 +259,7 @@ public sealed record CaseEditableData(
     string? VehicleMileageUnit = null,
     string? AccidentCircumstances = null,
     DateOnly? IncidentDate = null,
-    string? VatStatus = null,
+    bool? VatStatus = null,
     DateOnly? InspectionDate = null,
     DateOnly? InspectionDeadline = null,
     string? InspectionAddress = null,

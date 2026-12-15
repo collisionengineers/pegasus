@@ -118,7 +118,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Claim number.")] string? claimNumber = null,
         [Description("Incident date, yyyy-MM-dd.")] string? incidentDate = null,
         [Description("Accident circumstances.")] string? accidentCircumstances = null,
-        [Description("VAT status text.")] string? vatStatus = null,
+        [Description("Claimant VAT registered: Yes or No (also true or false); omit to keep, empty to clear.")] string? vatStatus = null,
         [Description("Repairer name.")] string? repairerName = null,
         [Description("Repairer address.")] string? repairerAddress = null,
         [Description("Links the Case's repairer to an active directory Repairer (pegasus_directory_search, role Repairer): its name, address and version are copied onto the Case, so a later directory edit never rewrites it. Naming the Repairer the Case is already linked to keeps that link and its copy as they are. The empty identifier 00000000-0000-0000-0000-000000000000 removes the link and keeps the typed name.")] Guid? repairerDirectoryId = null,
@@ -234,7 +234,7 @@ internal sealed class CaseEditMcpTools(
                                 Text(claimNumber, Accepted(data.Claim.Number)),
                                 Date(incidentDate, nameof(incidentDate), Accepted(data.Accident.IncidentDate)),
                                 Text(accidentCircumstances, Accepted(data.Accident.Circumstances)),
-                                Text(vatStatus, Accepted(data.Instruction.VatStatus)),
+                                VatFlag(vatStatus, Accepted(data.Instruction.VatStatus)),
                                 linkedRepairer?.Address
                                     ?? Text(repairerAddress, Accepted(data.Inspection.RepairerAddress)),
                                 claimSource,
@@ -485,6 +485,19 @@ internal sealed class CaseEditMcpTools(
 
     private static string? Accepted(CaseField<string>? field) =>
         (field?.Confirmed ?? field?.Fact)?.Value;
+
+    private static bool? Accepted(CaseField<bool>? field) =>
+        (field?.Confirmed ?? field?.Fact)?.Value;
+
+    private static bool? VatFlag(string? submitted, bool? current)
+    {
+        if (submitted is null) return current;
+        if (string.IsNullOrWhiteSpace(submitted)) return null;
+        if (ClaimantVatPolicy.TryParseFlag(submitted, out var flag)) return flag;
+        if (string.Equals(submitted.Trim(), "Yes", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(submitted.Trim(), "No", StringComparison.OrdinalIgnoreCase)) return false;
+        throw new McpException("The value is invalid.");
+    }
 
     private static long? Accepted(CaseField<long>? field) =>
         (field?.Confirmed ?? field?.Fact)?.Value;

@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Cases;
 
 namespace Pegasus.Core.Tests.Intake.Pch;
 
@@ -272,6 +273,15 @@ public sealed class PchInstructionExtractionPolicyTests
             Field(
                 Extract("Vehicle Make:\tToyota Proace\nRegistration No:\tBD22GZW"),
                 "VAT status").SuggestedValue);
+    }
+
+    [Fact]
+    public void BlankVatBeforeAddressDoesNotBecomeARegistrationDecision()
+    {
+        var text = AuditInstruction.Replace("Policyholder VAT Status:\tisn't VAT registered\n",
+            "Policyholder VAT Status:\t\n", StringComparison.Ordinal);
+        var draft = Assert.IsType<InstructionDraft>(Extract(text).InstructionDraft);
+        Assert.False(ClaimantVatPolicy.TryParseInstruction(draft.VatStatus, out _));
     }
 
     [Fact]

@@ -1715,7 +1715,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         ("claimSourceContactName", InputValue(html, "claimSourceContactName")),
         ("claimSourceContactTelephone", InputValue(html, "claimSourceContactTelephone")),
         ("claimSourceContactEmail", InputValue(html, "claimSourceContactEmail")),
-        ("vatStatus", InputValue(html, "vatStatus")),
+        ("vatStatus", SelectValue(html, "vatStatus")),
         ("inspectionDate", InputValue(html, "inspectionDate")),
         ("inspectionDeadline", InputValue(html, "inspectionDeadline")),
         ("inspectionAddress", InputValue(html, "inspectionAddress")),

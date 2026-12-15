@@ -624,7 +624,7 @@ public sealed partial class AssessmentReportDraftWebTests
                 initial.Claimant.ContactNumber.Current?.Value, initial.Claimant.Address.Current?.Value,
                 initial.Claim.Number.Current?.Value,
                 existing.Assessment.CaseOwned.IncidentDate, initial.Accident.Circumstances.Current?.Value,
-                initial.Instruction.VatStatus.Current?.Value,
+                false,
                 initial.Inspection.RepairerAddress?.Current?.Value, initial.Workspace?.ClaimSource),
             Vehicle = new(initial.Vehicle.Registration.Current?.Value,
                 initial.Vehicle.Make.Current?.Value, initial.Vehicle.Model.Current?.Value,
@@ -634,10 +634,6 @@ public sealed partial class AssessmentReportDraftWebTests
                 },
                 // The year is a Case fact now, recorded through the same writer.
                 Year: "2012"),
-            Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                [AssessmentVocabulary.SettlementClaimantVatRegistered] = "false"
-            }),
             Report = new(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 [AssessmentVocabulary.AgreedFee] = "120.00",
@@ -679,7 +675,7 @@ public sealed partial class AssessmentReportDraftWebTests
         var snapshot = Assert.IsType<AssessmentReportSnapshot>(renderer.Snapshot);
         // The claimant's VAT answer is saved on the Case and is no part of
         // the report; only a contract repair carries an agreed sum.
-        Assert.Equal("false", persisted.Field(AssessmentVocabulary.SettlementClaimantVatRegistered)?.Value);
+        Assert.False(saved.Data.Instruction.VatStatus.Current?.Value);
         Assert.Equal(new ReportSettlement(), snapshot.Settlement);
         Assert.Equal("History clear", snapshot.HistoryCheck);
         Assert.Equal(120m, snapshot.AgreedFee);

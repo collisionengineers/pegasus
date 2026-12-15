@@ -375,7 +375,7 @@ public sealed class CaseEditModeWebTests
             Assert.Matches($"<(input|textarea|select)[^>]*name=\"{Regex.Escape(name)}\"[^>]*form=\"case-edit-form\"", html);
         }
         Assert.Single(Regex.Matches(html, "id=\"case-edit-form\""));
-        var vatName = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered);
+        const string vatName = "vatStatus";
         Assert.Equal(1, Occurrences(html, $"name=\"{vatName}\""));
         var claimStart = html.IndexOf("id=\"section-claim\"", StringComparison.Ordinal);
         var settlementStart = html.IndexOf("id=\"section-settlement\"", StringComparison.Ordinal);
@@ -395,7 +395,7 @@ public sealed class CaseEditModeWebTests
         var fields = new (string Name, string Value)[]
         {
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.UnroadworthyReason), "Brake line severed"),
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.SettlementClaimantVatRegistered), "false"),
+            ("vatStatus", "false"),
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.HistoryCheck), ""),
             // The Vehicle section renders this select in every engineering edit form.
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.VehicleCondition), "good"),
@@ -408,9 +408,8 @@ public sealed class CaseEditModeWebTests
         AssertPrg(response, store.CaseId);
         var saved = Assert.Single(store.Saves);
         AssertLeasedMutation(workspace, saved, DetailsModelOperationKey, "Correct recorded settlement");
-        Assert.Null(saved.Overview);
+        Assert.False(saved.Overview!.VatStatus);
         Assert.Equal("Brake line severed", saved.Settlement!.AssessmentFields![AssessmentVocabulary.UnroadworthyReason]);
-        Assert.Equal("false", saved.Settlement.AssessmentFields[AssessmentVocabulary.SettlementClaimantVatRegistered]);
         Assert.Null(saved.Vehicle!.AssessmentFields![AssessmentVocabulary.HistoryCheck]);
         Assert.Equal("good", saved.Vehicle.AssessmentFields[AssessmentVocabulary.VehicleCondition]);
         Assert.Equal("Engineering assessment", saved.Report!.AssessmentFields![AssessmentVocabulary.FeeDescriptionLines]);

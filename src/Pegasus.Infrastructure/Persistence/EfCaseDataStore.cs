@@ -211,7 +211,7 @@ public sealed class EfCaseDataStore(
             CaseDataPolicy.ReceivedDate(
                 snapshot.Work.Case.CorrectedReceivedAtUtc ?? snapshot.OriginReceivedAtUtc,
                 snapshot.Work.Case.CreatedAtUtc),
-            TextField(snapshot, CaseDataFieldNames.VatStatus)),
+            FlagField(snapshot, CaseDataFieldNames.VatStatus)),
         new(
             DateField(snapshot, CaseDataFieldNames.InspectionDate),
             DateField(snapshot, CaseDataFieldNames.InspectionDeadline),
@@ -267,6 +267,14 @@ public sealed class EfCaseDataStore(
     private static CaseField<string> TextField(
         CaseDataSnapshotEntity snapshot,
         string fieldName) => Field(snapshot, fieldName, value => value);
+
+    private static CaseField<bool> FlagField(CaseDataSnapshotEntity snapshot, string fieldName) =>
+        Field(snapshot, fieldName, value => value switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => throw new InvalidDataException($"Unknown persisted case-data flag '{value}' for '{fieldName}'.")
+        });
 
     private static CaseField<long> LongField(
         CaseDataSnapshotEntity snapshot,
@@ -454,7 +462,7 @@ internal static class CaseDataFieldWriter
         }
         Text(CaseDataFieldNames.AccidentCircumstances, data.AccidentCircumstances);
         Day(CaseDataFieldNames.IncidentDate, data.IncidentDate);
-        Text(CaseDataFieldNames.VatStatus, data.VatStatus);
+        SetConfirmed(context, snapshot, CaseDataFieldNames.VatStatus, CaseDataCodes.Text, Flag(data.VatStatus), actor, now);
         Day(CaseDataFieldNames.InspectionDate, data.InspectionDate);
         Day(CaseDataFieldNames.InspectionDeadline, data.InspectionDeadline);
         Text(CaseDataFieldNames.InspectionAddress, data.InspectionAddress);
@@ -554,7 +562,7 @@ internal static class CaseDataFieldWriter
             AcceptedText(snapshot, CaseDataFieldNames.VehicleMileageUnit)),
         AcceptedText(snapshot, CaseDataFieldNames.AccidentCircumstances),
         AcceptedDate(snapshot, CaseDataFieldNames.IncidentDate),
-        AcceptedText(snapshot, CaseDataFieldNames.VatStatus),
+        AcceptedFlag(snapshot, CaseDataFieldNames.VatStatus),
         AcceptedDate(snapshot, CaseDataFieldNames.InspectionDate),
         AcceptedDate(snapshot, CaseDataFieldNames.InspectionDeadline),
         AcceptedText(snapshot, CaseDataFieldNames.InspectionAddress),
