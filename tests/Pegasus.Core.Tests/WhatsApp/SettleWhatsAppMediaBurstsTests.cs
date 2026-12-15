@@ -534,6 +534,45 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Equal(SettleWhatsAppMediaBursts.MaximumPlateReadsPerPass, store.PlateReads.Count);
     }
 
+    [Fact]
+    public async Task ASetWhoseReadAnotherPassKeptFirstWaitsForTheNextPass()
+    {
+        var images = Enumerable.Range(1, 2).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var store = new FakeStore(Burst(images[0].MessageId, images)) { KeepPlateReads = false };
+
+        var summary = await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "EF34GHI"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal(0, summary.Bursts);
+        Assert.Empty(store.Claimed);
+    }
+
+    [Fact]
+    public async Task APlateCutSetStaffLinkedOnEveryPictureOfItIsDeclaredToThatCaseWhileItsNeighbourIsNot()
+    {
+        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index))).ToArray();
+        var burst = Burst(images[0].MessageId, images) with
+        {
+            StaffLinkedCaseIds = new Dictionary<Guid, IReadOnlyList<Guid>>
+            {
+                [images[0].MessageId] = [CaseA],
+                [images[1].MessageId] = [CaseA],
+                [images[2].MessageId] = [],
+                [images[3].MessageId] = []
+            }
+        };
+        var store = new FakeStore(burst);
+
+        await new SettleWhatsAppMediaBursts(
+                store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)),
+                new SequenceEngine("AB12CDE", "AB12CDE", "EF34GHI", "EF34GHI"))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        Assert.Equal([CaseA, (Guid?)null], store.Claimed.Select(claim => claim.DeclaredCaseId).ToArray());
+    }
+
     private sealed class SequenceEngine(params string[] plates) : IVrmRecognitionEngine
     {
         private readonly Queue<string> queue = new(plates);
@@ -625,10 +664,12 @@ public sealed class SettleWhatsAppMediaBurstsTests
 
         public List<(Guid MessageId, WhatsAppPlateRead Read)> PlateReads { get; } = [];
 
-        public Task RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken)
+        public bool KeepPlateReads { get; init; } = true;
+
+        public Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken)
         {
             PlateReads.Add((messageId, read));
-            return Task.CompletedTask;
+            return Task.FromResult(KeepPlateReads);
         }
 
         public Task<WhatsAppBurstClaim?> ClaimAsync(

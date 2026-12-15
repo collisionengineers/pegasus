@@ -229,16 +229,21 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         ];
     }
 
-    public async Task RecordPlateReadAsync(
+    public async Task<bool> RecordPlateReadAsync(
         Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(read);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // Only the file the message still holds and no claim has taken.
-        await context.Set<RetainedWhatsAppMessageEntity>()
+        // Only the file the message still holds and no claim has taken, and
+        // only when these bytes have no read yet: two passes can read the same
+        // picture, and the first read to be kept is the one both go by.
+        var kept = await context.Set<RetainedWhatsAppMessageEntity>()
             .Where(message => message.Id == messageId
                 && message.StagedBlobKey == read.BlobKey
-                && message.MediaBurstKey == null)
+                && message.MediaBurstKey == null
+                && (message.PreClaimPlateSha256 == null
+                    || message.PreClaimPlateBlobKey != read.BlobKey
+                    || message.PreClaimPlateSha256 != read.Sha256))
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(message => message.PreClaimPlateBlobKey, read.BlobKey)
@@ -252,6 +257,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     .SetProperty(message => message.PreClaimPlateFailureCode, read.FailureCode)
                     .SetProperty(message => message.PreClaimPlateFailureReason, read.FailureReason),
                 cancellationToken);
+        return kept == 1;
     }
 
     public async Task<WhatsAppBurstClaim?> ClaimAsync(

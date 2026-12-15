@@ -25,7 +25,15 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var read = PlateRead(key, bytes, "AB12CDE");
         var store = StoreOf(database);
 
-        await store.RecordPlateReadAsync(first, read, CancellationToken.None);
+        Assert.True(await store.RecordPlateReadAsync(first, read, CancellationToken.None));
+        // Another pass reading the same bytes loses: the first read stands.
+        var late = PlateRead(key, bytes, "EF34GHI") with
+        {
+            Outcome = VrmRecognitionOutcomeKind.TechnicalFailure,
+            Registration = null,
+            Confidence = null
+        };
+        Assert.False(await store.RecordPlateReadAsync(first, late, CancellationToken.None));
 
         var burst = Assert.Single(await store.ListSettledAsync(At.AddMinutes(5), 10, CancellationToken.None));
         Assert.Equal(read, burst.Images.Single(image => image.MessageId == first).PlateRead);
@@ -49,7 +57,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var messageId = await MessageIdAsync(database, "found-0");
         var read = PlateRead(key, bytes, "AB12CDE");
         var store = StoreOf(database);
-        await store.RecordPlateReadAsync(messageId, read, CancellationToken.None);
+        Assert.True(await store.RecordPlateReadAsync(messageId, read, CancellationToken.None));
         var token = WhatsAppBurstIntake.MemberToken(messageId, 0);
         Assert.NotNull(await store.ClaimAsync(
             new WhatsAppBurstClaim(
@@ -64,7 +72,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Null(await finder.FindAsync("wa-unknown", read.Sha256, CancellationToken.None));
 
         // A claimed picture's read is frozen with it.
-        await store.RecordPlateReadAsync(messageId, PlateRead(key, bytes, "EF34GHI"), CancellationToken.None);
+        Assert.False(await store.RecordPlateReadAsync(messageId, PlateRead(key, bytes, "EF34GHI"), CancellationToken.None));
         Assert.Equal(read, await finder.FindAsync(token, read.Sha256, CancellationToken.None));
     }
 

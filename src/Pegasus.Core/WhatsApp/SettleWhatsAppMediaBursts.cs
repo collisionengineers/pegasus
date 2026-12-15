@@ -139,9 +139,12 @@ public interface IWhatsAppBurstStore
     /// <summary>
     /// Keeps the plate read of a picture on its message, for the staged file
     /// the read names, while the message is not yet claimed. A read for a file
-    /// the message no longer holds is dropped.
+    /// the message no longer holds is dropped, and so is one for bytes that
+    /// already have a read: the first read stands. Returns whether this read
+    /// was kept; when it was not, the caller leaves the set for the next pass,
+    /// which lists the read that stands.
     /// </summary>
-    Task RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken);
+    Task<bool> RecordPlateReadAsync(Guid messageId, WhatsAppPlateRead read, CancellationToken cancellationToken);
 
     /// <summary>
     /// Atomically allocates every member of <paramref name="claim"/> to its
@@ -550,7 +553,17 @@ public sealed class SettleWhatsAppMediaBursts(
         var skipped = setAside.Count;
         foreach (var run in runs)
         {
-            var outcome = await ClaimAndSubmitAsync(burst, run, destination, now, cancellationToken);
+            // Each set is judged on its own pictures: one cut from a larger run
+            // can be wholly staff-linked to a Case when the run was not.
+            var runDestination = runs.Count == 1
+                ? destination
+                : WhatsAppVehicleGrouping.DestinationOf(
+                    null,
+                    [.. run.Select(file => file.Image.MessageId)],
+                    burst.LinkedCaseIds,
+                    burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                    burst.CaseRegistrations);
+            var outcome = await ClaimAndSubmitAsync(burst, run, runDestination, now, cancellationToken);
             submitted += outcome.Submitted;
             skipped += outcome.Skipped;
         }
@@ -604,7 +617,13 @@ public sealed class SettleWhatsAppMediaBursts(
             }
 
             var read = ImageIntakeAutomation.OfferedRead(result, image.StagedBlobKey, sha256);
-            await store.RecordPlateReadAsync(image.MessageId, read, cancellationToken);
+            if (!await store.RecordPlateReadAsync(image.MessageId, read, cancellationToken))
+            {
+                // Another pass kept a read of these bytes first, and the group
+                // must be judged by the read that stands.
+                return null;
+            }
+
             reads[image.MessageId] = read;
         }
 
