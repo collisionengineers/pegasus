@@ -2626,7 +2626,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         await auditHarness.Store.MarkStaleAsync(auditHarness.CaseId, "test-post-pair", CancellationToken.None);
         var postPairPrimary = await auditHarness.Generate(new RecordingCustody(auditHarness), new RecordingRenderer(auditHarness))
-            .ExecuteAsync(auditHarness.Request(operationKey: auditHarness.Key("six-audit-post-pair")), CancellationToken.None);
+            .ExecuteAsync(
+                auditHarness.Request(operationKey: auditHarness.Key("six-audit-post-pair")) with { Work = CaseWorkSelector.Primary },
+                CancellationToken.None);
         Assert.Equal($"{auditReg}_PAIRED_AUDIT.pdf", postPairPrimary.Generation!.Snapshot.ReportFileName);
 
         auditHarness.UseAuditWork(secondWorkId);

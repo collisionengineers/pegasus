@@ -506,18 +506,26 @@ public sealed class CaseReportDeliveryNamingTests
     /// <summary>
     /// A standalone Audit's second Audit report (its ap. report) takes the
     /// Second Audit names, its First send before the work was sent and its
-    /// Re-send after; the first Audit's report keeps the Audit names (#2567).
+    /// Re-send after; the first Audit takes Audit only before pairing and
+    /// Audit with second Audit once paired, while Inspection + Audit takes its
+    /// own Audit group (#2567, #2630).
     /// </summary>
     [Fact]
     public void ASecondAuditsReportTakesTheSecondAuditNames()
     {
-        var names = PchNames with { SecondAuditFirst = "{REG}_{CASE REF}_SECOND", SecondAuditResend = "{REG}_{CASE REF}_SECOND." };
+        var names = PchNames with
+        {
+            SecondAuditFirst = "{REG}_{CASE REF}_SECOND",
+            SecondAuditResend = "{REG}_{CASE REF}_SECOND.",
+            InspectionAndAuditAuditFirst = "{REG}_{CASE REF}_IA_AUDIT",
+            AuditWithSecondAuditFirst = "{REG}_{CASE REF}_PAIRED_AUDIT"
+        };
 
         Assert.Equal("{REG}_{CASE REF}_SECOND", names.For(CaseType.Audit, CaseWorkKind.Audit, 0));
         Assert.Equal("{REG}_{CASE REF}_SECOND.", names.For(CaseType.Audit, CaseWorkKind.Audit, 2));
         Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
-        // An Inspection + Audit Case's Audit is no second Audit.
-        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0));
+        Assert.Equal("{REG}_{CASE REF}_PAIRED_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0, hasAuditWork: true));
+        Assert.Equal("{REG}_{CASE REF}_IA_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0, hasAuditWork: true));
         Assert.Equal(
             "AB12CDE_ap.QDOS26101-p_SECOND",
             CaseReportDeliveryNaming.ReportName(

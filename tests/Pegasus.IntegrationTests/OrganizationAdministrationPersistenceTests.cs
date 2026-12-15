@@ -133,16 +133,6 @@ public sealed class OrganizationAdministrationPersistenceTests
         var replayed = await update.ExecuteAsync(
             Request(principal.Version, principal.ContactVersion, "principal:report-settings:direct"), default);
         Assert.Equal(updated, replayed);
-        // Changing one independent group leaves the other twelve intact.
-        var editedOne = await update.ExecuteAsync(
-            Request(updated.Version, principal.ContactVersion, "principal:report-settings:one-group") with
-            {
-                ReportNames = updated.ReportNames with { AuditWithSecondAuditResend = "{REG}_PAIRED." }
-            },
-            default);
-        Assert.Equal("{REG}_PAIRED.", editedOne.ReportNames.AuditWithSecondAuditResend);
-        Assert.Equal("{REG}_IA_INSP", editedOne.ReportNames.InspectionAndAuditInspectionFirst);
-        Assert.Equal("{REG}_{CASE REF}_AUDIT", editedOne.ReportNames.AuditFirst);
         Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
             $"SELECT ReportImages FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The fee note VAT number is saved with them, trimmed and as typed.
@@ -177,6 +167,17 @@ public sealed class OrganizationAdministrationPersistenceTests
             update.ExecuteAsync(
                 Request(principal.Version, principal.ContactVersion + 1, "principal:report-settings:stale-principal"), default));
         Assert.Equal(OrganizationAdministrationError.StaleVersion, stalePrincipal.Error);
+
+        // Changing one independent group leaves the other twelve intact.
+        var editedOne = await update.ExecuteAsync(
+            Request(updated.Version, principal.ContactVersion + 1, "principal:report-settings:one-group") with
+            {
+                ReportNames = updated.ReportNames with { AuditWithSecondAuditResend = "{REG}_PAIRED." }
+            },
+            default);
+        Assert.Equal("{REG}_PAIRED.", editedOne.ReportNames.AuditWithSecondAuditResend);
+        Assert.Equal("{REG}_IA_INSP", editedOne.ReportNames.InspectionAndAuditInspectionFirst);
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", editedOne.ReportNames.AuditFirst);
     }
 
     [Fact]

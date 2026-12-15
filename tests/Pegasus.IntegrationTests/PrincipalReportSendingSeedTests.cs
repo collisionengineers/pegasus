@@ -446,6 +446,9 @@ public sealed class PrincipalReportSendingSeedTests
                 .ToArrayAsync());
         Assert.Equal(snapshot, snapshotAfter);
     }
+
+    /// <summary>
+    /// The restatement of the retired kinds guesses at nothing: met a
     /// second time it changes no rule, and a rule that names a retired kind
     /// in any shape it does not know stops it, so that rule is restated by
     /// hand and never dropped.

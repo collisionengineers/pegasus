@@ -179,12 +179,13 @@ public sealed partial class OrganizationAdministrationWebTests
             "The bank details tick follows the VAT number and precedes the Audit workflow.");
         // Each of the six report-name groups shows its approved heading,
         // greys the standard name, and scopes tokens to its own boxes (#2630).
-        Assert.Contains(">Inspection only: Inspection report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains(">Audit only: Audit report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains(">Inspection + Audit: Inspection report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains(">Inspection + Audit: Audit report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains(">Audit with second Audit: Audit report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
-        Assert.Contains(">Audit with second Audit: Second Audit report name</legend>", reportSettingsHtml, StringComparison.Ordinal);
+        var decodedReportSettingsHtml = WebUtility.HtmlDecode(reportSettingsHtml);
+        Assert.Contains(">Inspection only: Inspection report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit only: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Inspection + Audit: Inspection report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Inspection + Audit: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit with second Audit: Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
+        Assert.Contains(">Audit with second Audit: Second Audit report name</legend>", decodedReportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("placeholder=\"{CASE REF} {REG} {OUTCOME} report\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-inspection-first report-name-inspection-resend\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-first report-name-audit-resend report-name-audit-initial\"", reportSettingsHtml, StringComparison.Ordinal);
