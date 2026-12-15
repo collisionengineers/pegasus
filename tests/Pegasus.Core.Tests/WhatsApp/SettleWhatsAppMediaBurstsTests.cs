@@ -461,11 +461,11 @@ public sealed class SettleWhatsAppMediaBurstsTests
     private static FakeStaging EightAndOneStaging(params WhatsAppBurstImage[] images)
     {
         var budget = IntakeEnvelopeLimits.MaximumBatchContentLength - IntakeEnvelopeLimits.MultipartOverhead;
-        var large = new byte[(int)(budget / 9) + 1024];
+        var large = budget / 9 + 1024;
         var staging = new FakeStaging(Bytes);
         foreach (var image in images)
         {
-            staging.ByKey[image.StagedBlobKey] = large;
+            staging.Reported[image.StagedBlobKey] = large;
         }
 
         return staging;
@@ -497,11 +497,11 @@ public sealed class SettleWhatsAppMediaBurstsTests
     {
         // Each picture a third of a submission and a little more: two fit, three do not.
         var budget = IntakeEnvelopeLimits.MaximumBatchContentLength - IntakeEnvelopeLimits.MultipartOverhead;
-        var large = new byte[(int)(budget / 3) + 1024];
+        var large = budget / 3 + 1024;
         var staging = new FakeStaging(Bytes);
         foreach (var image in images)
         {
-            staging.ByKey[image.StagedBlobKey] = large;
+            staging.Reported[image.StagedBlobKey] = large;
         }
 
         return staging;
@@ -1068,7 +1068,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
     {
         public HashSet<string> Missing { get; } = [];
         public HashSet<string> Oversized { get; } = [];
-        public Dictionary<string, byte[]> ByKey { get; } = new(StringComparer.Ordinal);
+        /// <summary>A length the store reports for a key, whatever its (small) content is.</summary>
+        public Dictionary<string, long> Reported { get; } = new(StringComparer.Ordinal);
         public int Reads { get; private set; }
         public int Lengths { get; private set; }
 
@@ -1080,8 +1081,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
                     ? (long?)null
                     : Oversized.Contains(storageKey)
                         ? IntakeEnvelopeLimits.MaximumContentLength + 1L
-                        : ByKey.TryGetValue(storageKey, out var exact)
-                            ? exact.Length
+                        : Reported.TryGetValue(storageKey, out var reported)
+                            ? reported
                             : content.Length);
         }
 
@@ -1096,9 +1097,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 ? default(ReadOnlyMemory<byte>?)
                 : Oversized.Contains(storageKey)
                     ? new ReadOnlyMemory<byte>(new byte[IntakeEnvelopeLimits.MaximumContentLength + 1])
-                    : ByKey.TryGetValue(storageKey, out var exact)
-                        ? new ReadOnlyMemory<byte>(exact)
-                        : new ReadOnlyMemory<byte>(content));
+                    : new ReadOnlyMemory<byte>(content));
         }
 
         public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
