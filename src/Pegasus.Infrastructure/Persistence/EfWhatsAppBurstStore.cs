@@ -284,7 +284,14 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             // destination is then not the one the claim would freeze. Leave
             // without committing, and the next pass reads the links afresh.
             var facts = await WhatsAppDestinationLinks.ReadAsync(context, memberIds, cancellationToken);
-            if (!StillDeclaresSameCase(claim.DeclaredCaseId, memberIds, facts))
+            var destination = WhatsAppVehicleGrouping.DestinationOf(
+                claim.TypedInput ?? claim.TypedRegistration,
+                memberIds,
+                facts.Linked,
+                facts.Staff,
+                facts.Registrations);
+            if (destination.DeclaredCaseId != claim.DeclaredCaseId
+                || !string.Equals(destination.TypedRegistration, claim.TypedRegistration, StringComparison.Ordinal))
             {
                 return null;
             }
@@ -301,25 +308,6 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         {
             return null;
         }
-    }
-
-    // The Case staff or Automation linked every picture to wins and must be the
-    // claim's; with none, a claim that declares a Case needs every picture
-    // still linked to it.
-    private static bool StillDeclaresSameCase(
-        Guid? declaredCaseId, IReadOnlyList<Guid> messageIds, WhatsAppDestinationLinks.Facts facts)
-    {
-        var staff = WhatsAppBurstIntake.DeclaredCase(
-            [.. messageIds.Select(id => (IReadOnlyCollection<Guid>)(facts.Staff.GetValueOrDefault(id) ?? []))]);
-        if (staff is not null)
-        {
-            return declaredCaseId == staff;
-        }
-
-        return declaredCaseId is null
-            || WhatsAppBurstIntake.DeclaredCase(
-                [.. messageIds.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))])
-                == declaredCaseId;
     }
 
     public Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(

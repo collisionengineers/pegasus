@@ -203,6 +203,79 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(other, claimed!.DeclaredCaseId);
     }
 
+    [Fact]
+    public async Task ASystemLinkedCaseCarryingTheTypedRegistrationDeclaresTheSetWhileAnotherLinkedCaseDoesNotBlockIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        await ApplyAsync(database, Image("two-links", At), Image("one-link", At.AddMinutes(30)));
+        await EnableChatMediaAsync(database);
+        var twoKey = await StageContentAsync(database, staging, "default", "two-links", [0xFF, 0xD8, 0xFF, 81], At);
+        var oneKey = await StageContentAsync(database, staging, "default", "one-link", [0xFF, 0xD8, 0xFF, 82], At);
+        var wrong = await SeedCaseAsync(database, 73);
+        var right = await SeedCaseAsync(database, 74);
+        await IndexAsync(database, wrong, "AB12CDE");
+        await IndexAsync(database, right, "EF34GHI");
+        await LinkAsync(database, wrong, "two-links", operationKey: "two-wrong");
+        await LinkAsync(database, right, "two-links", operationKey: "two-right");
+        await LinkAsync(database, right, "one-link");
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+                .SetProperty(row => row.LinkReason, "quoted_reply"));
+        }
+
+        var chat = await ChatIdAsync(database);
+        var store = StoreOf(database);
+        var two = await MessageIdAsync(database, "two-links");
+        var one = await MessageIdAsync(database, "one-link");
+
+        // Linked to two Cases, only one of which carries the typed registration.
+        var claimed = await store.ClaimAsync(
+            new WhatsAppBurstClaim(
+                two, chat, WhatsAppBurstIntake.GroupToken(two), right, At,
+                [new(two, 0, WhatsAppBurstIntake.MemberToken(two, 0), At, twoKey, "image/jpeg", "two.jpg")])
+            {
+                TypedInput = "EF34GHI"
+            },
+            At.AddMinutes(1),
+            CancellationToken.None);
+        Assert.Equal(right, claimed!.DeclaredCaseId);
+
+        // The Case's registration changed since the set was listed: it no longer declares.
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Set<CaseMatchIndexEntity>().Where(row => row.CaseId == right)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.NormalizedVrm, "XX99XXX"));
+        }
+
+        Assert.Null(await store.ClaimAsync(
+            new WhatsAppBurstClaim(
+                one, chat, WhatsAppBurstIntake.GroupToken(one), right, At.AddMinutes(30),
+                [new(one, 0, WhatsAppBurstIntake.MemberToken(one, 0), At.AddMinutes(30), oneKey, "image/jpeg", "one.jpg")])
+            {
+                TypedInput = "EF34GHI"
+            },
+            At.AddMinutes(31),
+            CancellationToken.None));
+    }
+
+    private static async Task IndexAsync(LocalDbTestDatabase database, Guid caseId, string registration)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.Add(new CaseMatchIndexEntity
+        {
+            CaseId = caseId,
+            PrincipalCode = "QDOS",
+            NormalizedVrm = registration,
+            MatchPolicyKey = "principal_case_match",
+            MatchPolicyVersion = 1,
+            UpdatedAtUtc = At
+        });
+        await context.SaveChangesAsync();
+    }
+
     private static WhatsAppMessageInput Typed(string id, DateTimeOffset at, string text) =>
         Image(id, at) with
         {
