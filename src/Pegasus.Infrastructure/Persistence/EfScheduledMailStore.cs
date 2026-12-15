@@ -123,7 +123,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return result;
     }
 
-    private async Task<bool> CanRescheduleAsync(PegasusDbContext db, ScheduledMailEntity row,
+    private static async Task<bool> CanRescheduleAsync(PegasusDbContext db, ScheduledMailEntity row,
         ScheduledMail item, CancellationToken cancellationToken)
     {
         if (item.Unreadable || row.State is not (ScheduledMailState.Pending or ScheduledMailState.Review)
