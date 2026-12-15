@@ -395,7 +395,7 @@ public sealed class PchInstructionExtractionPolicyTests
                 PchInstructionExtractionPolicy.LawshieldVariantKey
             ],
             policy.Variants.Select(variant => variant.Key));
-        Assert.Equal(4, policy.DocumentProfileVersion);
+        Assert.Equal(5, policy.DocumentProfileVersion);
         Assert.Equal(
             ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
             policy.AlternativeSignatures[0].RequiredSignals);
