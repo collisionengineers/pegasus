@@ -27,8 +27,8 @@ internal static class EfWhatsAppTypedRegistrations
         DateTimeOffset lastPictureUtc,
         CancellationToken cancellationToken)
     {
-        var from = firstPictureUtc - WhatsAppVehicleGrouping.TypedWindow;
-        var through = lastPictureUtc + WhatsAppVehicleGrouping.TypedWindow;
+        var windowStart = firstPictureUtc - WhatsAppVehicleGrouping.TypedWindow;
+        var windowEnd = lastPictureUtc + WhatsAppVehicleGrouping.TypedWindow;
         var ids = chatIds.ToArray();
         var rows = await (
                 from message in context.Set<RetainedWhatsAppMessageEntity>()
@@ -37,8 +37,8 @@ internal static class EfWhatsAppTypedRegistrations
                     && !message.FromMe
                     && !message.IsCollisionEngineersSender
                     && message.RevokedAtUtc == null
-                    && message.TimestampUtc >= from
-                    && message.TimestampUtc <= through
+                    && message.TimestampUtc >= windowStart
+                    && message.TimestampUtc <= windowEnd
                     && (message.Body != null || message.Caption != null || message.FileName != null)
                 select new
                 {
