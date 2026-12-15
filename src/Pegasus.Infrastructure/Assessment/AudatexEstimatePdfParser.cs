@@ -287,7 +287,7 @@ internal static class AudatexEstimatePdfParser
         Extras,
         Materials,
 
-        /// <summary>The invoice form's Calculation block.</summary>
+        /// <summary>The Calculation block.</summary>
         Calculation,
         Ignored,
     }
@@ -642,16 +642,20 @@ internal static class AudatexEstimatePdfParser
         }
 
         /// <summary>
-        /// The invoice form's Calculation block, read for three rows only:
-        /// "Total Paint/Materials Costs" is its paint and material total, and
-        /// "Total Panel/Mechanical" and "Total Paintwork" are the money its
-        /// labour and paint rates are worked out from (<see cref="DerivedRate"/>).
-        /// Every other row there, a lone amount included, is not read.
+        /// The Calculation block, read for three rows only: the paint and
+        /// material total ("Total Paint/Materials Costs" on the invoice form,
+        /// or "Paint Material Costs" on a full report whose assessor set a
+        /// fixed cost with no MATERIAL COST section), and "Total
+        /// Panel/Mechanical" and "Total Paintwork" (the money labour and paint
+        /// rates are worked out from by <see cref="DerivedRate"/> when a
+        /// section heading prints no rate). Every other row there, a lone
+        /// amount or "Fixed" included, is not read.
         /// </summary>
         private void CaptureCalculation(VisualRow row)
         {
             var text = row.JoinedText;
-            if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal))
+            if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal)
+                || text.StartsWith("Paint Material Costs", StringComparison.Ordinal))
             {
                 CapturePaintMaterials(row);
             }
@@ -892,9 +896,8 @@ internal static class AudatexEstimatePdfParser
                 _ when text.StartsWith("Extras", StringComparison.Ordinal)
                     || text.StartsWith("EXTRAS", StringComparison.Ordinal) => Section.Extras,
                 _ when text.StartsWith("MATERIAL COST", StringComparison.Ordinal) => Section.Materials,
-                _ when invoiceForm && text.StartsWith("Calculation", StringComparison.Ordinal) => Section.Calculation,
+                _ when text.StartsWith("Calculation", StringComparison.Ordinal) => Section.Calculation,
                 _ when text.StartsWith("Cost Summary", StringComparison.Ordinal)
-                    || text.StartsWith("Calculation", StringComparison.Ordinal)
                     || text.StartsWith("Assessment Notes", StringComparison.Ordinal)
                     || text.StartsWith("Addresses", StringComparison.Ordinal)
                     || text.StartsWith("Summary Information", StringComparison.Ordinal)

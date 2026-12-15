@@ -239,6 +239,10 @@ estimate.
 - The printed Total Paint And Material Cost lands on the first paint line,
   or on an added "Paint materials" line when there is none. Extras are fixed
   Specialist sums at their printed price.
+- On a full report whose assessor set a fixed paint and material cost (no
+  MATERIAL COST section), the Calculation block's `Paint Material Costs` row
+  gives the paint and material total, placed as Total Paint And Material Cost
+  is; a report printing both refuses the import.
 - A LABOUR line whose description starts with "Specialist" is a Specialist
   line by hours, costed at the labour rate.
 - The parts footer is read past Sub Total: `Deduction from RRP`,

@@ -12,7 +12,7 @@ names and sending rules.
 - Core picks the outcome and computes every figure; the renderer only draws.
 - Generating, sending and Report sent are separate recorded events.
 - Only staff with casework rights or the Automation Actor send, from a
-  send-ready Outgoing approved mailbox; nothing sends on its own.
+  send-ready Outgoing approved mailbox. Staff can schedule a send.
 - A Principal's sending rules plan the report's recipients and files; the
   sender reviews them. Only the exact Sent item proves a send.
 
@@ -20,12 +20,25 @@ names and sending rules.
 
 - Only a signed-in member of staff with casework rights, or the Automation
   Actor under the `automation.send` scope ([automation](automation.md)),
-  starts a send. The Worker, the system and a Principal never send.
+  starts a send. A Principal cannot send.
 - The sender must stay current (enabled casework account, or enabled
   Automation registration) at every provider step, or the send fails. A
   staff send always opens a dialogue first; no button sends on its own.
-- There is no automatic or scheduled send, chasers included. The Worker's
-  chaser drafts for due work ([cases](cases.md)) are never sent.
+- Staff choose **Immediately** (the default) or **At a specific time** for
+  Send report, new messages, replies, reply-all and forwards. Automation
+  and chasers remain immediate-only. Due chaser drafts never send themselves.
+- Choose any future UK minute. A missing spring minute is refused and a
+  repeated autumn minute uses the later occurrence. The Worker dispatches
+  during that minute in the original staff member's name. A missed minute
+  requires review. Provider acceptance and Sent evidence can arrive later.
+- **Files → Correspondence → Scheduled emails** lists the reviewed message,
+  recipients, file names and time. Staff with casework rights can cancel
+  or reschedule before dispatch. To change content, cancel and compose again.
+- Booking freezes the reviewed send, including attachment versions and
+  mailbox generation. A report uses the edit lease at booking. Dispatch
+  checks the Case version, report readiness, mailbox and sender eligibility
+  again. Changes hold the send for review. Rescheduling changes time alone.
+  An uncertain provider outcome must never be sent again automatically.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content
@@ -120,10 +133,20 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   order; with none the block is not offered. The Case's Incident narrative
   reads this block.
 - Engineer's Comments composes the mileage sentence for the recorded source
-  (an estimate prints "The mileage has been calculated from online data.")
-  and, when unroadworthy, "Please note the vehicle is unroadworthy" then the
-  reason and one full stop. The Engineer's comments are its wording; there
-  is no separate field.
+  (an estimate prints "The mileage has been calculated from online data."),
+  then, when unroadworthy, "Please note the vehicle is unroadworthy" with the
+  reason and one full stop, then the charges sentence, each its own
+  paragraph. The Engineer's comments are its wording; there is no separate
+  field.
+- The charges sentence follows the recovery charge and storage per day. A
+  figure prints with the pound sign, thousands separators and pence; blank or
+  zero is not a charge, and with neither there is no line:
+  - Both: "We understand recovery and storage charges are accruing at
+    {recovery} and {storage}pd, plus VAT."
+  - Recovery charge only: "We understand recovery charges of {recovery} have
+    been incurred, plus VAT."
+  - Storage per day only: "We understand storage charges are accruing at
+    {storage}pd, plus VAT."
 - Supplementary damage is the Current repair spec's statement, Vehicle
   History Check the recorded check verbatim, Salvage the category's
   paragraph. A value the wording does not cover fails before rendering.
@@ -176,9 +199,15 @@ report's success; the Automation call fails.
   fee note VAT number (free text, at most 20 characters, as typed) in its
   company block and footer, else 262 0937 10. It is frozen with the
   generation and stales nothing ([principals](principals.md)).
+- **Bank details.** A fee note prints its Payment Details grid (Account
+  Name, Bank, Sort Code, Account Number, Payment Reference and Remittance
+  Email) unless the Principal's "Show bank details on fee note" is off, when
+  the whole grid is left off. It is frozen with the generation the same way
+  and stales nothing ([principals](principals.md)).
 - **Freeze.** A generation freezes the Case version, signatory, Current
   estimate, Engineer's Value and applied valuation (with its guide), content
-  switches, report date, wording, fee, VAT number, source documents and each
+  switches, report date, wording, fee, VAT number, whether the fee note
+  prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale only when an accepted report fact,
   its source evidence or its signatory changes; notes, no-op saves and

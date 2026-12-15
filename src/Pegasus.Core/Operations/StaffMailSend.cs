@@ -116,6 +116,11 @@ public sealed record StaffMailSendCommand(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReportDispatchRecord? ReportDispatch { get; init; }
+
+    [JsonIgnore]
+    public Guid? ScheduleId { get; internal init; }
+
+    internal Func<CancellationToken, Task>? CheckSchedule { get; init; }
 }
 
 /// <summary>

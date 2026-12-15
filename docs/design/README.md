@@ -45,8 +45,8 @@ breakpoints, but there is no mobile-specific staff product.
   operator must understand, and is one sentence.
 - <a id="source-tags"></a>**Source tags.** Where a value came from is one
   word in a small `src-tag` pill in the cell's label line, the same in read
-  and edit: Extracted, E-mail, Lookup, Principal, Principal API, Automatic,
-  Photo link, Triage or AI. Lookup reads blue, AI navy, every other word
+  and edit: Extracted, E-mail, Lookup, Matrix, Principal, Principal API,
+  Automatic, Photo link, Triage or AI. Lookup reads blue, AI navy, every other word
   neutral. A value staff typed or corrected carries no tag. There is no
   provenance icon or hover tooltip.
 - **Read and edit look the same.** A Case field renders in the same place

@@ -129,6 +129,7 @@ public static class AssessmentPolicy
         Intake.ThirdPartyReports.VehicleCaptureFill.RecorderId,
         PrincipalDefaultFeePolicy.RecorderId,
         ValuationCommentaryFillPolicy.RecorderId,
+        SalvageMatrixFillPolicy.RecorderId,
     };
 
     public static void RequireOriginalReportScope(

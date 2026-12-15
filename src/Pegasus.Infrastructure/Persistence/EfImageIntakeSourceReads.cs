@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Address;
+using Pegasus.Core.Cases;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
@@ -23,6 +24,47 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContext> contextFactory)
     : IImageIntakeSourceReads
 {
+    public async Task<IReadOnlyList<string>> ReadLinkedRegistrationsAsync(
+        string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The claim names the chat before any message gets its receipt id.
+        // This is the whole chat, including staff's earlier requests. Only
+        // pairing has a Principal, workflow stage or report-sent restriction.
+        var linkedCases = (
+            from claim in context.Set<WhatsAppBurstClaimEntity>()
+            where claim.SubmissionToken == submissionToken && claim.DeclaredCaseId == null
+            join message in context.Set<RetainedWhatsAppMessageEntity>() on claim.ChatId equals message.ChatId
+            join link in context.Set<WhatsAppMessageCaseLinkEntity>() on message.Id equals link.MessageId
+            where link.UnlinkedAtUtc == null && link.LinkedAtUtc <= identifiedAtUtc
+            select link.CaseId).Distinct();
+
+        // The matching index can include a suggestion. Use the same
+        // accepted registration as a photo link, on the current work.
+        var currentIds = CaseWorkScope.CurrentWorkIds(context);
+        var registrations =
+            from work in context.CaseWorks
+            join field in context.CaseDataFields on work.Id equals field.WorkId
+            where currentIds.Contains(work.Id) && field.FieldName == CaseDataFieldNames.VehicleRegistration
+                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
+            select new { work.CaseId, field.ValueKind, field.Value };
+        var rows = await (
+            from caseId in linkedCases
+            join formal in context.CaseWorkflows on caseId equals formal.CaseId into workflows
+            from workflow in workflows.DefaultIfEmpty()
+            join other in context.Triage on caseId equals other.CaseId into triages
+            from triage in triages.DefaultIfEmpty()
+            join registration in registrations on caseId equals registration.CaseId into fields
+            from field in fields.DefaultIfEmpty()
+            where workflow.ArchivedAtUtc == null
+            select new { CaseId = caseId, triage.NormalizedVehicleRegistration, field.ValueKind, field.Value })
+            .ToArrayAsync(cancellationToken);
+        return rows.GroupBy(row => row.CaseId)
+            .Select(group => group.First().NormalizedVehicleRegistration
+                ?? EfVehicleWorkflowStore.CurrentRegistration(group.Select(row => (row.ValueKind, row.Value))))
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+    }
+
     public async Task<ImageIntakeSource?> ReadAsync(
         IReadOnlyCollection<string> memberTokens,
         CancellationToken cancellationToken,

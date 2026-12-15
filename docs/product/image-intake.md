@@ -73,9 +73,16 @@ file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
 ## Image material and document carriers
 
 **Image-only material** is a receipt with at least one selected photograph,
-no instruction draft or extracted instruction fields, and no recognised
-non-image document. It may be an image, a PDF of photographs or an e-mail
-carrying photographs.
+no instruction draft or extracted instruction fields, no instruction in its
+e-mail body and no recognised non-image document. It may be an image, a PDF
+of photographs or an e-mail carrying photographs.
+
+- A received e-mail that matches no accepted mail route has nothing read from
+  it. When a Principal's instruction profile recognises its body, forwarded and quoted
+  text included, the e-mail is not image-only material: it registers no Image
+  intake or Unidentified item and waits in No Case Found. The recognition sets
+  no Principal, reads no field and routes nothing. A body with only covering
+  text does not stop registration.
 
 - A source carrying a PDF, a Word or OpenDocument file (.doc, .docx or .odt)
   or a report the
@@ -159,8 +166,10 @@ of digits alone does not count.
 - Eligible formal Cases are pre-report instructed Cases
   ([intake](intake.md)). A Triage Case never takes photographs before they
   register; it can take a registered record through the merge.
-- One image's plate candidates that disagree resolve to the accepted read
-  from the largest plate area, with confidence breaking a tie.
+- For every source, each photograph offers the usable read from the
+  largest plate before the 0.80 bar is applied. Confidence breaks an area
+  tie. A plate without bounds has zero area. A more confident read of a
+  smaller plate cannot replace an unsure read of the largest one.
 - A confident read contained in a longer confident read of the same receipt
   or group is not a distinct registration: `AK24` beside `AK24UYD` is
   `AK24UYD`.
@@ -170,9 +179,9 @@ of digits alone does not count.
 
 ## Image submission groups
 
-A multi-file manual upload, and a photo link's batch that settles without one
-eligible Case, are each one **submission group**. An e-mail is one receipt,
-never a group. A damage close-up with no visible plate stays with the
+A multi-file manual upload, a WhatsApp burst and a photo link's batch that
+settles without one eligible Case are each one **submission group**.
+An e-mail is one receipt, never a group. A damage close-up with no visible plate stays with the
 overview photographed beside it: the group, never one image, reaches an
 association, a registration or an Unidentified outcome.
 
@@ -210,7 +219,10 @@ association, a registration or an Unidentified outcome.
   a photo capture group never becomes Unidentified
   ([photo capture](photo-capture.md)).
   The window is judged on the database server's clock, from the group's
-  stored receipt time.
+  stored receipt time. A timeout leaves the identification open. If the
+  complete WhatsApp burst later identifies one registration, Pegasus
+  registers Vehicle images and resolves the open Unidentified item to
+  that record.
 
 ## Manual uploads that match a Case
 
@@ -281,22 +293,22 @@ filed by the Worker's minute step as one submission per burst, channel
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- When every message in the burst has a standing link and exactly one
+- When every message in the burst has an eligible standing link and exactly one
   Case is common to all of them, the pictures go to that Case as they
-  would for a staff choice. Staff and system links both count. Pegasus
+  would for a staff choice. Pegasus
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
 - The 75-second gap and album determine which pictures travel together.
   Neither gives a picture the Case link of a neighbouring message.
-- After settlement, staff and Automation links count. A system link
+- At settlement and afterwards, staff and Automation links count. A system link
   counts when the message itself points to the Case by a quoted reply,
   a Case or claim reference or its own typed registration. A merge's own
   links cannot send a record to the Case. Neighbour links made before
   this release stand until staff end or confirm them. A link based solely
-  on a neighbour cannot send the record to the Case until confirmed.
-  Staff confirm an old neighbour link or a merge's nearby chat link by
-  linking that message to the same Case.
+  on a neighbour or album member cannot send the record to the Case until
+  confirmed. Staff confirm an old neighbour or album link or a merge's
+  nearby chat link by linking that message to the same Case.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.
@@ -317,12 +329,26 @@ filed by the Worker's minute step as one submission per burst, channel
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves
   the pictures on the Case.
-- Any other burst is identified from its photographs as a staff upload's
-  batch is: one registration registers Vehicle images (which pair with the one
-  eligible Case that carries it); none, or conflicting readings, make one
-  Unidentified item. Nothing creates a Case, and a one-image burst routes as a
-  group. Its reason is "WhatsApp image: identified from its photographs; no
-  instruction was read."
+- Pegasus identifies a burst without a declared Case from its photographs.
+  A read at or above 0.80 counts as usual. For a lower read of a photograph's
+  largest plate, Pegasus checks the confirmed registrations of unarchived
+  Cases with a standing message link in that chat at identification. As
+  for a photo link, the current work's confirmed value takes precedence
+  over the instruction fact. A suggestion alone cannot confirm a plate.
+  A Triage Case supplies its own registration. Any link reason counts,
+  including a link on an earlier request for pictures.
+  The [usual match rules](vehicle-checks-and-valuations.md#number-plate-reading-vrm-recognition)
+  apply. A Case can supply a missing character. It cannot replace a different
+  one. If the matching Cases all have the same registration, that registration
+  counts. Otherwise the unsure read adds nothing. Its recorded text and
+  confidence stay as read.
+- One distinct registration registers Vehicle images, which pair with the
+  one eligible Case that carries it. The chat confirms a read without
+  choosing a destination. No registration or conflicting registrations make
+  one Unidentified item. A later link leaves this identification in place
+  and follows the separate linking rules above. Nothing creates a Case,
+  and a one-image burst routes as a group. Its reason is "WhatsApp image:
+  identified from its photographs; no instruction was read."
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.
@@ -496,6 +522,12 @@ below find exactly one target. Otherwise staff decide.
   with the next document number. Crop, rotation and tags travel with the
   photograph. The fold is system work, holds no staff lease and files
   nothing twice on replay.
+- **Interrupted moves.** If a move loses its reply, Pegasus checks the
+  file's location before deciding whether the Case holds it. A
+  [missing Case folder](documents.md#missing-case-folder) pauses those
+  checks until the same folder is back. A missing Vehicle images folder
+  alone leaves the Case free to receive other files. Pegasus keeps each
+  uncertain move reserved until it can account for the file.
 - **Pictures already held.** When a Vehicle images merge or a direct link
   from an Unidentified item leaves out pictures, it adds one line to the
   [destination's History](case-workspace.md#files), including when staff

@@ -102,6 +102,7 @@ public sealed class ImageIntakeAutomation(
     IImageIntakeCasePairing casePairing,
     TimeProvider timeProvider,
     IAutomaticCaseAssociationStore associationStore,
+    IImageIntakeSourceReads sourceReads,
     IIntakeSubmissionGroupStore? groupStore = null,
     ICaseStaffNotifier? caseNotifier = null,
     RecordedVehicleCaptureReading? captureReadings = null,
@@ -517,9 +518,18 @@ public sealed class ImageIntakeAutomation(
             }
         }
 
+        // A burst already declared to a Case never asks the chat to
+        // identify it. Reuse the recorded reads and ask once for the set.
+        var linkedRegistrations = group.Channel == IntakeSourceChannel.WhatsApp
+            && !receipt.HasDeclaredDestination
+            && recognitions.Any(VrmRecognitionProvisionalBar.NeedsConfirmation)
+            ? await sourceReads.ReadLinkedRegistrationsAsync(
+                group.SubmissionToken, timeProvider.GetUtcNow(), cancellationToken)
+            : null;
         var routing = ImageIntakeGroupRoutingPolicy.Evaluate(
             recognitions,
-            imageReceipts.Length);
+            imageReceipts.Length,
+            linkedRegistrations);
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {
@@ -584,7 +594,7 @@ public sealed class ImageIntakeAutomation(
 
         var finalReceipt = await receiptQueries.GetAsync(receipt.Id, cancellationToken) ?? receipt;
         var pending = !registered && finalReceipt.Decision == IntakeDecision.NeedsSorting;
-        // A group with a confident registration never supplies a GroupReading
+        // A group with an accepted registration never supplies a GroupReading
         // for the incomplete-group Unidentified escape: if registration did
         // not complete, a later retry registers Vehicle images rather than
         // escaping to Unidentified.

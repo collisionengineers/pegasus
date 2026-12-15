@@ -35,6 +35,18 @@ renamed folder or one moved within the approved root continues to accept
 ordinary document filing; a folder outside the approved root is refused as
 before.
 
+During the hold Pegasus can prepare a newly linked receipt and resume
+recording pending files after an interruption. A receipt waiting for
+another filing to finish recording a picture pauses until the folder
+returns. The Worker can keep filing receipts for other Cases. The usual
+limits on automatic filing still apply. If staff withdraw a pending
+receipt, another eligible copy of its picture can still take its place.
+
+When a Triage Case loses its folder, copying its files to the instruction
+Case pauses. The instruction Case can still take pictures from elsewhere
+if the copy has yet to start filing them. When copying resumes, Pegasus
+checks what the instruction Case now holds and leaves out any repeats.
+
 ## Readable files and extraction
 
 Pegasus reads PDF, DOC, DOCX, ODT, EML and MSG files, keeps attached and inline
@@ -650,11 +662,16 @@ Rules:
 
 ## Removing a document
 
-Staff remove a document logically, with a reason, under the usual edit lease
-and Case version guards. The version stays in SQL and in Box; nothing in Box
-is touched. A removed document that was the newest of its series stays the
-series file's current Box version until the next regeneration, which goes on
-the same file.
+Staff remove a file logically from either the **Documents** tab or the
+**Images** tab using **Remove file** with a reason, under the usual edit lease
+and Case version guards. Removing an image returns to the Images tab and drops
+the image from the Images tab, the Pop out window and the report image lists,
+marking any current generated report stale. The version stays in SQL and in
+Box; nothing in Box is touched, the Case's images-complete state is unchanged, and the removed
+image's bytes still count for duplicate suppression
+([Images already on the Case](#images-already-on-the-case)). A removed document
+that was the newest of its series stays the series file's current Box version
+until the next regeneration, which goes on the same file.
 
 ## Viewing and downloading
 
@@ -680,8 +697,9 @@ exact version are checked whatever the physical source.
 - A gallery never hides an image whose custody is pending or failed: it shows
   a placeholder naming the file and its custody state. The Images and
   Documents tabs list every current, non-removed file whatever its custody,
-  and offer thumbnails, tags, Crop, Preview and Save as only where the bytes
-  are held.
+  offer thumbnails, tags, Crop, Preview and Save as only where the bytes are
+  held, and offer **Remove file** while editing on every current file on both
+  tabs.
 - A retained intake image is shown inline only when it is JPEG, PNG or WebP.
 - Export is the one Case export (below), not a per-document action.
 

@@ -27,7 +27,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 | Deployable | Source | Host | What it does |
 | --- | --- | --- | --- |
 | Web | `src/Pegasus.Web` | App Service Web App, Linux, .NET 10, one instance on a Basic B2 plan | Staff UI, Automation MCP and its OAuth server, Principal API, photo capture surface, Graph webhook, mail send, report rendering, guide valuations, Experian and Glass's work |
-| Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and three one-minute timers: pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, Sent-evidence polling |
+| Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and four one-minute timers covering pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, scheduled staff mail and Sent-evidence polling |
 | Classifier agent | `src/pegasus-classifier-agent` | Functions Flex Consumption on its own plan, Node 22, one timer function | Checks for requests every minute and sweeps every 15 minutes or on an Administrator request, classifying and linking mail that is Unclassified or has no Case by calling `/mcp` as the Automation client; a dry-run setting makes it change no mail (its run is still recorded) |
 
 ### Azure resources
@@ -319,7 +319,8 @@ Where a change belongs:
 - **Decision.** Duplicates are recognised by RFC Message-ID within the
   mailbox; Graph ids are provenance. **Why.** Provider coordinates are not
   business identity.
-- **Decision.** Pegasus writes to a mailbox only to send (Web) and to move
+- **Decision.** Pegasus writes to a mailbox only to send (Web immediately or
+  Worker at the time staff booked) and to move
   answered mail to Deleted Items (Worker); categories, dismissals and links
   are Pegasus data. **Why.** Outlook stays staff's own and nothing is lost.
 - **Decision.** Mail leaves only as an approved mailbox; a SQL send journal
@@ -339,6 +340,14 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
+- For retentions recorded with the `Generated` source (reports, fee notes,
+  estimate and valuation documents, Glass's estimate files, and incoming
+  holding retentions that use the request's default source) Azure quarantine
+  borrows custody's exclusive staging file during upload. It checks the length
+  and hashes the file independently. Custody compares the result with the
+  expected SHA-256 and verifies the durable copy before recording the pending
+  version. A batch waits for outstanding cache copies to finish and release
+  their staging files.
 - **Decision.** Core's `CaseImageFiling` selects incoming Images.
   `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
   workflow or Triage lock and checks the whole batch before any Box write.
@@ -382,9 +391,14 @@ Where a change belongs:
 - **Decision.** The read cache is a SQL row plus a blob; a filing writes it
   after Box confirms, never throws, gives up after five seconds and skips the
   rest of its scope after one failure; cleanup runs in batches; a video seek
-  reads only its range, pinned to the ETag verified at publication. **Why.**
-  The cache never fails or stalls a filing, and a slice cannot be checked
-  against the whole file's hash.
+  reads only its range, pinned to the ETag verified at publication. A report's
+  print picture of a photograph is kept there too, beside its version, under its
+  rotation, crop, size and the build that made it; a render that finds it reads
+  no source and writes what it made after it has printed (one writer at a time;
+  a render that finds it busy keeps nothing), and an unused picture
+  goes after 24 hours, as a prepared thumbnail does. **Why.** The cache never
+  fails or stalls a filing, a slice cannot be checked against the whole file's
+  hash, and a repeat render need not decode the same photograph again.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
   (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
@@ -396,9 +410,12 @@ Where a change belongs:
 - **Decision.** Reports, fee notes and Estimate documents render in process
   with QuestPDF behind Core's renderer ports: embedded fonts and logo, one
   render at a time, page counts from the layout, signature images cached by
-  content; a generation supersedes earlier rows in one update. Reused source
-  is folded in, never packaged. **Why.** No browser or native container, and
-  one owner versioned with the code.
+  content. Freeze checks the sources again under the workflow lock and
+  reads the eligible Engineers with the projected signatory's signature in
+  one query. Confirmation checks the artifact with all its siblings under
+  the same Case lock. A generation supersedes earlier rows in one update.
+  Reused source is folded in, never packaged. **Why.** No browser or native
+  container, and one owner versioned with the code.
 
 ### AI and OCR
 

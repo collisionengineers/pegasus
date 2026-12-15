@@ -193,12 +193,12 @@ past retention with it and the system never links it again.
 
 - **A link after Image Intake.** The [burst rule](image-intake.md#whatsapp-bursts)
   applies whenever the links are made. If every message in the original
-  set, apart from revoked messages, has a standing link and exactly one
+  set, apart from revoked messages, has an eligible standing link and exactly one
   Case is common to them all, the Worker takes the open Vehicle images
   record or Unidentified item to that Case. It checks each minute, so
   linking the messages can finish before the pictures arrive. Unlinking
   a message afterwards leaves the Case's files alone.
-- A late choice counts staff links, Automation links and system links
+- A choice at settlement or afterwards counts staff links, Automation links and system links
   supported by the message's own quoted reply, reference or registration.
   A merge's links for photographs or nearby chat do not count. Links made
   before this release because another message shared the album or came
@@ -365,6 +365,11 @@ shown. Other files and the message's Case link are unaffected.
 Where a reader has sent the files of a chat whose files are wanted, its
 received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
+When a burst has no declared Case, a standing link on any message in the
+chat can confirm an unsure read of a photograph's largest plate. The read
+must match just one distinct confirmed registration among the linked,
+unarchived Cases. This identifies the vehicle without choosing a Case for
+filing or creating a message link.
 A burst's file waits at most an hour from the message's time when a reader's
 PC has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a

@@ -56,7 +56,7 @@ A Triage Case at the same address renders the Triage Case page instead
   field and centres it only when it lies more than half a screen down its
   section, so the page never backs into the section before.
 - Reading and editing show the same fields in the same places. Each value
-  carries its source tag (Extracted, AI, E-mail, Lookup, Principal,
+  carries its source tag (Extracted, AI, E-mail, Lookup, Matrix, Principal,
   Principal API, Automatic, Photo link, Triage) in both modes, a staff value none, and keeps it until staff
   change the value ([intake](intake.md) owns provenance).
 

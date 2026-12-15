@@ -545,6 +545,221 @@ public sealed class CaseCustodyWebTests
         Assert.Equal(ImageTagColour.Grey, creation.Colour);
     }
 
+    /// <summary>
+    /// Issue #2615: Remove file on the Images tab follows the same edit-authority
+    /// rules as the Documents tab — absent in read mode, when a colleague holds
+    /// the lease, or on a closed or archived Case; offered on open and Held
+    /// Cases when the operator holds the Case edit lease.
+    /// </summary>
+    [Fact]
+    public async Task ImagesTabOffersRemoveFileOnlyToStaffHoldingEditAuthority()
+    {
+        var confirmedId = Guid.NewGuid();
+        var pendingId = Guid.NewGuid();
+        var store = new RecordingCaseDetailsStore
+        {
+            CaseDocuments =
+            [
+                Document(confirmedId, Guid.NewGuid(), "front-damage.jpg", "image/jpeg", DocumentSemanticRole.Image),
+                Document(
+                    pendingId, Guid.NewGuid(), "arriving-rear.jpg", "image/jpeg",
+                    DocumentSemanticRole.Image, custody: DocumentCustodyStatus.Pending)
+            ]
+        };
+
+        // Read mode (no edit lease): neither the Remove file button nor its dialog is rendered.
+        using (var baseFactory = IntakeWebApplicationFactory.WithoutDatabase())
+        using (var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                Substitute<IGetCaseEditBasis>(services, store);
+                Substitute<IGetCasePageFrame>(services, store);
+                Substitute<IGetCaseFilesSection>(services, store);
+                Substitute<IGetAssessmentWorkspace>(services, store);
+            })))
+        using (var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        }))
+        {
+            var readHtml = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=files");
+            Assert.Contains($"data-image-tile=\"{confirmedId:D}\"", readHtml, StringComparison.Ordinal);
+            Assert.Contains($"data-image-tile=\"{pendingId:D}\"", readHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-dialog-open=\"remove-doc-", readHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-dialog=\"remove-doc-", readHtml, StringComparison.Ordinal);
+        }
+
+        // Colleague holds the lease: lazy Files fragment omits Remove file and its dialog.
+        using (var colleagueWorkspace = await EnterEditModeAsync(store, _ => { }))
+        {
+            store.LeaseHolder = Guid.NewGuid().ToString("D");
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"/Cases/{store.CaseId:D}/Section?section=files");
+            request.Headers.Add("X-Pegasus-Edit-Lease", store.LeaseToken);
+            using var response = await colleagueWorkspace.Client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            var fragment = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("data-dialog-open=\"remove-doc-", fragment, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-dialog=\"remove-doc-", fragment, StringComparison.Ordinal);
+        }
+
+        // Held Case while holding the edit lease: Files custody actions stay available.
+        store.LeaseHolder = null;
+        store.State = CaseLifecycleState.Held;
+        using var heldWorkspace = await EnterEditModeAsync(store, _ => { });
+        var heldHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
+        Assert.Contains($"data-dialog-open=\"remove-doc-{confirmedId:D}\"", heldHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-dialog-open=\"remove-doc-{pendingId:D}\"", heldHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-dialog=\"remove-doc-{confirmedId:D}\"", heldHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-dialog=\"remove-doc-{pendingId:D}\"", heldHtml, StringComparison.Ordinal);
+
+        // Closed Case (even while the lease cookie is still held): neither button nor dialog is offered.
+        store.State = CaseLifecycleState.PrincipalCancelled;
+        var closedHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
+        Assert.DoesNotContain("data-dialog-open=\"remove-doc-", closedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"remove-doc-", closedHtml, StringComparison.Ordinal);
+
+        // Archived Case (even while non-terminal and the lease cookie is still held): neither button nor dialog is offered.
+        store.State = CaseLifecycleState.Held;
+        store.Archive = new(
+            DateTimeOffset.UtcNow,
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+            "Retention period reached");
+        var archivedHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
+        Assert.DoesNotContain("data-dialog-open=\"remove-doc-", archivedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"remove-doc-", archivedHtml, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #2615: each image tile on the Images tab reuses Documents' Remove file
+    /// button and shared reason dialog, posting to Custody RemoveDocument and landing
+    /// back on the Images tab with the removed image gone.
+    /// </summary>
+    [Fact]
+    public async Task ImagesTabRemoveFilePostsReasonDialogAndRemovesTheImageFromTheTab()
+    {
+        var confirmedId = Guid.NewGuid();
+        var pendingId = Guid.NewGuid();
+        var store = new RecordingCaseDetailsStore
+        {
+            CaseDocuments =
+            [
+                Document(confirmedId, Guid.NewGuid(), "front-damage.jpg", "image/jpeg", DocumentSemanticRole.Image),
+                Document(
+                    pendingId, Guid.NewGuid(), "arriving-rear.jpg", "image/jpeg",
+                    DocumentSemanticRole.Image, custody: DocumentCustodyStatus.Pending)
+            ]
+        };
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<ILogicallyRemoveDocument>(services, new RemovingCaseDocumentStore(store)));
+
+        var files = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=files");
+        Assert.Contains("data-file-tab=\"images\">Images · 2<", files, StringComparison.Ordinal);
+
+        foreach (var (occurrenceId, fileName) in new[]
+                 {
+                     (confirmedId, "front-damage.jpg"),
+                     (pendingId, "arriving-rear.jpg")
+                 })
+        {
+            var tile = ImageTile(files, occurrenceId);
+            Assert.Contains($"data-dialog-open=\"remove-doc-{occurrenceId:D}\"", tile, StringComparison.Ordinal);
+            Assert.Contains($"title=\"{CaseWorkspaceLabels.Files.RemoveFile}\"", tile, StringComparison.Ordinal);
+            Assert.Contains($"aria-label=\"{CaseWorkspaceLabels.Files.RemoveFile} {fileName}\"", tile, StringComparison.Ordinal);
+            Assert.Contains("btn--danger", tile, StringComparison.Ordinal);
+            Assert.Contains("icon-trash-2", tile, StringComparison.Ordinal);
+
+            var dialog = Dialog(files, $"remove-doc-{occurrenceId:D}");
+            Assert.Contains(CaseWorkspaceLabels.Files.RemoveFile, dialog, StringComparison.Ordinal);
+            Assert.Contains("Custody?handler=RemoveDocument", dialog, StringComparison.Ordinal);
+            Assert.Contains($"name=\"occurrenceId\" value=\"{occurrenceId:D}\"", dialog, StringComparison.Ordinal);
+            Assert.Contains("name=\"returnTab\" value=\"images\"", dialog, StringComparison.Ordinal);
+        }
+
+        using var removed = await workspace.PostAsync(
+            "Custody?handler=RemoveDocument",
+            workspace.MutationForm(
+                "remove-image-1",
+                "Duplicate photograph",
+                ("occurrenceId", confirmedId.ToString("D")),
+                ("returnTab", "images")));
+        AssertPrgToFilesImages(removed, store.CaseId);
+
+        var removal = Assert.Single(store.DocumentRemovals);
+        AssertClaimant(workspace, removal.Actor);
+        Assert.Equal(confirmedId, removal.OccurrenceId);
+        Assert.Equal("Duplicate photograph", removal.Reason);
+        Assert.Equal("remove-image-1", removal.OperationKey);
+
+        var after = await GetHtmlAsync(workspace.Client, removed.Headers.Location!.OriginalString);
+        Assert.Contains("data-case-editing=\"true\"", after, StringComparison.Ordinal);
+        Assert.Contains("data-file-tab=\"images\">Images · 1<", after, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-image-tile=\"{confirmedId:D}\"", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("front-damage.jpg", after, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-dialog=\"remove-doc-{confirmedId:D}\"", after, StringComparison.Ordinal);
+        Assert.Contains($"data-image-tile=\"{pendingId:D}\"", after, StringComparison.Ordinal);
+        Assert.Contains("arriving-rear.jpg", after, StringComparison.Ordinal);
+
+        // A refusal from the Images tab also lands back on the Images tab with the alert.
+        store.HoldLease(workspace.Claimant);
+        store.NextFailure = new InvalidOperationException("Already removed.");
+        using var refused = await workspace.PostAsync(
+            "Custody?handler=RemoveDocument",
+            workspace.MutationForm(
+                "remove-image-2",
+                "Already gone",
+                ("occurrenceId", pendingId.ToString("D")),
+                ("returnTab", "images")));
+        AssertPrgToFilesImages(refused, store.CaseId);
+        var refusedHtml = await GetHtmlAsync(workspace.Client, refused.Headers.Location!.OriginalString);
+        Assert.Contains("role=\"alert\"", refusedHtml, StringComparison.Ordinal);
+        Assert.Contains("data-case-editing=\"true\"", refusedHtml, StringComparison.Ordinal);
+    }
+
+    private sealed class RemovingCaseDocumentStore(RecordingCaseDetailsStore store) : ILogicallyRemoveDocument
+    {
+        public async Task ExecuteAsync(
+            LogicallyRemoveDocumentCommand command,
+            CancellationToken cancellationToken = default)
+        {
+            await ((ILogicallyRemoveDocument)store).ExecuteAsync(command, cancellationToken);
+            store.CaseDocuments =
+            [
+                .. store.CaseDocuments.Select(document =>
+                {
+                    var match = document.Occurrences.FirstOrDefault(item => item.Id == command.OccurrenceId);
+                    if (match is null)
+                    {
+                        return document;
+                    }
+
+                    return document with
+                    {
+                        Versions =
+                        [
+                            .. document.Versions.Select(version => version.Id == match.VersionId
+                                ? version with { IsCurrent = false, IsLogicallyRemoved = true, RemovalReason = command.Reason }
+                                : version)
+                        ]
+                    };
+                })
+            ];
+        }
+    }
+
+    /// <summary>One Images-tab tile (<c>&lt;li ... data-image-tile&gt;...&lt;/li&gt;</c>).</summary>
+    private static string ImageTile(string html, Guid occurrenceId)
+    {
+        var marker = html.IndexOf($"data-image-tile=\"{occurrenceId:D}\"", StringComparison.Ordinal);
+        Assert.True(marker >= 0, "The image tile is not rendered.");
+        var start = html.LastIndexOf("<li", marker, StringComparison.Ordinal);
+        var end = html.IndexOf("</li>", marker, StringComparison.Ordinal);
+        Assert.True(end > start, "The image tile is not closed.");
+        return html[start..end];
+    }
+
     /// <summary>One Documents-tab row (v26 `.doc-row[data-document-row]`).</summary>
     private static string DocumentRow(string html, Guid occurrenceId)
     {

@@ -64,6 +64,8 @@ public sealed class CaseReportFreshnessTests
     [InlineData(AssessmentVocabulary.SalvageValue)]
     [InlineData(AssessmentVocabulary.HistoryCheck)]
     [InlineData(AssessmentVocabulary.SettlementContractSum)]
+    [InlineData(AssessmentVocabulary.SettlementStoragePerDay)]
+    [InlineData(AssessmentVocabulary.CostRecoveryCharge)]
     public void PrintedAssessmentFactChangesStaleWithTheAssessmentReason(string path)
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -85,9 +87,9 @@ public sealed class CaseReportFreshnessTests
     /// The report prints only what the template prints (operator, 27
     /// September 2026). The tyres and belts, the airbags, the temporary
     /// repairs, the vehicle's colour, body, transmission and expiry
-    /// dates, the unrelated damage deduction, the material transfer, the
-    /// recovery charge and the settlement facts beyond the agreed contract sum
-    /// stay on the Case, so changing one leaves a generated report current.
+    /// dates, the unrelated damage deduction, the material transfer and the
+    /// claimant's VAT answer stay on the Case, so changing one leaves a
+    /// generated report current.
     /// </summary>
     [Theory]
     [InlineData(AssessmentVocabulary.VehicleTransmission)]
@@ -95,9 +97,7 @@ public sealed class CaseReportFreshnessTests
     [InlineData(AssessmentVocabulary.VehicleBody)]
     [InlineData(AssessmentVocabulary.VehicleTaxExpiry)]
     [InlineData(AssessmentVocabulary.VehicleMotExpiry)]
-    [InlineData(AssessmentVocabulary.CostRecoveryCharge)]
     [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered)]
-    [InlineData(AssessmentVocabulary.SettlementStoragePerDay)]
     public void AFactTheReportDoesNotPrintDoesNotStale(string path)
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal)

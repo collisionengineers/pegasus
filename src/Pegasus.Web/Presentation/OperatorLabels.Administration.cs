@@ -304,10 +304,19 @@ public static partial class OperatorLabels
         public const string State = "State";
         public const string ReplaceCode = "Replace code";
         public const string PrincipalApi = "Principal API";
+        public const string SalvageMatrix = "Salvage matrix";
+        public const string SalvageFrom = "From (£)";
+        public const string SalvageTo = "To (£)";
+        public const string SalvagePercentage = "Percentage paid (%)";
+        public const string AddSalvageBand = "Add band";
+        public const string RemoveSalvageBand = "Remove";
+        public const string SaveSalvageMatrix = "Save salvage matrix";
         public const string DefaultFee = "Default fee (£)";
         // The VAT number the Principal's fee notes print.
         public const string FeeNoteVatNumber = "Fee note VAT number";
         public const string FeeNoteVatNumberHint = "Empty: the standard number.";
+        /// <summary>Whether the Principal's fee notes print Collision Engineers' bank details (operator, 15 December 2026).</summary>
+        public const string FeeNoteBankDetails = "Show bank details on fee note";
         // What the Principal's standalone Audits work from.
         public const string AuditWorkflow = "Audit workflow";
         public static string AuditWorkflowChoice(AuditWorkflowKind workflow) => workflow switch
@@ -468,6 +477,7 @@ public static partial class OperatorLabels
         public const string SubmittedValueInvalid = "The submitted value is not valid.";
         public const string SettingsNotAccepted = "The settings were not accepted.";
         public const string ReportSettingsUpdated = "The principal's report settings were updated.";
+        public const string SalvageMatrixUpdated = "The principal's salvage matrix was updated.";
         public const string ReportSendingUpdated = "The principal's report sending rules were updated.";
         public const string AddressRequired = "An address is required.";
         public const string NewCodeRequired = "A new principal code is required.";

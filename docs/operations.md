@@ -12,8 +12,9 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `1.24.0`, tag `v1.24.0`, source `d5cca289a24ccc2449759123e112bd0b95b9ad75`, which `main` holds |
-| Migration head | `20261211141230_AddFrozenAgreedFeeIndex` |
+| Release | `1.25.0`, tag `v1.25.0`, source `59ebaa4715b6e9b27eb3fe5c71d3275a92ebdc76`, which `main` holds |
+| Migration head | `20261214031505_AddCaseImageFilings` |
+| WhatsApp | On since release 1.25.0 (15 December 2026). Readers `cealex_may25` on `CEALEX-MAY25` and `ce_lisa_oct2025` on `CE-LISA-OCT2025`, each PC's `PegasusWhatsAppSyncProduction` task, posting since 08:25Z and 08:28Z on 15 December 2026; their tokens are the Key Vault secrets `whatsapp-reader-cealex-may25-token` and `whatsapp-reader-ce-lisa-oct2025-token`. The `pegasus-prod` azd environment holds `PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS` (two numbers, the test instance's). **Automatic image intake** was unticked at the release (operator, 15 December 2026: *"unticked."*) and ticked by the operator afterwards (*"yes it is ticked"*; read on at 09:05Z, with no chat linked to a contact and none switched on, so nothing filed yet) |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
 | Secrets | The Web and the Worker resolve them server-side through app-setting Key Vault references, each with its own managed identity |
@@ -33,7 +34,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Azure roles | The registration's service principal (`e25ca6f2-3eb2-4ea8-9953-229efcfd8893`) holds `Cognitive Services User` on production's Document Intelligence account `pegasus-prod-ocr-252ow37gij`, for OCR, and `Storage Table Data Reader` on the live classifier's storage account `pegclass252ow37gij` |
 | Mailboxes | Its own `pegasustest@collisionengineers.co.uk`, Receiving and Sending, never approved on production. A production mailbox is used only while the operator enables it there |
 | Data | Staff use and production copies. Not disposable: Reset of its run needs `-Approve` on the operator's word |
-| WhatsApp readers | `cealex_may25` on the office PC `CEALEX-MAY25`, since 2 December 2026, and `ce_lisa_oct2025` on `CE-LISA-OCT2025`, since 11 December 2026. Both post to this instance; production has none ([#2382](https://github.com/collisionengineers/pegasus/issues/2382)). Each PC holds its own key |
+| WhatsApp readers | `cealex_may25` on the office PC `CEALEX-MAY25`, since 2 December 2026, and `ce_lisa_oct2025` on `CE-LISA-OCT2025`, since 11 December 2026. Both post to this instance from each PC's `PegasusWhatsAppSync` task; production has its own task on each PC (Production, above). Each PC holds its own key |
 
 ## Mail
 
@@ -155,22 +156,22 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.24.0 - 14 December 2026 (deployment live)
+## Release 1.25.0 - 15 December 2026 (deployment live)
 
-Release 1.24.0 deployed `dev` at the merge of #2703: an Administrator can start a classifier sweep from the Mail classifier page (#2670). Normal route with provision; no migration; the Web was stopped from 02:10:10Z until it read back Running at the release, about four minutes.
+Release 1.25.0 deployed `dev` at the merge of #2751: the combined pull request #2731, the Down for maintenance page (#2711), the Case list's Created date (#2738), a late WhatsApp Case link sending its pictures to the Case (#2743), the lookup's make and model (#2751) and four smaller fixes, and it switched WhatsApp on in production. Normal route after two additive migrations, with provision; the Web was stopped from 08:15:40Z until it read back Running at the release, about five minutes.
 
 | Observation | Value |
 | --- | --- |
-| Source | `d5cca289a24ccc2449759123e112bd0b95b9ad75`, promoted from `e0084d090bad180425792bf5c8345f912fef5ba5` after the smoke; `main` and the annotated tag `v1.24.0` read it back |
-| Packages | manifest `EAA8DA6C8EBFB676CB9D8AFA53598F3B1AB487FDAAD2C60A341712E71A380867`; `web.zip` `69E1CC706F1491D30E804437AA8F30BF57EA5F8A8746DB20BCCE77E1A15F8049`; `worker.zip` `522CE5D07E4D682DA815472E1F9DA51DAA020B6D9740B24C2BDEB06679DA097B` |
-| Candidate CI | dev push run 49194396835 green; the preflight listed one pull request (#2703), green; nothing was waived. The test instance served the candidate and its Smoke passed |
-| Migration | none (head `20261211141230_AddFrozenAgreedFeeIndex`) |
-| Deployment | on the operator's grant of 14 December 2026 to go straight through after 1.23.0; a 2 minute shutdown countdown completed; Web stopped and read back unserved, `web.zip` deployed to the stopped site (OneDeploy `eb362ddc-d9b9-4c4b-ac92-9098192a71ec`), `azd provision` succeeded in 95 s, Web read back Running at the SHA on the first attempt; Worker `caf236c0-fe7c-4736-8839-6c7aeec4c4f0`; classifier `32b5fcd7-219a-46f2-bc51-88796edd7565` |
-| Provision | read back afterwards: the classifier's storage account holds the private `classifier-requests` container, the Web has `ClassifierSweep__ContainerUri`, and the classifier has `CLASSIFIER_TICK_CRON` `0 * * * * *` and `CLASSIFIER_SWEEP_INTERVAL_MINUTES` `15` |
-| Smoke | passed at 02:19:30Z. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 02:15:00Z |
-| Focused check | the classifier's one-minute tick ran from 02:15Z and its scheduled sweep started at 02:19:00Z with no failed request; WhatsApp automatic image intake read back off; no shutdown schedule row was left. No exception was logged from 02:05Z to 02:21Z, and no alert fired |
-| Evidence | `artifacts/releases/release-1.24.0-d5cca289` on `cemattypc-1`; the run's logs in `artifacts/releases/prep-20261214/` |
-| Owed | Start sweep pressed once on production by an Administrator, and release 1.23.0's checks: rows on #2668 |
+| Source | `59ebaa4715b6e9b27eb3fe5c71d3275a92ebdc76`, promoted from `d5cca289a24ccc2449759123e112bd0b95b9ad75` after the smoke; `main` and the annotated tag `v1.25.0` read it back |
+| Packages | manifest `510276473803A6A273780208D9EEAE60C13DC6C62F10D9B73249157B8CBC8D28`; `web.zip` `E5514993A34A673AB0FB20F80BACAB207373BDD125E263CC899FA541CA56641F`; `worker.zip` `5932938F628814B3ED5AA9D12213432CA574C0E23FA019FBB01D9B4462F93037`; `classifier.zip` `271220953604AF16FB6A85ABA18123CDB22B03F0A617C547775EAB5F4EE614CE` |
+| Candidate CI | dev push run 49490526555 green; the preflight listed nine pull requests, all green; nothing was waived. The test instance served the candidate and its Smoke passed |
+| Migration | additive: `20261214004044_AddIntakeRecordNotes` and `20261214031505_AddCaseImageFilings`, each one new table with its indexes and grants; head `20261214031505_AddCaseImageFilings`. Restore point 2026-12-15T08:15:15Z before SQL (`earliestRestoreDate` 2026-12-08T08:15:15Z) |
+| Deployment | on the operator's approval of 15 December 2026 (*"approve, ten minute countdown"*); the 10 minute shutdown countdown completed; Web stopped and read back unserved, `web.zip` deployed to the stopped site (OneDeploy `6394aca5-927d-4447-97f1-f07855d1c2c1`), `azd provision` succeeded in 129 s, Web read back Running at the SHA on the second attempt; Worker `eecd5522-54e1-44a3-9987-45429fd9a280`; classifier `e9d29a22-563c-4d8e-a080-f105c0081fcc` |
+| Provision | read back afterwards: the Web has `WhatsApp__Readers__cealex_may25__Token` and `WhatsApp__Readers__ce_lisa_oct2025__Token`, both Key Vault references reading Resolved, and Web and Worker have `WhatsApp__OwnNumbers` |
+| Smoke | passed at 08:24:36Z. Key Vault references resolved: Web 7, Worker 7, classifier 2; the Inbox polled at 08:20:00Z. The maintenance schedule was cleared at 08:24:37Z |
+| Focused check | `/api/whatsapp/state` answered 200 with no wanted chats or files for each reader's token, and 401 without one; **Automatic image intake** read back off. The production reader task went on `CEALEX-MAY25` at 08:25Z and `CE-LISA-OCT2025` at 08:28Z by the runbook's block, the token piped from Key Vault on standard input instead of typed at its prompt; each log shows the token taken in, its file gone, and no failure; each PC's test task kept running. By 08:35Z production held 6,021 messages in 774 chats, both reader rows current with no decrypt failure, 49 Case links, 39 files of linked messages, and no Vehicle images record from WhatsApp. The two first loads held the database at 100% DTU from 08:27Z to 08:33Z; no request failed and no exception was logged from 08:15Z to 08:34Z |
+| Evidence | `artifacts/releases/release-1.25.0-59ebaa47` on `cemattypc-1`; the run's logs in `artifacts/releases/logs/`; Query Store before the release in `artifacts/performance/query-store-before-1.25.0-20261215T0803Z.json` |
+| Owed | Rows on #2668: the Query Store reading after a day, the production Health and WhatsApp pages seen by an Administrator, and the checks of the pull requests this release carries |
 
 ## Retained evidence and recovery basis
 
@@ -193,5 +194,4 @@ checks actually performed.
 | --- | --- |
 | [#2668](https://github.com/collisionengineers/pegasus/issues/2668) | Every check owed after a release or a merge, one row each, ticked when made |
 | [#2669](https://github.com/collisionengineers/pegasus/issues/2669) | Every open question for the operator, one row each |
-| [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | Production WhatsApp reader tasks added beside the test ones (test instance keeps both readers), when the operator says |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |

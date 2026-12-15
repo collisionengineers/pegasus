@@ -1,8 +1,11 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
@@ -11,6 +14,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 
@@ -1906,6 +1910,144 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(ImageTagVocabulary.OverviewId, tag.TagId);
         var forTriage = Assert.Single(await queries.ListForCaseAsync(triage.CaseId, CancellationToken.None));
         Assert.True(forTriage.PhotographsAreCaseImages);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HoldingJustTheTriageDuringCopyLetsTheDestinationTakeTheUntouchedPicture(bool expiredLease)
+    {
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        var conflict = new CopyReleaseConflict();
+        using var factory = new IntakeWebApplicationFactory("Development", true, timeProvider: clock,
+            commandInterceptor: conflict);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var create = services.GetRequiredService<ICreateManualCase>();
+        var source = await create.ExecuteAsync(new(StaffActor(), "hold-source", "QDOS", CaseType.Triage,
+            new(VehicleRegistration: "AB12CDE")), default);
+        var target = await create.ExecuteAsync(new(StaffActor(), "hold-target", "QDOS", CaseType.Inspection,
+            new(VehicleRegistration: "XY34ZZZ", ClaimantName: "Test", ClaimNumber: "HOLD-2732")), default);
+        await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateCaseCustody, caseId: source.CaseId);
+        await ProcessCustodyWorkAsync(services, ExternalWorkKinds.CreateCaseCustody, caseId: target.CaseId);
+        var custody = services.GetRequiredService<ICaseArtifactCustody>();
+        var first = Convert.FromBase64String(TinyPngBase64);
+        byte[] second = [.. first, 2];
+        await AddAsync(source.CaseId, "first", first);
+        await AddAsync(source.CaseId, "second", second);
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var db = await contexts.CreateDbContextAsync();
+        var workId = Guid.NewGuid();
+        db.ExternalWorkItems.Add(new ExternalWorkItemEntity
+        {
+            Id = workId, CaseId = target.CaseId, SourceCaseId = source.CaseId,
+            Kind = ExternalWorkKinds.CopyTriageCaseFiles, OperationKey = $"triage-case-files:{source.CaseId:N}:1",
+            State = "pending", DueAtUtc = clock.GetUtcNow()
+        });
+        await db.SaveChangesAsync();
+        var hold = new EfCaseFolderHold(contexts, () => services.GetRequiredService<ICaseCustody>(),
+            clock, NullLogger<EfCaseFolderHold>.Instance);
+        var root = await hold.RecordedRootAsync(source.CaseId, default);
+        Assert.NotNull(root);
+        var copy = new EfTriageCaseFilesCopy(contexts, services.GetRequiredService<IExternalWorkStore>(),
+            services.GetRequiredService<IDocumentContentStore>(),
+            new HoldSourceAfterCopy(custody, hold, source.CaseId, root), clock, hold);
+        await copy.ExecuteAsync(workId, default);
+        var parked = await db.ExternalWorkItems.AsNoTracking().SingleAsync(row => row.Id == workId);
+        Assert.Equal(EfCaseFolderHold.ParkedUntil, parked.DueAtUtc);
+        Assert.Equal(0, parked.AttemptCount);
+        Assert.False(await hold.IsHeldAsync(target.CaseId, default));
+        var owners = db.Set<CaseImageFilingEntity>().AsNoTracking().Where(row => row.CaseId == target.CaseId && row.OwnsHash);
+        var bound = Assert.Single(await owners.ToListAsync());
+        Assert.NotNull(bound.VersionId);
+        Assert.Equal(EfDocumentCustodyStore.ComputeSha256(first), bound.Sha256);
+
+        // The worker stopped either before deferral (its lease has since
+        // expired) or between deferral and cleanup. Neither gets another
+        // delivery during the hold.
+        var sourceId = await db.Set<DocumentOccurrenceEntity>().Where(row => row.CaseId == source.CaseId
+            && row.OperationKey == "second").Select(row => row.Id).SingleAsync();
+        var copyKey = EfTriageCaseFilesCopy.FileKeyPrefix(source.CaseId) + sourceId.ToString("N");
+        await using (var transaction = await db.Database.BeginReadCommittedAsync(default))
+        {
+            var claim = await EfDocumentCustodyStore.ReserveCaseImagesAsync(db, target.CaseId,
+                [new(copyKey, DocumentSemanticRole.Image, "image/png", EfDocumentCustodyStore.ComputeSha256(second))],
+                clock.GetUtcNow(), default);
+            Assert.True(claim[copyKey].OwnsHash);
+            await transaction.CommitAsync();
+        }
+        if (expiredLease)
+        {
+            await db.ExternalWorkItems.Where(row => row.Id == workId).ExecuteUpdateAsync(set => set
+                .SetProperty(row => row.State, "processing").SetProperty(row => row.LeaseToken, "lost")
+                .SetProperty(row => row.LeaseExpiresAtUtc, clock.GetUtcNow().AddSeconds(-1)));
+        }
+
+        // One copy can exhaust its retries without aborting dispatch.
+        var dispatch = services.GetRequiredService<IExternalWorkStore>();
+        conflict.Enabled = true;
+        await dispatch.PrepareDispatchAsync(clock.GetUtcNow(), default);
+        Assert.Equal(3, conflict.Attempts);
+        Assert.True(await owners.AnyAsync(row => row.OperationKey == copyKey && row.VersionId == null));
+        conflict.Enabled = false;
+        await dispatch.PrepareDispatchAsync(clock.GetUtcNow(), default);
+        Assert.Equal(bound.Id, Assert.Single(await owners.ToListAsync()).Id);
+        await AddAsync(target.CaseId, "hand-add", second);
+        var sourceHold = await EfCaseFolderHold.Active(db).SingleAsync();
+        clock.Advance(EfCaseFolderHold.RecheckInterval);
+        await hold.ExecuteAsync(sourceHold.Id, default);
+        Assert.False(await hold.IsHeldAsync(source.CaseId, default));
+        await copy.ExecuteAsync(workId, default);
+        Assert.Equal("completed", await db.ExternalWorkItems.Where(row => row.Id == workId).Select(row => row.State).SingleAsync());
+        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>().CountAsync(row => row.CaseId == target.CaseId));
+        Assert.True(await owners.AnyAsync(row => row.Id == bound.Id && row.VersionId == bound.VersionId));
+        Assert.Single(await db.CaseWorkflowEvents.Where(row => row.CaseId == target.CaseId
+            && row.EventType == CaseImageFiling.DuplicateEvent).ToListAsync());
+
+        async Task AddAsync(Guid caseId, string key, byte[] picture)
+        {
+            await using var content = new MemoryStream(picture);
+            var added = await custody.RetainAsync(new(StaffActor(), caseId, null, key, key, key + ".png", "image/png",
+                picture.Length, EfDocumentCustodyStore.ComputeSha256(picture), content,
+                DocumentSemanticRole.Image, DocumentSource.StaffUpload), default);
+            Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, added.Disposition);
+        }
+    }
+
+    private sealed class CopyReleaseConflict : DbCommandInterceptor
+    {
+        public bool Enabled { get; set; }
+        public int Attempts { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("[CaseWorkflows] WITH (UPDLOCK, HOLDLOCK)", StringComparison.Ordinal))
+            {
+                Attempts++;
+                throw new DbUpdateConcurrencyException("Simulated conflict releasing a parked copy.");
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class HoldSourceAfterCopy(
+        ICaseArtifactCustody inner, EfCaseFolderHold hold, Guid source, string root) : ICaseArtifactCustody
+    {
+        private bool held;
+
+        public async Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
+        {
+            var result = await inner.RetainAsync(request, cancellationToken);
+            if (!held)
+            {
+                held = await hold.HoldAsync(source, root, cancellationToken);
+                Assert.True(held);
+            }
+            return result;
+        }
     }
 
     /// <summary>

@@ -1764,6 +1764,72 @@ public sealed class CaseReportDeliveryTests
         Assert.Empty(send.Commands);
     }
 
+    [Theory]
+    [InlineData(-1, true, null)]
+    [InlineData(0, true, ScheduledMailState.Accepted)]
+    [InlineData(59, true, ScheduledMailState.Accepted)]
+    [InlineData(60, true, ScheduledMailState.Review)]
+    [InlineData(0, false, ScheduledMailState.Review)]
+    public async Task ScheduledReportUsesReviewedMailOnceWithinItsMinute(
+        int secondsLate, bool current, ScheduledMailState? expected)
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        Assert.Empty(send.Commands);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc.AddSeconds(-secondsLate), 1, ScheduledMailState.Pending,
+            prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, current);
+        var worker = new DispatchScheduledMail(store, null!, reports, new FixedTime());
+        await worker.ExecuteAsync(CancellationToken.None);
+        await worker.ExecuteAsync(CancellationToken.None);
+        Assert.Equal(expected, store.Outcome);
+        if (expected == ScheduledMailState.Accepted)
+        {
+            var actual = Assert.Single(send.Commands);
+            Assert.Equal(request.Actor.SubjectId, actual.Mail.Actor.SubjectId);
+            Assert.Equal(prepared.Command.Mail.Attachments, actual.Mail.Attachments);
+            Assert.Equal(request.CoveringMessage, actual.Mail.Body);
+            Assert.Equal(item.Id, actual.Mail.ScheduleId);
+        }
+        else
+            Assert.Empty(send.Commands);
+    }
+
+    [Fact]
+    public void SchedulingUsesFutureLondonMinutesIncludingTheLaterAutumnOccurrence()
+    {
+        var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-01-01T00:00", now));
+        Assert.Throws<ArgumentException>(() => ScheduleMail.FutureMinute("2026-03-29T01:30", now));
+        Assert.Equal(now.AddMinutes(1), ScheduleMail.FutureMinute("2026-01-01T00:01", now));
+        Assert.Equal(15, ScheduleMail.FutureMinute("2026-07-15T16:00", now).UtcDateTime.Hour);
+        Assert.Equal(1, ScheduleMail.FutureMinute("2026-10-25T01:30", now).UtcDateTime.Hour);
+    }
+
+    private sealed class ScheduleStore(ScheduledMail item, bool current) : IScheduledMailStore
+    {
+        public ScheduledMailState? Outcome { get; private set; }
+        public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ScheduledMail>>([item]);
+        public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
+            Task.FromResult(Outcome is null);
+        public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) =>
+            Task.FromResult(current && caseId == item.CaseId && caseVersion == item.CaseVersion);
+        public Task FinishAsync(Guid id, ScheduledMailState state, CancellationToken cancellationToken)
+        {
+            Outcome = state;
+            return Task.CompletedTask;
+        }
+        public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
     // ---- fixtures ------------------------------------------------------------------
 
     /// <summary>
