@@ -26,6 +26,7 @@
                         ScheduledMailReasons.TimePassed => "The scheduled time has passed.",
                         ScheduledMailReasons.Unreadable => "The scheduled email could not be read.",
                         ScheduledMailReasons.NotSent => "The email was not sent.",
+                        ScheduledMailReasons.Refused => "The email was refused.",
                         _ => null
                     };
                     @if (message is not null) { <p>@message</p> }

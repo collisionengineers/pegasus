@@ -154,11 +154,127 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return await db.CaseWorkflows.AnyAsync(row => row.CaseId == caseId && row.Version == caseVersion, cancellationToken);
     }
 
-    public async Task FinishAsync(Guid id, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
+    public async Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
+    {
+        await SettleAsync(id, claimedVersion, state, reasonCode, cancellationToken);
+    }
+
+    public async Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        await db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.State == ScheduledMailState.Dispatching)
-            .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
-                .SetProperty(row => row.ReasonCode, reasonCode), cancellationToken);
+        var candidates = db.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => (row.State == ScheduledMailState.Dispatching && row.DueUtc <= now.AddMinutes(-1)) ||
+                row.State == ScheduledMailState.Unknown);
+        ScheduledMailCursor? cursor = null;
+        while (true)
+        {
+            var page = candidates;
+            if (cursor is not null)
+                page = page.Where(row => row.DueUtc > cursor.DueUtc ||
+                    (row.DueUtc == cursor.DueUtc && row.Id.CompareTo(cursor.Id) > 0));
+            var expired = await page.OrderBy(row => row.DueUtc).ThenBy(row => row.Id).Take(64)
+                .Select(row => new { row.Id, row.Version, row.DueUtc }).ToListAsync(cancellationToken);
+            if (expired.Count == 0) break;
+            foreach (var item in expired)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { await SettleAsync(item.Id, item.Version, ScheduledMailState.Unknown, null, cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception) { /* Leave this claim for a later recovery pass. */ }
+            }
+            var last = expired[^1];
+            cursor = new(last.DueUtc, last.Id);
+        }
+    }
+
+    private async Task SettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
+        string? reasonCode, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+            if (await TrySettleAsync(id, claimedVersion, requested, reasonCode, cancellationToken)) return;
+    }
+
+    private async Task<bool> TrySettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
+        string? reasonCode, CancellationToken cancellationToken)
+    {
+        await using var probe = await factory.CreateDbContextAsync(cancellationToken);
+        var identity = await probe.Set<ScheduledMailEntity>().AsNoTracking()
+            .Where(row => row.Id == id && row.Version == claimedVersion &&
+                (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown))
+            .Select(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).SingleOrDefaultAsync(cancellationToken);
+        if (identity is null) return true;
+        var observed = await probe.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            .Where(row => row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey)
+            .Select(row => new { row.Id, row.Version }).SingleOrDefaultAsync(cancellationToken);
+        IAsyncDisposable? execution = null;
+        if (observed is not null)
+        {
+            try { execution = await new SqlStaffMailExecutionLock(factory).AcquireAsync(observed.Id, cancellationToken); }
+            catch (InvalidOperationException) { return true; }
+        }
+        await using (execution)
+        {
+            await using var db = await factory.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+            await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+            var schedule = await db.Set<ScheduledMailEntity>().SingleOrDefaultAsync(row => row.Id == id
+                && row.Version == claimedVersion && (row.State == ScheduledMailState.Dispatching || row.State == ScheduledMailState.Unknown)
+                && row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey, cancellationToken);
+            if (schedule is null) return true;
+            var operation = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(row =>
+                row.ActorSubjectId == identity.ActorSubjectId && row.MailboxId == identity.MailboxId
+                && row.OperationKey == identity.OperationKey, cancellationToken);
+            // A journal that appeared after the probe must be retried under its execution lock.
+            if (operation?.Id != observed?.Id || operation?.Version != observed?.Version) return false;
+
+            var state = requested;
+            var reason = reasonCode;
+            if (operation is null)
+            {
+                state = ScheduledMailState.Review;
+                reason ??= ScheduledMailReasons.NotSent;
+            }
+            else if (operation.State is StaffMailState.Submitted or StaffMailState.Sent)
+            {
+                state = ScheduledMailState.Accepted;
+                reason = null;
+            }
+            else if (operation.State is StaffMailState.Prepared or StaffMailState.DraftCreating or StaffMailState.DraftReady)
+            {
+                var before = EfStaffMailSendStore.Map(operation);
+                StaffMailStatePolicy.RequireTransition(operation.State, StaffMailState.Failed);
+                operation.State = StaffMailState.Failed;
+                operation.LastError = "scheduled_send_interrupted";
+                operation.Version = checked(operation.Version + 1);
+                operation.ConcurrencyToken = Guid.NewGuid();
+                db.ActionHistory.Add(EfStaffMailSendStore.History(operation, ActorKind.SystemWorker,
+                    "scheduled-mail-recovery", [], "staff-mail-failed", DateTimeOffset.UtcNow,
+                    operation.OperationKey, operation.LastError, before, EfStaffMailSendStore.Map(operation)));
+                state = ScheduledMailState.Review;
+                reason ??= ScheduledMailReasons.NotSent;
+            }
+            else if (operation.State == StaffMailState.Failed ||
+                (operation.State is StaffMailState.Unknown or StaffMailState.Cancelled &&
+                 ScheduledMailRecovery.ProvedPreSend(operation.AttemptStage, operation.DraftImmutableId, operation.SubmittedAtUtc)))
+            {
+                state = ScheduledMailState.Review;
+                reason ??= operation.LastError?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
+                    ? ScheduledMailReasons.Refused : ScheduledMailReasons.NotSent;
+            }
+            else
+            {
+                state = ScheduledMailState.Unknown;
+                reason = null;
+            }
+            if (schedule.State == state && schedule.ReasonCode == reason) return true;
+            schedule.State = state;
+            schedule.ReasonCode = reason;
+            schedule.Version = checked(schedule.Version + 1);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
     }
 }

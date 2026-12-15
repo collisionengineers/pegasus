@@ -120,6 +120,9 @@ public sealed record StaffMailSendCommand(
     [JsonIgnore]
     public Guid? ScheduleId { get; internal init; }
 
+    [JsonIgnore]
+    public long? ScheduleVersion { get; internal init; }
+
     internal Func<CancellationToken, Task>? CheckSchedule { get; init; }
 }
 
