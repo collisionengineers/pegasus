@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Workflow;
@@ -40,6 +41,9 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                 operation.ContextId,
                 operation.CreatedAtUtc,
                 operation.CorrespondenceMoveAttempts,
+                Scheduled = db.Set<ScheduledMailEntity>().Where(schedule => schedule.ActorSubjectId == operation.ActorSubjectId
+                    && schedule.MailboxId == operation.MailboxId && schedule.OperationKey == operation.OperationKey)
+                    .Select(schedule => new { schedule.BookedAtUtc, schedule.TidyEligibilityJson }).FirstOrDefault(),
                 // A report send's context is its generation; every other ticked send's is the Case.
                 ReportCaseId = db.Set<CaseReportGenerationEntity>()
                     .Where(generation => generation.Id == operation.ContextId)
@@ -58,9 +62,20 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                 item.row.Id,
                 item.row.Version,
                 item.CaseId!.Value,
-                item.row.CreatedAtUtc,
-                item.row.CorrespondenceMoveAttempts))
+                item.row.Scheduled?.BookedAtUtc ?? item.row.CreatedAtUtc,
+                item.row.CorrespondenceMoveAttempts,
+                item.row.Scheduled is null ? null : ReadEligibility(item.row.Scheduled.TidyEligibilityJson)))
             .ToArray();
+    }
+
+    private static ScheduledTidyEligibility ReadEligibility(string? json)
+    {
+        try
+        {
+            var value = json is null ? null : JsonSerializer.Deserialize<ScheduledTidyEligibility>(json);
+            return value is null || value.Messages is null || value.UnretainedOriginals is null ? new([], []) : value;
+        }
+        catch (JsonException) { return new([], []); }
     }
 
     public async Task<IReadOnlyList<CaseCorrespondenceMessage>> ListMessagesAsync(
@@ -69,6 +84,12 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
         CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ListMessagesAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
+    }
+
+    internal static async Task<IReadOnlyList<CaseCorrespondenceMessage>> ListMessagesAsync(
+        PegasusDbContext db, Guid caseId, DateTimeOffset retainedAtOrBeforeUtc, CancellationToken cancellationToken)
+    {
         var received = await ListReceivedAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
         var originals = await ListForwardOriginalsAsync(
             db, caseId, received, retainedAtOrBeforeUtc, cancellationToken);
@@ -93,6 +114,12 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
         CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ListUnretainedForwardOriginalsAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
+    }
+
+    internal static async Task<IReadOnlyList<UnretainedForwardOriginal>> ListUnretainedForwardOriginalsAsync(
+        PegasusDbContext db, Guid caseId, DateTimeOffset retainedAtOrBeforeUtc, CancellationToken cancellationToken)
+    {
         var received = await ListReceivedAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
         var forwards = StaffForwards(received);
         if (forwards.Length == 0)

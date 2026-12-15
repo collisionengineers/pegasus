@@ -82,6 +82,84 @@ public sealed class SentCaseCorrespondenceTidyPersistenceTests
     }
 
     [Fact]
+    public async Task ScheduledTidyMovesOnlyTheCorrespondenceEligibleAtBooking()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        await EnableInstructionsMailboxAsync(database);
+        var before = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(-1));
+        var unlinked = await ReceiveAsync(database, estate.CaseId, Linking.ActiveAssociation, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(-1));
+        var originalAtBooking = Guid.NewGuid();
+        var forwardAtBooking = await ReceiveForwardAsync(database, estate.CaseId, InstructionsMailboxId,
+            EngineersAddress, originalAtBooking, PreparedAtUtc.AddMinutes(-1));
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var role = await db.Roles.SingleAsync(value => value.NormalizedName == "USER");
+            var staffId = Guid.Parse(actor.SubjectId);
+            db.Users.Add(new PegasusIdentityUser { Id = staffId, UserName = "scheduled.tidy",
+                NormalizedUserName = "SCHEDULED.TIDY", IsEnabled = true });
+            db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = staffId, RoleId = role.Id });
+            await db.SaveChangesAsync();
+        }
+        var command = new StaffMailSendCommand(actor, estate.MailboxId, 1, StaffMailPurpose.GeneralCorrespondence,
+            estate.CaseId, WorkflowVersion, StaffMailComposeMode.Reply,
+            new(before, estate.MailboxId, ImmutableId(before), $"<{before:N}@example.invalid>", "conversation"),
+            [new("recipient@example.invalid", null)], [], "Subject", "Body", [], "scheduled-tidy",
+            TidiesCaseCorrespondence: true);
+        var schedule = new ScheduledMail(Guid.NewGuid(), estate.CaseId, WorkflowVersion, SentAtUtc, 1,
+            ScheduledMailState.Pending, command);
+        var schedules = new EfScheduledMailStore(factory, new TidyClock(PreparedAtUtc));
+        await schedules.BookAsync(schedule, CancellationToken.None);
+        Assert.True(await schedules.ChangeAsync(estate.CaseId, schedule.Id, 1, SentAtUtc.AddMinutes(10), CancellationToken.None));
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var receipt = await db.RetainedMailboxMessages.Where(row => row.Id == unlinked)
+                .Select(row => row.ExternalReceiptToken).SingleAsync();
+            await db.IntakeManualAssociations.Where(association => db.IntakeReceipts.Any(row =>
+                    row.Id == association.IntakeReceiptId && row.ExternalReceiptToken == receipt))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsActive, false));
+        }
+        var linkedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(-2));
+        var arrivedLater = await ReceiveAsync(database, estate.CaseId, Linking.AcceptedLink, estate.MailboxId,
+            retainedAtUtc: PreparedAtUtc.AddMinutes(1));
+        var originalLinkedLater = Guid.NewGuid();
+        var forwardLinkedLater = await ReceiveForwardAsync(database, estate.CaseId, InstructionsMailboxId,
+            EngineersAddress, originalLinkedLater, PreparedAtUtc.AddMinutes(-2));
+        var operation = Operation(estate, SentAtUtc, StaffMailPurpose.GeneralCorrespondence, contextId: estate.CaseId);
+        operation.ActorSubjectId = actor.SubjectId;
+        operation.OperationKey = command.OperationKey;
+        await AddAsync(database, operation);
+        var store = Store(database);
+        var candidate = Assert.Single(await store.ListDueAsync(10, CancellationToken.None));
+        Assert.Equal(PreparedAtUtc, candidate.PreparedAtUtc);
+        var eligibility = Assert.IsType<ScheduledTidyEligibility>(candidate.BookingEligibility);
+        Assert.Contains(new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(originalAtBooking)),
+            eligibility.UnretainedOriginals);
+        Assert.DoesNotContain(new UnretainedForwardOriginal("engineers-mailbox", "sent", ForwardedIdentity(originalLinkedLater)),
+            eligibility.UnretainedOriginals);
+        var mover = new RecordingMover();
+        var result = await new TidySentCaseCorrespondence(store, mover, TimeProvider.System)
+            .ExecuteAsync(10, ActionActor.SystemWorker(Actor), CancellationToken.None);
+        Assert.Equal(2, result.MovedCount);
+        Assert.Contains(mover.Moves, move => move.ImmutableMessageId == ImmutableId(before));
+        Assert.Contains(mover.Moves, move => move.ImmutableMessageId == ImmutableId(forwardAtBooking));
+        Assert.DoesNotContain(mover.Moves, move => move.ImmutableMessageId == ImmutableId(linkedLater)
+            || move.ImmutableMessageId == ImmutableId(arrivedLater) || move.ImmutableMessageId == ImmutableId(forwardLinkedLater)
+            || move.ImmutableMessageId == ImmutableId(unlinked));
+    }
+
+    private sealed class TidyClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
     public async Task TheCaseIsTheReportGenerationsForAReportSendAndTheContextForAReplyOrATriageOutcomeReply()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

@@ -6,6 +6,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -23,9 +24,11 @@ internal sealed class ScheduledMailEntity
     public string? ReasonCode { get; set; }
     public string? BookingEvidenceJson { get; set; }
     public string? HoldReasonsJson { get; set; }
+    public DateTimeOffset? BookedAtUtc { get; set; }
+    public string? TidyEligibilityJson { get; set; }
 }
 
-internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory) : IScheduledMailStore
+internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory, TimeProvider? timeProvider = null) : IScheduledMailStore
 {
     private static readonly string[] AuthorizedRoleNames = ["USER", "ENGINEER", "ADMINISTRATOR"];
     // Persist the initiating staff identity only. The send engine verifies the
@@ -64,12 +67,18 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             await EfScheduledReportGuard.CheckAsync(db, command, item.CaseId, true, cancellationToken);
 
         var evidence = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
+        var bookedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        ScheduledTidyEligibility? tidy = null;
+        if (command.TidiesCaseCorrespondence)
+            tidy = new(await EfSentCaseCorrespondenceTidyStore.ListMessagesAsync(db, item.CaseId, bookedAt, cancellationToken),
+                await EfSentCaseCorrespondenceTidyStore.ListUnretainedForwardOriginalsAsync(db, item.CaseId, bookedAt, cancellationToken));
         db.Add(new ScheduledMailEntity
         {
             Id = item.Id, CaseId = item.CaseId, DueUtc = item.DueUtc, Version = item.Version,
             State = item.State, ActorSubjectId = command.Actor.SubjectId, MailboxId = command.ApprovedMailboxId,
             OperationKey = command.OperationKey, Payload = payload,
-            BookingEvidenceJson = JsonSerializer.Serialize(evidence)
+            BookingEvidenceJson = JsonSerializer.Serialize(evidence), BookedAtUtc = bookedAt,
+            TidyEligibilityJson = tidy is null ? null : JsonSerializer.Serialize(tidy)
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
