@@ -308,6 +308,8 @@ public static partial class OperatorLabels
         // The VAT number the Principal's fee notes print.
         public const string FeeNoteVatNumber = "Fee note VAT number";
         public const string FeeNoteVatNumberHint = "Empty: the standard number.";
+        /// <summary>Whether the Principal's fee notes print Collision Engineers' bank details (operator, 15 December 2026).</summary>
+        public const string FeeNoteBankDetails = "Show bank details on fee note";
         // What the Principal's standalone Audits work from.
         public const string AuditWorkflow = "Audit workflow";
         public static string AuditWorkflowChoice(AuditWorkflowKind workflow) => workflow switch

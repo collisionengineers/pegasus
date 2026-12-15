@@ -167,6 +167,8 @@ public sealed class EditModel(
     [BindProperty] public bool ReportImages { get; set; }
     // The VAT number the Principal's fee notes print; empty is the standard number.
     [BindProperty] public string? FeeNoteVatNumber { get; set; }
+    // Whether the Principal's fee notes print Collision Engineers' bank details.
+    [BindProperty] public bool FeeNoteBankDetails { get; set; }
     // What the Principal's standalone Audits work from, the invoice
     // Generate report also makes in its own name, and the VAT number
     // and payment terms that invoice prints; empty leaves the row out.
@@ -497,6 +499,7 @@ public sealed class EditModel(
         ClearModelStatePreservingErrors(
             nameof(ReportImages),
             nameof(FeeNoteVatNumber),
+            nameof(FeeNoteBankDetails),
             nameof(AuditWorkflow),
             nameof(PrincipalInvoice),
             nameof(InvoiceVatNumber),
@@ -535,7 +538,8 @@ public sealed class EditModel(
                     AuditWorkflow,
                     PrincipalInvoice,
                     InvoiceVatNumber,
-                    InvoicePaymentTerms), cancellationToken);
+                    InvoicePaymentTerms,
+                    FeeNoteBankDetails), cancellationToken);
                 TempData["AdministrationStatus"] = OperatorLabels.PrincipalAdministration.ReportSettingsUpdated;
                 return RedirectToPage(new { id = ContactId, tab = Tab });
             }
@@ -544,11 +548,11 @@ public sealed class EditModel(
             catch (ArgumentException) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted); }
             catch (StaffAuthorizationException) { return Forbid(); }
         }
-        var typed = (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
+        var typed = (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
         var typedInvoice = (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms);
         await PopulateAsync(actor, cancellationToken);
         // What was typed stays.
-        (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
+        (ReportImages, FeeNoteVatNumber, FeeNoteBankDetails, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
         (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms) = typedInvoice;
         return Page();
     }
@@ -900,6 +904,7 @@ public sealed class EditModel(
         ReplacementExpectedVersion = Principal.Version;
         ReportImages = Principal.ReportImages;
         FeeNoteVatNumber = Principal.FeeNoteVatNumber;
+        FeeNoteBankDetails = Principal.FeeNoteBankDetails;
         AuditWorkflow = Principal.AuditWorkflow;
         PrincipalInvoice = Principal.PrincipalInvoice;
         InvoiceVatNumber = Principal.InvoiceVatNumber;

@@ -134,7 +134,9 @@ the Contacts list.
   chats ([whatsapp](whatsapp.md#where-it-appears)).
 - **Report generation**, saved by "Save report settings": "Fee note VAT
   number", hinted "Empty: the standard number." and showing 262 0937 10
-  greyed when empty; Audit workflow (Original engineer report or Garage
+  greyed when empty; "Show bank details on fee note", a tick box on by
+  default that takes the fee note's whole Payment Details grid off when
+  clear; Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
   with Invoice VAT number and Invoice payment terms; Inspection report name,
   Audit report name and Second Audit report name (the `ap.` report of a

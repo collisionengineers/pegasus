@@ -231,6 +231,50 @@ public sealed class OrganizationAdministrationTests
     }
 
     /// <summary>
+    /// Whether the fee notes print bank details is saved with the report
+    /// settings, moves the version only when it changes, and passes to a
+    /// successor code (operator, 15 December 2026). Every Principal starts
+    /// with it on.
+    /// </summary>
+    [Fact]
+    public void TheFeeNoteBankDetailsChangeWithTheReportSettingsAndPassToASuccessor()
+    {
+        var current = Principal(version: 3);
+        Assert.True(current.FeeNoteBankDetails);
+
+        var off = OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            current,
+            expectedVersion: 3,
+            reportImages: true,
+            reportNames: null,
+            feeNoteBankDetails: false);
+        Assert.False(off.FeeNoteBankDetails);
+        Assert.Equal(4, off.Version);
+        // Saved again as it stands, nothing moves.
+        Assert.Equal(4, OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            off,
+            expectedVersion: 4,
+            reportImages: true,
+            reportNames: null,
+            feeNoteBankDetails: false).Version);
+        var on = OrganizationAdministrationPolicy.PlanPrincipalReportSettingsUpdate(
+            off,
+            expectedVersion: 4,
+            reportImages: true,
+            reportNames: null);
+        Assert.True(on.FeeNoteBankDetails);
+        Assert.Equal(5, on.Version);
+
+        var replacement = OrganizationAdministrationPolicy.PlanPrincipalReplacement(
+            off,
+            4,
+            Guid.NewGuid(),
+            "NEXT",
+            codeAlreadyExists: false);
+        Assert.False(replacement.Successor.FeeNoteBankDetails);
+    }
+
+    /// <summary>
     /// A successor code keeps the Audit workflow its
     /// predecessor's Audits took, and its own invoice with what it prints.
     /// </summary>
@@ -398,11 +442,12 @@ public sealed class OrganizationAdministrationTests
     public void TheReportSettingsRequestCarriesReportImagesThroughNormalize()
     {
         var request = new UpdatePrincipalReportSettingsRequest(
-            Guid.NewGuid(), 1, Administrator, " settings-op ", null, false, 1);
+            Guid.NewGuid(), 1, Administrator, " settings-op ", null, false, 1, FeeNoteBankDetails: false);
 
         var normalized = OrganizationAdministrationPolicy.Normalize(request);
 
         Assert.False(normalized.ReportImages);
+        Assert.False(normalized.FeeNoteBankDetails);
         Assert.Equal("settings-op", normalized.OperationKey);
     }
 

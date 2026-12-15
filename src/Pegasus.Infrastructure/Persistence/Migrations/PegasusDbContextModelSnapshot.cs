@@ -7377,6 +7377,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long?>("DefaultInspectionSourceVersion")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("FeeNoteBankDetails")
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<string>("FeeNoteVatNumber")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");

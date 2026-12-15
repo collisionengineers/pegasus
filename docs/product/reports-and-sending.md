@@ -186,9 +186,15 @@ report's success; the Automation call fails.
   fee note VAT number (free text, at most 20 characters, as typed) in its
   company block and footer, else 262 0937 10. It is frozen with the
   generation and stales nothing ([principals](principals.md)).
+- **Bank details.** A fee note prints its Payment Details grid (Account
+  Name, Bank, Sort Code, Account Number, Payment Reference and Remittance
+  Email) unless the Principal's "Show bank details on fee note" is off, when
+  the whole grid is left off. It is frozen with the generation the same way
+  and stales nothing ([principals](principals.md)).
 - **Freeze.** A generation freezes the Case version, signatory, Current
   estimate, Engineer's Value and applied valuation (with its guide), content
-  switches, report date, wording, fee, VAT number, source documents and each
+  switches, report date, wording, fee, VAT number, whether the fee note
+  prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale only when an accepted report fact,
   its source evidence or its signatory changes; notes, no-op saves and

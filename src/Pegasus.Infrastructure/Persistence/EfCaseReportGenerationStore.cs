@@ -508,30 +508,40 @@ public sealed class EfCaseReportGenerationStore(
         GeneratedCaseArtifactEntity replay,
         CancellationToken cancellationToken)
     {
-        // The Principal's Report images is read with the generation, in the
-        // same command: whether the report carries vehicle images is decided
-        // by it, not by the request.
+        // The Principal's Report images and fee note bank details are read with
+        // the generation, in the same command: whether the report carries
+        // vehicle images and its fee note the Payment Details grid are decided
+        // by them, not by the request.
         var row = await (
                 from item in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                 join @case in context.Cases.AsNoTracking() on item.CaseId equals @case.Id
                 where item.Id == replay.GenerationId
-                select new { Generation = item, @case.Principal.ReportImages })
+                select new
+                {
+                    Generation = item,
+                    @case.Principal.ReportImages,
+                    @case.Principal.FeeNoteBankDetails
+                })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
         var generation = row.Generation;
         var targetMatches = request.Kind == CaseReportArtifactKind.AssessmentReport
             ? request.TargetGenerationId is null
             : request.TargetGenerationId == generation.Id;
-        // A report replayed after its Principal's image setting changed would be
-        // a different report from the one frozen under this key.
+        // A report replayed after its Principal's image setting or fee note bank
+        // details changed would be a different report from the one frozen under
+        // this key.
         var snapshot = request.Kind == CaseReportArtifactKind.AssessmentReport
             ? DeserializeSnapshot(generation)
             : null;
-        var imagesMatch = snapshot is null || snapshot.Report.IncludeVehicleImages == row.ReportImages;
+        var frozenReport = snapshot?.Report;
+        var settingsMatch = frozenReport is null
+            || (frozenReport.IncludeVehicleImages == row.ReportImages
+                && !frozenReport.OmitFeeNoteBankDetails == row.FeeNoteBankDetails);
         if (generation.CaseId != request.CaseId
             || !string.Equals(replay.Kind, request.Kind.ToString(), StringComparison.Ordinal)
             || !targetMatches
-            || !imagesMatch)
+            || !settingsMatch)
         {
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
         }

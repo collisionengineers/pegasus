@@ -43,7 +43,11 @@ public sealed record Principal(
     // Whether its reports carry vehicle images; false generates them without.
     // (operator, 6 October 2026). Its own setting since 25 November 2026.
     bool ReportImages = true,
-    PrincipalReportAddressee? ReportAddressee = null)
+    PrincipalReportAddressee? ReportAddressee = null,
+    // Whether its fee notes print Collision Engineers' bank details in their
+    // Payment Details grid; false leaves the whole grid off (operator,
+    // 15 December 2026). Its own setting since 15 December 2026.
+    bool FeeNoteBankDetails = true)
 {
     /// <summary>
     /// The Principal's report sending rules (Report Sending SOP v8). Every
@@ -331,9 +335,10 @@ public interface ILinkedCaseReplacementStore
 
 /// <summary>
 /// Change an existing principal's report settings: whether its reports carry
-/// vehicle images and what they are called. The default fee, the
-/// default inspection location, the Send from mailbox and the notes shown on
-/// every Case belong to the contact and its Save.
+/// vehicle images, what they are called, the VAT number and bank details its
+/// fee notes print, the Audit workflow and the Principal's own invoice. The
+/// default fee, the default inspection location, the Send from mailbox and
+/// the notes shown on every Case belong to the contact and its Save.
 /// </summary>
 public sealed record UpdatePrincipalReportSettingsRequest(
     Guid PrincipalId,
@@ -348,7 +353,8 @@ public sealed record UpdatePrincipalReportSettingsRequest(
     AuditWorkflowKind AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
     PrincipalInvoiceKind PrincipalInvoice = PrincipalInvoiceKind.None,
     string? InvoiceVatNumber = null,
-    string? InvoicePaymentTerms = null);
+    string? InvoicePaymentTerms = null,
+    bool FeeNoteBankDetails = true);
 
 public sealed record ReplacePrincipalRequest(
     Guid PrincipalId,

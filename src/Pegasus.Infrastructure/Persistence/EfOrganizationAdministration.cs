@@ -70,7 +70,8 @@ public sealed class EfOrganizationAdministration(
 
     /// <summary>
     /// Changes a principal's report settings: Report images, its report names,
-    /// its fee note VAT number, its Audit workflow and its own invoice.
+    /// its fee note VAT number and bank details, its Audit workflow and its own
+    /// invoice.
     ///
     /// The only principal attribute that changes in place. Everything else
     /// about a principal is immutable once work has been allocated against it,
@@ -102,7 +103,8 @@ public sealed class EfOrganizationAdministration(
             request.AuditWorkflow,
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
-            request.InvoicePaymentTerms
+            request.InvoicePaymentTerms,
+            request.FeeNoteBankDetails
         });
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -133,11 +135,13 @@ public sealed class EfOrganizationAdministration(
             request.AuditWorkflow,
             request.PrincipalInvoice,
             request.InvoiceVatNumber,
-            request.InvoicePaymentTerms);
+            request.InvoicePaymentTerms,
+            feeNoteBankDetails: request.FeeNoteBankDetails);
 
         entity.ReportImages = result.ReportImages;
         WriteReportNames(entity, result.ReportNames);
         entity.FeeNoteVatNumber = result.FeeNoteVatNumber;
+        entity.FeeNoteBankDetails = result.FeeNoteBankDetails;
         entity.AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow);
         entity.PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice);
         entity.InvoiceVatNumber = result.InvoiceVatNumber;
@@ -324,6 +328,7 @@ public sealed class EfOrganizationAdministration(
             SecondAuditReportNameFirst = result.ReportNames.SecondAuditFirst,
             SecondAuditReportNameResend = result.ReportNames.SecondAuditResend,
             FeeNoteVatNumber = result.FeeNoteVatNumber,
+            FeeNoteBankDetails = result.FeeNoteBankDetails,
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow),
             PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice),
             InvoiceVatNumber = result.InvoiceVatNumber,
@@ -439,7 +444,8 @@ public sealed class EfOrganizationAdministration(
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
             entity.ReportImages,
-            ReadReportAddressee(entity));
+            ReadReportAddressee(entity),
+            entity.FeeNoteBankDetails);
 
     internal static Principal ToPrincipal(PrincipalEntity entity) =>
         new(
@@ -463,7 +469,8 @@ public sealed class EfOrganizationAdministration(
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
             entity.ReportImages,
-            ReadReportAddressee(entity));
+            ReadReportAddressee(entity),
+            entity.FeeNoteBankDetails);
 
     internal static PrincipalReportAddressee ReadReportAddressee(PrincipalEntity entity) => new(
         Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,
