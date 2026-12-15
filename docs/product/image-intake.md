@@ -372,9 +372,10 @@ filed by the Worker's minute step as one submission per burst, channel
   on the next pass. A picture whose file is published afresh (different bytes)
   after it was marked loses the mark and is listed again; the same bytes again
   change nothing. A burst marked this way takes none of a pass's slots or plate
-  reads: a pass lists 50 more bursts than it has slots, and every one of those
-  that is held is marked, so a backlog of pictures already filed does not hold
-  back new ones. Only the automatic route is stopped: staff
+  reads: a pass lists 50 more bursts than it has slots, and the held ones met
+  before the slots fill are marked without using a slot, so a backlog of
+  pictures already filed does not hold back new ones; the rest wait for the
+  next pass. Only the automatic route is stopped: staff
   can still send the pictures by hand with **Send to Vehicle images**.
 - A burst with no typed registration and no staff or Automation link on
   every picture is cut by the plates its pictures read before it is

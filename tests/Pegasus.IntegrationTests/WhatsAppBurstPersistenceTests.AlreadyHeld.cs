@@ -299,9 +299,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var store = StoreOf(database);
 
         var burst = Assert.Single(await store.ListSettledAsync(At.AddMinutes(10), 10, CancellationToken.None));
-        Assert.Equal(
-            [Sha(Picture(21)), Sha(Picture(22))],
-            burst.Images.OrderBy(image => image.TimestampUtc).Select(image => image.Sha256).ToArray());
+        string[] expectedHashes = [Sha(Picture(21)), Sha(Picture(22))];
+        string[] listedHashes = [.. burst.Images.OrderBy(image => image.TimestampUtc).Select(image => image.Sha256!)];
+        Assert.Equal(expectedHashes, listedHashes);
 
         Assert.True(await store.MarkAlreadyHeldAsync(held, At.AddMinutes(11), CancellationToken.None));
 
@@ -383,7 +383,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
             ChosenBy, "chosen-" + Guid.NewGuid().ToString("N"), chatId, [first, second], At.AddMinutes(13), CancellationToken.None);
         Assert.All(sent, item => Assert.Equal(WhatsAppSendOutcome.Sent, item.Outcome));
         var claim = Assert.Single(await store.ListPendingClaimsAsync(10, null, CancellationToken.None));
-        Assert.Equal([first, second], claim.Members.Select(member => member.MessageId).ToArray());
+        Guid[] expectedMembers = [first, second];
+        Guid[] claimedMembers = [.. claim.Members.Select(member => member.MessageId)];
+        Assert.Equal(expectedMembers, claimedMembers);
     }
 
     [Fact]
