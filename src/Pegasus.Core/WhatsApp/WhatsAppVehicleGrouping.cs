@@ -22,7 +22,14 @@ public sealed record WhatsAppTypedMessage(
     Guid ChatId,
     string SenderKey,
     DateTimeOffset TimestampUtc,
-    IReadOnlyList<string> Registrations);
+    IReadOnlyList<string> Registrations)
+{
+    /// <summary>
+    /// The message itself, so a picture's own caption is told from another
+    /// message sent at the same moment. Null when the source does not say.
+    /// </summary>
+    public Guid? MessageId { get; init; }
+}
 
 /// <summary>
 /// Pictures that belong together, in time order, and the registration their
@@ -70,7 +77,19 @@ public static class WhatsAppVehicleGrouping
         TimeSpan? nearest = null;
         string? registration = null;
         var tied = false;
-        foreach (var message in messages)
+        var all = messages as IReadOnlyCollection<WhatsAppTypedMessage> ?? [.. messages];
+
+        // The picture's own caption is nearest of all, whatever else was typed
+        // at the same moment, so it is taken before any other message counts.
+        foreach (var own in all)
+        {
+            if (own.MessageId == picture.MessageId && own.Registrations.Count == 1)
+            {
+                return own.Registrations[0];
+            }
+        }
+
+        foreach (var message in all)
         {
             if (message.ChatId != picture.ChatId
                 || !string.Equals(message.SenderKey, picture.SenderKey, StringComparison.Ordinal)

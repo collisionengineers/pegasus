@@ -86,7 +86,10 @@ internal static class EfWhatsAppTypedRegistrations
                 text, claimTokens[row.Id].Where(referenceTokens.Contains));
             if (registrations.Count > 0)
             {
-                typed.Add(new(row.ChatId, SenderKey(row.IsGroup, row.AuthorJid, row.Id), row.TimestampUtc, registrations));
+                typed.Add(new(row.ChatId, SenderKey(row.IsGroup, row.AuthorJid, row.Id), row.TimestampUtc, registrations)
+                {
+                    MessageId = row.Id
+                });
             }
         }
 

@@ -82,7 +82,16 @@ public sealed record WhatsAppBurstClaim(
     IReadOnlyList<WhatsAppBurstClaimMember> Members,
     DateTimeOffset ClaimedAtUtc = default,
     DateTimeOffset? LastAttemptedAtUtc = null,
-    string? TypedRegistration = null);
+    string? TypedRegistration = null)
+{
+    /// <summary>
+    /// The registration the sender typed for the set as listed, whatever the
+    /// claim ended up declaring (a Case that carries it files the set without
+    /// the registration being kept). Never stored: the claim's own recheck uses
+    /// it to work out the destination again from the links it finds under lock.
+    /// </summary>
+    public string? TypedInput { get; init; }
+}
 
 /// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
 public sealed record WhatsAppBurstClaimPosition(
@@ -628,7 +637,8 @@ public sealed class SettleWhatsAppMediaBursts(
             files[0].Image.TimestampUtc,
             members)
         {
-            TypedRegistration = destination.TypedRegistration
+            TypedRegistration = destination.TypedRegistration,
+            TypedInput = burst.TypedRegistration
         };
 
         // Freeze membership durably before any externally visible intake call.

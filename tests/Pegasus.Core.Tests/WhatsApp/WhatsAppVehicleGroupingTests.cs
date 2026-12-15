@@ -58,6 +58,45 @@ public sealed class WhatsAppVehicleGroupingTests
     }
 
     [Fact]
+    public void TwoPicturesSentTogetherEachKeepTheirOwnCaption()
+    {
+        var first = Picture(0, 100);
+        var second = Picture(1, 100);
+        WhatsAppTypedMessage[] captions =
+        [
+            Typed(100, "AB12CDE") with { MessageId = first.MessageId },
+            Typed(100, "EF34GHI") with { MessageId = second.MessageId }
+        ];
+
+        Assert.Equal("AB12CDE", WhatsAppVehicleGrouping.TypedRegistrationFor(first, captions));
+        Assert.Equal("EF34GHI", WhatsAppVehicleGrouping.TypedRegistrationFor(second, captions));
+    }
+
+    [Fact]
+    public void APicturesOwnCaptionBeatsAnotherMessageSentAtTheSameMoment()
+    {
+        var picture = Picture(0, 100);
+
+        var typed = WhatsAppVehicleGrouping.TypedRegistrationFor(
+            picture,
+            [Typed(100, "EF34GHI") with { MessageId = Guid.NewGuid() }, Typed(100, "AB12CDE") with { MessageId = picture.MessageId }]);
+
+        Assert.Equal("AB12CDE", typed);
+    }
+
+    [Fact]
+    public void APicturesCaptionNamingTwoRegistrationsLeavesTheNearestMessageToDecide()
+    {
+        var picture = Picture(0, 100);
+
+        var typed = WhatsAppVehicleGrouping.TypedRegistrationFor(
+            picture,
+            [Typed(100, "AB12CDE", "EF34GHI") with { MessageId = picture.MessageId }, Typed(130, "JK56LMN")]);
+
+        Assert.Equal("JK56LMN", typed);
+    }
+
+    [Fact]
     public void AMessageNamingTwoRegistrationsIsIgnoredAndTheNextNearestCounts()
     {
         var picture = Picture(0, 100);
