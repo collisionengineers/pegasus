@@ -316,6 +316,11 @@ filed by the Worker's minute step as one submission per burst, channel
   on the burst's claim and becomes the submission group's declared
   registration, so the pictures register Vehicle images for that registration
   and no plate is read; a typed registration wins over a conflicting plate.
+  The record's History shows "Automatic registration of the whole submission
+  group from the registration typed in the chat." for such a set; a set
+  identified by its plates, and a photo link's set, keep "Automatic
+  registration of the whole submission group from a confident
+  vehicle-registration read on its retained image evidence."
   A link that staff or Automation made on every picture in the burst to one
   Case is never overridden: the burst goes to that Case. A system link to a
   Case whose registration is not the typed one does not choose the Case for

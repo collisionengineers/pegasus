@@ -665,7 +665,9 @@ public sealed class ImageIntakeAutomation(
                     routing.NormalizedRegistration!,
                     actor,
                     $"image-intake-register:group:{group.Id:N}",
-                    "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
+                    group.Channel == IntakeSourceChannel.WhatsApp && group.DeclaredRegistration is not null
+                        ? Pegasus.Core.WhatsApp.WhatsAppBurstIntake.TypedRegistrationHistoryReason
+                        : "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
                     SubmissionGroupId: group.Id,
                     AllowManualDuplicateSettlement: group.Channel == IntakeSourceChannel.ManualUpload),
                 cancellationToken);
