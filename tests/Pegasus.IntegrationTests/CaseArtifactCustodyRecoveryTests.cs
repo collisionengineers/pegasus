@@ -2799,29 +2799,28 @@ public sealed class CaseArtifactCustodyRecoveryTests
         }
         await using var scope = database.CreateAsyncScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var artifacts = new CountingArtifactStore(ReadOnlyMemory<byte>.Empty);
+        var contentStore = new IdentifiedContentStore();
         var secondSweepRan = false;
         PendingArtifactCustodyReconciliationResult? secondResult = null;
-        IdentifiedContentStore? contentStore = null;
-        contentStore = new IdentifiedContentStore
-        {
-            DuringWrite = async _ =>
+        CountingArtifactStore? artifacts = null;
+        artifacts = new CountingArtifactStore(
+            ReadOnlyMemory<byte>.Empty,
+            duringRead: async () =>
             {
                 if (!secondSweepRan)
                 {
                     secondSweepRan = true;
                     secondResult = await new ReconcilePendingArtifactCustody(
-                        factory, contentStore!, artifacts, clock).ExecuteAsync(10, default);
+                        factory, contentStore, artifacts!, clock).ExecuteAsync(10, default);
                 }
-            }
-        };
+            });
 
         var firstResult = await new ReconcilePendingArtifactCustody(
             factory, contentStore, artifacts, clock).ExecuteAsync(10, default);
 
         Assert.True(secondSweepRan);
-        Assert.Equal((1, 1, 0), (firstResult.Candidates, firstResult.Confirmed, firstResult.Failures));
-        Assert.Equal((1, 0, 1, 0),
+        Assert.Equal((1, 0, 1, 0), (firstResult.Candidates, firstResult.Confirmed, firstResult.Retained, firstResult.Failures));
+        Assert.Equal((1, 1, 0, 0),
             (secondResult!.Candidates, secondResult.Confirmed, secondResult.Retained, secondResult.Failures));
         Assert.Equal(1, contentStore.WriteCount);
         await using var verify = await database.CreateContextAsync();
@@ -5012,7 +5011,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
-    private sealed class CountingArtifactStore(ReadOnlyMemory<byte>? content = null)
+    private sealed class CountingArtifactStore(
+        ReadOnlyMemory<byte>? content = null,
+        Func<Task>? duringRead = null)
         : IIntakeArtifactStore, IIntakeQuarantineArtifactStore
     {
         public int ReadCount { get; private set; }
@@ -5023,10 +5024,14 @@ public sealed class CaseArtifactCustodyRecoveryTests
             CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(string contentHash, CancellationToken cancellationToken) =>
             Task.FromResult<ReadOnlyMemory<byte>?>(null);
-        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken)
+        public async Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken)
         {
             ReadCount++;
-            return Task.FromResult(content);
+            if (duringRead is not null)
+            {
+                await duringRead();
+            }
+            return content;
         }
         public Task<IntakeQuarantineArtifact> StoreStreamAsync(
             Stream content, long contentLength, CancellationToken cancellationToken) =>

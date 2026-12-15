@@ -2666,7 +2666,7 @@ internal sealed partial class EfDocumentCustodyStore(
         DocumentOccurrenceEntity Occurrence,
         DocumentVersionEntity Version,
         ManagedDocumentContentAddress Address,
-        bool IsOrdinaryCaseFolder = true)
+        bool IsOrdinaryCaseFolder)
     {
         /// <summary>Records where the store filed the bytes.</summary>
         public PendingDocumentAdd Written(DocumentContentWriteResult contentWrite)
