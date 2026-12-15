@@ -664,7 +664,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(2, box.Requests.Count(request => request == CaseFolderBox.Upload));
 
         // Confirmed replay (both pipeline replay, promotion replay, and another sweep inside grace) never uploads again.
-        Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp,
             await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, promotion)
                 .ExecuteAsync(received.StagedReceiptId, default));
         var evaluation = Assert.IsType<IntakeEvaluationRevision>(await services.GetRequiredService<IIntakeWorkStore>()
