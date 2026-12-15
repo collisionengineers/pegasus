@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Address;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -475,6 +476,13 @@ public sealed class OrganizationAdministrationPersistenceTests
             .Where(item => item.Id == predecessor.OrganizationId)
             .Select(item => item.Version)
             .SingleAsync();
+        var salvageMatrix = SalvageMatrix.Normalize([new("N", 0.01m, 9999999.99m, 20m)]);
+        var configuredMatrix = await scope.ServiceProvider
+            .GetRequiredService<IUpdatePrincipalSalvageMatrix>()
+            .ExecuteAsync(new(
+                predecessor.Id, predecessor.Version, Administrator,
+                "principal:salvage-matrix:replacement", salvageMatrix,
+                initialContactVersion), default);
         var receipt = await CreateReadyReceiptAsync(factory.Services);
         var receiptVersion = await (await factory.DatabaseAsync).ScalarAsync<long>(
             $"SELECT Version FROM IntakeReceipts WHERE Id = '{receipt.Id:D}';");
@@ -493,7 +501,7 @@ public sealed class OrganizationAdministrationPersistenceTests
             $"SELECT Version FROM Organizations WHERE Id = '{predecessor.OrganizationId:D}';");
         var replacementRequest = new ReplacePrincipalRequest(
             predecessor.Id,
-            predecessor.Version,
+            configuredMatrix.Version,
             "QDOSNEXT",
             Administrator,
             "principal:replace:qdos",
@@ -528,6 +536,8 @@ public sealed class OrganizationAdministrationPersistenceTests
                 persistedSuccessor.DefaultInspectionSourceKind,
                 persistedSuccessor.DefaultInspectionSourceRecordId,
                 persistedSuccessor.DefaultInspectionSourceVersion));
+        Assert.Equal(salvageMatrix, persistedSuccessor.SalvageMatrix);
+        Assert.Equal(salvageMatrix, persistedPredecessor.SalvageMatrix);
         Assert.Equal(210.00m, persistedSuccessor.DefaultFee);
         // And starts on its predecessor's Send from and Report images.
         Assert.Equal("engineers@collisionengineers.co.uk", persistedSuccessor.SendFromMailbox);
@@ -549,6 +559,13 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, persistedSuccessor.AuditWorkflow);
         Assert.Equal(PrincipalInvoiceKind.UlaInvoice, persistedSuccessor.PrincipalInvoice);
         Assert.Equal("30 days", persistedSuccessor.InvoicePaymentTerms);
+        var caseMatrices = scope.ServiceProvider.GetRequiredService<IPrincipalSalvageMatrixQueries>();
+        Assert.Equal(salvageMatrix, await caseMatrices.GetForCaseAsync(accepted.Identity.CaseId, default));
+        Assert.Null(await caseMatrices.GetForCaseAsync(Guid.NewGuid(), default));
+        Assert.Equal(
+            1,
+            await (await factory.DatabaseAsync).ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE CorrelationId = 'principal:salvage-matrix:replacement' AND EventKind = 'principal_salvage_matrix_updated';"));
         Assert.False(persistedPredecessor.IsActive);
         Assert.Equal(successor.Id, persistedPredecessor.SuccessorId);
         Assert.Equal("QDOS", persistedPredecessor.Code);
@@ -572,7 +589,7 @@ public sealed class OrganizationAdministrationPersistenceTests
             await (await factory.DatabaseAsync).ScalarAsync<int>(
                 "SELECT COUNT(*) FROM OrganizationAdministrationOperations WHERE OperationKey = 'principal:replace:qdos';"));
         Assert.Equal(
-            initialContactVersion + 1,
+            initialContactVersion + 2,
             await (await factory.DatabaseAsync).ScalarAsync<long>(
                 $"SELECT Version FROM Organizations WHERE Id = '{predecessor.OrganizationId:D}';"));
 

@@ -1559,6 +1559,135 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Null(saved.Assessment.Field(AssessmentVocabulary.SalvageValue)?.Value);
     }
 
+    /// <summary>
+    /// The Principal's salvage matrix fills the salvage value under its own
+    /// recorder after a save on either route (operator, 15 December 2026): it
+    /// refills while the value is still its own, keeps a figure a person sets,
+    /// takes the box back when it is emptied, and takes its figure away when no
+    /// band holds the Case.
+    /// </summary>
+    [Fact]
+    public async Task ThePrincipalsSalvageMatrixFillsTheSalvageValueUntilAPersonSetsTheirOwn()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        Guid principalId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            principalId = await context.Cases
+                .Where(item => item.Id == harness.CaseId)
+                .Select(item => item.PrincipalId)
+                .SingleAsync();
+        }
+        async Task SetMatrixAsync(string? json)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            await context.Principals
+                .Where(item => item.Id == principalId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.SalvageMatrixJson, json));
+        }
+
+        // The class shares one database: the Principal's matrix is put back.
+        await SetMatrixAsync(EfOrganizationAdministration.ToSalvageMatrixJson(SalvageMatrix.Normalize(
+        [
+            new("S", 0.01m, 5000m, 2m),
+            new("S", 5000.01m, 9999999.99m, 6m)
+        ])));
+        try
+        {
+            await RunAsync();
+        }
+        finally
+        {
+            await SetMatrixAsync(null);
+        }
+
+        async Task RunAsync()
+        {
+            var initial = await harness.GetRequiredDataAsync();
+            var engineer = Engineer(harness);
+            var assessmentStore = new EfCaseAssessmentStore(harness.Factory, harness.TimeProvider);
+            var version = initial.Version;
+
+            async Task<AssessmentFieldValue?> SaveAssessmentAsync(string key, Dictionary<string, string?> fields)
+            {
+                var lease = await harness.AcquireLeaseAsync(version, engineer, key + "-lease");
+                var saved = await assessmentStore.SaveAsync(
+                    new(harness.CaseId, version, engineer, key, "Salvage matrix fill.", lease.Token, fields),
+                    CancellationToken.None);
+                version = saved.CaseVersion;
+                return saved.Field(AssessmentVocabulary.SalvageValue);
+            }
+
+            static void AssertMatrix(string expected, AssessmentFieldValue? salvage)
+            {
+                Assert.Equal(expected, salvage?.Value);
+                Assert.Equal(ActorKind.Automation, salvage?.RecordedByKind);
+                Assert.Equal(SalvageMatrixFillPolicy.RecorderId, salvage?.RecordedBy);
+            }
+
+            AssertMatrix("80.00", await SaveAssessmentAsync("matrix-fills", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.Outcome] = "total_loss",
+                [AssessmentVocabulary.SalvageCategory] = "S",
+                [AssessmentVocabulary.ValueEngineer] = "4000.00"
+            }));
+            // A new Engineer's Value refills the matrix's own figure.
+            AssertMatrix("360.00", await SaveAssessmentAsync("matrix-refills", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "6000.00"
+            }));
+            // The figure the page filled while editing is posted and stays the matrix's.
+            AssertMatrix("420.00", await SaveAssessmentAsync("matrix-posted", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "7000.00",
+                [AssessmentVocabulary.SalvageValue] = "420.00"
+            }));
+            // A figure the Engineer sets is theirs, and a later change leaves it.
+            var own = await SaveAssessmentAsync("engineer-own", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.SalvageValue] = "300.00"
+            });
+            Assert.Equal("300.00", own?.Value);
+            Assert.Equal(ActorKind.Staff, own?.RecordedByKind);
+            own = await SaveAssessmentAsync("engineer-own-kept", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.ValueEngineer] = "8000.00"
+            });
+            Assert.Equal("300.00", own?.Value);
+            Assert.Equal(ActorKind.Staff, own?.RecordedByKind);
+            // Emptying the box hands it back to the matrix.
+            AssertMatrix("480.00", await SaveAssessmentAsync("emptied", new(StringComparer.Ordinal)
+            {
+                [AssessmentVocabulary.SalvageValue] = null
+            }));
+
+            // The Case save runs the same fill: no band holds Cat N, so the
+            // matrix's figure goes.
+            var lease = await harness.AcquireLeaseAsync(version, engineer, "workspace-no-band-lease");
+            var saved = await harness.WorkspaceStore.SaveAsync(
+                Request(harness, version, lease.Token, "workspace-no-band", engineer) with
+                {
+                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.SalvageCategory] = "N"
+                    })
+                },
+                CancellationToken.None);
+            Assert.Null(saved.Assessment.Field(AssessmentVocabulary.SalvageValue));
+            lease = await harness.AcquireLeaseAsync(saved.Version, engineer, "workspace-band-lease");
+            saved = await harness.WorkspaceStore.SaveAsync(
+                Request(harness, saved.Version, lease.Token, "workspace-band", engineer) with
+                {
+                    Settlement = new(new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.SalvageCategory] = "S"
+                    })
+                },
+                CancellationToken.None);
+            AssertMatrix("480.00", saved.Assessment.Field(AssessmentVocabulary.SalvageValue));
+        }
+    }
+
     [Fact]
     public async Task AnExactReplayReturnsTheOriginalOutcomeAndAChangedPayloadConflicts()
     {
