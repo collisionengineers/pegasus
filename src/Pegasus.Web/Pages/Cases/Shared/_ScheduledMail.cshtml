@@ -1,0 +1,44 @@
+@using Pegasus.Core
+@using Pegasus.Core.Operations
+@using System.Globalization
+@model IReadOnlyList<ScheduledMail>
+@if (Model.Count > 0)
+{
+    <section class="stack">
+        <h3>Scheduled emails</h3>
+        @foreach (var item in Model)
+        {
+            var local = LondonCalendar.TimeAt(item.DueUtc);
+            var status = item.State switch
+            {
+                ScheduledMailState.Review => "Review required",
+                ScheduledMailState.Unknown => "Send outcome unknown",
+                ScheduledMailState.Dispatching => "Sending",
+                _ => "Scheduled"
+            };
+            <details>
+                <summary>@local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) UK time · @status · @item.Mail.Subject</summary>
+                <p>To @string.Join(", ", item.Mail.To.Select(address => address.Address))</p>
+                @if (item.Mail.Cc.Count > 0)
+                {
+                    <p>Cc @string.Join(", ", item.Mail.Cc.Select(address => address.Address))</p>
+                }
+                @foreach (var line in item.Mail.Body.Split('\n'))
+                {
+                    @line<br />
+                }
+                <p>@string.Join(", ", item.Mail.Attachments.Select(file => file.FileName))</p>
+                @if (item.State is ScheduledMailState.Pending or ScheduledMailState.Review)
+                {
+                    <form method="post" asp-page="/Cases/Details" asp-page-handler="ScheduledMail" asp-route-id="@item.CaseId" class="cluster">
+                        <input type="hidden" name="scheduleId" value="@item.Id" />
+                        <input type="hidden" name="version" value="@item.Version" />
+                        <label>UK time <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" required /></label>
+                        <button class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        <button class="btn btn--small btn--danger" name="change" value="cancel" formnovalidate>Cancel</button>
+                    </form>
+                }
+            </details>
+        }
+    </section>
+}

@@ -13,6 +13,7 @@ $expectedWorkerDisabledSettings = @(
     'AzureWebJobs.UnifiedWorkFunction.Disabled',
     'AzureWebJobs.UnifiedWorkPoisonFunction.Disabled',
     'AzureWebJobs.StagedArtifactReconciliationFunction.Disabled',
+    'AzureWebJobs.ScheduledMailFunction.Disabled'
     'AzureWebJobs.SentEvidencePollFunction.Disabled'
 )
 $actualWorkerDisabledSettings = @(Get-PegasusWorkerDisabledSettingNames)

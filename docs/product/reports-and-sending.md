@@ -12,7 +12,7 @@ names and sending rules.
 - Core picks the outcome and computes every figure; the renderer only draws.
 - Generating, sending and Report sent are separate recorded events.
 - Only staff with casework rights or the Automation Actor send, from a
-  send-ready Outgoing approved mailbox; nothing sends on its own.
+  send-ready Outgoing approved mailbox. Staff can schedule a send.
 - A Principal's sending rules plan the report's recipients and files; the
   sender reviews them. Only the exact Sent item proves a send.
 
@@ -20,12 +20,25 @@ names and sending rules.
 
 - Only a signed-in member of staff with casework rights, or the Automation
   Actor under the `automation.send` scope ([automation](automation.md)),
-  starts a send. The Worker, the system and a Principal never send.
+  starts a send. A Principal cannot send.
 - The sender must stay current (enabled casework account, or enabled
   Automation registration) at every provider step, or the send fails. A
   staff send always opens a dialogue first; no button sends on its own.
-- There is no automatic or scheduled send, chasers included. The Worker's
-  chaser drafts for due work ([cases](cases.md)) are never sent.
+- Staff choose **Immediately** (the default) or **At a specific time** for
+  Send report, new messages, replies, reply-all and forwards. Automation
+  and chasers remain immediate-only. Due chaser drafts never send themselves.
+- Choose any future UK minute. A missing spring minute is refused and a
+  repeated autumn minute uses the later occurrence. The Worker dispatches
+  during that minute in the original staff member's name. A missed minute
+  requires review. Provider acceptance and Sent evidence can arrive later.
+- **Files → Correspondence → Scheduled emails** lists the reviewed message,
+  recipients, file names and time. Staff with casework rights can cancel
+  or reschedule before dispatch. To change content, cancel and compose again.
+- Booking freezes the reviewed send, including attachment versions and
+  mailbox generation. A report uses the edit lease at booking. Dispatch
+  checks the Case version, report readiness, mailbox and sender eligibility
+  again. Changes hold the send for review. Rescheduling changes time alone.
+  An uncertain provider outcome must never be sent again automatically.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content

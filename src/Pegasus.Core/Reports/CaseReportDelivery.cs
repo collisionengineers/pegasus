@@ -973,6 +973,13 @@ public sealed class SendCaseReport(
     public async Task<StaffMailOperation> ExecuteAsync(
         SendCaseReportRequest request, CancellationToken cancellationToken)
     {
+        var prepared = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+        return await DispatchAsync(prepared, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<PreparedReportMail> PrepareAsync(
+        SendCaseReportRequest request, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.LeaseToken);
@@ -1154,14 +1161,20 @@ public sealed class SendCaseReport(
             ? null
             : new ReportSendReadinessRequest(
                 request.Actor, request.CaseId, second.Id, second.Version, secondAttachments);
+        return new(new(mail, report, secondReadiness), generation.IsInitial);
+    }
+
+    internal async Task<StaffMailOperation> DispatchAsync(
+        PreparedReportMail prepared, CancellationToken cancellationToken)
+    {
         // What the e-mail carries, as the recipient sees it. A replayed
         // key returns its operation only when the payload, attachments
         // included, is the same, so these are the names it was sent with.
-        IReadOnlyList<string> fileNames = [.. named.Select(attachment => attachment.FileName)];
+        IReadOnlyList<string> fileNames = [.. prepared.Command.Mail.Attachments.Select(attachment => attachment.FileName)];
         StaffMailOperation operation;
         try
         {
-            operation = await send.SendAsync(new(mail, report, secondReadiness), cancellationToken).ConfigureAwait(false);
+            operation = await send.SendAsync(prepared.Command, cancellationToken).ConfigureAwait(false);
         }
         catch (StaffMailOutcomeUnknownException unknown)
         {
@@ -1171,7 +1184,7 @@ public sealed class SendCaseReport(
                 unknown.InnerException ?? unknown);
         }
 
-        if (generation.IsInitial && operation.State is StaffMailState.Submitted or StaffMailState.Sent)
+        if (prepared.IsInitial && operation.State is StaffMailState.Submitted or StaffMailState.Sent)
         {
             await HoldForRepairInvoiceAsync(operation.Id, cancellationToken).ConfigureAwait(false);
         }
@@ -1197,3 +1210,5 @@ public sealed class SendCaseReport(
         }
     }
 }
+
+public sealed record PreparedReportMail(StaffReportSendCommand Command, bool IsInitial);

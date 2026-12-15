@@ -238,6 +238,16 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     {
         base.OnModelCreating(builder);
         V1FoundationModelConfiguration.Configure(builder);
+        builder.Entity<ScheduledMailEntity>(entity =>
+        {
+            entity.ToTable("ScheduledMail");
+            entity.Property(row => row.ActorSubjectId).HasMaxLength(200);
+            entity.Property(row => row.OperationKey).HasMaxLength(100);
+            entity.Property(row => row.State).HasConversion<string>().HasMaxLength(20);
+            entity.HasIndex(row => new { row.ActorSubjectId, row.MailboxId, row.OperationKey }).IsUnique();
+            entity.HasIndex(row => new { row.State, row.DueUtc });
+            entity.HasIndex(row => row.CaseId);
+        });
         // Registers the OpenIddict application/authorization/scope/token
         // entities backing the Automation Actor client-credentials ingress.
         builder.UseOpenIddict();

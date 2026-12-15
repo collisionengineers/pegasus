@@ -7,6 +7,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
@@ -616,6 +617,7 @@ public sealed record CaseFilesSection(
     /// read only when the Case Files panel asks for them.
     /// </summary>
     public DeclaredCaseUploadStatus DeclaredUploads { get; init; } = DeclaredCaseUploadStatus.None;
+    public IReadOnlyList<ScheduledMail> ScheduledEmails { get; init; } = [];
     public bool CaseFolderHoldActive { get; init; }
 }
 
@@ -1233,7 +1235,8 @@ public sealed class GetCaseTasksSection(
 public sealed class GetCaseFilesSection(
     ICaseQueryStore store,
     IQueuedIntakeStatusQueries? queuedIntakeStatuses = null,
-    TimeProvider? timeProvider = null) : IGetCaseFilesSection
+    TimeProvider? timeProvider = null,
+    ScheduleMail? schedule = null) : IGetCaseFilesSection
 {
     public async Task<CaseFilesSection?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
@@ -1249,7 +1252,10 @@ public sealed class GetCaseFilesSection(
                 (timeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-1),
                 cancellationToken)
             : Task.FromResult(DeclaredCaseUploadStatus.None);
-        await Task.WhenAll(bodyTask, declaredTask);
+        var scheduled = schedule is not null && query.Actor.Kind == ActorKind.Staff && !query.Actor.ViaConnector
+            ? schedule.ListAsync(query.Actor, query.CaseId, cancellationToken)
+            : Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
+        await Task.WhenAll(bodyTask, declaredTask, scheduled);
         var body = bodyTask.Result;
         if (body is null)
         {
@@ -1261,6 +1267,7 @@ public sealed class GetCaseFilesSection(
             body.StandaloneAuditEvidenceId,
             body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
         {
+            ScheduledEmails = scheduled.Result,
             DeclaredUploads = declaredTask.Result,
             CaseFolderHoldActive = body.CaseFolderHoldActive
         };

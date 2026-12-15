@@ -456,9 +456,8 @@ only once accepted and then follows the ordinary [intake](intake.md) rules.
 ## Sending
 
 Sending is casework under the `automation.send` scope, so a grant can hold
-casework without sending. Nothing sends on its own: every send is a staff
-send or an explicit sending call, and the system worker and a Principal
-never send. EVA submission is not part of it.
+casework without sending. Automation sends immediately. Only staff in
+Pegasus can schedule mail for the Worker to dispatch in their name. EVA submission is not part of it.
 
 - Each send tool is the staff send it names, through the same Core
   operation ([reports-and-sending](reports-and-sending.md)): the same

@@ -26,6 +26,35 @@ public sealed class StaffMailSendPersistenceTests
     private static readonly JsonSerializerOptions ReportSnapshotJson = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task ScheduledReplySurvivesReloadAndOnlyOneClaimOrCancellationWins()
+    {
+        await using var database = await CreateDatabaseAsync();
+        await using var scope = database.CreateAsyncScope();
+        var store = new EfScheduledMailStore(scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+        var command = ReplyCommand(Guid.NewGuid(), Guid.NewGuid(), "scheduled-reply");
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var item = new ScheduledMail(Guid.NewGuid(), command.ContextId, command.ExpectedContextVersion,
+            due, 1, ScheduledMailState.Pending, command);
+        var token = CancellationToken.None;
+        await store.BookAsync(item, token);
+        await store.BookAsync(item with { Id = Guid.NewGuid() }, token);
+        Assert.Empty(await store.DueAsync(due.AddSeconds(-1), token));
+        var loaded = Assert.Single(await store.DueAsync(due, token));
+        Assert.Equal(command.Actor.SubjectId, loaded.Mail.Actor.SubjectId);
+        Assert.Equal(command.OriginalMessage, loaded.Mail.OriginalMessage);
+        Assert.Equal(command.Body, loaded.Mail.Body);
+        Assert.Equal(command.To, loaded.Mail.To);
+        Assert.True(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
+        Assert.False(await store.ClaimAsync(loaded, token));
+        var changed = Assert.Single(await store.ListAsync(item.CaseId, token));
+        Assert.Equal(due.AddMinutes(1), changed.DueUtc);
+        var results = await Task.WhenAll(store.ClaimAsync(changed, token), store.ClaimAsync(changed, token),
+            store.ChangeAsync(item.CaseId, item.Id, changed.Version, null, token));
+        Assert.Single(results, won => won);
+        Assert.Empty(await store.DueAsync(changed.DueUtc, token));
+    }
+
+    [Fact]
     public async Task FinalStaffSendMailboxRequiresOutgoingAndResolvedSentFolder()
     {
         await using var database = await CreateDatabaseAsync();

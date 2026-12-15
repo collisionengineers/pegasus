@@ -371,6 +371,10 @@ public sealed class StaffMailSend(
             RequireSender(command.Actor);
             _ = await RequireMailboxAsync(command, cancellationToken);
             await beforeSubmit(cancellationToken);
+            if (command.CheckSchedule is { } check)
+            {
+                await check(cancellationToken);
+            }
             await RequireCurrentSenderAsync(command.Actor, cancellationToken);
             operation = await store.TransitionAsync(
                 command.Actor.SubjectId, operation.Id, operation.Version,
@@ -585,7 +589,7 @@ public sealed class StaffMailSend(
             operation.ObservedSentAtUtc, failureCode, cancellationToken);
     }
 
-    private static void Validate(StaffMailSendCommand command)
+    internal static void Validate(StaffMailSendCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
         RequireSender(command.Actor);
