@@ -18,11 +18,21 @@ public partial class DocumentVersionSha256Index : Migration
             table: "DocumentVersions",
             column: "Sha256")
             .Annotation("SqlServer:Include", new[] { "DocumentId", "CustodyStatus" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_IntakeAssets_ContentHash",
+            table: "IntakeAssets",
+            column: "ContentHash")
+            .Annotation("SqlServer:Include", new[] { "IntakeReceiptId" });
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropIndex(
+            name: "IX_IntakeAssets_ContentHash",
+            table: "IntakeAssets");
+
         migrationBuilder.DropIndex(
             name: "IX_DocumentVersions_Sha256",
             table: "DocumentVersions");

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
@@ -69,81 +70,137 @@ public sealed partial class WhatsAppBurstPersistenceTests
         return caseId;
     }
 
-    private static async Task AddOpenRecordAsync(LocalDbTestDatabase database, string sha, string lifecycleState, bool grouped)
+    /// <summary>One picture of an open record: the hash of the file as staged, the hash of the retained photograph, and whether it registered on the record.</summary>
+    private sealed record OpenPicture(string StagedHash, string AssetHash, bool Registered = true);
+
+    private static async Task AddOpenRecordAsync(
+        LocalDbTestDatabase database, string lifecycleState, bool grouped, params OpenPicture[] pictures)
     {
         var token = Guid.NewGuid().ToString("N");
-        var stagedId = Guid.NewGuid();
-        var receiptId = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         await using var context = await database.CreateContextAsync();
-        context.AddRange(
-            new IntakeStagedReceiptEntity
-            {
-                Id = stagedId,
-                SourceFileName = "held.jpg",
-                MediaType = "image/jpeg",
-                SourceLength = 4,
-                SourceHash = sha,
-                SourceChannel = "whatsapp",
-                ExternalReceiptToken = token,
-                ReceivedAtUtc = At,
-                Actor = "whatsapp-burst-settle",
-                StorageKey = $"held/{token}",
-                StagedAtUtc = At
-            },
-            new IntakeReceiptEntity
-            {
-                Id = receiptId,
-                SourceFileName = "held.jpg",
-                MediaType = "image/jpeg",
-                SourceLength = 4,
-                SourceHash = sha,
-                SourceChannel = "whatsapp",
-                ExternalReceiptToken = token,
-                ReceivedAtUtc = At,
-                ProcessedAtUtc = At,
-                SourceReaderKey = "test",
-                SourceReaderVersion = "1",
-                Version = 1,
-                Decision = "needs_sorting",
-                DecisionReason = "test",
-                EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
-                FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
-                OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
-            });
         if (grouped)
         {
+            context.Add(new IntakeSubmissionGroupEntity
+            {
+                Id = groupId,
+                SourceChannel = "whatsapp",
+                SubmissionToken = token,
+                ExpectedMemberCount = pictures.Length,
+                Actor = "whatsapp-burst-settle",
+                ReceivedAtUtc = At,
+                Version = 1
+            });
+        }
+
+        var origin = Guid.Empty;
+        for (var ordinal = 0; ordinal < pictures.Length; ordinal++)
+        {
+            var picture = pictures[ordinal];
+            var stagedId = Guid.NewGuid();
+            var receiptId = Guid.NewGuid();
+            var memberToken = $"{token}-{ordinal}";
+            origin = ordinal == 0 ? receiptId : origin;
+            // A single record's receipt hash is the file it arrived as, which is not
+            // the photograph when an e-mail carried it.
+            var receiptHash = picture.StagedHash;
             context.AddRange(
-                new IntakeSubmissionGroupEntity
+                new IntakeStagedReceiptEntity
                 {
-                    Id = groupId,
+                    Id = stagedId,
+                    SourceFileName = "held.jpg",
+                    MediaType = "image/jpeg",
+                    SourceLength = 4,
+                    SourceHash = picture.StagedHash,
                     SourceChannel = "whatsapp",
-                    SubmissionToken = token,
-                    ExpectedMemberCount = 1,
-                    Actor = "whatsapp-burst-settle",
+                    ExternalReceiptToken = memberToken,
                     ReceivedAtUtc = At,
-                    Version = 1
+                    Actor = "whatsapp-burst-settle",
+                    StorageKey = $"held/{memberToken}",
+                    StagedAtUtc = At
                 },
-                new IntakeSubmissionGroupMemberEntity
+                new IntakeReceiptEntity
+                {
+                    Id = receiptId,
+                    SourceFileName = "held.jpg",
+                    MediaType = "image/jpeg",
+                    SourceLength = 4,
+                    SourceHash = receiptHash,
+                    SourceChannel = "whatsapp",
+                    ExternalReceiptToken = memberToken,
+                    ReceivedAtUtc = At,
+                    ProcessedAtUtc = At,
+                    SourceReaderKey = "test",
+                    SourceReaderVersion = "1",
+                    Version = 1,
+                    Decision = "needs_sorting",
+                    DecisionReason = "test",
+                    EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
+                    FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
+                    OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
+                },
+                new IntakeAssetEntity
+                {
+                    Id = Guid.NewGuid(),
+                    IntakeReceiptId = receiptId,
+                    SourceLabel = "held",
+                    FileName = "held.jpg",
+                    MediaType = "image/jpeg",
+                    Kind = "attachment",
+                    Disposition = "attachment",
+                    ContentLength = 4,
+                    ContentHash = picture.AssetHash,
+                    StorageKey = $"held/{memberToken}"
+                },
+                new IntakeEvaluationEntity
+                {
+                    Id = Guid.NewGuid(),
+                    StagedReceiptId = stagedId,
+                    ProcessedReceiptId = receiptId,
+                    Revision = 1,
+                    EvaluatedAtUtc = At
+                });
+            if (grouped)
+            {
+                context.Add(new IntakeSubmissionGroupMemberEntity
                 {
                     Id = Guid.NewGuid(),
                     GroupId = groupId,
-                    Ordinal = 0,
+                    Ordinal = ordinal,
                     StagedReceiptId = stagedId,
                     SourceFileName = "held.jpg",
-                    SourceHash = sha,
+                    SourceHash = picture.StagedHash,
                     AddedAtUtc = At
                 });
+            }
+
+            if (picture.Registered)
+            {
+                context.Add(new IntakeMutationHistoryEntity
+                {
+                    Id = Guid.NewGuid(),
+                    IntakeReceiptId = receiptId,
+                    EventType = "image_intake_registered",
+                    ActorKind = "SystemWorker",
+                    ActorSubjectId = "image-intake-automation",
+                    ActorRolesJson = "[]",
+                    OperationKey = $"register:{memberToken}",
+                    RequestFingerprint = "test",
+                    OccurredAtUtc = At,
+                    ExpectedIntakeVersion = 1,
+                    BeforeIntakeVersion = 1,
+                    AfterIntakeVersion = 2
+                });
+            }
         }
 
         context.ImageIntakes.Add(new ImageIntakeEntity
         {
             Id = Guid.NewGuid(),
-            OriginReceiptId = receiptId,
+            OriginReceiptId = origin,
             SourceChannel = "whatsapp",
             ExternalReceiptToken = token,
-            // A group's record carries its first member's hash; it is the members that are asked.
-            SourceHash = grouped ? new string('0', 64) : sha,
+            SourceHash = pictures[0].StagedHash,
             EvaluationRevisionId = Guid.NewGuid(),
             SubmissionGroupId = grouped ? groupId : null,
             NormalizedVehicleRegistration = "ST34UVW",
@@ -194,19 +251,29 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task AnOpenVehicleImagesRecordHoldsItsPicturesAndAClosedOneDoesNot()
+    public async Task AnOpenVehicleImagesRecordHoldsThePicturesItShowsAndNothingElse()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
-        string[] shas = [Sha(Picture(11)), Sha(Picture(12)), Sha(Picture(13)), Sha(Picture(14))];
+        string[] shas = [Sha(Picture(11)), Sha(Picture(12)), Sha(Picture(13)), Sha(Picture(14)), Sha(Picture(15)), Sha(Picture(16))];
         var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
         var closed = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed);
-        await AddOpenRecordAsync(database, shas[0], awaiting, grouped: true);
-        await AddOpenRecordAsync(database, shas[1], closed, grouped: true);
-        await AddOpenRecordAsync(database, shas[2], awaiting, grouped: false);
+        var emailHash = new string('e', 64);
+        var otherHash = new string('d', 64);
+        // Held: an awaiting group's registered member.
+        await AddOpenRecordAsync(database, awaiting, grouped: true, new OpenPicture(shas[0], shas[0]));
+        // Not held: the same kind of record once it is closed.
+        await AddOpenRecordAsync(database, closed, grouped: true, new OpenPicture(shas[1], shas[1]));
+        // Held: a photograph an e-mail carried is the record's photograph, not the e-mail's own hash.
+        await AddOpenRecordAsync(database, awaiting, grouped: false, new OpenPicture(emailHash, shas[2]));
+        // One registered member and a staged sibling that never registered: only the first is held.
+        await AddOpenRecordAsync(
+            database, awaiting, grouped: true, new OpenPicture(shas[3], shas[3]), new OpenPicture(shas[4], shas[4], Registered: false));
+        // Not held: the hash of the file a single record arrived as is not one of its photographs.
+        await AddOpenRecordAsync(database, awaiting, grouped: false, new OpenPicture(shas[5], otherHash));
 
-        var held = await StoreOf(database).FindHeldHashesAsync([.. shas], null, CancellationToken.None);
+        var held = await StoreOf(database).FindHeldHashesAsync([.. shas, emailHash], null, CancellationToken.None);
 
-        Assert.Equal(new[] { shas[0], shas[2] }.Order().ToArray(), held.Order().ToArray());
+        Assert.Equal(new[] { shas[0], shas[2], shas[3] }.Order().ToArray(), held.Order().ToArray());
         // A set linked to a Case is judged on that Case alone, so a record elsewhere does not stop it.
         Assert.Empty(await StoreOf(database).FindHeldHashesAsync([.. shas], await SeedCaseAsync(database, 76), CancellationToken.None));
     }
@@ -362,7 +429,11 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await StageContentAsync(database, staging, "default", "all-0", Picture(31), At);
         await StageContentAsync(database, staging, "default", "all-1", Picture(32), At.AddSeconds(10));
         await HoldOnCaseAsync(database, 71, Sha(Picture(31)));
-        await AddOpenRecordAsync(database, Sha(Picture(32)), EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction), grouped: true);
+        await AddOpenRecordAsync(
+            database,
+            EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction),
+            grouped: true,
+            new OpenPicture(Sha(Picture(32)), Sha(Picture(32))));
         var submission = new CountingSubmission();
 
         var summary = await new SettleWhatsAppMediaBursts(StoreOf(database), staging, submission, new FixedTimeProvider(At.AddMinutes(10)))
@@ -394,6 +465,47 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 .Select(image => new WhatsAppHeldPicture(image.MessageId, image.StagedBlobKey, image.Sha256!))],
             null,
             null));
+    }
+
+    [Fact]
+    public async Task APictureLeftAloneAsAlreadyHeldIsNoLongerThePendingRulesToMarkOrLink()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Image("rf-held", At), Image("rf-skipped", At.AddSeconds(10)), Image("rf-pending", At.AddSeconds(20)));
+        await EnableChatMediaAsync(database);
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.AlreadyHeldKey}' WHERE ProviderMessageId = N'rf-held'");
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.SkippedKey}' WHERE ProviderMessageId = N'rf-skipped'");
+        var heldId = await MessageIdAsync(database, "rf-held");
+        var skippedId = await MessageIdAsync(database, "rf-skipped");
+        var pendingId = await MessageIdAsync(database, "rf-pending");
+        var versions = new Dictionary<Guid, long>
+        {
+            [heldId] = await database.ScalarAsync<long>("SELECT Version FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rf-held'"),
+            [skippedId] = await database.ScalarAsync<long>("SELECT Version FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rf-skipped'"),
+            [pendingId] = await database.ScalarAsync<long>("SELECT Version FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'rf-pending'")
+        };
+
+        var outcomes = await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(
+                ActionActor.Automation("grant-1"),
+                [heldId, skippedId, pendingId],
+                WhatsAppTriageDecision.NoCaseNeeded,
+                null,
+                "mcp:held-1",
+                EligibleOnly: true,
+                ExpectedVersions: versions),
+            At.AddHours(3),
+            CancellationToken.None);
+
+        // A set the automatic route left alone is finished with, like a skipped file: staff may decide it.
+        // A picture with no mark and no receipt is the rule's still.
+        Assert.Equal(WhatsAppMarkOutcome.BurstPending, outcomes.Single(outcome => outcome.MessageId == pendingId).Outcome);
+        Assert.NotEqual(WhatsAppMarkOutcome.BurstPending, outcomes.Single(outcome => outcome.MessageId == heldId).Outcome);
+        Assert.Equal(
+            outcomes.Single(outcome => outcome.MessageId == skippedId).Outcome,
+            outcomes.Single(outcome => outcome.MessageId == heldId).Outcome);
     }
 
     private sealed class CountingSubmission : IGroupedIntakeSubmission

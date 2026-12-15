@@ -5306,6 +5306,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContentHash");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ContentHash"), new[] { "IntakeReceiptId" });
+
                     b.HasIndex("IntakeReceiptId", "ContentHash");
 
                     b.ToTable("IntakeAssets", (string)null);

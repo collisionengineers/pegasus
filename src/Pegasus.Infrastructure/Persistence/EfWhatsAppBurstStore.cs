@@ -345,24 +345,46 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             return held;
         }
 
+        // An open Vehicle images record holds the photographs it actually shows
+        // (its origin receipt's and the registered members' of its group, by the
+        // selection its page and merge use), never a staged sibling that did not
+        // register and never the source hash of an e-mail that carried them. The
+        // incoming hashes narrow the candidates through the retained assets first.
+        var candidateReceipts = await context.IntakeAssets.AsNoTracking()
+            .Where(asset => hashes.Contains(asset.ContentHash))
+            .Select(asset => asset.IntakeReceiptId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        if (candidateReceipts.Count == 0)
+        {
+            return held;
+        }
+
         var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
-        var inGroups = await (
-                from record in context.ImageIntakes.AsNoTracking()
-                where record.LifecycleState == awaiting && record.SubmissionGroupId != null
+        var candidateGroups = await (
+                from evaluation in context.IntakeEvaluations.AsNoTracking()
+                where candidateReceipts.Contains(evaluation.ProcessedReceiptId)
                 join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
-                    on record.SubmissionGroupId equals (Guid?)member.GroupId
-                where hashes.Contains(member.SourceHash)
-                select member.SourceHash)
+                    on evaluation.StagedReceiptId equals member.StagedReceiptId
+                select member.GroupId)
             .Distinct()
             .ToListAsync(cancellationToken);
-        var single = await context.ImageIntakes.AsNoTracking()
+        var records = await context.ImageIntakes.AsNoTracking()
             .Where(record => record.LifecycleState == awaiting
-                && record.SubmissionGroupId == null
-                && hashes.Contains(record.SourceHash))
-            .Select(record => record.SourceHash)
-            .Distinct()
+                && (candidateReceipts.Contains(record.OriginReceiptId)
+                    || (record.SubmissionGroupId != null
+                        && candidateGroups.Contains(record.SubmissionGroupId.Value))))
+            .Select(record => new { record.OriginReceiptId, record.SubmissionGroupId })
             .ToListAsync(cancellationToken);
-        held.UnionWith(inGroups.Concat(single).Select(hash => hash.ToLowerInvariant()));
+        foreach (var record in records)
+        {
+            var photographs = await EfImageIntakeStore.ListPhotographsAsync(
+                context, record.OriginReceiptId, record.SubmissionGroupId, cancellationToken);
+            held.UnionWith(photographs
+                .Select(photograph => photograph.Asset.ContentHash.ToLowerInvariant())
+                .Where(hash => sha256s.Contains(hash, StringComparer.OrdinalIgnoreCase)));
+        }
+
         return held;
     }
 

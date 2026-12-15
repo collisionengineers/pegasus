@@ -347,7 +347,10 @@ filed by the Worker's minute step as one submission per burst, channel
   already holds is marked and left alone. A picture is held when its bytes
   (SHA-256) are on any Case that is not archived (one whose report was sent or
   that is closed included, and a picture staff took off the Case still counts)
-  or on a Vehicle images record still awaiting instruction. A burst linked to a
+  or among the photographs a Vehicle images record still awaiting instruction
+  shows (its own and its registered members', as its page lists them: a staged
+  sibling that never registered on it does not count, and a photograph an e-mail
+  carried counts by the photograph, not by the e-mail). A burst linked to a
   Case is judged on that Case's pictures alone, so a staff link is never
   skipped because another Case holds the bytes. A burst with even one picture
   not held goes through whole, as before, so the new pictures keep the plate
