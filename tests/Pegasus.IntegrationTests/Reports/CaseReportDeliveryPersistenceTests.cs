@@ -128,6 +128,125 @@ public sealed class CaseReportDeliveryPersistenceTests
         Assert.Empty(command.Mail.Cc);
     }
 
+    [Theory]
+    [InlineData(ScheduledMailState.Pending, ScheduledReportConflictException.Booked)]
+    [InlineData(ScheduledMailState.Review, ScheduledReportConflictException.Booked)]
+    [InlineData(ScheduledMailState.Dispatching, ScheduledReportConflictException.Sending)]
+    [InlineData(ScheduledMailState.Unknown, ScheduledReportConflictException.Unknown)]
+    public async Task OutstandingBookingBlocksTheSameGeneratedReport(ScheduledMailState state, string expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var store = new EfScheduledMailStore(harness.Factory);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        await store.BookAsync(item with { Id = Guid.NewGuid() }, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state));
+        var other = report.Mail with { OperationKey = "other-report-send" };
+        var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
+            new EfStaffMailSendStore(harness.Factory).PrepareAsync(other, new string('A', 64), StartUtc, CancellationToken.None));
+        Assert.Equal(expected, refusal.Message);
+        var booking = item with { Id = Guid.NewGuid(), Mail = other };
+        var duplicate = await Assert.ThrowsAsync<ScheduledReportConflictException>(() => store.BookAsync(booking, CancellationToken.None));
+        Assert.Equal(expected, duplicate.Message);
+    }
+
+    [Fact]
+    public async Task AnUnreadableBookingBlocksReportsButNotOrdinaryMail()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var store = new EfScheduledMailStore(harness.Factory);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET Payload = {'{'} WHERE Id = {item.Id}");
+        var other = report.Mail with { OperationKey = "unreadable-report" };
+        var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
+            new EfStaffMailSendStore(harness.Factory).PrepareAsync(other, new string('A', 64), StartUtc, CancellationToken.None));
+        Assert.Equal(ScheduledReportConflictException.Unreadable, refusal.Message);
+        var ordinary = other with { Purpose = StaffMailPurpose.GeneralCorrespondence, ContextId = harness.CaseId,
+            OperationKey = "ordinary-mail", SecondReport = null };
+        var prepared = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(ordinary, new string('B', 64), StartUtc, CancellationToken.None);
+        Assert.Equal(StaffMailState.Prepared, prepared.State);
+    }
+
+    [Theory]
+    [InlineData(StaffMailState.Prepared)]
+    [InlineData(StaffMailState.DraftCreating)]
+    [InlineData(StaffMailState.DraftReady)]
+    [InlineData(StaffMailState.Sending)]
+    [InlineData(StaffMailState.Submitted)]
+    public async Task BookingIsRefusedWhileAnImmediateReportSendIsOutstanding(StaffMailState state)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var operation = await new EfStaffMailSendStore(harness.Factory).PrepareAsync(
+            report.Mail, new string('A', 64), StartUtc, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<StaffMailSendOperationEntity>().Where(row => row.Id == operation.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state));
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail with { OperationKey = "later-booking" }, report.Report);
+        var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
+            new EfScheduledMailStore(harness.Factory).BookAsync(item, CancellationToken.None));
+        Assert.Equal(ScheduledReportConflictException.Sending, refusal.Message);
+    }
+
+    [Fact]
+    public async Task ABookingAndImmediateSendOfTheSameReportCannotBothPrepare()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail with { OperationKey = "racing-booking" }, report.Report);
+        async Task<Exception?> Attempt(Func<Task> action)
+        {
+            try { await action(); return null; }
+            catch (Exception error) { return error; }
+        }
+        var outcomes = await Task.WhenAll(
+            Attempt(() => new EfScheduledMailStore(harness.Factory).BookAsync(item, CancellationToken.None)),
+            Attempt(async () => { await new EfStaffMailSendStore(harness.Factory).PrepareAsync(
+                report.Mail with { OperationKey = "racing-send" }, new string('A', 64), StartUtc, CancellationToken.None); }));
+        Assert.Single(outcomes, outcome => outcome is null);
+        Assert.Single(outcomes, outcome => outcome is ScheduledReportConflictException);
+    }
+
+    [Fact]
+    public async Task FreshGenerationIsDistinctButEitherReportInAPairIsBlocked()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        Guid freshId;
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            var fresh = await db.Set<CaseReportGenerationEntity>().IgnoreAutoIncludes().AsNoTracking()
+                .SingleAsync(row => row.Id == harness.GenerationId);
+            fresh.Id = Guid.NewGuid();
+            fresh.SnapshotHash = new string('F', 64);
+            freshId = fresh.Id;
+            db.Add(fresh);
+            await db.SaveChangesAsync();
+        }
+        var store = new EfScheduledMailStore(harness.Factory);
+        var booked = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, report.Mail, report.Report);
+        await store.BookAsync(booked, CancellationToken.None);
+        var journal = new EfStaffMailSendStore(harness.Factory);
+        var freshMail = report.Mail with { ContextId = freshId, OperationKey = "fresh-generation" };
+        var prepared = await journal.PrepareAsync(freshMail, new string('A', 64), StartUtc, CancellationToken.None);
+        Assert.Equal(StaffMailState.Prepared, prepared.State);
+        var paired = freshMail with { OperationKey = "paired-generation", SecondReport = new(harness.GenerationId, 1) };
+        var refusal = await Assert.ThrowsAsync<ScheduledReportConflictException>(() =>
+            journal.PrepareAsync(paired, new string('B', 64), StartUtc, CancellationToken.None));
+        Assert.Equal(ScheduledReportConflictException.Booked, refusal.Message);
+    }
+
     [Fact]
     public async Task ReschedulingRequiresTheFrozenReportAndAttachmentToRemainReady()
     {

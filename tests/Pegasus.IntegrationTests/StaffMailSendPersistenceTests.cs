@@ -1009,6 +1009,8 @@ public sealed class StaffMailSendPersistenceTests
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
         await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
+        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var reply = await store.PrepareAsync(
@@ -1016,7 +1018,7 @@ public sealed class StaffMailSendPersistenceTests
             new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
+            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send") with { ContextId = generation.GenerationId },
             new string('B', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         Assert.Equal(StaffMailState.Prepared, reply.State);
@@ -1038,10 +1040,12 @@ public sealed class StaffMailSendPersistenceTests
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
         await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
+        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var report = await store.PrepareAsync(
-            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send"),
+            ReportReplyCommand(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), mailboxId, retainedMessageId, "report-send") with { ContextId = generation.GenerationId },
             new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
 
         var reply = await store.PrepareAsync(
@@ -1066,6 +1070,8 @@ public sealed class StaffMailSendPersistenceTests
         var mailboxId = Guid.NewGuid();
         var retainedMessageId = Guid.NewGuid();
         await SeedRetainedMessageAsync(database, mailboxId, retainedMessageId);
+        var fixture = await SeedReportSentCaseAsync(database, mailboxId, retainedMessageId, false, false);
+        var generation = await SeedReportGenerationAsync(database, fixture.CaseId, DateTimeOffset.UtcNow);
         await using var scope = database.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
@@ -1075,12 +1081,12 @@ public sealed class StaffMailSendPersistenceTests
             new DateTimeOffset(2026, 10, 6, 10, 0, 0, TimeSpan.Zero), CancellationToken.None);
         reply = await MoveToTerminalAsync(store, actor.SubjectId, reply, StaffMailState.Failed);
         _ = await store.PrepareAsync(
-            ReportReplyCommand(actor, mailboxId, retainedMessageId, "later-report"),
+            ReportReplyCommand(actor, mailboxId, retainedMessageId, "later-report") with { ContextId = generation.GenerationId },
             new string('B', 64),
             new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
         var reportOnly = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         _ = await store.PrepareAsync(
-            ReportReplyCommand(reportOnly, mailboxId, retainedMessageId, "report-only"),
+            ReportReplyCommand(reportOnly, mailboxId, retainedMessageId, "report-only") with { ContextId = generation.GenerationId },
             new string('C', 64),
             new DateTimeOffset(2026, 10, 6, 11, 0, 0, TimeSpan.Zero), CancellationToken.None);
 

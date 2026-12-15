@@ -165,6 +165,35 @@ public sealed class AutomationSendIngressTests
             """));
     }
 
+    [Fact]
+    public async Task ReportSendReturnsTheScheduledReportRefusalToAutomation()
+    {
+        var generationId = Guid.NewGuid();
+        var sends = new RecordingReportSend { ScheduledConflict = ScheduledReportConflictException.Booked };
+        var mailbox = OutgoingMailbox();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ISendCaseReport>();
+                services.AddSingleton<ISendCaseReport>(sends);
+                services.RemoveAll<IApprovedMailboxStore>();
+                services.AddSingleton<IApprovedMailboxStore>(new FixedMailboxes(mailbox));
+                WithCurrentGeneration(services, generationId);
+            }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, SendScopes);
+        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using var refused = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_report_send", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:scheduled-refusal",
+            coveringMessage = "Please find our report attached.", to = Handler, fromMailbox = mailbox.Address
+        }));
+        Assert.Contains(ScheduledReportConflictException.Booked, await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// deleteCaseCorrespondence is the Send report dialog's Delete case
     /// correspondence tick: the report send carries it to the
@@ -1323,6 +1352,7 @@ public sealed class AutomationSendIngressTests
         /// does on an ambiguous provider answer, carrying the names it sends.
         /// </summary>
         public Exception? ProviderFault { get; init; }
+        public string? ScheduledConflict { get; init; }
 
         public Task<StaffMailOperation> ExecuteAsync(SendCaseReportRequest request, CancellationToken cancellationToken)
         {
@@ -1330,6 +1360,7 @@ public sealed class AutomationSendIngressTests
             {
                 requests.Add(request);
             }
+            if (ScheduledConflict is { } refusal) throw new ScheduledReportConflictException(refusal);
             if (ProviderFault is { } fault)
             {
                 throw new StaffMailOutcomeUnknownException(

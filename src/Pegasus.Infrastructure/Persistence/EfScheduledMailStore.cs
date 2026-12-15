@@ -57,6 +57,8 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 row.ActorSubjectId == command.Actor.SubjectId && row.MailboxId == command.ApprovedMailboxId
                 && row.OperationKey == command.OperationKey, cancellationToken))
             throw new ArgumentException("The send operation has expired. Reload the message and try again.");
+        if (command.Purpose == StaffMailPurpose.CaseReport)
+            await EfScheduledReportGuard.CheckAsync(db, command, item.CaseId, true, cancellationToken);
 
         db.Add(new ScheduledMailEntity
         {
@@ -72,7 +74,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         db.Set<ScheduledMailEntity>().Where(row => row.ActorSubjectId == command.Actor.SubjectId
             && row.MailboxId == command.ApprovedMailboxId && row.OperationKey == command.OperationKey);
 
-    private static ScheduledMail Read(ScheduledMailEntity row)
+    internal static ScheduledMail Read(ScheduledMailEntity row)
     {
         try
         {

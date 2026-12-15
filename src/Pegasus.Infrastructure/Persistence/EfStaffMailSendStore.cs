@@ -89,6 +89,9 @@ internal sealed class EfStaffMailSendStore(
             return Map(existing);
         }
 
+        if (command.Purpose == StaffMailPurpose.CaseReport)
+            await EfScheduledReportGuard.CheckAsync(db, command, null, false, cancellationToken);
+
         // The marker names the durable operation, not a separate random identity.
         var operationId = Guid.NewGuid();
         var entity = new StaffMailSendOperationEntity
