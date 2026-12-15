@@ -705,6 +705,10 @@ sets it).
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
+  For a scheduled send, Pegasus freezes the eligible correspondence and
+  forwarding originals when staff book it. Messages that arrive or are linked
+  after booking stay where they are; before moving a frozen item, Pegasus
+  checks that it is still eligible. Rescheduling does not change the selection.
 - A staff forward in instructions@ (or the test instance's mailbox) takes its
   original (named by its In-Reply-To, else its last References entry), found
   in the forwarding mailbox by Message-ID wherever filed, if a move may run in

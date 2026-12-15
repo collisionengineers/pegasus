@@ -8357,6 +8357,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<DateTimeOffset?>("BookedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("BookingEvidenceJson")
                         .HasColumnType("nvarchar(max)");
 
@@ -8389,6 +8392,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("TidyEligibilityJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<long>("Version")
                         .HasColumnType("bigint");
