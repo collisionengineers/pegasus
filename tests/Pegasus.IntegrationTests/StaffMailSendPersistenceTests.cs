@@ -104,12 +104,28 @@ public sealed class StaffMailSendPersistenceTests
         Assert.True(Assert.Single(listed, row => row.Id == badRole.Id).Unreadable);
         var dueRows = await store.DueAsync(due, null, CancellationToken.None);
         Assert.Equal(3, dueRows.Count);
+        var afterFirst = await store.DueAsync(due, new(dueRows[0].DueUtc, dueRows[0].Id), CancellationToken.None);
+        Assert.Equal(dueRows.Skip(1).Select(row => row.Id), afterFirst.Select(row => row.Id));
         var unreadable = Assert.Single(dueRows, row => row.Id == bad.Id);
         var worker = new DispatchScheduledMail(store, null!, null!, new ScheduleClock { Now = due });
         await worker.ExecuteItemAsync(unreadable, CancellationToken.None);
         var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == bad.Id);
         Assert.Equal(ScheduledMailState.Review, held.State);
         Assert.Equal(ScheduledMailReasons.Unreadable, held.ReasonCode);
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var persisted = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleAsync(row => row.Id == bad.Id);
+            Assert.Equal(ScheduledMailState.Review, persisted.State);
+            Assert.Equal(ScheduledMailReasons.Unreadable, persisted.ReasonCode);
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Unknown)} WHERE Id = {badRole.Id}");
+        }
+        Assert.DoesNotContain(await store.DueAsync(due, null, CancellationToken.None), row => row.Id == bad.Id);
+        Assert.Equal(ScheduledMailState.Unknown,
+            Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == badRole.Id).State);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE ScheduledMail SET State = {nameof(ScheduledMailState.Dispatching)} WHERE Id = {badRole.Id}");
+        Assert.Equal(ScheduledMailState.Dispatching,
+            Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None), row => row.Id == badRole.Id).State);
         Assert.False(Assert.Single(dueRows, row => row.Id == good.Id).Unreadable);
     }
 
