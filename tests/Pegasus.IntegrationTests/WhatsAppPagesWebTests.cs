@@ -4372,6 +4372,69 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task SendToImageIntakeClaimsTheChosenPicturesOnceAndReportsWhatItLeftUnchanged()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, _, _, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var textId = await SeedTextMessageAsync(factory.Services, "wa-send-text");
+        var pictureId = await SeedMissingStagedBlobAsync(factory.Services, "wa-send-picture");
+        Guid chatId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = await context.Set<RetainedWhatsAppMessageEntity>().Where(m => m.Id == revokedId).Select(m => m.ChatId).SingleAsync();
+        }
+
+        async Task<string> SendAsync(Guid forChat, params Guid[] ids)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync("/WhatsApp?handler=SendToImageIntake", new FormUrlEncodedContent(
+                ids.Select(id => new KeyValuePair<string, string>("messageIds", id.ToString("D")))
+                    .Prepend(new("ChatId", forChat.ToString("D")))
+                    .Prepend(new("__RequestVerificationToken", token))));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            using var page = await client.GetAsync(response.Headers.Location!);
+            return WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync());
+        }
+
+        async Task<int> ClaimsAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            return await context.Set<WhatsAppBurstClaimEntity>().CountAsync();
+        }
+
+        // A post without the antiforgery token is refused and claims nothing.
+        using (var forged = await client.PostAsync("/WhatsApp?handler=SendToImageIntake", new FormUrlEncodedContent(
+            [new("ChatId", chatId.ToString("D")), new("messageIds", pictureId.ToString("D"))])))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        }
+
+        Assert.Equal(0, await ClaimsAsync());
+
+        // A selection naming a message of another chat is refused whole.
+        Assert.Contains(OperatorLabels.ActionNotApplied, await SendAsync(Guid.NewGuid(), pictureId), StringComparison.Ordinal);
+        Assert.Equal(0, await ClaimsAsync());
+
+        var mixed = await SendAsync(chatId, pictureId, textId, revokedId);
+        Assert.Contains(
+            "Sent 1 picture to Image Intake. Left unchanged: 1 not a JPEG or PNG picture, 1 message deleted.",
+            mixed,
+            StringComparison.Ordinal);
+        Assert.Equal(1, await ClaimsAsync());
+
+        // A second click on the same picture files nothing twice.
+        var again = await SendAsync(chatId, pictureId);
+        Assert.Contains("Nothing sent to Image Intake: 1 already in Image Intake.", again, StringComparison.Ordinal);
+        Assert.Equal(1, await ClaimsAsync());
+    }
+
+    [Fact]
     public async Task ConcurrentQueriesAndUnlinkNeverLeaveAnUnrecordedQuery()
     {
         using var baseFactory = new IntakeWebApplicationFactory();

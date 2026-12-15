@@ -213,6 +213,9 @@
       bar.querySelectorAll('[data-wa-bulk-mark]').forEach((btn) => {
         btn.disabled = selectedIds.length === 0;
       });
+      bar.querySelectorAll('[data-wa-bulk-send]').forEach((btn) => {
+        btn.disabled = selectedIds.length === 0;
+      });
       const readyEl = bar.querySelector('[data-wa-ready-count]');
       if (readyEl) {
         const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
@@ -395,6 +398,11 @@
     }
 
     if (t.closest('[data-wa-bulk-mark]')) {
+      fillSelectedInputs(collectSelectedIds());
+      return;
+    }
+
+    if (t.closest('[data-wa-bulk-send]')) {
       fillSelectedInputs(collectSelectedIds());
       return;
     }

@@ -649,6 +649,21 @@
                         <div data-wa-selected-inputs></div>
                         <button type="submit" class="btn btn--small" data-wa-bulk-mark="PrePegasusCase" data-busy-label="@OperatorLabels.Busy.Marking" disabled>@Wa.PrePegasus</button>
                     </form>
+                    <form method="post" asp-page-handler="SendToImageIntake" class="inline-form">
+                        <input type="hidden" name="Scope" value="@Model.Scope" />
+                        <input type="hidden" name="Contact" value="@Model.Contact" />
+                        <input type="hidden" name="Category" value="@Model.Category" />
+                        <input type="hidden" name="Search" value="@Model.Search" />
+                        <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                        <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                        @if (Model.BeforeUtc is { } sendBu)
+                        {
+                            <input type="hidden" name="BeforeUtc" value="@sendBu.ToString("O")" />
+                            <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                        }
+                        <div data-wa-selected-inputs></div>
+                        <button type="submit" class="btn btn--small" data-wa-bulk-send data-busy-label="@OperatorLabels.Busy.Sending" disabled>@Wa.SendToImageIntake</button>
+                    </form>
                     <button type="button" class="btn btn--small" data-wa-clear-selection>@Wa.Clear</button>
                 </div>
             </div>

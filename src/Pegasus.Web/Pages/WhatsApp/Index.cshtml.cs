@@ -30,6 +30,7 @@ public sealed class IndexModel(
     LinkWhatsAppMessagesToCase linkMessages,
     UnlinkWhatsAppMessageFromCase unlinkMessage,
     MarkWhatsAppMessagesNoCase markMessages,
+    SendWhatsAppMessagesToImageIntake sendToImageIntake,
     FileWhatsAppMediaToCase fileMedia,
     IWhatsAppCaseActionLinks caseActionLinks,
     RecordWhatsAppCaseChase recordCaseChase,
@@ -437,6 +438,65 @@ public sealed class IndexModel(
         catch (WhatsAppCaseLinkException ex)
         {
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
+        }
+        catch (ArgumentException)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        return RedirectToCurrent();
+    }
+
+    /// <summary>
+    /// Sends the selected received pictures of the open chat to Image Intake as
+    /// one set. Authority, eligibility and the claim are Core's and the burst
+    /// store's; the Worker files the claim.
+    /// </summary>
+    public async Task<IActionResult> OnPostSendToImageIntakeAsync(
+        Guid[]? messageIds,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (ids.Length == 0 || ids.Length > SendWhatsAppMessagesToImageIntake.MaximumMessages)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        try
+        {
+            var outcomes = await sendToImageIntake.ExecuteAsync(
+                new WhatsAppSendToImageIntake(actor, ChatId!.Value, ids),
+                cancellationToken);
+            var (noticeText, isWarning) = OperatorLabels.WhatsApp.SendToImageIntakeNotice(outcomes);
+            if (isWarning)
+            {
+                WarningMessage = noticeText;
+            }
+            else
+            {
+                StatusMessage = noticeText;
+            }
         }
         catch (ArgumentException)
         {

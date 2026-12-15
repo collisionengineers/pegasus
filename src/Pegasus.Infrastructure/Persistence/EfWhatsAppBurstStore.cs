@@ -10,7 +10,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// they are quiet, and keeps on each message what its image was submitted
 /// under. The submission itself is Core's.
 /// </summary>
-internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppBurstStore
+internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> contextFactory)
+    : IWhatsAppBurstStore, IWhatsAppChosenBurstStore
 {
     /// <summary>How many unsubmitted images one pass reads; the oldest first.</summary>
     private const int CandidateLimit = 600;
@@ -280,6 +281,159 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
     }
 
+    public async Task<IReadOnlyList<WhatsAppSentMessage>> ClaimChosenAsync(
+        Guid chatId,
+        IReadOnlyList<Guid> messageIds,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
+        var wanted = messageIds.ToList();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // The rows are locked as every writer of a message's links and decision
+        // locks them, so a link and a send on one message stand in order.
+        var messages = await WhatsAppMessageEligibility.LockAsync(context, wanted, track: false, cancellationToken);
+        var linked = (await context.Set<WhatsAppMessageCaseLinkEntity>()
+                .AsNoTracking()
+                .Where(link => wanted.Contains(link.MessageId) && link.UnlinkedAtUtc == null)
+                .Select(link => link.MessageId)
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+        var outcomes = new Dictionary<Guid, WhatsAppSentMessage>();
+        var sent = new List<(RetainedWhatsAppMessageEntity Message, WhatsAppChosenMessage Facts)>();
+        foreach (var id in messageIds)
+        {
+            if (!messages.TryGetValue(id, out var message) || message.ChatId != chatId)
+            {
+                outcomes[id] = new(id, WhatsAppSendOutcome.NotFound);
+                continue;
+            }
+
+            var facts = new WhatsAppChosenMessage(
+                message.Id,
+                message.TimestampUtc,
+                message.FromMe,
+                message.IsCollisionEngineersSender,
+                message.RevokedAtUtc is not null,
+                message.MediaBurstKey,
+                message.IntakeReceiptId,
+                linked.Contains(id),
+                message.MimeType,
+                message.MessageType,
+                message.StagedBlobKey,
+                message.FileHash,
+                message.IsMediaLocallyCachedOnHost,
+                message.FileSize);
+            if (WhatsAppChosenImages.Classify(facts) is { } refused)
+            {
+                outcomes[id] = new(id, refused);
+                continue;
+            }
+
+            sent.Add((message, facts));
+        }
+
+        if (sent.Count > 0)
+        {
+            var byId = sent.ToDictionary(item => item.Facts.Id);
+            var sets = WhatsAppChosenImages.Sets(sent.Select(item => item.Facts));
+            try
+            {
+                var set = 0;
+                foreach (var members in sets)
+                {
+                    set++;
+                    var first = members[0];
+                    var claim = new WhatsAppBurstClaimEntity
+                    {
+                        FirstMessageId = first.Id,
+                        ChatId = chatId,
+                        SubmissionToken = WhatsAppBurstIntake.GroupToken(first.Id),
+                        DeclaredCaseId = null,
+                        FirstTimestampUtc = first.TimestampUtc,
+                        State = WhatsAppBurstClaimStates.Pending,
+                        ClaimedAtUtc = nowUtc
+                    };
+                    context.Set<WhatsAppBurstClaimEntity>().Add(claim);
+                    var tokens = new Dictionary<Guid, string>();
+                    for (var ordinal = 0; ordinal < members.Count; ordinal++)
+                    {
+                        var facts = members[ordinal];
+                        var message = byId[facts.Id].Message;
+                        var token = WhatsAppBurstIntake.MemberToken(first.Id, ordinal);
+                        tokens[facts.Id] = token;
+                        context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+                        {
+                            MessageId = facts.Id,
+                            FirstMessageId = first.Id,
+                            Ordinal = ordinal,
+                            MemberToken = token,
+                            TimestampUtc = facts.TimestampUtc,
+                            StagedBlobKey = WhatsAppChosenImages.FileKey(facts)!,
+                            MimeType = facts.MimeType!,
+                            FileName = FileNameOf(message.FileName, facts.MimeType!, facts.TimestampUtc, facts.Id)
+                        });
+                    }
+
+                    await context.SaveChangesAsync(cancellationToken);
+                    foreach (var facts in members.OrderBy(item => item.Id))
+                    {
+                        var token = tokens[facts.Id];
+                        var id = facts.Id;
+                        var updated = await context.Set<RetainedWhatsAppMessageEntity>()
+                            .Where(item => item.Id == id
+                                && item.MediaBurstKey == null
+                                && item.IntakeReceiptId == null
+                                && item.RevokedAtUtc == null)
+                            .ExecuteUpdateAsync(
+                                setters => setters
+                                    .SetProperty(item => item.MediaBurstKey, token)
+                                    .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                                    .SetProperty(item => item.Version, item => item.Version + 1),
+                                cancellationToken);
+                        if (updated != 1)
+                        {
+                            return ChangedUnderneath(messageIds, outcomes, sent);
+                        }
+
+                        outcomes[id] = new(id, WhatsAppSendOutcome.Sent, set);
+                    }
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception)
+                when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 or 1205 })
+            {
+                return ChangedUnderneath(messageIds, outcomes, sent);
+            }
+            catch (SqlException exception) when (exception.Number is 2601 or 2627 or 1205)
+            {
+                return ChangedUnderneath(messageIds, outcomes, sent);
+            }
+        }
+
+        return [.. messageIds.Select(id => outcomes[id])];
+    }
+
+    /// <summary>
+    /// A picture another writer claimed or filed first is already in Image
+    /// Intake; nothing of this attempt was committed.
+    /// </summary>
+    private static List<WhatsAppSentMessage> ChangedUnderneath(
+        IReadOnlyList<Guid> messageIds,
+        Dictionary<Guid, WhatsAppSentMessage> outcomes,
+        List<(RetainedWhatsAppMessageEntity Message, WhatsAppChosenMessage Facts)> sent)
+    {
+        foreach (var item in sent)
+        {
+            outcomes[item.Facts.Id] = new(item.Facts.Id, WhatsAppSendOutcome.AlreadyInImageIntake);
+        }
+
+        return [.. messageIds.Select(id => outcomes[id])];
+    }
+
     public async Task CompleteClaimAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
@@ -530,17 +684,20 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         return bursts;
     }
 
-    private static string FileNameOf(Candidate item)
+    private static string FileNameOf(Candidate item) =>
+        FileNameOf(item.FileName, item.MimeType, item.TimestampUtc, item.MessageId);
+
+    private static string FileNameOf(string? fileName, string mimeType, DateTimeOffset timestampUtc, Guid messageId)
     {
-        if (WhatsAppFileNames.Usable(item.FileName) is { } given)
+        if (WhatsAppFileNames.Usable(fileName) is { } given)
         {
             return given;
         }
 
-        var extension = string.Equals(item.MimeType, "image/png", StringComparison.Ordinal) ? ".png" : ".jpg";
+        var extension = string.Equals(mimeType, "image/png", StringComparison.Ordinal) ? ".png" : ".jpg";
         return string.Create(
             System.Globalization.CultureInfo.InvariantCulture,
-            $"whatsapp-{item.TimestampUtc.UtcDateTime:yyyyMMdd-HHmmss}-{item.MessageId.ToString("N")[..8]}{extension}");
+            $"whatsapp-{timestampUtc.UtcDateTime:yyyyMMdd-HHmmss}-{messageId.ToString("N")[..8]}{extension}");
     }
 
     private sealed record Candidate(

@@ -275,6 +275,8 @@ pegasus_web_runtime_role,G,INSERT,UserExternalCredentials
 pegasus_web_runtime_role,G,INSERT,ValuationPresets
 pegasus_web_runtime_role,G,INSERT,VehicleLookupRequests
 pegasus_web_runtime_role,G,INSERT,WhatsAppBridgeStates
+pegasus_web_runtime_role,G,INSERT,WhatsAppBurstClaimMembers
+pegasus_web_runtime_role,G,INSERT,WhatsAppBurstClaims
 pegasus_web_runtime_role,G,INSERT,WhatsAppChatContactLinks
 pegasus_web_runtime_role,G,INSERT,WhatsAppChats
 pegasus_web_runtime_role,G,INSERT,WhatsAppGroupParticipants
