@@ -924,6 +924,28 @@ public sealed class StaffCorrespondenceWebTests
 
         var form = ChaserForm(dialogue, mailboxId);
         form["To"] = "claims@principal.example";
+        form["sendTiming"] = "later";
+        form["sendAt"] = "2000-01-01T12:00";
+        using (var refused = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form)))
+        {
+            var rendered = WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync());
+            Assert.Contains("Choose a future time.", rendered, StringComparison.Ordinal);
+            Assert.Contains("name=\"sendTiming\" value=\"later\" checked", rendered, StringComparison.Ordinal);
+            var input = Regex.Match(rendered, "<input[^>]*name=\"sendAt\"[^>]*>").Value;
+            Assert.Contains("value=\"2000-01-01T12:00\"", input, StringComparison.Ordinal);
+            Assert.DoesNotContain("required", input, StringComparison.Ordinal);
+        }
+        form["sendTiming"] = "now";
+        using (var refused = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form)))
+        {
+            var rendered = WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync());
+            Assert.Contains("Choose a future time.", rendered, StringComparison.Ordinal);
+            var input = Regex.Match(rendered, "<input[^>]*name=\"sendAt\"[^>]*>").Value;
+            Assert.NotEmpty(input);
+            Assert.DoesNotContain("2000-01-01T12:00", input, StringComparison.Ordinal);
+        }
+        form.Remove("sendTiming");
+        form.Remove("sendAt");
         using var response = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form));
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
@@ -939,6 +961,22 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(header.Workflow.Version, command.ExpectedContextVersion);
         Assert.Equal("claims@principal.example", Assert.Single(command.To).Address);
         Assert.Equal(RejectionBody(factory, header), command.Body.Replace("\r\n", "\n", StringComparison.Ordinal));
+
+        var scheduledId = Guid.NewGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IScheduledMailStore>();
+            await store.BookAsync(new ScheduledMail(scheduledId, caseId, header.Workflow.Version,
+                NowUtc.AddDays(1), 1, ScheduledMailState.Pending, command), CancellationToken.None);
+        }
+        var files = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
+        var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
+        Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
+        var rescheduleInput = Regex.Match(files, $"<input[^>]*aria-labelledby=\"{rescheduleId}\"[^>]*>").Value;
+        Assert.Contains("name=\"sendAt\"", rescheduleInput, StringComparison.Ordinal);
+        Assert.Contains("required", rescheduleInput, StringComparison.Ordinal);
+        Assert.Contains($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);
 
         var status = await IntakeWebDriver.GetHtmlAsync(
             client,

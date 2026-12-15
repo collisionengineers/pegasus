@@ -12,7 +12,7 @@ internal static class MailTiming
         if (choice == "later")
             return true;
         if (choice is not ("" or "now") || time.Length != 0)
-            throw new ArgumentException("Choose a future time (UK time).");
+            throw new ArgumentException("Choose a future time.");
         return false;
     }
 }

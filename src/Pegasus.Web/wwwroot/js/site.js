@@ -4621,14 +4621,17 @@ window.pegasusPreferences = (function () {
 }());
 
 // The composer can be mounted after page load, including in the Inbox dialog.
-document.addEventListener('input', function (event) {
+function updateSendTiming(event) {
     var field = event.target;
     if (!(field instanceof HTMLInputElement)) { return; }
     var timing = field.closest('[data-send-timing]');
     if (!timing) { return; }
     if (field.name === 'sendAt') {
         timing.querySelector('[value="later"]').checked = true;
-    } else if (field.value === 'now') {
+    } else if (field.name === 'sendTiming' && field.value === 'now') {
         timing.querySelector('[name="sendAt"]').value = '';
     }
-});
+}
+document.addEventListener('input', updateSendTiming);
+document.addEventListener('change', updateSendTiming);
+document.documentElement.dataset.sendTimingEnhanced = 'true';
