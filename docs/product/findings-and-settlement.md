@@ -25,8 +25,9 @@ valuations from providers) is in
   itself. Market research typed on the Manual side of its card is a card
   like a guide card: chosen, it goes through the calculation to the
   Engineer's Value.
-- Settlement saves with the Case's single workspace Save, and nothing
-  pre-fills a Case's salvage value.
+- Settlement saves with the Case's single workspace Save. A Principal with
+  a salvage matrix fills a Total loss's salvage value, tagged Matrix; only
+  AX has one to start with.
 
 ## Who records findings
 
@@ -36,8 +37,8 @@ valuations from providers) is in
   The Automation Actor's writes go through the same refusals as staff's
   ([automation](automation.md)).
 - A system fill (the vehicle lookup, an original report's reading, a
-  provider's VIN, a vehicle capture document, the Principal's default fee)
-  lands only on a value nobody recorded on purpose, or one another system
+  provider's VIN, a vehicle capture document, the Principal's default fee,
+  the Principal's salvage matrix) lands only on a value nobody recorded on purpose, or one another system
   fill recorded. A value a person recorded is never replaced.
 - A linked Triage's finding fills Roadworthiness or Assessment once, only
   where the Case holds nothing, and has no other effect on the Case
@@ -389,8 +390,28 @@ are read from the Current repair spec ([estimates](estimates.md)).
 - **Salvage** applies only to a Total loss. Salvage category is A, B, S, N
   or N/A. Salvage value may be set as an amount or as a share of the
   Engineer's Value (with 5, 10, 15, 20 and 25 % steps); the two are one fact
-  and the last touch wins. Nothing pre-fills it: no Principal setting
-  supplies a salvage value.
+  and the last touch wins.
+- **Salvage matrix.** A Principal may have a salvage matrix: for each
+  salvage category (A, B, S, N) a table of pre-accident value (PAV) bands,
+  From £ to To £, each with the percentage of the PAV paid. The PAV is the
+  Engineer's Value. Only AX has one to start with, from the operator's sheet
+  of 15 December 2026 ("% of PAV paid to customer and deducted from
+  settlement by insurer"): Cat A one band at 0 %, Cat B four bands from 0 to
+  3 %, Cat S eight bands from 0 to 16 % and Cat N eight bands from 0 to 20 %.
+  An Administrator edits any Principal's matrix on its contact
+  ([administration](administration.md#a-contacts-page)).
+- On a Total loss whose category's band holds the Engineer's Value, the
+  matrix fills the salvage value with that share of the value, to the penny
+  (a half penny rounds up), and the value carries the source tag Matrix. The
+  figure shows in the box as the Engineer sets the outcome, category and
+  Engineer's Value, and each save of the Case's findings records it. It
+  follows the system-fill rule above: the matrix fills and refills only while
+  nobody has recorded a value or a system fill recorded it. A figure a person
+  types, slides or snaps to is theirs and is never replaced; emptying the box
+  hands it back to the matrix. When no band holds the Case any longer, the
+  matrix takes its own figure away. A Principal with no matrix fills
+  nothing, and a Case saved before its Principal had a matrix fills on its
+  next save.
 - On a Total loss, readiness names a missing salvage category and a missing
   salvage value. On a Contract repair it names a missing agreed contract
   sum. An unroadworthy vehicle with no reason names the reason.

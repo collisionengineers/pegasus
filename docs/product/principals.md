@@ -54,6 +54,7 @@ code. When a change takes effect is stated with each setting.
 | Default fee (£) | this doc |
 | Notes on every Case | this doc |
 | Fee note VAT number | this doc |
+| Salvage matrix | [findings-and-settlement](findings-and-settlement.md#settlement) |
 | Audit workflow | this doc |
 | Accepted e-mail identities (shown read only; released code, not stored) | this doc, [Mail routes](#mail-routes) |
 | Send from, report addressee and sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |

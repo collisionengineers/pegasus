@@ -7452,6 +7452,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasDefaultValue("{\"everyCase\":[{\"kind\":\"ReplyAll\"},{\"kind\":\"Attach\",\"file\":\"FeeNoteSeparate\"}],\"rules\":[]}");
 
+                    b.Property<string>("SalvageMatrixJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("SecondAuditReportNameFirst")
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");

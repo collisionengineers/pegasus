@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.Persistence.Migrations;
@@ -252,6 +253,39 @@ public sealed class PrincipalReportSendingSeedTests
                 EfOrganizationAdministration.ToReportSendingJson(seeded.Rules)));
             Assert.Equal(seeded.Rules, PrincipalReportSendingRules.Normalize(seeded.Rules));
         }
+    }
+
+    /// <summary>
+    /// Only AX starts with a salvage matrix (operator, 15 December 2026), and
+    /// it is the operator's sheet: one Cat A band at 0 %, four Cat B bands to
+    /// 3 %, eight Cat S bands to 16 % and eight Cat N bands to 20 %, each a
+    /// share of the pre-accident value (the Engineer's Value).
+    /// </summary>
+    [Fact]
+    public async Task OnlyAxStartsWithASalvageMatrixAndItIsTheOperatorsSheet()
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        var (principals, _) = await LoadAsync(factory);
+
+        Assert.Equal(
+            "AX",
+            string.Join(',', principals.Where(item => item.Value.Principal.SalvageMatrixJson is not null).Select(item => item.Key)));
+        var matrix = EfOrganizationAdministration.ReadSalvageMatrix(principals["AX"].Principal.SalvageMatrixJson);
+        Assert.NotNull(matrix);
+        Assert.Equal(
+            "A:1,B:4,S:8,N:8",
+            string.Join(',', SalvageMatrix.Categories.Select(category => $"{category}:{matrix.Bands.Count(band => band.Category == category)}")));
+        Assert.Equal(0m, matrix.SalvageValueFor("total_loss", "A", 12000m));
+        Assert.Equal(0m, matrix.SalvageValueFor("total_loss", "B", 2500m));
+        Assert.Equal(60m, matrix.SalvageValueFor("total_loss", "B", 6000m));
+        Assert.Equal(360m, matrix.SalvageValueFor("total_loss", "S", 6000m));
+        Assert.Equal(800m, matrix.SalvageValueFor("total_loss", "S", 10000m));
+        Assert.Equal(1200m, matrix.SalvageValueFor("total_loss", "S", 10000.01m));
+        Assert.Equal(5000m, matrix.SalvageValueFor("total_loss", "N", 25000m));
+        // Stored in exactly the form the Contacts tab writes it.
+        Assert.Equal(
+            principals["AX"].Principal.SalvageMatrixJson,
+            EfOrganizationAdministration.ToSalvageMatrixJson(matrix));
     }
 
     /// <summary>
