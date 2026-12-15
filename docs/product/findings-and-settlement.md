@@ -72,8 +72,9 @@ valuations from providers) is in
   roadworthiness) are composed from these figures, never retyped
   ([reports-and-sending](reports-and-sending.md)).
 - There is no separate Engineer's comments field. The Engineer's Comments
-  block composes the mileage sentence and, when the vehicle is unroadworthy,
-  the unroadworthy sentence, and the Engineer writes any comments as that
+  block composes the mileage sentence, the unroadworthy sentence when the
+  vehicle is unroadworthy and the charges sentence when a storage per day or
+  recovery charge is above zero, and the Engineer writes any comments as that
   block's wording. A report already issued keeps what it printed.
 
 ### Pre-incident condition
@@ -396,9 +397,9 @@ are read from the Current repair spec ([estimates](estimates.md)).
   sum. An unroadworthy vehicle with no reason names the reason.
 - The report prints the outcome, roadworthiness and unroadworthy reason; on
   a Total loss the category and salvage value; on a Contract repair the
-  agreed contract sum. Claimant VAT registered, storage per day and the
-  recovery charge are recorded and not printed
-  ([reports-and-sending](reports-and-sending.md)).
+  agreed contract sum; and a storage per day or recovery charge above zero as
+  a sentence in Engineer's Comments. Claimant VAT registered is recorded and
+  not printed ([reports-and-sending](reports-and-sending.md)).
 - The claimant's VAT position also decides whether commercial VAT applies in
   the calculation.
 

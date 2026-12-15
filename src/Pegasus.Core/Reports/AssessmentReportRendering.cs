@@ -564,7 +564,11 @@ public sealed record AssessmentReportSnapshot(
     bool InitialReport = false,
     bool ReportFaoTheCourt = true,
     bool FeeNoteFaoTheCourt = false,
-    bool TypedAddressee = false)
+    bool TypedAddressee = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    decimal? RecoveryCharge = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    decimal? StoragePerDay = null)
 {
     /// <summary>
     /// The narrative the report prints, in the Engineer's order (v28 P30):
