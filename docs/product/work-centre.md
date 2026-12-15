@@ -217,12 +217,20 @@ changes no figure.
 
 ### The tabs
 
-Four tabs, in order: **New cases** (the default; `?tab=` omitted), **System
-Actions**, **AI Actions** and **Needs attention**, each with its count.
+Five tabs, in order: **New cases** (the default; `?tab=` omitted), **System
+Actions**, **AI Actions**, **Scheduled emails** and **Needs attention**, each with its count.
+
+**Scheduled emails** lists every outstanding booking for all casework staff,
+including old bookings, independently of Mine. Its searchable, paged ledger
+shows Case, Subject, Owner (the person who booked it), Due, Status and Reason.
+Statuses are **Scheduled**, **Review required**, **Send outcome unknown** and
+**Sending**. The Owner is responsible and other casework staff can help. A
+booking stays until sent, cancelled or resolved; there is no Dismiss. If the
+list cannot be read it says **Scheduled emails are unavailable.**
 
 - A tab is omitted when its section is empty: Needs attention when Office
   has no work and no filter is on (on Mine it stays, so Office is one click
-  away); the other three when their window is empty and no sub-filter or
+  away); the other tabs when their section is empty and no sub-filter or
   search is on.
 - A section that could not be read keeps its tab, shows a dash as its count
   and its notice inside.

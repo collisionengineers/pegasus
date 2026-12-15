@@ -113,6 +113,10 @@
             <div class="ribbon-value"><span>@Model.RibbonEngineer</span></div>
         </div>
         <div class="ribbon-chips" aria-label="@OperatorLabels.CaseWorkspace.RibbonState" data-case-ribbon-chips>
+            @if ((Model.Case?.Frame.ScheduledEmailCount ?? Model.SectionFrame?.ScheduledEmailCount) is > 0 and var scheduledCount)
+            {
+                <a class="status status--navy status--plain" asp-page="/Cases/Details" asp-route-id="@workflow.Identity.CaseId" asp-route-section="files" asp-fragment="case-files-correspondence">Scheduled emails (@scheduledCount)</a>
+            }
             <partial name="Shared/_StatusChip" model="@Model.StateChipText" />
             @if (Model.CaseTypeChip is { } caseTypeChip)
             {

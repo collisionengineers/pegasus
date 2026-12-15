@@ -18,16 +18,19 @@ public sealed record ScheduledMail(
     public bool Unreadable { get; init; }
     public bool CanReschedule { get; init; }
     [JsonIgnore]
+    public bool AwaitingSent { get; init; }
+    [JsonIgnore]
     public string? BookingEvidenceJson { get; init; }
     [JsonIgnore]
     public IReadOnlyList<string> HoldReasons { get; init; } = [];
-    internal static TimeSpan Window => TimeSpan.FromMinutes(1);
+    public static TimeSpan Window => TimeSpan.FromMinutes(1);
 }
 
 public interface IScheduledMailStore
 {
     Task BookAsync(ScheduledMail item, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken);
+    Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken);
     Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken);
     Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken);
@@ -38,6 +41,14 @@ public interface IScheduledMailStore
 }
 
 public sealed record ScheduledMailCursor(DateTimeOffset DueUtc, Guid Id);
+
+public sealed record ScheduledMailWorkRow(Guid CaseId, string CaseReference, string Subject, string Owner,
+    DateTimeOffset DueUtc, ScheduledMailState State, IReadOnlyList<string> Reasons);
+public sealed record ScheduledMailWorkPage(IReadOnlyList<ScheduledMailWorkRow> Items, int TotalCount, int FilteredCount, int Page)
+{
+    public const int Size = 25;
+    public int PageCount => Math.Max(1, (FilteredCount + Size - 1) / Size);
+}
 
 public static class ScheduledMailReasons
 {
@@ -109,10 +120,16 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
         RequireStaff(actor);
         var items = await store.ListAsync(caseId, cancellationToken);
         var now = clock.GetUtcNow();
-        return [.. items.Select(item => item.State == ScheduledMailState.Dispatching
+        return [.. items.Select(item => item.State == ScheduledMailState.Dispatching && !item.AwaitingSent
             && now - item.DueUtc >= ScheduledMail.Window
                 ? item with { State = ScheduledMailState.Unknown }
                 : item)];
+    }
+
+    public Task<ScheduledMailWorkPage> ListWorkAsync(ActionActor actor, string? search, int page, CancellationToken cancellationToken)
+    {
+        RequireStaff(actor);
+        return store.ListWorkAsync(string.IsNullOrWhiteSpace(search) ? null : search.Trim(), Math.Max(1, page), cancellationToken);
     }
 
     public Task<bool> ChangeAsync(ActionActor actor, Guid caseId, Guid id, long version,

@@ -588,13 +588,17 @@ public sealed class EfCaseQueryStore(
             return null;
         }
 
-        var summary = MapSearchItem(await SearchRows(context)
-            .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
-        return await WithAuditFactsAsync(
+        var openSchedules = EfScheduledMailStore.OpenRows(context);
+        var summaryRow = await SearchRows(context).Where(item => item.CaseId == caseId)
+            .Select(item => new { Summary = item, ScheduledEmailCount = openSchedules
+                .Count(row => row.CaseId == item.CaseId) }).SingleAsync(cancellationToken);
+        var summary = MapSearchItem(summaryRow.Summary, timeProvider.GetUtcNow());
+        var frame = await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
             cancellationToken);
+        return frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
     }
 
     /// <summary>
@@ -708,13 +712,17 @@ public sealed class EfCaseQueryStore(
         Guid caseId,
         CancellationToken cancellationToken)
     {
-        var summary = MapSearchItem(await SearchRows(context)
-            .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
+        var openSchedules = EfScheduledMailStore.OpenRows(context);
+        var summaryRow = await SearchRows(context).Where(item => item.CaseId == caseId)
+            .Select(item => new { Summary = item, ScheduledEmailCount = openSchedules
+                .Count(row => row.CaseId == item.CaseId) }).SingleAsync(cancellationToken);
+        var summary = MapSearchItem(summaryRow.Summary, timeProvider.GetUtcNow());
         var frame = await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
             cancellationToken);
+        frame = frame with { ScheduledEmailCount = summaryRow.ScheduledEmailCount };
         // The Next action's cancellation row reads the linked mail's current
         // classification on every render, and only while the Case can show one.
         return (

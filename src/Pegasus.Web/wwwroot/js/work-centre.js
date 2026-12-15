@@ -7,7 +7,7 @@
     var SCOPE_KEY = 'pegasus.workCentre.scope';
     var FIVE_MINUTES = 5 * 60 * 1000;
     var FOCUS_GAP = 2 * 60 * 1000;
-    var SECTION_NAMES = ['metrics', 'activity', 'new-cases', 'system-actions', 'ai-actions', 'attention'];
+    var SECTION_NAMES = ['metrics', 'activity', 'new-cases', 'system-actions', 'ai-actions', 'scheduled-emails', 'attention'];
 
     function root() {
         return document.querySelector('[data-work-centre]');
