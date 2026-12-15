@@ -178,7 +178,7 @@ public sealed class StreamedGroupedIntakeTests
             string actor,
             DateTimeOffset receivedAtUtc,
             Guid? parentReceiptId,
-            CancellationToken cancellationToken = default)
+            DateTimeOffset? expectedClaimedAtUtc = null, CancellationToken cancellationToken = default)
         {
             CreationCalls++;
             group ??= new IntakeSubmissionGroup(

@@ -382,8 +382,9 @@ staged file is temporarily unavailable waits without blocking unrelated bursts
 or unlinking already-published receipts; a cached reader is asked for a missing
 claimed file again by its frozen hash, and the matching upload restores the
 same staged key so that the original claim can resume. After an hour from the
-claim, an unsubmitted set releases missing pictures for later selection and files
-the pictures Pegasus holds. Claimed messages and
+claim, a set with no received pictures releases missing pictures for later
+selection and files the pictures Pegasus holds, including when its submission
+group is empty. Once a picture has been received, the set is never shortened. Claimed messages and
 their pending staged files are held back from retention purge until settled. A
 claim skipped after a member's staged or processed receipt was recorded keeps
 that member's token and message until the receipt can be linked; skipped

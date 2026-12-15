@@ -195,7 +195,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(
             count,
             await database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'whatsapp_message' AND EventKind = N'whatsapp_message_sent_to_image_intake' "
+                "SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'whatsapp_message' AND EventKind = N'whatsapp_message_sent_to_vehicle_images' "
                 + $"AND ActorSubjectId = N'{ChosenByStaff}' AND CorrelationId = N'chosen-history'"));
     }
 
@@ -213,7 +213,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         Assert.Equal(
             1,
-            await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_sent_to_image_intake'"));
+            await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_sent_to_vehicle_images'"));
     }
 
     private static async Task ReceiptAsync(LocalDbTestDatabase database, string providerMessageId)

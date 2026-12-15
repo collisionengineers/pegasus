@@ -262,7 +262,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             "ELSE N'" + keys[2] + "' END");
 
         var store = StoreOf(database);
-        await store.AbandonClaimAsSkippedAsync(ids[0], At, CancellationToken.None);
+        await store.AbandonClaimAsSkippedAsync(ids[0], At, await PendingClaimAsync(store, ids[0]), CancellationToken.None);
         Assert.Equal(tokens[0], await database.ScalarAsync<string>(
             "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'processed-member'"));
         Assert.Equal(tokens[1], await database.ScalarAsync<string>(
@@ -607,7 +607,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 1,
                 await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'old-claimed'"));
 
-            await burstStore.AbandonClaimAsSkippedAsync(oldId, At, CancellationToken.None);
+            await burstStore.AbandonClaimAsSkippedAsync(oldId, At, await PendingClaimAsync(burstStore, oldId), CancellationToken.None);
 
             var skippedPurge = await whatsAppStore.PurgeExpiredAsync(At.AddDays(-30), 20, CancellationToken.None);
             Assert.Equal(1, skippedPurge.DeletedMessages);
@@ -699,7 +699,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             At.AddMinutes(15),
             CancellationToken.None);
         Assert.NotNull(claimed);
-        await store.CompleteClaimAsync(claim1, At.AddMinutes(15), CancellationToken.None);
+        await store.CompleteClaimAsync(claim1, At.AddMinutes(15), await PendingClaimAsync(store, claim1), CancellationToken.None);
 
         await using var context = await database.CreateContextAsync();
         var historical = await EfImageSourceResolution.ResolveAsync(context, [histToken, histToken + ":1"], CancellationToken.None);
@@ -982,7 +982,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         await staging.DeleteAsync(key, CancellationToken.None);
         var store = WhatsAppStoreOf(database, staging);
         var paused = new WhatsAppIngestPersistenceTests.PausingPurgeStore(store,
-            () => burstStore.AbandonClaimAsSkippedAsync(messageId, At, CancellationToken.None));
+            async () => await burstStore.AbandonClaimAsSkippedAsync(messageId, At, await PendingClaimAsync(burstStore, messageId), CancellationToken.None));
         var result = await new StageWhatsAppMedia(paused, staging, new FixedTimeProvider(At))
             .ExecuteAsync("reader-2", "lost-claim", "image/jpeg", fileHash, digest, bytes, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.UnknownMessage, result.Outcome);
@@ -1020,7 +1020,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var firstRestore = await currentStage.ExecuteAsync("reader-1", "ending-claim", "image/jpeg",
             originalHash, originalDigest, original, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.Stored, firstRestore.Outcome);
-        await bursts.CompleteClaimAsync(messageId, At, CancellationToken.None);
+        await bursts.CompleteClaimAsync(messageId, At, await PendingClaimAsync(bursts, messageId), CancellationToken.None);
         Assert.Equal(WhatsAppMediaKeys.KeyOf(currentDigest), await database.ScalarAsync<string>(
             "SELECT StagedBlobKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'ending-claim'"));
         var lateReader = await currentStage.ExecuteAsync("reader-4", "ending-claim", "image/jpeg",
@@ -1068,7 +1068,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(WhatsAppMediaOutcome.Stored, published.Outcome);
         await ApplyAsync(database, Image("current-on-completion", At) with { FileHash = originalHash });
         var paused = new WhatsAppIngestPersistenceTests.PausingPurgeStore(store,
-            () => bursts.CompleteClaimAsync(messageId, At, CancellationToken.None));
+            async () => await bursts.CompleteClaimAsync(messageId, At, await PendingClaimAsync(bursts, messageId), CancellationToken.None));
         var result = await new StageWhatsAppMedia(paused, staging, new FixedTimeProvider(At))
             .ExecuteAsync("reader-3", "current-on-completion", "image/jpeg", originalHash, originalDigest, original, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.Stored, result.Outcome);
@@ -1736,7 +1736,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             Assert.DoesNotContain(oldKey, purgeWhilePending.UnreferencedMediaKeys);
 
             // Once the claim completes, oldKey is no longer held by any pending claim.
-            await burstStore.CompleteClaimAsync(restagedId, At.AddMinutes(5), CancellationToken.None);
+            await burstStore.CompleteClaimAsync(restagedId, At.AddMinutes(5), await PendingClaimAsync(burstStore, restagedId), CancellationToken.None);
             await ApplyAtAsync(database, At.AddDays(-60), Image("expired-sharer-2", At.AddDays(-60)));
             await StageAsync(database, staging, "reader-1", "expired-sharer-2", 'E', 41, At.AddDays(-60));
 
@@ -1960,6 +1960,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         return string.Join(',', names);
     }
+
+    private static async Task<WhatsAppBurstClaim> PendingClaimAsync(EfWhatsAppBurstStore store, Guid id) =>
+        Assert.Single(await store.ListPendingClaimsAsync(100, null, CancellationToken.None), claim => claim.FirstMessageId == id);
 
     private static EfWhatsAppBurstStore StoreOf(LocalDbTestDatabase database) =>
         new(Factory(database));

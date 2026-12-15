@@ -364,8 +364,10 @@ filed by the Worker's minute step as one submission per burst, channel
   the original burst rather than allocating a message twice; a pending claim
   whose staged file is temporarily missing waits without blocking other bursts
   or overwriting tokens of already-published receipts. After an hour from the
-  claim, an unsubmitted set releases missing pictures and files the held pictures;
-  claimed messages and pending staged files are held back from retention purge. Once the receipt
+  claim, a set with no received pictures releases missing pictures and files the
+  held pictures, including when its submission group is empty. A set with a
+  received picture is never shortened. Claimed messages and pending staged
+  files are held back from retention purge. Once the receipt
   exists, the message keeps it (`IntakeReceiptId`) so it is not filed twice and
   is not purged while the item exists.
 

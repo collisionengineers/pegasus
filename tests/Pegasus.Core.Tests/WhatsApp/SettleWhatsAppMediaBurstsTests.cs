@@ -485,13 +485,13 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.FromResult<WhatsAppBurstClaim?>(claim);
         }
 
-        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task CompleteClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Completed.Add(firstMessageId);
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             if (!CommittedClaims.Contains(firstMessageId))
             {
@@ -542,7 +542,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
             return Task.FromResult(new WhatsAppBurstClaimRelease(true, remaining));
         }
 
-        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, WhatsAppBurstClaim expectedClaim, CancellationToken cancellationToken)
         {
             Abandoned.Add(firstMessageId);
             var claim = PendingClaims.FirstOrDefault(item => item.FirstMessageId == firstMessageId);

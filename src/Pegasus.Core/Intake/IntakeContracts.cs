@@ -446,7 +446,11 @@ public sealed record StreamedIntakeSource(
     DateTimeOffset ReceivedAtUtc, string Actor, IntakeSourceIdentity SourceIdentity,
     Guid? DeclaredCaseId = null,
     DocumentSemanticRole? DeclaredDocumentType = null,
-    string? ContentSha256 = null);
+    string? ContentSha256 = null)
+{
+    public Guid? ExpectedSubmissionGroupId { get; init; }
+    public string? ExpectedSubmissionToken { get; init; }
+}
 
 /// <summary>One uploaded source whose immutable bytes can be reopened without materialising them in Web memory.</summary>
 

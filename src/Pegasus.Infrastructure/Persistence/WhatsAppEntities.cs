@@ -328,7 +328,6 @@ internal static class WhatsAppModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
-            entity.Property(item => item.StaffChosen).HasDefaultValue(false);
             entity.Property(item => item.EvidenceKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.EvidenceSummary).HasMaxLength(500);
             entity.Property(item => item.RelationshipNote).HasMaxLength(300);
@@ -492,6 +491,7 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.FirstMessageId).ValueGeneratedNever();
             entity.Property(item => item.SubmissionToken).HasMaxLength(200).UseCollation(BinaryCollation).IsRequired();
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.StaffChosen).HasDefaultValue(false);
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
             entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");
