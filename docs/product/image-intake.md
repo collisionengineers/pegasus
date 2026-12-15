@@ -299,12 +299,16 @@ filed by the Worker's minute step as one submission per burst, channel
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
+- The 75-second gap and album determine which pictures travel together.
+  Neither gives a picture the Case link of a neighbouring message.
 - At settlement and afterwards, staff and Automation links count. A system link
-  counts when the message itself points to the Case, for example by a
-  quoted reply or a registration. A merge's own links and links made
-  solely because a neighbour or album member is linked cannot send a
-  record to the Case. Staff can confirm a nearby chat or album link
-  by linking that message to the same Case.
+  counts when the message itself points to the Case by a quoted reply,
+  a Case or claim reference or its own typed registration. A merge's own
+  links cannot send a record to the Case. Neighbour links made before
+  this release stand until staff end or confirm them. A link based solely
+  on a neighbour or album member cannot send the record to the Case until
+  confirmed. Staff confirm an old neighbour or album link or a merge's
+  nearby chat link by linking that message to the same Case.
 - Each minute the Worker checks up to five qualifying submissions, oldest
   first, separately from ordinary pairing. It checks the original set of
   messages again before linking the receipts.

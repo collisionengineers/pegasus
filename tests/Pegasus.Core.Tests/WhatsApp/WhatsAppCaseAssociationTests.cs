@@ -30,7 +30,7 @@ public sealed class WhatsAppCaseAssociationTests
     {
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence()));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(registration: [CaseA, CaseB])));
-        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(sibling: [CaseA], registration: [CaseB])));
+        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(quoted: [CaseA], registration: [CaseB])));
     }
 
     [Fact]
@@ -43,8 +43,8 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Equal(CaseB, target.CaseId);
         Assert.Equal("quoted_reply,case_or_claim_reference,vehicle_registration", target.Reason);
         Assert.Equal(
-            "quoted_reply,burst_or_album_sibling",
-            WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(quoted: [CaseA], sibling: [CaseA]))!.Reason);
+            "quoted_reply,vehicle_registration",
+            WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(quoted: [CaseA], registration: [CaseA]))!.Reason);
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(shared with { ImageCorrespondenceCaseIds = [CaseA, CaseB] }));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA, CaseB])));
         Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [])));
-        Assert.Equal(3, WhatsAppCaseAssociationPolicy.PolicyVersion);
+        Assert.Equal(4, WhatsAppCaseAssociationPolicy.PolicyVersion);
     }
 
     [Fact]
@@ -212,11 +212,10 @@ public sealed class WhatsAppCaseAssociationTests
     private static WhatsAppAssociationEvidence Evidence(
         Guid? messageId = null,
         Guid[]? quoted = null,
-        Guid[]? sibling = null,
         Guid[]? reference = null,
         Guid[]? registration = null,
         Guid[]? imageOnCase = null) =>
-        new(messageId ?? MessageId, quoted ?? None, sibling ?? None, reference ?? None, registration ?? None, imageOnCase ?? None);
+        new(messageId ?? MessageId, quoted ?? None, reference ?? None, registration ?? None, imageOnCase ?? None);
 
     private static WhatsAppManualCaseLink Request(
         ActionActor actor, IReadOnlyList<Guid> messages, string key, string? reason = null) =>
