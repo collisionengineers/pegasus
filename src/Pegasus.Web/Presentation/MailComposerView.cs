@@ -182,6 +182,7 @@ public sealed class MailComposerView
     /// <summary>Send is drawn; false while something the send needs is missing.</summary>
     public bool OffersSend { get; init; } = true;
     public bool OffersScheduling { get; init; }
+    public bool ImmediateOnly { get; init; }
 
     /// <summary>Further attributes on Cancel (the e-mail dialogue's Cancel goes back to the message).</summary>
     public IReadOnlyDictionary<string, string?> CancelAttributes { get; init; } = None;

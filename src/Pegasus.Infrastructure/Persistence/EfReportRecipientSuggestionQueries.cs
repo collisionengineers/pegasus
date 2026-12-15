@@ -26,6 +26,12 @@ public sealed class EfReportRecipientSuggestionQueries(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await GetAsync(context, caseId, work, cancellationToken);
+    }
+
+    internal static async Task<ReportDispatchFacts?> GetAsync(PegasusDbContext context,
+        Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
+    {
         var row = await (from @case in context.Cases.AsNoTracking()
                          join principal in context.Principals.AsNoTracking() on @case.PrincipalId equals principal.Id
                          join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking() on @case.OriginIntakeReceiptId equals receipt.Id into receipts

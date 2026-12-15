@@ -5,6 +5,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Lifecycle;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -20,6 +21,8 @@ internal sealed class ScheduledMailEntity
     public long Version { get; set; }
     public ScheduledMailState State { get; set; }
     public string? ReasonCode { get; set; }
+    public string? BookingEvidenceJson { get; set; }
+    public string? HoldReasonsJson { get; set; }
 }
 
 internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory) : IScheduledMailStore
@@ -60,11 +63,13 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         if (command.Purpose == StaffMailPurpose.CaseReport)
             await EfScheduledReportGuard.CheckAsync(db, command, item.CaseId, true, cancellationToken);
 
+        var evidence = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
         db.Add(new ScheduledMailEntity
         {
             Id = item.Id, CaseId = item.CaseId, DueUtc = item.DueUtc, Version = item.Version,
             State = item.State, ActorSubjectId = command.Actor.SubjectId, MailboxId = command.ApprovedMailboxId,
-            OperationKey = command.OperationKey, Payload = payload
+            OperationKey = command.OperationKey, Payload = payload,
+            BookingEvidenceJson = JsonSerializer.Serialize(evidence)
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -85,7 +90,9 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 || item.CaseId != row.CaseId || item.Mail.Actor.SubjectId != row.ActorSubjectId
                 || item.Mail.ApprovedMailboxId != row.MailboxId || item.Mail.OperationKey != row.OperationKey)
                 throw new JsonException("Incomplete scheduled email.");
-            return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version, ReasonCode = row.ReasonCode };
+            return item with { Id = row.Id, State = row.State, DueUtc = row.DueUtc, Version = row.Version,
+                ReasonCode = row.ReasonCode, BookingEvidenceJson = row.BookingEvidenceJson,
+                HoldReasons = row.HoldReasonsJson is null ? [] : JsonSerializer.Deserialize<string[]>(row.HoldReasonsJson) ?? [] };
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
@@ -129,50 +136,105 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         ScheduledMail item, CancellationToken cancellationToken)
     {
         if (item.Unreadable || row.State is not (ScheduledMailState.Pending or ScheduledMailState.Review)
-            || !await db.CaseWorkflows.AnyAsync(work => work.CaseId == row.CaseId && work.Version == item.CaseVersion, cancellationToken)
             || await db.Set<StaffMailSendOperationEntity>().AnyAsync(operation => operation.ActorSubjectId == row.ActorSubjectId
                 && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey, cancellationToken))
             return false;
-        if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty) return false;
-        if (!await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
-            .AnyAsync(user => db.UserRoles.Where(role => role.UserId == user.Id)
-                .Join(db.Roles, role => role.RoleId, role => role.Id, (_, role) => role.NormalizedName)
-                .Any(roleName => AuthorizedRoleNames.Contains(roleName!)), cancellationToken)) return false;
+        return (await EvaluateHoldsAsync(db, row, item, cancellationToken)).Count == 0;
+    }
+
+    private static async Task<IReadOnlyList<string>> EvaluateHoldsAsync(PegasusDbContext db, ScheduledMailEntity row,
+        ScheduledMail item, CancellationToken cancellationToken)
+    {
+        var reasons = new List<string>();
+        var workflow = await db.CaseWorkflows.AsNoTracking().SingleOrDefaultAsync(work => work.CaseId == row.CaseId, cancellationToken);
+        if (workflow is null || !Enum.TryParse<CaseLifecycleState>(workflow.State, out var lifecycle))
+            reasons.Add(ScheduledMailReasons.Changed);
+        else
+        {
+            var closed = CaseLifecycleRules.IsTerminal(lifecycle) || workflow.ArchivedAtUtc is not null;
+            var held = lifecycle == CaseLifecycleState.Held || workflow.HeldAtUtc is not null;
+            if (closed) reasons.Add(ScheduledMailReasons.Closed);
+            if (held) reasons.Add(ScheduledMailReasons.Held);
+            if (!closed && !held && workflow.Version != item.CaseVersion) reasons.Add(ScheduledMailReasons.Changed);
+        }
+        if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty ||
+            !await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
+                .AnyAsync(user => db.UserRoles.Where(role => role.UserId == user.Id)
+                    .Join(db.Roles, role => role.RoleId, role => role.Id, (_, role) => role.NormalizedName)
+                    .Any(roleName => AuthorizedRoleNames.Contains(roleName!)), cancellationToken))
+            reasons.Add(ScheduledMailReasons.Staff);
         if (!await db.ApprovedMailboxes.AnyAsync(mailbox => mailbox.Id == row.MailboxId && mailbox.AllowOutgoing
             && mailbox.ActivatedAtUtc != null && mailbox.MailboxIdentity != null && mailbox.SentFolderIdentity != null
-            && mailbox.MailboxGeneration == item.Mail.ExpectedMailboxGeneration, cancellationToken)) return false;
-        if (item.Report is { } report && !await ReportCurrentAsync(db, row.CaseId, report, cancellationToken)) return false;
-        if (item.Second is { } second && !await ReportCurrentAsync(db, row.CaseId, second, cancellationToken)) return false;
+            && mailbox.MailboxGeneration == item.Mail.ExpectedMailboxGeneration, cancellationToken))
+            reasons.Add(ScheduledMailReasons.Mailbox);
+        if ((item.Report is { } report && !await ReportCurrentAsync(db, row.CaseId, report, cancellationToken)) ||
+            (item.Second is { } second && !await ReportCurrentAsync(db, row.CaseId, second, cancellationToken)))
+            reasons.Add(ScheduledMailReasons.Report);
         if (item.Mail.OriginalMessage is { } original && !await db.Set<RetainedMailboxMessageEntity>().AnyAsync(message =>
             message.Id == original.RetainedMessageId && message.MailboxId == original.ApprovedMailboxId
             && message.ImmutableMessageId == original.ImmutableMessageId
             && message.InternetMessageIdentity == original.InternetMessageId
-            && message.ConversationIdentity == original.ConversationId, cancellationToken)) return false;
+            && message.ConversationIdentity == original.ConversationId, cancellationToken))
+            reasons.Add(ScheduledMailReasons.Original);
         foreach (var attachment in item.Mail.Attachments)
         {
-            if (attachment.IntakeAssetId is { } assetId)
-            {
-                if (!await db.IntakeAssets.AnyAsync(asset => asset.Id == assetId
+            var available = attachment.IntakeAssetId is { } assetId
+                ? await db.IntakeAssets.AnyAsync(asset => asset.Id == assetId
                     && asset.IntakeReceiptId == attachment.IntakeReceiptId && asset.CustodyStatus == "confirmed"
                     && asset.BoxFileId != null && asset.BoxVersionId != null && asset.BoxParentFolderId != null
-                    && asset.ContentHash == attachment.Sha256 && asset.ContentLength == attachment.ContentLength, cancellationToken)) return false;
-            }
-            else if (!await (from version in db.Set<DocumentVersionEntity>()
-                join document in db.Set<CaseDocumentEntity>() on version.DocumentId equals document.Id
-                where version.Id == attachment.VersionId && document.Id == attachment.DocumentId
-                    && document.CaseId == row.CaseId && version.CustodyStatus == DocumentCustodyStatus.Confirmed
-                    && !version.IsLogicallyRemoved && version.Sha256 == attachment.Sha256
-                    && version.ContentLength == attachment.ContentLength
-                select version.Id).AnyAsync(cancellationToken)) return false;
+                    && asset.ContentHash == attachment.Sha256 && asset.ContentLength == attachment.ContentLength, cancellationToken)
+                : await (from version in db.Set<DocumentVersionEntity>()
+                    join document in db.Set<CaseDocumentEntity>() on version.DocumentId equals document.Id
+                    where version.Id == attachment.VersionId && document.Id == attachment.DocumentId
+                        && document.CaseId == row.CaseId && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                        && !version.IsLogicallyRemoved && version.Sha256 == attachment.Sha256
+                        && version.ContentLength == attachment.ContentLength
+                    select version.Id).AnyAsync(cancellationToken);
+            if (!available) { reasons.Add(ScheduledMailReasons.Attachments); break; }
         }
-        return true;
+        try
+        {
+            var booked = row.BookingEvidenceJson is null ? null : JsonSerializer.Deserialize<ScheduledBookingEvidence>(row.BookingEvidenceJson);
+            if (booked is null || booked.Rules is null || booked.Recipients is null)
+            {
+                if (!reasons.Contains(ScheduledMailReasons.Closed) && !reasons.Contains(ScheduledMailReasons.Held)
+                    && !reasons.Contains(ScheduledMailReasons.Changed)) reasons.Add(ScheduledMailReasons.Changed);
+            }
+            else
+            {
+                var current = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
+                if (!string.Equals(booked.Rules, current.Rules, StringComparison.Ordinal)) reasons.Add(ScheduledMailReasons.Rules);
+                if (booked.Recipients.Any(recipient => !current.Recipients.Contains(recipient))) reasons.Add(ScheduledMailReasons.Recipients);
+            }
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or InvalidDataException or NotSupportedException)
+        {
+            if (!reasons.Contains(ScheduledMailReasons.Closed) && !reasons.Contains(ScheduledMailReasons.Held)
+                && !reasons.Contains(ScheduledMailReasons.Changed)) reasons.Add(ScheduledMailReasons.Changed);
+        }
+        return reasons;
+    }
+
+    public async Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleOrDefaultAsync(value => value.Id == item.Id, cancellationToken);
+        return row is null ? [ScheduledMailReasons.Changed] : await EvaluateHoldsAsync(db, row, item, cancellationToken);
     }
 
     private static Task<bool> ReportCurrentAsync(PegasusDbContext db, Guid caseId,
-        ReportSendReadinessRequest report, CancellationToken cancellationToken) =>
-        db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
+        ReportSendReadinessRequest report, CancellationToken cancellationToken)
+    {
+        var versions = report.Artifacts.Where(artifact => artifact.VersionId.HasValue)
+            .Select(artifact => artifact.VersionId!.Value).ToArray();
+        return db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
             && generation.CaseId == caseId && generation.Version == report.ExpectedGenerationVersion
-            && generation.State == nameof(CaseReportGenerationState.Confirmed), cancellationToken);
+            && generation.State == nameof(CaseReportGenerationState.Confirmed) && generation.SupersededById == null
+            && db.Set<GeneratedCaseArtifactEntity>().Any(artifact => artifact.GenerationId == generation.Id
+                && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+                && artifact.State == nameof(CaseReportArtifactStatus.Confirmed) && artifact.VersionId != null
+                && versions.Contains(artifact.VersionId.Value)), cancellationToken);
+    }
 
     public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
         CancellationToken cancellationToken)
@@ -199,6 +261,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
                 .SetProperty(row => row.DueUtc, row => dueUtc ?? row.DueUtc)
                 .SetProperty(row => row.ReasonCode, (string?)null)
+                .SetProperty(row => row.HoldReasonsJson, (string?)null)
                 .SetProperty(row => row.Version, version + 1), cancellationToken) == 1;
         await transaction.CommitAsync(cancellationToken);
         return changed;
@@ -225,15 +288,10 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 .SetProperty(row => row.Version, item.Version + 1), cancellationToken) == 1;
     }
 
-    public async Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken)
+    public async Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode,
+        IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
     {
-        await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        return await db.CaseWorkflows.AnyAsync(row => row.CaseId == caseId && row.Version == caseVersion, cancellationToken);
-    }
-
-    public async Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
-    {
-        await SettleAsync(id, claimedVersion, state, reasonCode, cancellationToken);
+        await SettleAsync(id, claimedVersion, state, reasonCode, holdReasons, cancellationToken);
     }
 
     public async Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken)
@@ -255,7 +313,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             foreach (var item in expired)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                try { await SettleAsync(item.Id, item.Version, ScheduledMailState.Unknown, null, cancellationToken); }
+                try { await SettleAsync(item.Id, item.Version, ScheduledMailState.Unknown, null, [], cancellationToken); }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception) { /* Leave this claim for a later recovery pass. */ }
             }
@@ -265,14 +323,14 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
     }
 
     private async Task SettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
-        string? reasonCode, CancellationToken cancellationToken)
+        string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
     {
         for (var attempt = 0; attempt < 3; attempt++)
-            if (await TrySettleAsync(id, claimedVersion, requested, reasonCode, cancellationToken)) return;
+            if (await TrySettleAsync(id, claimedVersion, requested, reasonCode, holdReasons, cancellationToken)) return;
     }
 
     private async Task<bool> TrySettleAsync(Guid id, long claimedVersion, ScheduledMailState requested,
-        string? reasonCode, CancellationToken cancellationToken)
+        string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
     {
         await using var probe = await factory.CreateDbContextAsync(cancellationToken);
         var identity = await probe.Set<ScheduledMailEntity>().AsNoTracking()
@@ -311,7 +369,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             if (operation is null)
             {
                 state = ScheduledMailState.Review;
-                reason ??= ScheduledMailReasons.NotSent;
+                if (holdReasons.Count == 0) reason ??= ScheduledMailReasons.NotSent;
             }
             else if (operation.State is StaffMailState.Submitted or StaffMailState.Sent)
             {
@@ -337,7 +395,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                  ScheduledMailRecovery.ProvedPreSend(operation.AttemptStage, operation.DraftImmutableId, operation.SubmittedAtUtc)))
             {
                 state = ScheduledMailState.Review;
-                reason ??= operation.LastError?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
+                if (holdReasons.Count == 0) reason ??= operation.LastError?.StartsWith("graph_rejected_", StringComparison.Ordinal) == true
                     ? ScheduledMailReasons.Refused : ScheduledMailReasons.NotSent;
             }
             else
@@ -345,9 +403,12 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 state = ScheduledMailState.Unknown;
                 reason = null;
             }
-            if (schedule.State == state && schedule.ReasonCode == reason) return true;
+            var reasonsJson = state == ScheduledMailState.Review && holdReasons.Count > 0
+                ? JsonSerializer.Serialize(holdReasons) : null;
+            if (schedule.State == state && schedule.ReasonCode == reason && schedule.HoldReasonsJson == reasonsJson) return true;
             schedule.State = state;
             schedule.ReasonCode = reason;
+            schedule.HoldReasonsJson = reasonsJson;
             schedule.Version = checked(schedule.Version + 1);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

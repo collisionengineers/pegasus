@@ -359,6 +359,31 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     [Fact]
+    public async Task ScheduledReportRechecksMatchedInstructionAddressButKeepsTypedAddressLiteral()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        var store = new EfScheduledMailStore(harness.Factory);
+        var command = report.Mail with { To = [new(RouteSender, null)], Cc = [new("typed@example.invalid", null)] };
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, command, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        var ordinary = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Pending, command with { Purpose = StaffMailPurpose.GeneralCorrespondence,
+                ContextId = harness.CaseId, To = [new("typed@example.invalid", null)], Cc = [],
+                OperationKey = "literal-address", SecondReport = null });
+        await store.BookAsync(ordinary, CancellationToken.None);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            var receiptId = await db.Cases.Where(row => row.Id == harness.CaseId).Select(row => row.OriginIntakeReceiptId).SingleAsync();
+            await db.IntakeMailRouteDecisions.Where(row => row.IntakeReceiptId == receiptId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.EffectiveSenderAddress, "changed@example.invalid"));
+        }
+        Assert.Contains(ScheduledMailReasons.Recipients, await store.HoldReasonsAsync(item, CancellationToken.None));
+        Assert.DoesNotContain(ScheduledMailReasons.Recipients, await store.HoldReasonsAsync(ordinary, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task SendRefusesAPendingSupersededOrStaleVersionGeneration()
     {
         await using var harness = await Harness.CreateAsync();

@@ -521,9 +521,18 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
         var url = $"/Inbox/{instruction.MessageId:D}?handler=Dialog&compose=reply&template=CaseRejection&returnCase={caseId:D}";
         var html = await IntakeWebDriver.GetHtmlAsync(client, url);
+        Assert.Contains("name=\"sendTiming\" value=\"now\" checked", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"sendAt\"", html, StringComparison.Ordinal);
         var form = RetainedReplyForm(html, InputValue(html, "CorrespondenceOperationKey"), "Rejection reply.");
         form["template"] = InputValue(html, "template");
         if (ticked) form["DeleteCaseCorrespondence"] = "true";
+        form["sendTiming"] = "later";
+        form["sendAt"] = "2099-01-01T12:00";
+        using (var refused = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form)))
+            Assert.Contains("The Case is closed.", WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+        Assert.Empty(send.Commands);
+        form.Remove("sendTiming");
+        form.Remove("sendAt");
         using var response = await client.PostAsync($"/Inbox/{instruction.MessageId:D}?handler=Reply", new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var command = Assert.Single(send.Commands);
@@ -920,6 +929,8 @@ public sealed class StaffCorrespondenceWebTests
             RejectionBody(factory, header),
             TextAreaValue(dialogue, "Body").Replace("\r\n", "\n", StringComparison.Ordinal));
         Assert.Contains($"<option value=\"{mailboxId:D}\"", dialogue, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("name=\"sendTiming\" value=\"now\" checked", dialogue, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"sendAt\"", dialogue, StringComparison.Ordinal);
         Assert.Equal(0, send.SendCalls);
 
         var form = ChaserForm(dialogue, mailboxId);
@@ -929,20 +940,15 @@ public sealed class StaffCorrespondenceWebTests
         using (var refused = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form)))
         {
             var rendered = WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync());
-            Assert.Contains("Choose a future time.", rendered, StringComparison.Ordinal);
-            Assert.Contains("name=\"sendTiming\" value=\"later\" checked", rendered, StringComparison.Ordinal);
-            var input = Regex.Match(rendered, "<input[^>]*name=\"sendAt\"[^>]*>").Value;
-            Assert.Contains("value=\"2000-01-01T12:00\"", input, StringComparison.Ordinal);
-            Assert.DoesNotContain("required", input, StringComparison.Ordinal);
+            Assert.Contains("The Case is closed.", rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("name=\"sendAt\"", rendered, StringComparison.Ordinal);
         }
         form["sendTiming"] = "now";
         using (var refused = await client.PostAsync(FormAction(dialogue, "Send"), new FormUrlEncodedContent(form)))
         {
             var rendered = WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync());
             Assert.Contains("Choose a future time.", rendered, StringComparison.Ordinal);
-            var input = Regex.Match(rendered, "<input[^>]*name=\"sendAt\"[^>]*>").Value;
-            Assert.NotEmpty(input);
-            Assert.DoesNotContain("2000-01-01T12:00", input, StringComparison.Ordinal);
+            Assert.DoesNotContain("name=\"sendAt\"", rendered, StringComparison.Ordinal);
         }
         form.Remove("sendTiming");
         form.Remove("sendAt");
@@ -973,10 +979,8 @@ public sealed class StaffCorrespondenceWebTests
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
         Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
         Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
-        var rescheduleInput = Regex.Match(files, $"<input[^>]*aria-labelledby=\"{rescheduleId}\"[^>]*>").Value;
-        Assert.Contains("name=\"sendAt\"", rescheduleInput, StringComparison.Ordinal);
-        Assert.Contains("required", rescheduleInput, StringComparison.Ordinal);
-        Assert.Contains($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);
+        Assert.Contains("Cancel and compose again.", files, StringComparison.Ordinal);
+        Assert.DoesNotContain($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {

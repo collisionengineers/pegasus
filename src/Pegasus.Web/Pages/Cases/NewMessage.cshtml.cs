@@ -209,12 +209,9 @@ public sealed class NewMessageModel(
                 Body!.Trim(),
                 selection.Attachments,
                 OperationKey);
-            if (MailTiming.Requested(Request, out var time))
+            if (MailTiming.Requested(Request, out _))
             {
-                await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
-                    .BookAsync(command, time, cancellationToken);
-                TempData["CaseStatus"] = "Email scheduled.";
-                return RedirectToPage("/Cases/Details", null, new { id = Id, section = "files" }, "case-files-correspondence");
+                throw new ArgumentException("The Case is closed.");
             }
             Operation = await staffMailSend.SendAsync(command, cancellationToken);
         }

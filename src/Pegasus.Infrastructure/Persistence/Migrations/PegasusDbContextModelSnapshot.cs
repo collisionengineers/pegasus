@@ -8290,11 +8290,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("BookingEvidenceJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid>("CaseId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTimeOffset>("DueUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("HoldReasonsJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<Guid>("MailboxId")
                         .HasColumnType("uniqueidentifier");

@@ -1991,6 +1991,8 @@ public sealed class MessageModel(
                 TidiesCaseCorrespondence: DeleteCaseCorrespondence && (OffersMarkQueryDone || IsRejectionInstructionReply));
             if (MailTiming.Requested(Request, out var time))
             {
+                if (IsRejectionInstructionReply)
+                    throw new ArgumentException("The Case is closed.");
                 await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
                     .BookAsync(command, time, cancellationToken);
                 TempData["CaseStatus"] = "Email scheduled.";
