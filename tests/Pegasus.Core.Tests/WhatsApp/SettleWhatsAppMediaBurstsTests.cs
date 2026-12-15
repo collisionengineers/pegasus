@@ -399,6 +399,49 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.Null(WhatsAppFileNames.Usable(null));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ABurstTheSenderTypedARegistrationForFilesToAnotherVehiclesCaseOnlyWhenStaffLinkedIt(
+        bool staffLinked, bool declared)
+    {
+        var first = Image(1, At);
+        var burst = Burst(first.MessageId, [first], CaseA) with
+        {
+            TypedRegistration = "EF34GHI",
+            StaffLinkedCaseIds = new Dictionary<Guid, IReadOnlyList<Guid>>
+            {
+                [first.MessageId] = staffLinked ? [CaseA] : []
+            },
+            CaseRegistrations = new Dictionary<Guid, string?> { [CaseA] = "AB12CDE" }
+        };
+        var store = new FakeStore(burst);
+        var group = new FakeGroupSubmission();
+
+        await new SettleWhatsAppMediaBursts(store, new FakeStaging(Bytes), group, new FixedTime(At.AddMinutes(5)))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        var claim = Assert.Single(store.Claimed);
+        Assert.Equal(declared ? CaseA : (Guid?)null, claim.DeclaredCaseId);
+        Assert.Equal(declared ? null : "EF34GHI", claim.TypedRegistration);
+        Assert.Equal(claim.DeclaredCaseId, Assert.Single(group.Requests).DeclaredCaseId);
+    }
+
+    [Fact]
+    public async Task ABurstTheSenderTypedARegistrationForCarriesItOnItsClaim()
+    {
+        var first = Image(1, At);
+        var burst = Burst(first.MessageId, [first]) with { TypedRegistration = "AB12CDE" };
+        var store = new FakeStore(burst);
+
+        await new SettleWhatsAppMediaBursts(store, new FakeStaging(Bytes), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)))
+            .ExecuteAsync(5, CancellationToken.None);
+
+        var claim = Assert.Single(store.Claimed);
+        Assert.Equal("AB12CDE", claim.TypedRegistration);
+        Assert.Null(claim.DeclaredCaseId);
+    }
+
     private static WhatsAppBurst Burst(Guid first, WhatsAppBurstImage[] images, Guid? linkedCase = null) =>
         new(
             first,
@@ -427,6 +470,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
         public HashSet<Guid> CommittedClaims { get; } = [];
         public bool RejectClaims { get; init; }
         public List<WhatsAppBurstMember> Marked { get; } = [];
+        public List<WhatsAppBurstClaim> Claimed { get; } = [];
         public List<Guid> Completed { get; } = [];
         public List<Guid> Abandoned { get; } = [];
         public DateTimeOffset? MarkedAt { get; private set; }
@@ -476,6 +520,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
                 return Task.FromResult<WhatsAppBurstClaim?>(null);
             }
 
+            Claimed.Add(claim);
             foreach (var member in claim.Members)
             {
                 Marked.Add(new(member.MessageId, member.MemberToken));
