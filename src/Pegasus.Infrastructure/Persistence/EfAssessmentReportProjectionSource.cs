@@ -81,6 +81,8 @@ internal sealed class EfAssessmentReportProjectionSource(
                 PrincipalReportImages = item.Case.Principal.ReportImages,
                 // The VAT number its fee notes print; null is the standard number.
                 PrincipalFeeNoteVatNumber = item.Case.Principal.FeeNoteVatNumber,
+                // Whether its fee notes print the Payment Details grid.
+                PrincipalFeeNoteBankDetails = item.Case.Principal.FeeNoteBankDetails,
                 // Whether Generate report also makes the Principal's own
                 // invoice, and the two values it prints.
                 PrincipalInvoiceCode = item.Case.Principal.PrincipalInvoice,
@@ -278,7 +280,8 @@ internal sealed class EfAssessmentReportProjectionSource(
             InitialReport: initialReport,
             ReportFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
-            TypedAddressee: addressee.Mode == PrincipalReportAddresseeMode.TypedLines);
+            TypedAddressee: addressee.Mode == PrincipalReportAddresseeMode.TypedLines,
+            FeeNoteBankDetails: workflow.PrincipalFeeNoteBankDetails);
 
         var readiness = new CaseReportReadinessInput(
             workspace.Assessment,

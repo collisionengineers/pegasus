@@ -97,7 +97,8 @@ public sealed class OrganizationAdministrationPersistenceTests
             AuditWorkflowKind.GarageAuthorisationAndInvoice,
             PrincipalInvoiceKind.UlaInvoice,
             " GB 987 6543 21 ",
-            " 30 days ");
+            " 30 days ",
+            FeeNoteBankDetails: false);
 
         var updated = await update.ExecuteAsync(
             Request(principal.Version, principal.ContactVersion, "principal:report-settings:direct"), default);
@@ -121,6 +122,10 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.Equal("GB 123 4567 89", updated.FeeNoteVatNumber);
         Assert.Equal("GB 123 4567 89", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT FeeNoteVatNumber FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // Whether the fee notes print bank details is saved with them too.
+        Assert.False(updated.FeeNoteBankDetails);
+        Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
+            $"SELECT FeeNoteBankDetails FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The Audit workflow and the Principal's own invoice are saved with
         // them, by their codes, the two invoice values trimmed.
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, updated.AuditWorkflow);
@@ -452,6 +457,7 @@ public sealed class OrganizationAdministrationPersistenceTests
                 .SetProperty(item => item.DefaultFee, 210.00m)
                 .SetProperty(item => item.InspectionReportNameFirst, "{REG} Initial")
                 .SetProperty(item => item.FeeNoteVatNumber, "GB 123 4567 89")
+                .SetProperty(item => item.FeeNoteBankDetails, false)
                 .SetProperty(item => item.AuditWorkflow, PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode)
                 .SetProperty(item => item.PrincipalInvoice, PrincipalInvoicePolicy.UlaInvoiceCode)
                 .SetProperty(item => item.InvoicePaymentTerms, "30 days")
@@ -537,6 +543,8 @@ public sealed class OrganizationAdministrationPersistenceTests
         Assert.Equal("{REG} Initial", persistedSuccessor.ReportNames.InspectionFirst);
         // And prints the fee note VAT number its predecessor did.
         Assert.Equal("GB 123 4567 89", persistedSuccessor.FeeNoteVatNumber);
+        // And leaves its fee notes' bank details off as its predecessor did.
+        Assert.False(persistedSuccessor.FeeNoteBankDetails);
         // And keeps its Audit workflow and its own invoice.
         Assert.Equal(AuditWorkflowKind.GarageAuthorisationAndInvoice, persistedSuccessor.AuditWorkflow);
         Assert.Equal(PrincipalInvoiceKind.UlaInvoice, persistedSuccessor.PrincipalInvoice);

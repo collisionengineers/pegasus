@@ -65,6 +65,12 @@ namespace Pegasus.Core.Reports;
 /// loaded with the rest; such a report carries no
 /// <see cref="PrincipalInvoice"/>.
 /// </para>
+/// <para>
+/// <see cref="FeeNoteBankDetails"/> is whether the Principal's fee notes
+/// print Collision Engineers' bank details (<see cref="Cases.Principal.FeeNoteBankDetails"/>),
+/// read and frozen the same way, so a fee note already generated keeps the
+/// grid it was issued with or without.
+/// </para>
 /// </remarks>
 public sealed record AssessmentReportProjectionInput(
     CaseAssessmentProjection Assessment,
@@ -85,7 +91,8 @@ public sealed record AssessmentReportProjectionInput(
     bool InitialReport = false,
     bool ReportFaoTheCourt = true,
     bool FeeNoteFaoTheCourt = false,
-    bool TypedAddressee = false);
+    bool TypedAddressee = false,
+    bool FeeNoteBankDetails = true);
 
 /// <summary>
 /// Either a snapshot ready to render, or the enumerated reasons it is not —
@@ -254,7 +261,8 @@ public static class AssessmentReportProjection
             InitialReport: input.InitialReport,
             ReportFaoTheCourt: input.ReportFaoTheCourt,
             FeeNoteFaoTheCourt: input.FeeNoteFaoTheCourt,
-            TypedAddressee: input.TypedAddressee);
+            TypedAddressee: input.TypedAddressee,
+            FeeNoteBankDetails: input.FeeNoteBankDetails);
 
         return new(snapshot, []);
     }

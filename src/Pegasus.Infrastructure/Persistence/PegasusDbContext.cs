@@ -584,6 +584,12 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.ReportImages)
                 .HasDefaultValue(true)
                 .ValueGeneratedNever();
+            // The fee note bank details tick is written the same way; the
+            // default gives every row that predates it the tick on (operator,
+            // 15 December 2026).
+            entity.Property(item => item.FeeNoteBankDetails)
+                .HasDefaultValue(true)
+                .ValueGeneratedNever();
             entity.Property(item => item.DefaultFee)
                 .HasPrecision(18, 2)
                 .HasDefaultValue(Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard);
@@ -1372,6 +1378,9 @@ internal sealed class PrincipalEntity
     public string? SecondAuditReportNameResend { get; set; }
     // The VAT number its fee notes print; null is the standard number.
     public string? FeeNoteVatNumber { get; set; }
+    // Whether its fee notes print the Payment Details grid of Collision
+    // Engineers' bank details; off leaves the whole grid out.
+    public bool FeeNoteBankDetails { get; set; } = true;
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.
     public string AuditWorkflow { get; set; } = Pegasus.Core.Cases.PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode;
     // The invoice Generate report also makes in its own name, and the

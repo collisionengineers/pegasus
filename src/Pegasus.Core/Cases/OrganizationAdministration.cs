@@ -49,7 +49,8 @@ public sealed record PrincipalAdministrationSummary(
     string? InvoicePaymentTerms = null,
     string? SendFromMailbox = null,
     bool ReportImages = true,
-    PrincipalReportAddressee? ReportAddressee = null)
+    PrincipalReportAddressee? ReportAddressee = null,
+    bool FeeNoteBankDetails = true)
 {
     /// <summary>The Principal's report sending rules; the defaults when none were named.</summary>
     public PrincipalReportAddressee ReportAddressee { get; init; } = ReportAddressee ?? PrincipalReportAddressee.Default;
@@ -224,7 +225,8 @@ public static class OrganizationAdministrationPolicy
                 PrincipalInvoice: predecessor.PrincipalInvoice,
                 InvoiceVatNumber: predecessor.InvoiceVatNumber,
                 InvoicePaymentTerms: predecessor.InvoicePaymentTerms,
-                ReportAddressee: predecessor.ReportAddressee));
+                ReportAddressee: predecessor.ReportAddressee,
+                FeeNoteBankDetails: predecessor.FeeNoteBankDetails));
     }
 
     public static void RequireUniquePrincipalCode(bool alreadyExists)
@@ -282,10 +284,10 @@ public static class OrganizationAdministrationPolicy
     }
 
     /// <summary>
-    /// Report images, the report names, the fee note VAT number, the Audit
-    /// workflow and the Principal's own invoice with its VAT number and
-    /// payment terms change, and nothing else does. The default fee is the
-    /// contact's Save's.
+    /// Report images, the report names, the fee note VAT number and bank
+    /// details, the Audit workflow and the Principal's own invoice with its VAT
+    /// number and payment terms change, and nothing else does. The default fee
+    /// is the contact's Save's.
     /// The code, the organization, its notes, the lineage and the allocation
     /// history are untouched. A Case already created keeps the Audit workflow
     /// it took.
@@ -299,7 +301,8 @@ public static class OrganizationAdministrationPolicy
         AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
         PrincipalInvoiceKind principalInvoice = PrincipalInvoiceKind.None,
         string? invoiceVatNumber = null,
-        string? invoicePaymentTerms = null)
+        string? invoicePaymentTerms = null,
+        bool feeNoteBankDetails = true)
     {
         ArgumentNullException.ThrowIfNull(current);
         RequireExpectedVersion(expectedVersion, nameof(expectedVersion));
@@ -330,7 +333,8 @@ public static class OrganizationAdministrationPolicy
             || current.AuditWorkflow != auditWorkflow
             || current.PrincipalInvoice != principalInvoice
             || !string.Equals(current.InvoiceVatNumber, invoiceVat, StringComparison.Ordinal)
-            || !string.Equals(current.InvoicePaymentTerms, invoiceTerms, StringComparison.Ordinal);
+            || !string.Equals(current.InvoicePaymentTerms, invoiceTerms, StringComparison.Ordinal)
+            || current.FeeNoteBankDetails != feeNoteBankDetails;
         return current with
         {
             ReportImages = reportImages,
@@ -340,6 +344,7 @@ public static class OrganizationAdministrationPolicy
             PrincipalInvoice = principalInvoice,
             InvoiceVatNumber = invoiceVat,
             InvoicePaymentTerms = invoiceTerms,
+            FeeNoteBankDetails = feeNoteBankDetails,
             Version = changed ? checked(current.Version + 1) : current.Version
         };
     }

@@ -379,6 +379,37 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A Principal whose "Show bank details on fee note" is off has the whole
+    /// Payment Details grid left off its fee notes, payment reference and
+    /// remittance e-mail included, in the standalone fee note and in the one
+    /// at the end of the report alike (operator, 15 December 2026). The
+    /// totals, the terms and the thanks stay.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseReportArtifactKind.FeeNote)]
+    [InlineData(CaseReportArtifactKind.AssessmentReport)]
+    public async Task AFeeNoteWithoutBankDetailsPrintsNoPaymentDetailsGrid(CaseReportArtifactKind kind)
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with { FeeNoteBankDetails = false };
+
+        var artifact = await new GenerateAssessmentReportDraft(renderer).ExecuteAsync(snapshot, kind);
+
+        var text = string.Join(" ", PageTexts(artifact.Pdf));
+        Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(text), StringComparison.Ordinal);
+        Assert.Contains("TOTAL DUE", text, StringComparison.Ordinal);
+        Assert.Contains(AssessmentReportWording.ThankYou, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(AssessmentReportWording.PaymentDetailsHeading, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account Name", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sort Code", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account Number", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remittance Email", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(AssessmentReportContract.SortCode, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(AssessmentReportContract.AccountNumber, text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task SecondAuditReportAndFeeNoteUseApReferenceAndSlug()
     {

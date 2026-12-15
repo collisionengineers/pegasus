@@ -514,6 +514,10 @@ public sealed record AssessmentReportPresentation(
 /// (<see cref="Pegasus.Core.Lifecycle.GarageAuthorisationPolicy.MakesInitialReport"/>): it
 /// has its fee note as any report has and no Principal's invoice,
 /// and nothing on its face says it is initial. It is stored only when true.
+/// <see cref="FeeNoteBankDetails"/> false means the fee note prints no
+/// Payment Details grid, as its Principal's report setting says (operator,
+/// 15 December 2026); it is stored only when false, so a fee note that
+/// prints the grid is the same bytes it was before the setting existed.
 /// </summary>
 public sealed record AssessmentReportSnapshot(
     string OurReference,
@@ -564,7 +568,9 @@ public sealed record AssessmentReportSnapshot(
     bool InitialReport = false,
     bool ReportFaoTheCourt = true,
     bool FeeNoteFaoTheCourt = false,
-    bool TypedAddressee = false)
+    bool TypedAddressee = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool FeeNoteBankDetails = true)
 {
     /// <summary>
     /// The narrative the report prints, in the Engineer's order (v28 P30):

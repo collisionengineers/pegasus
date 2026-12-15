@@ -160,6 +160,17 @@ public sealed partial class OrganizationAdministrationWebTests
             "<input id=\"principal-fee-note-vat-number\" name=\"FeeNoteVatNumber\"(?: value=\"\")? maxlength=\"20\" placeholder=\"262 0937 10\"",
             reportSettingsHtml);
         Assert.Contains("Empty: the standard number.", reportSettingsHtml, StringComparison.Ordinal);
+        // The bank details tick follows the VAT number, on for a new Principal.
+        Assert.Contains(
+            $"<input type=\"checkbox\" name=\"FeeNoteBankDetails\" value=\"true\" checked=\"checked\" /> <span>{OperatorLabels.PrincipalAdministration.FeeNoteBankDetails}</span>",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.True(
+            reportSettingsHtml.IndexOf("id=\"principal-fee-note-vat-number\"", StringComparison.Ordinal)
+                < reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                && reportSettingsHtml.IndexOf("name=\"FeeNoteBankDetails\"", StringComparison.Ordinal)
+                    < reportSettingsHtml.IndexOf("id=\"principal-audit-workflow\"", StringComparison.Ordinal),
+            "The bank details tick follows the VAT number and precedes the Audit workflow.");
         // Each report name greys the standard name it stands for and offers its tokens.
         Assert.Contains("placeholder=\"{CASE REF} {REG} {OUTCOME} report\"", reportSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-audit-first report-name-audit-resend report-name-audit-initial\"", reportSettingsHtml, StringComparison.Ordinal);
@@ -239,6 +250,15 @@ public sealed partial class OrganizationAdministrationWebTests
             "name=\"FeeNoteVatNumber\" value=\"GB 123 4567 89\"",
             await EditContactAsync(client, reportSettingsPath, "report-generation"),
             StringComparison.Ordinal);
+        // The bank details tick was left clear, so this Principal's fee notes
+        // print no Payment Details grid, and the page shows it clear.
+        Assert.Equal(
+            1,
+            await (await factory.DatabaseAsync).ScalarAsync<int>(
+                $"SELECT CASE WHEN FeeNoteBankDetails = 0 THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principalId:D}';"));
+        Assert.DoesNotMatch(
+            "name=\"FeeNoteBankDetails\"[^>]*checked",
+            await EditContactAsync(client, reportSettingsPath, "report-generation"));
         Assert.Equal(
             "garage_authorisation_and_invoice|ula_invoice|GB 987 6543 21|30 days",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
