@@ -7339,6 +7339,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<string>("AuditWithSecondAuditReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("AuditWithSecondAuditReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
                     b.Property<string>("AuditWorkflow")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -7387,6 +7395,22 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<string>("FeeNoteVatNumber")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("InspectionAndAuditAuditReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditAuditReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditInspectionReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("InspectionAndAuditInspectionReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
 
                     b.Property<string>("InspectionMode")
                         .IsRequired()

@@ -401,13 +401,6 @@ public sealed class EfOrganizationAdministration(
             ReportAddresseeReportFao = result.ReportAddressee.ReportFaoTheCourt,
             ReportAddresseeFeeFao = result.ReportAddressee.FeeNoteFaoTheCourt,
             ReportSendingRulesJson = ToReportSendingJson(result.ReportSending),
-            InspectionReportNameFirst = result.ReportNames.InspectionFirst,
-            InspectionReportNameResend = result.ReportNames.InspectionResend,
-            AuditReportNameFirst = result.ReportNames.AuditFirst,
-            AuditReportNameResend = result.ReportNames.AuditResend,
-            AuditReportNameInitial = result.ReportNames.AuditInitial,
-            SecondAuditReportNameFirst = result.ReportNames.SecondAuditFirst,
-            SecondAuditReportNameResend = result.ReportNames.SecondAuditResend,
             FeeNoteVatNumber = result.FeeNoteVatNumber,
             FeeNoteBankDetails = result.FeeNoteBankDetails,
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow),
@@ -425,6 +418,7 @@ public sealed class EfOrganizationAdministration(
             DefaultInspectionSourceVersion = predecessor.DefaultInspectionSourceVersion,
             Version = result.Version
         };
+        WriteReportNames(successor, result.ReportNames);
         var predecessorAfter = replacement.Predecessor;
         var now = _timeProvider.GetUtcNow();
         context.Principals.Add(successor);
@@ -559,7 +553,7 @@ public sealed class EfOrganizationAdministration(
         Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,
         entity.ReportAddresseeReportFao, entity.ReportAddresseeFeeFao);
 
-    /// <summary>A Principal's report names as its seven columns hold them.</summary>
+    /// <summary>A Principal's report names as its thirteen columns hold them.</summary>
     internal static PrincipalReportNames ReadReportNames(PrincipalEntity entity) =>
         new(
             entity.InspectionReportNameFirst,
@@ -568,7 +562,13 @@ public sealed class EfOrganizationAdministration(
             entity.AuditReportNameResend,
             entity.AuditReportNameInitial,
             entity.SecondAuditReportNameFirst,
-            entity.SecondAuditReportNameResend);
+            entity.SecondAuditReportNameResend,
+            entity.InspectionAndAuditInspectionReportNameFirst,
+            entity.InspectionAndAuditInspectionReportNameResend,
+            entity.InspectionAndAuditAuditReportNameFirst,
+            entity.InspectionAndAuditAuditReportNameResend,
+            entity.AuditWithSecondAuditReportNameFirst,
+            entity.AuditWithSecondAuditReportNameResend);
 
     private static void WriteReportNames(PrincipalEntity entity, PrincipalReportNames names)
     {
@@ -579,6 +579,12 @@ public sealed class EfOrganizationAdministration(
         entity.AuditReportNameInitial = names.AuditInitial;
         entity.SecondAuditReportNameFirst = names.SecondAuditFirst;
         entity.SecondAuditReportNameResend = names.SecondAuditResend;
+        entity.InspectionAndAuditInspectionReportNameFirst = names.InspectionAndAuditInspectionFirst;
+        entity.InspectionAndAuditInspectionReportNameResend = names.InspectionAndAuditInspectionResend;
+        entity.InspectionAndAuditAuditReportNameFirst = names.InspectionAndAuditAuditFirst;
+        entity.InspectionAndAuditAuditReportNameResend = names.InspectionAndAuditAuditResend;
+        entity.AuditWithSecondAuditReportNameFirst = names.AuditWithSecondAuditFirst;
+        entity.AuditWithSecondAuditReportNameResend = names.AuditWithSecondAuditResend;
     }
 
     /// <summary>The stored bands, or null for a principal without a matrix.</summary>

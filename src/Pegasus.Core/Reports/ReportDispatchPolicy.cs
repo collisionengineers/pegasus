@@ -97,6 +97,9 @@ public sealed record ReportDispatchFacts(
     /// <summary>The Case's type, which "Case type" conditions compare.</summary>
     public CaseType? CaseType { get; init; }
 
+    /// <summary>Whether the Case has an Audit work alongside its primary work.</summary>
+    public bool HasAuditWork { get; init; }
+
     /// <summary>What the Principal's reports are called; not part of <see cref="Fingerprint"/>, since no rule reads it.</summary>
     public PrincipalReportNames ReportNames { get; init; } = PrincipalReportNames.None;
 

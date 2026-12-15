@@ -346,11 +346,105 @@ public sealed class PrincipalReportSendingSeedTests
         // the new tokens; its Audit report keeps the standard name.
         // No other Principal names any.
         Assert.Equal(
-            new PrincipalReportNames("{REG} Initial", "{REG} Supplementary", null, null),
+            new PrincipalReportNames(
+                "{REG} Initial", "{REG} Supplementary", null, null,
+                InspectionAndAuditInspectionFirst: "{REG} Initial",
+                InspectionAndAuditInspectionResend: "{REG} Supplementary"),
             EfOrganizationAdministration.ReadReportNames(principals["PCH"].Principal));
         Assert.All(
             principals.Where(pair => pair.Key != "PCH"),
             pair => Assert.Equal(PrincipalReportNames.None, EfOrganizationAdministration.ReadReportNames(pair.Value.Principal)));
+    }
+
+    /// <summary>
+    /// Copying the six independent report-name columns from the shared Inspection
+    /// and Audit columns copies First to First and Re-send to Re-send, preserves
+    /// nulls, leaves existing columns and Version untouched, and changes nothing
+    /// twice (#2630).
+    /// </summary>
+    [Fact]
+    public async Task IndependentReportNamesMigrationCopiesPopulatedAndPreservesNullsAndVersions()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        await context.Principals
+            .Where(item => item.Code == "QDOS")
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.InspectionReportNameFirst, "{REG}_INSP")
+                .SetProperty(item => item.InspectionReportNameResend, "{REG}_INSP.")
+                .SetProperty(item => item.AuditReportNameFirst, "{REG}_AUDIT")
+                .SetProperty(item => item.AuditReportNameResend, (string?)null)
+                .SetProperty(item => item.AuditReportNameInitial, "{REG}_INITIAL")
+                .SetProperty(item => item.SecondAuditReportNameFirst, "{REG}_SECOND")
+                .SetProperty(item => item.InspectionAndAuditInspectionReportNameFirst, (string?)null)
+                .SetProperty(item => item.InspectionAndAuditInspectionReportNameResend, (string?)null)
+                .SetProperty(item => item.InspectionAndAuditAuditReportNameFirst, (string?)null)
+                .SetProperty(item => item.InspectionAndAuditAuditReportNameResend, (string?)null)
+                .SetProperty(item => item.AuditWithSecondAuditReportNameFirst, (string?)null)
+                .SetProperty(item => item.AuditWithSecondAuditReportNameResend, (string?)null));
+        var qdosVersionBefore = await context.Principals.AsNoTracking()
+            .Where(item => item.Code == "QDOS")
+            .Select(item => item.Version)
+            .SingleAsync();
+        var wlsVersionBefore = await context.Principals.AsNoTracking()
+            .Where(item => item.Code == "WLS")
+            .Select(item => item.Version)
+            .SingleAsync();
+
+        await context.Database.ExecuteSqlRawAsync(
+            Pegasus.Infrastructure.Persistence.Migrations.IndependentPrincipalReportNames.CopySql);
+
+        var qdos = await context.Principals.AsNoTracking().SingleAsync(item => item.Code == "QDOS");
+        Assert.Equal(qdosVersionBefore, qdos.Version);
+        Assert.Equal("{REG}_INSP", qdos.InspectionReportNameFirst);
+        Assert.Equal("{REG}_INSP.", qdos.InspectionReportNameResend);
+        Assert.Equal("{REG}_AUDIT", qdos.AuditReportNameFirst);
+        Assert.Null(qdos.AuditReportNameResend);
+        Assert.Equal("{REG}_INITIAL", qdos.AuditReportNameInitial);
+        Assert.Equal("{REG}_SECOND", qdos.SecondAuditReportNameFirst);
+        Assert.Equal("{REG}_INSP", qdos.InspectionAndAuditInspectionReportNameFirst);
+        Assert.Equal("{REG}_INSP.", qdos.InspectionAndAuditInspectionReportNameResend);
+        Assert.Equal("{REG}_AUDIT", qdos.InspectionAndAuditAuditReportNameFirst);
+        Assert.Null(qdos.InspectionAndAuditAuditReportNameResend);
+        Assert.Equal("{REG}_AUDIT", qdos.AuditWithSecondAuditReportNameFirst);
+        Assert.Null(qdos.AuditWithSecondAuditReportNameResend);
+
+        var wls = await context.Principals.AsNoTracking().SingleAsync(item => item.Code == "WLS");
+        Assert.Equal(wlsVersionBefore, wls.Version);
+        Assert.Equal(PrincipalReportNames.None, EfOrganizationAdministration.ReadReportNames(wls));
+
+        var snapshot = JsonSerializer.Serialize(
+            await context.Principals.AsNoTracking().OrderBy(item => item.Code)
+                .Select(item => new
+                {
+                    item.Code,
+                    item.Version,
+                    item.InspectionAndAuditInspectionReportNameFirst,
+                    item.InspectionAndAuditInspectionReportNameResend,
+                    item.InspectionAndAuditAuditReportNameFirst,
+                    item.InspectionAndAuditAuditReportNameResend,
+                    item.AuditWithSecondAuditReportNameFirst,
+                    item.AuditWithSecondAuditReportNameResend,
+                })
+                .ToArrayAsync());
+        await context.Database.ExecuteSqlRawAsync(
+            Pegasus.Infrastructure.Persistence.Migrations.IndependentPrincipalReportNames.CopySql);
+        var snapshotAfter = JsonSerializer.Serialize(
+            await context.Principals.AsNoTracking().OrderBy(item => item.Code)
+                .Select(item => new
+                {
+                    item.Code,
+                    item.Version,
+                    item.InspectionAndAuditInspectionReportNameFirst,
+                    item.InspectionAndAuditInspectionReportNameResend,
+                    item.InspectionAndAuditAuditReportNameFirst,
+                    item.InspectionAndAuditAuditReportNameResend,
+                    item.AuditWithSecondAuditReportNameFirst,
+                    item.AuditWithSecondAuditReportNameResend,
+                })
+                .ToArrayAsync());
+        Assert.Equal(snapshot, snapshotAfter);
     }
 
     /// <summary>

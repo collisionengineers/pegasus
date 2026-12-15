@@ -2558,6 +2558,86 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// All six report-name groups stay independent on one Principal: editing
+    /// one group leaves every other unaffected, a Case's Audit only pattern
+    /// moves to Audit with second Audit on pairing while preserving the earlier
+    /// filed snapshot, and Inspection + Audit uses its own Primary name even
+    /// before Create audit (#2630).
+    /// </summary>
+    [Fact]
+    public async Task SixNamesStayIndependentAcrossPairing()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var sixNames = new PrincipalReportNames(
+            "{REG}_ONLY_INSP", "{REG}_ONLY_INSP_RESEND",
+            "{REG}_ONLY_AUDIT", "{REG}_ONLY_AUDIT_RESEND",
+            "{REG}_ONLY_INITIAL",
+            "{REG}_SECOND_AUDIT", "{REG}_SECOND_AUDIT_RESEND",
+            "{REG}_IA_INSP", "{REG}_IA_INSP_RESEND",
+            "{REG}_IA_AUDIT", "{REG}_IA_AUDIT_RESEND",
+            "{REG}_PAIRED_AUDIT", "{REG}_PAIRED_AUDIT_RESEND");
+        await harness.SetReportNamesAsync(sixNames);
+
+        var inspectionOnly = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("six-insp-only")), CancellationToken.None);
+        var reg = inspectionOnly.Generation!.Snapshot.Report.Vehicle.Registration;
+        Assert.Equal($"{reg}_ONLY_INSP.pdf", inspectionOnly.Generation.Snapshot.ReportFileName);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var @case = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            @case.Type = CaseTypeCodes.InspectionAndAudit;
+            await context.SaveChangesAsync();
+        }
+        await harness.Store.MarkStaleAsync(harness.CaseId, "test-ia-pre-audit", CancellationToken.None);
+        var iaPrimary = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("six-ia-primary")), CancellationToken.None);
+        Assert.Equal($"{reg}_IA_INSP.pdf", iaPrimary.Generation!.Snapshot.ReportFileName);
+
+        var iaAuditWorkId = await GiveAuditAsync(harness.Factory, harness.CaseId, Harness.StartUtc);
+        harness.UseAuditWork(iaAuditWorkId);
+        var iaAudit = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("six-ia-audit")), CancellationToken.None);
+        Assert.Equal($"{reg}_IA_AUDIT.pdf", iaAudit.Generation!.Snapshot.ReportFileName);
+
+        // Paired standalone Audit: primary filed before Create audit keeps Audit only name;
+        // changing one group leaves others intact, and after pairing new primary generation uses row 5.
+        await using var auditHarness = await Harness.CreateAsync(database);
+        await auditHarness.SetReportNamesAsync(sixNames);
+        await using (var context = await auditHarness.Factory.CreateDbContextAsync())
+        {
+            var @case = await context.Cases.SingleAsync(item => item.Id == auditHarness.CaseId);
+            @case.Type = CaseTypeCodes.Audit;
+            @case.Reference = $"a.{@case.Reference}";
+            @case.AuditReference = CaseReferenceFormat.AuditReport(@case.Reference);
+            await context.SaveChangesAsync();
+        }
+
+        var prePairPrimary = await auditHarness.Generate(new RecordingCustody(auditHarness), new RecordingRenderer(auditHarness))
+            .ExecuteAsync(auditHarness.Request(operationKey: auditHarness.Key("six-audit-pre-pair")), CancellationToken.None);
+        var auditReg = prePairPrimary.Generation!.Snapshot.Report.Vehicle.Registration;
+        Assert.Equal($"{auditReg}_ONLY_AUDIT.pdf", prePairPrimary.Generation.Snapshot.ReportFileName);
+
+        await auditHarness.SetReportNamesAsync(sixNames with { InspectionFirst = "{REG}_EDITED_INSP" });
+        var secondWorkId = await GiveAuditAsync(auditHarness.Factory, auditHarness.CaseId, Harness.StartUtc);
+        var earlierReloaded = await auditHarness.Store.GetAsync(
+            auditHarness.StaffActor, auditHarness.CaseId, prePairPrimary.Generation.Id, CancellationToken.None);
+        Assert.Equal($"{auditReg}_ONLY_AUDIT.pdf", earlierReloaded!.Snapshot.ReportFileName);
+
+        await auditHarness.Store.MarkStaleAsync(auditHarness.CaseId, "test-post-pair", CancellationToken.None);
+        var postPairPrimary = await auditHarness.Generate(new RecordingCustody(auditHarness), new RecordingRenderer(auditHarness))
+            .ExecuteAsync(
+                auditHarness.Request(operationKey: auditHarness.Key("six-audit-post-pair")) with { Work = CaseWorkSelector.Primary },
+                CancellationToken.None);
+        Assert.Equal($"{auditReg}_PAIRED_AUDIT.pdf", postPairPrimary.Generation!.Snapshot.ReportFileName);
+
+        auditHarness.UseAuditWork(secondWorkId);
+        var postPairSecond = await auditHarness.Generate(new RecordingCustody(auditHarness), new RecordingRenderer(auditHarness))
+            .ExecuteAsync(auditHarness.Request(operationKey: auditHarness.Key("six-audit-second")), CancellationToken.None);
+        Assert.Equal($"{auditReg}_SECOND_AUDIT.pdf", postPairSecond.Generation!.Snapshot.ReportFileName);
+    }
+
+    /// <summary>
     /// The Case as Create audit leaves it: an Audit work beside the primary
     /// one, which keeps the Inspection report's own facts. Returns the Audit
     /// work's id.
@@ -3467,7 +3547,13 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                     .SetProperty(item => item.AuditReportNameResend, names.AuditResend)
                     .SetProperty(item => item.AuditReportNameInitial, names.AuditInitial)
                     .SetProperty(item => item.SecondAuditReportNameFirst, names.SecondAuditFirst)
-                    .SetProperty(item => item.SecondAuditReportNameResend, names.SecondAuditResend));
+                    .SetProperty(item => item.SecondAuditReportNameResend, names.SecondAuditResend)
+                    .SetProperty(item => item.InspectionAndAuditInspectionReportNameFirst, names.InspectionAndAuditInspectionFirst)
+                    .SetProperty(item => item.InspectionAndAuditInspectionReportNameResend, names.InspectionAndAuditInspectionResend)
+                    .SetProperty(item => item.InspectionAndAuditAuditReportNameFirst, names.InspectionAndAuditAuditFirst)
+                    .SetProperty(item => item.InspectionAndAuditAuditReportNameResend, names.InspectionAndAuditAuditResend)
+                    .SetProperty(item => item.AuditWithSecondAuditReportNameFirst, names.AuditWithSecondAuditFirst)
+                    .SetProperty(item => item.AuditWithSecondAuditReportNameResend, names.AuditWithSecondAuditResend));
         }
 
         /// <summary>Sets the Principal's fee note VAT number; null is the standard number.</summary>
