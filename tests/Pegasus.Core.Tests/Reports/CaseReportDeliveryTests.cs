@@ -1851,6 +1851,22 @@ public sealed class CaseReportDeliveryTests
     }
 
     [Fact]
+    public async Task ScheduledReportHoldsAllCurrentReasonsBeforeSending()
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc, 1, ScheduledMailState.Pending, prepared.Command.Mail, prepared.Command.Report);
+        var store = new ScheduleStore(item, true, [ScheduledMailReasons.Held, ScheduledMailReasons.Rules]);
+        await new DispatchScheduledMail(store, null!, reports, new FixedTime()).ExecuteAsync(CancellationToken.None);
+        Assert.Equal(ScheduledMailState.Review, store.Outcome);
+        Assert.Equal([ScheduledMailReasons.Held, ScheduledMailReasons.Rules], store.Holds);
+        Assert.Empty(send.Commands);
+    }
+
+    [Fact]
     public void SchedulingUsesFutureLondonMinutesIncludingTheLaterAutumnOccurrence()
     {
         var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -1904,28 +1920,30 @@ public sealed class CaseReportDeliveryTests
         public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? items : []);
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task BookAsync(ScheduledMail item, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    private sealed class ScheduleStore(ScheduledMail item, bool current) : IScheduledMailStore
+    private sealed class ScheduleStore(ScheduledMail item, bool current, IReadOnlyList<string>? holds = null) : IScheduledMailStore
     {
         public ScheduledMailState? Outcome { get; private set; }
         public string? Reason { get; private set; }
+        public IReadOnlyList<string> Holds { get; private set; } = [];
         public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? [item] : []);
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
             Task.FromResult(Outcome is null);
-        public Task<bool> CurrentAsync(Guid caseId, long caseVersion, CancellationToken cancellationToken) =>
-            Task.FromResult(current && caseId == item.CaseId && caseVersion == item.CaseVersion);
-        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
+        public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
         {
             Outcome = state;
             Reason = reasonCode;
+            Holds = holdReasons;
             return Task.CompletedTask;
         }
         public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken) => Task.CompletedTask;

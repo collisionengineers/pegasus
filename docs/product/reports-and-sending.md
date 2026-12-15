@@ -53,6 +53,21 @@ names and sending rules.
   If a scheduled attempt is interrupted, the recorded send stage determines
   whether it needs review or its outcome is unknown. A send that may have
   reached the provider is not retried; later matching Sent evidence resolves it.
+- A booking holds if the Case is closed, on hold or changed, the matched
+  suggested recipients or Principal's report sending rules changed, the report
+  is no longer ready, or a selected attachment changed or is unavailable.
+  All applicable reasons are shown; closed or on hold replaces the general
+  Case-changed reason. Addresses that did not match a suggestion stay as typed;
+  nothing is replaced automatically. Rejection replies and new rejection
+  messages are immediate only; a scheduling attempt or existing booking is
+  held with **The Case is closed.**
+  The other hold reasons are **The Case is on hold.**, **The Case has changed.**,
+  **The recipients' details have changed.**, **The Principal's report sending rules have changed.**,
+  **The report is no longer ready to send.**, and
+  **One or more selected attachments changed or are no longer available.**
+  A sender, mailbox or original-message hold says **The staff account is no longer available.**,
+  **The mailbox has changed or is no longer available.**,
+  or **The original message is no longer available.**
 - A second booking or immediate send of either exact generated report is
   refused while that report has an outstanding booking. A fresh generation is
   a different report. The refusals are **This report is already scheduled.

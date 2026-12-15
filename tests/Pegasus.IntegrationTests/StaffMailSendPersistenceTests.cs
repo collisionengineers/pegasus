@@ -44,6 +44,8 @@ public sealed class StaffMailSendPersistenceTests
         await using var db = await factory.CreateDbContextAsync();
         await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+        db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "scheduled-sender", true, "sent"));
+        await db.SaveChangesAsync();
         var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
             fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
             [], "Reviewed subject", "Reviewed body", [], "scheduled-new");
@@ -70,6 +72,130 @@ public sealed class StaffMailSendPersistenceTests
     {
         public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 15, 59, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task RuleChangeAfterDraftIsHeldBeforeTheProviderSend()
+    {
+        var transport = new RecordingStaffMailTransport();
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync(services =>
+        {
+            services.AddSingleton<IApprovedStaffSendMailboxQueries>(new ApprovedMailboxQueries(mailbox));
+            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
+            services.AddSingleton<IStaffMailTransport>(transport);
+            services.AddScoped<StaffMailSend>();
+        });
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.hold.final");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-final", true, "sent"));
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+            await db.SaveChangesAsync();
+        }
+        var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "hold-final");
+        var store = new EfScheduledMailStore(factory);
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, due, 1, ScheduledMailState.Pending, command);
+        await store.BookAsync(item, CancellationToken.None);
+        transport.BeforeSend = async () =>
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            var principal = await db.Cases.Where(row => row.Id == fixture.CaseId).Select(row => row.PrincipalId).SingleAsync();
+            var rules = PrincipalReportSendingRules.Default with
+            {
+                EveryCase = [.. PrincipalReportSendingRules.Default.EveryCase, new(ReportSendingActionKind.Hold, Text: "Changed rule")]
+            };
+            var json = EfOrganizationAdministration.ToReportSendingJson(rules);
+            await db.Principals.Where(row => row.Id == principal)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReportSendingRulesJson, json));
+        };
+        var engine = scope.ServiceProvider.GetRequiredService<StaffMailSend>();
+        await new DispatchScheduledMail(store, engine, null!, new ScheduleClock { Now = due })
+            .ExecuteItemAsync(item, CancellationToken.None);
+        Assert.Equal(1, transport.CreateDraftCount);
+        Assert.Equal(0, transport.SendDraftCount);
+        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Review, held.State);
+        Assert.Contains(ScheduledMailReasons.Rules, held.HoldReasons);
+    }
+
+    [Fact]
+    public async Task ScheduledHoldShowsAllApplicableReasonsAndClosedReplacesChanged()
+    {
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.hold.reasons");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "hold-reasons", true, "sent"));
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+            await db.SaveChangesAsync();
+        }
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("typed@example.invalid", null)],
+            [], "Subject", "Body", [], "hold-reasons");
+        var item = new ScheduledMail(Guid.NewGuid(), fixture.CaseId, 1, DateTimeOffset.UtcNow.AddMinutes(5), 1,
+            ScheduledMailState.Pending, command);
+        var store = new EfScheduledMailStore(factory);
+        await store.BookAsync(item, CancellationToken.None);
+        Assert.Empty(await store.HoldReasonsAsync(item, CancellationToken.None));
+        string? evidence;
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            evidence = await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .Select(row => row.BookingEvidenceJson).SingleAsync();
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.BookingEvidenceJson, (string?)null));
+        }
+        Assert.Contains(ScheduledMailReasons.Changed, await store.HoldReasonsAsync(item, CancellationToken.None));
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.BookingEvidenceJson, evidence));
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var principal = await db.Cases.Where(row => row.Id == fixture.CaseId).Select(row => row.PrincipalId).SingleAsync();
+            var rules = PrincipalReportSendingRules.Default with
+            {
+                EveryCase = [.. PrincipalReportSendingRules.Default.EveryCase, new(ReportSendingActionKind.Hold, Text: "Changed rule")]
+            };
+            var rulesJson = EfOrganizationAdministration.ToReportSendingJson(rules);
+            await db.Principals.Where(row => row.Id == principal)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReportSendingRulesJson, rulesJson));
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.CollisionEngineersRejected))
+                    .SetProperty(row => row.Version, 2L));
+        }
+        var reasons = await store.HoldReasonsAsync(item, CancellationToken.None);
+        Assert.Contains(ScheduledMailReasons.Closed, reasons);
+        Assert.Contains(ScheduledMailReasons.Rules, reasons);
+        Assert.DoesNotContain(ScheduledMailReasons.Changed, reasons);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.Held)));
+        var heldReasons = await store.HoldReasonsAsync(item, CancellationToken.None);
+        Assert.Contains(ScheduledMailReasons.Held, heldReasons);
+        Assert.Contains(ScheduledMailReasons.Rules, heldReasons);
+        Assert.DoesNotContain(ScheduledMailReasons.Changed, heldReasons);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, nameof(CaseLifecycleState.CollisionEngineersRejected)));
+        var clock = new ScheduleClock { Now = item.DueUtc };
+        await new DispatchScheduledMail(store, null!, null!, clock).ExecuteItemAsync(item, CancellationToken.None);
+        var held = Assert.Single(await store.ListAsync(fixture.CaseId, CancellationToken.None));
+        Assert.Equal(ScheduledMailState.Review, held.State);
+        Assert.Contains(ScheduledMailReasons.Closed, held.HoldReasons);
+        Assert.Contains(ScheduledMailReasons.Rules, held.HoldReasons);
     }
 
     [Fact]
@@ -161,7 +287,7 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Equal(ScheduledMailState.Review, held.State);
         Assert.Equal(ScheduledMailReasons.NotSent, held.ReasonCode);
         Assert.Equal(StaffMailState.Failed, (await journal.GetAsync(actor.SubjectId, operation.Id, CancellationToken.None))!.State);
-        await schedules.FinishAsync(item.Id, 2, ScheduledMailState.Accepted, null, CancellationToken.None);
+        await schedules.FinishAsync(item.Id, 2, ScheduledMailState.Accepted, null, [], CancellationToken.None);
         var afterStaleFinish = Assert.Single(await schedules.ListAsync(fixture.CaseId, CancellationToken.None));
         Assert.Equal(ScheduledMailState.Review, afterStaleFinish.State);
         Assert.Equal(held.Version, afterStaleFinish.Version);
@@ -310,7 +436,7 @@ public sealed class StaffMailSendPersistenceTests
             StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, token);
         await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
             StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, token);
-        await store.FinishAsync(second.Id, 2, ScheduledMailState.Review, ScheduledMailReasons.NotSent, token);
+        await store.FinishAsync(second.Id, 2, ScheduledMailState.Review, ScheduledMailReasons.NotSent, [], token);
         var failed = Assert.Single(await store.ListAsync(item.CaseId, token), row => row.Id == second.Id);
         Assert.False(failed.CanReschedule);
         Assert.False(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, due.AddMinutes(2), token));
@@ -2537,6 +2663,7 @@ public sealed class StaffMailSendPersistenceTests
 
         /// <summary>When set, the provider refuses every send with this failure code.</summary>
         public string? RejectSendWith { get; init; }
+        public Func<Task>? BeforeSend { get; set; }
 
         public Task ValidateEncodedSizeAsync(
             ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
@@ -2565,6 +2692,7 @@ public sealed class StaffMailSendPersistenceTests
             ApprovedStaffSendMailbox mailbox, string immutableDraftId,
             CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null)
         {
+            if (BeforeSend is not null) await BeforeSend();
             if (beforeSend is not null) await beforeSend(cancellationToken);
             Interlocked.Increment(ref this.sendDraftCount);
             if (RejectSendWith is { } failureCode)
