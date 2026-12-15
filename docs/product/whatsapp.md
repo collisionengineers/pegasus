@@ -218,8 +218,8 @@ past retention with it and the system never links it again.
   each and nothing in the time between them. The record's members set the
   times, including those whose receipt is ready before the reader has
   marked the message. **Another picture is never linked by a merge**, even
-  inside a stretch: a JPEG or PNG, whether sent as a photograph or as a
-  file, reaches a Case only through its own set, its own evidence or staff.
+  inside a stretch: an image, whether sent as a photograph or as a file of
+  any image media type, reaches a Case only through its own set, its own evidence or staff.
   A sticker is not a picture. A neighbour never extends a stretch. A
   pending or failed merge supplies no link.
 - These are ordinary standing links by `whatsapp-association`, with reason
