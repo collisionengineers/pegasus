@@ -1110,6 +1110,10 @@ public sealed class ImageIntakeCasePairingTests
 
         public string[] Tokens => Assert.Single(Asked).ToArray();
 
+        public Task<IReadOnlyList<string>> ReadLinkedRegistrationsAsync(
+            string submissionToken, DateTimeOffset identifiedAtUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Pairing cannot confirm a plate read.");
+
         public Task<ImageIntakeSource?> ReadAsync(
             IReadOnlyCollection<string> memberTokens,
             CancellationToken cancellationToken,

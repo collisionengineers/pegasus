@@ -907,7 +907,7 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task ALargePlateBelowTheBarNeverOutranksAnAcceptedSmallPlate()
+    public async Task ALargePlateBelowTheBarLeavesItsOwnSuggestionAndTheSmallPlateCannotRegister()
     {
         var harness = new Harness();
         harness.Engine.Enqueue(Plates(
@@ -918,9 +918,9 @@ public sealed class AutomaticImageIntakeTests
 
         var suggestion = Assert.Single(harness.SuggestionStore.Records);
         Assert.Equal(VrmRecognitionOutcomeKind.Suggested, suggestion.Outcome);
-        Assert.Equal("AB12CDE", suggestion.SuggestedRegistration);
-        Assert.Equal(0.95, suggestion.Confidence);
-        Assert.Equal("AB12CDE", Assert.Single(harness.Register.Requests).NormalizedVehicleRegistration);
+        Assert.Equal("ZZ99ZZZ", suggestion.SuggestedRegistration);
+        Assert.Equal(0.60, suggestion.Confidence);
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -1718,6 +1718,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
                 inGroup ? GroupStore : null,
                 triageQueries: TriageQueries,
                 captureReadings: printedRegistration is null
@@ -2817,6 +2818,7 @@ public sealed class AutomaticImageIntakeTests
                     ReceiptQueries),
                 TimeProvider.System,
                 AssociationStore,
+                (IImageIntakeSourceReads)Forwarder.For<IImageIntakeSourceReads>(null).Proxy,
                 GroupStore,
                 captureReadings: firstMemberPrintedRegistration is null
                     ? null
