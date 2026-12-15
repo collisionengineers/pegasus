@@ -10,7 +10,11 @@ public sealed record ScheduledMail(
     Guid Id, Guid CaseId, long CaseVersion, DateTimeOffset DueUtc, long Version,
     ScheduledMailState State, StaffMailSendCommand Mail,
     ReportSendReadinessRequest? Report = null, ReportSendReadinessRequest? Second = null,
-    bool IsInitial = false);
+    bool IsInitial = false)
+{
+    public string? FromAddress { get; init; }
+    internal static TimeSpan Window => TimeSpan.FromMinutes(1);
+}
 
 public interface IScheduledMailStore
 {
@@ -29,7 +33,7 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
     {
         if (!DateTime.TryParseExact(value, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var local))
-            throw new ArgumentException("Choose a future time (UK time).", nameof(value));
+            throw new ArgumentException("Choose a future time (UK time).");
         var due = LondonCalendar.ToUtc(local);
         if (due <= now || LondonCalendar.TimeAt(due) != local)
         {
@@ -63,10 +67,15 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
         return store.BookAsync(item, cancellationToken);
     }
 
-    public Task<IReadOnlyList<ScheduledMail>> ListAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ScheduledMail>> ListAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken)
     {
         RequireStaff(actor);
-        return store.ListAsync(caseId, cancellationToken);
+        var items = await store.ListAsync(caseId, cancellationToken);
+        var now = clock.GetUtcNow();
+        return [.. items.Select(item => item.State == ScheduledMailState.Dispatching
+            && now - item.DueUtc >= ScheduledMail.Window
+                ? item with { State = ScheduledMailState.Unknown }
+                : item)];
     }
 
     public Task<bool> ChangeAsync(ActionActor actor, Guid caseId, Guid id, long version,
@@ -105,7 +114,7 @@ public sealed class DispatchScheduledMail(
     {
         async Task CheckAsync(CancellationToken token)
         {
-            if (clock.GetUtcNow() - item.DueUtc >= TimeSpan.FromMinutes(1)
+            if (clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window
                 || !await store.CurrentAsync(item.CaseId, item.CaseVersion, token))
                 throw new ReportSendNotReadyException("Scheduled email requires review.");
         }

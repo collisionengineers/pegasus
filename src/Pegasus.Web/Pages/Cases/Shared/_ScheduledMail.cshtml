@@ -1,3 +1,4 @@
+@using Pegasus.Web.Presentation
 @using Pegasus.Core
 @using Pegasus.Core.Operations
 @using System.Globalization
@@ -18,6 +19,10 @@
             };
             <details>
                 <summary>@local.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture) UK time · @status · @item.Mail.Subject</summary>
+                @if (item.FromAddress is { } fromAddress)
+                {
+                    <p>From @fromAddress</p>
+                }
                 <p>To @string.Join(", ", item.Mail.To.Select(address => address.Address))</p>
                 @if (item.Mail.Cc.Count > 0)
                 {
@@ -34,8 +39,8 @@
                         <input type="hidden" name="scheduleId" value="@item.Id" />
                         <input type="hidden" name="version" value="@item.Version" />
                         <label>UK time <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" required /></label>
-                        <button class="btn btn--small" name="change" value="reschedule">Reschedule</button>
-                        <button class="btn btn--small btn--danger" name="change" value="cancel" formnovalidate>Cancel</button>
+                        <button type="submit" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        <button type="submit" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small btn--danger" name="change" value="cancel" formnovalidate>Cancel</button>
                     </form>
                 }
             </details>

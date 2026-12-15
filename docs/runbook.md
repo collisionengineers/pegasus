@@ -814,6 +814,9 @@ the test instance use, and the grants they hold, are in
      original of each forward, found by its Message-ID). Without it the move
      records `mailbox_not_permitted`;
    - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox.
+     Before releasing scheduled mail, the Worker also needs `Mail.Send`
+     on each Outgoing mailbox. Verify both identities on existing mailboxes
+     before enabling the scheduled mail timer.
 
    RBAC and unscoped application grants are additive: remove unintended
    tenant-wide mail grants, and record a permitted-mailbox check and a
@@ -825,7 +828,7 @@ the test instance use, and the grants they hold, are in
    address is resolved through the Exchange RBAC mail scope instead; the
    address is then its stored Graph identity, and a mailbox outside that scope
    reads as not found. Under **Used for**, tick Receiving and, only after
-   `Test-ServicePrincipalAuthorization` for the Web identity on that mailbox
+   `Test-ServicePrincipalAuthorization` for both identities on that mailbox
    lists `Mail.ReadWrite` and `Mail.Send` as well as `Mail.Read`, Sending. A
    staff send that fails at stage `CreateDraft` with `graph_rejected_403` in
    `StaffMailSendOperations` means those two grants are missing.

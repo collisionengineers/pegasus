@@ -1342,6 +1342,9 @@ public sealed partial class AssessmentReportDraftWebTests
         {
             Assert.Contains($"<input type=\"hidden\" name=\"{name}\"", dialog, StringComparison.Ordinal);
         }
+        Assert.Contains("data-send-timing", dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"sendTiming\" value=\"now\" checked", dialog, StringComparison.Ordinal);
+        Assert.Contains("name=\"sendAt\"", dialog, StringComparison.Ordinal);
         Assert.Contains("name=\"fromMailboxId\"", dialog, StringComparison.Ordinal);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"toRecipients\"[^>]*>\\s*<button type=\"button\" class=\"btn btn--small btn--icon\" data-remove-mail-recipient", dialog);
         Assert.Matches("<span class=\"recip-box\">\\s*<input name=\"ccRecipients\"[^>]*>\\s*<button type=\"button\" class=\"btn btn--small btn--icon\" data-remove-mail-recipient", dialog);

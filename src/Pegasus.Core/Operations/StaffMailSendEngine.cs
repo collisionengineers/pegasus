@@ -656,8 +656,7 @@ public sealed class StaffMailSend(
 
     /// <summary>
     /// Staff mail is sent by a casework actor: a member of staff or the
-    /// Automation Actor. The system worker and a Principal never
-    /// send it.
+    /// Automation Actor. A scheduled delivery keeps the staff actor.
     /// </summary>
     private static void RequireSender(ActionActor actor)
     {

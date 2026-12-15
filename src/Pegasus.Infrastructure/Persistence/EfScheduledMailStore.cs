@@ -79,8 +79,18 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var rows = await db.Set<ScheduledMailEntity>().AsNoTracking().Where(row => row.CaseId == caseId
             && row.State != ScheduledMailState.Cancelled && row.State != ScheduledMailState.Accepted)
-            .OrderBy(row => row.DueUtc).ToListAsync(cancellationToken);
-        return rows.ConvertAll(Read);
+            .Where(row => !db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                && operation.OperationKey == row.OperationKey
+                && (operation.State == StaffMailState.Submitted || operation.State == StaffMailState.Sent)))
+            .OrderBy(row => row.DueUtc)
+            .Select(row => new
+            {
+                Row = row,
+                From = db.ApprovedMailboxes.Where(mailbox => mailbox.Id == row.MailboxId)
+                    .Select(mailbox => mailbox.Address).FirstOrDefault()
+            }).ToListAsync(cancellationToken);
+        return rows.ConvertAll(entry => Read(entry.Row) with { FromAddress = entry.From });
     }
 
     public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,

@@ -443,8 +443,7 @@ public static class CaseReportDeliveryPolicy
 {
     /// <summary>
     /// Report delivery is a casework act: a member of staff or the Automation
-    /// Actor sends the report. The system worker
-    /// and a Principal never send one.
+    /// Actor authorises it. A scheduled delivery keeps the staff actor.
     /// </summary>
     public static void RequireSender(ActionActor actor)
     {
