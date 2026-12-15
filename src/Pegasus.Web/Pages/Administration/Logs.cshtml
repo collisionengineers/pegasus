@@ -143,6 +143,14 @@
                     <div class="field"><label for="search">Search</label><input id="search" asp-for="Search" /></div>
                     <div class="field"><label for="operation">Action</label><input id="operation" asp-for="Operation" /></div>
                     <div class="field">
+                        @if (Model.PeopleUnavailable)
+                        {
+                            <span class="label">Person</span>
+                            <input type="hidden" asp-for="Actor" />
+                            <span>@OperatorLabels.Reports.Unavailable</span>
+                        }
+                        else
+                        {
                         <label for="actor">Person</label>
                         <select id="actor" asp-for="Actor">
                             <option value="">All people</option>
@@ -155,6 +163,7 @@
                                 <option value="@automationActor">@Model.AutomationActorLabel</option>
                             }
                         </select>
+                        }
                     </div>
                     <div class="field">
                         <label for="actor-type">Actor type</label>
@@ -179,7 +188,11 @@
                         <a class="btn" asp-page="/Administration/Logs">Clear</a>
                     </div>
                 </form>
-                @if (Model.Result.Rows.Count > 0)
+                @if (Model.ActionLogUnavailable)
+                {
+                    <div class="notice notice--warning" role="status"><span>@OperatorLabels.WorkCentre.ActivityUnavailable</span></div>
+                }
+                else if (Model.Result.Rows.Count > 0)
                 {
                     <div class="table-wrap">
                         <table class="table table--compact">
@@ -215,7 +228,7 @@
                         </table>
                     </div>
                 }
-                @if (Model.CurrentPage > 1 || Model.Result.HasMore)
+                @if (!Model.ActionLogUnavailable && (Model.CurrentPage > 1 || Model.Result.HasMore))
                 {
                     <nav class="pagination" aria-label="Action log pages">
                         @if (Model.CurrentPage > 1)
@@ -229,7 +242,7 @@
                         }
                     </nav>
                 }
-                @if (Model.Result.Rows.Count == 0)
+                @if (!Model.ActionLogUnavailable && Model.Result.Rows.Count == 0)
                 {
                     <p class="muted section-gap" role="status">No actions match these filters.</p>
                 }
