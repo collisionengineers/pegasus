@@ -193,12 +193,12 @@ past retention with it and the system never links it again.
 
 - **A link after Image Intake.** The [burst rule](image-intake.md#whatsapp-bursts)
   applies whenever the links are made. If every message in the original
-  set, apart from revoked messages, has a standing link and exactly one
+  set, apart from revoked messages, has an eligible standing link and exactly one
   Case is common to them all, the Worker takes the open Vehicle images
   record or Unidentified item to that Case. It checks each minute, so
   linking the messages can finish before the pictures arrive. Unlinking
   a message afterwards leaves the Case's files alone.
-- A late choice counts staff links, Automation links and system links
+- A choice at settlement or afterwards counts staff links, Automation links and system links
   supported by the message's own quoted reply, reference or registration.
   A merge's links for photographs or nearby chat do not count. Neither
   does a link based only on another message in the same album or from

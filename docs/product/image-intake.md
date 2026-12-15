@@ -293,13 +293,13 @@ filed by the Worker's minute step as one submission per burst, channel
   minutes from when Pegasus retained it, before being left out of that burst
   (if that file arrives later, it is filed as a burst of its own). Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
-- When every message in the burst has a standing link and exactly one
+- When every message in the burst has an eligible standing link and exactly one
   Case is common to all of them, the pictures go to that Case as they
-  would for a staff choice. Staff and system links both count. Pegasus
+  would for a staff choice. Pegasus
   ignores revoked messages. At settlement this choice needs no plate
   read. The Intake log's reason is "Destination: the Case the WhatsApp
   message is linked to."
-- After settlement, staff and Automation links count. A system link
+- At settlement and afterwards, staff and Automation links count. A system link
   counts when the message itself points to the Case, for example by a
   quoted reply or a registration. A merge's own links and links made
   solely because a neighbour or album member is linked cannot send a
