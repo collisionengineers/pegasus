@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Reports;
 
 namespace Pegasus.Infrastructure.Custody;
 
@@ -65,6 +66,7 @@ internal sealed class EfDocumentThumbnailCandidates(
         var preparedIdleHours = DocumentThumbnailCache.PreparedIdleLifetime.TotalHours;
         var plainVariant = DocumentThumbnailCache.Variant;
         var originalVariant = CachedDocumentContentStore.OriginalVariant;
+        var printPrefix = ReportPhotoPreparation.KeptPrefix;
         const long maximumLength = ImageThumbnailRendering.MaximumSourceBytes;
 
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -80,6 +82,8 @@ internal sealed class EfDocumentThumbnailCandidates(
                     entry.DocumentVersionId == occurrence.VersionId
                     && entry.Variant != plainVariant
                     && entry.Variant != originalVariant
+                    // A report's print picture of the version is no thumbnail.
+                    && !entry.Variant.StartsWith(printPrefix)
                     && entry.ExpiresAtUtc > occurrence.RecordedAtUtc.AddHours(preparedIdleHours))
             select new
             {

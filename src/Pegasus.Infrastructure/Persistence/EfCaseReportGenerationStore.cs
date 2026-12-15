@@ -1641,7 +1641,9 @@ public sealed class EfCaseReportContentSource(
             .Select((image, index) => new ReportImageEvidence(
                 image.FileName,
                 image.ContentType,
-                ReportImageContent.Opened(token => OpenAsync(image, lookups, index, token)),
+                ReportImageContent.Opened(
+                    token => OpenAsync(image, lookups, index, token),
+                    DerivedCopiesOf(lookups, index)),
                 image.Sha256,
                 image.Role,
                 image.Order,
@@ -1666,6 +1668,25 @@ public sealed class EfCaseReportContentSource(
     }
 
     /// <summary>
+    /// One pinned image's derived copies, from the same lookups as its bytes:
+    /// none where its handle offers none.
+    /// </summary>
+    private static VersionDerivedCopies DerivedCopiesOf(
+        Lazy<Task<IReadOnlyList<PreparedLogicalDocumentRead>>> lookups, int index) =>
+        new(
+            async (variant, token) =>
+                (await lookups.Value.WaitAsync(token).ConfigureAwait(false))[index].DerivedCopies is { } copies
+                    ? await copies.ReadAsync(variant, token).ConfigureAwait(false)
+                    : null,
+            async (variant, content, token) =>
+            {
+                if ((await lookups.Value.WaitAsync(token).ConfigureAwait(false))[index].DerivedCopies is { } copies)
+                {
+                    await copies.KeepAsync(variant, content, token).ConfigureAwait(false);
+                }
+            });
+
+    /// <summary>
     /// One pinned image's bytes. The version is opened at its frozen length,
     /// so its bytes are read once into an array of exactly that length. Its
     /// lookups were made with every other image's, the first time any opened.
@@ -1678,6 +1699,14 @@ public sealed class EfCaseReportContentSource(
     {
         var prepared = (await lookups.Value.WaitAsync(cancellationToken).ConfigureAwait(false))[index];
         await using var content = await prepared.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // A cached original is already one array of exactly this length.
+        if (content.Content is MemoryStream held
+            && held.TryGetBuffer(out var buffer)
+            && buffer.Offset == 0
+            && buffer.Array!.LongLength == image.ContentLength)
+        {
+            return buffer.Array;
+        }
         var bytes = new byte[image.ContentLength];
         await content.Content.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         return bytes;

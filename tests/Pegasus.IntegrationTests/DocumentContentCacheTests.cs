@@ -22,6 +22,7 @@ using Pegasus.Core.Operations;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Reports;
 using SkiaSharp;
 using System.Diagnostics;
 using Xunit.Abstractions;
@@ -2367,6 +2368,147 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 () => prepared[1].OpenAsync(CancellationToken.None));
             await Assert.ThrowsAsync<FileNotFoundException>(
                 () => prepared[2].OpenAsync(CancellationToken.None));
+        }
+    }
+
+    /// <summary>
+    /// A prepared handle reads a cached original into memory, and offers
+    /// derived copies of its own version only: none where the version is not
+    /// served under the identity asked for. A kept copy is read back under its
+    /// own version and name, and lives a day unread. What is kept is loaded
+    /// with the other lookups, so a copy that is not held costs no call.
+    /// </summary>
+    [Fact]
+    public async Task APreparedHandleReadsACachedOriginalIntoMemoryAndKeepsCopiesForItsOwnVersion()
+    {
+        var estate = await Estate.CreateDocumentAsync("first pinned image"u8.ToArray());
+        await using (estate)
+        {
+            var images = await AddVersionsAsync(estate, "second pinned image");
+            await using var scope = estate.Database.CreateAsyncScope();
+            var commands = new SqlStatementCounter();
+            var store = new CachedDocumentContentStore(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                new NamedCacheContainer(),
+                new BoxContentClient(BoxOptions(), new HttpClient(estate.Box), new Header(), estate.Clock, TimeProviderMemoryCache.Create(estate.Clock)),
+                estate.Clock);
+            foreach (var image in images)
+            {
+                await store.PublishAsync(
+                    KeyOf(image.Request), image.Bytes, image.Request.ExpectedSha256, CancellationToken.None);
+            }
+            estate.Box.Unavailable = true;
+            var first = images[0].Request;
+            var second = images[1].Request;
+            LogicalDocumentVersionRead[] versions =
+            [
+                new(first.DocumentId!.Value, first.VersionId!.Value, first.ExpectedSha256, first.ExpectedContentLength),
+                new(second.DocumentId!.Value, second.VersionId!.Value, second.ExpectedSha256, second.ExpectedContentLength),
+                new(first.DocumentId!.Value, first.VersionId!.Value, second.ExpectedSha256, first.ExpectedContentLength),
+                new(first.DocumentId!.Value, Guid.NewGuid(), first.ExpectedSha256, first.ExpectedContentLength),
+            ];
+
+            var prepared = await store.PrepareAsync(
+                first.Actor, first.CaseId!.Value, versions, CancellationToken.None);
+
+            await using (var content = await prepared[0].OpenAsync(CancellationToken.None))
+            {
+                Assert.IsType<MemoryStream>(content.Content);
+                Assert.Equal(images[0].Bytes, await ReadAsync(content.Content));
+            }
+            Assert.Null(prepared[2].DerivedCopies);
+            Assert.Null(prepared[3].DerivedCopies);
+            var picture = "a print picture"u8.ToArray();
+            commands.Reset();
+            Assert.Null(await prepared[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await prepared[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count == 0, commands.Describe());
+            await prepared[0].DerivedCopies!.KeepAsync("print-one", picture, CancellationToken.None);
+
+            commands.Reset();
+            var again = await store.PrepareAsync(
+                first.Actor, first.CaseId!.Value, versions, CancellationToken.None);
+            Assert.Equal(picture, await again[0].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await again[0].DerivedCopies!.ReadAsync("print-two", CancellationToken.None));
+            Assert.Null(await again[1].DerivedCopies!.ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 2, commands.Describe());
+            // The same for versions the caller authorised itself (a preview):
+            // one lookup for all of them.
+            commands.Reset();
+            var byVersion = store.DerivedCopiesOf(
+                first.Actor, [first.VersionId!.Value, second.VersionId!.Value]);
+            Assert.Equal(0, commands.Count);
+            Assert.Equal(
+                picture,
+                await byVersion[first.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.Null(await byVersion[second.VersionId!.Value].ReadAsync("print-one", CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var entry = await db.Set<DocumentContentCacheEntryEntity>()
+                    .SingleAsync(value => value.Variant == "print-one");
+                Assert.Equal(first.VersionId, entry.DocumentVersionId);
+                Assert.Equal(estate.Clock.GetUtcNow().AddHours(24), entry.ExpiresAtUtc);
+            }
+            // The original is untouched by what is kept beside it.
+            await using (var content = await prepared[0].OpenAsync(CancellationToken.None))
+            {
+                Assert.Equal(images[0].Bytes, await ReadAsync(content.Content));
+            }
+            Assert.Equal(0, estate.Box.Downloads);
+        }
+    }
+
+    /// <summary>
+    /// A report's print picture is kept in the same table under its own name;
+    /// it is not the thumbnail of a saved rotation and crop, which is still
+    /// listed for making.
+    /// </summary>
+    [Fact]
+    public async Task AReportsPrintPictureIsNotTheSavedVariantsThumbnail()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var versionId = estate.Request.VersionId!.Value;
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(new DocumentOccurrenceEntity
+                {
+                    Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+                    DocumentId = estate.Request.DocumentId!.Value, VersionId = versionId,
+                    Ordinal = 1, SourceOccurrenceIdentity = "printed", OperationKey = "printed",
+                    SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+                    RecordedAtUtc = now.AddHours(-1), PreparedAtUtc = now.AddMinutes(-5),
+                    RotationDegrees = 90
+                });
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = versionId,
+                    Variant = ReportPhotoPreparation.KeptPrefix + "picture",
+                    BlobIdentity = "print-picture", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    VerifiedSize = 64, ExpiresAtUtc = now.Add(DocumentThumbnailCache.PreparedIdleLifetime),
+                    ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfDocumentThumbnailCandidates(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                estate.Clock);
+
+            var listed = await candidates.ListAsync(5, CancellationToken.None);
+
+            Assert.Equal(
+                [CaseAssetRotation.None, CaseAssetRotation.Clockwise90],
+                listed.Select(candidate => candidate.Rotation));
         }
     }
 

@@ -167,6 +167,7 @@ internal sealed class EfAssessmentReportProjectionSource(
                 where row.ContentLength is >= 0 and <= int.MaxValue
                 select (Image: image, Row: row))
             .ToArray();
+        var derived = cachedVersions?.DerivedCopiesOf(actor, [.. photoRows.Select(pair => pair.Row.VersionId)]);
         var photos = photoRows
             .Select(pair =>
             {
@@ -195,7 +196,9 @@ internal sealed class EfAssessmentReportProjectionSource(
                 return new ReportImageEvidence(
                     pair.Row.FileName,
                     pair.Row.MediaType,
-                    ReportImageContent.Opened(token => ReadImageAsync(read, token)),
+                    ReportImageContent.Opened(
+                        token => ReadImageAsync(read, token),
+                        derived?.GetValueOrDefault(pair.Row.VersionId)),
                     pair.Row.Sha256,
                     pair.Image.Role,
                     pair.Image.Order,

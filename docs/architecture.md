@@ -390,9 +390,14 @@ Where a change belongs:
 - **Decision.** The read cache is a SQL row plus a blob; a filing writes it
   after Box confirms, never throws, gives up after five seconds and skips the
   rest of its scope after one failure; cleanup runs in batches; a video seek
-  reads only its range, pinned to the ETag verified at publication. **Why.**
-  The cache never fails or stalls a filing, and a slice cannot be checked
-  against the whole file's hash.
+  reads only its range, pinned to the ETag verified at publication. A report's
+  print picture of a photograph is kept there too, beside its version, under its
+  rotation, crop, size and the build that made it; a render that finds it reads
+  no source and writes what it made after it has printed (one writer at a time;
+  a render that finds it busy keeps nothing), and an unused picture
+  goes after 24 hours, as a prepared thumbnail does. **Why.** The cache never
+  fails or stalls a filing, a slice cannot be checked against the whole file's
+  hash, and a repeat render need not decode the same photograph again.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
   (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
