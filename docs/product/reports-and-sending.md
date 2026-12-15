@@ -53,6 +53,16 @@ names and sending rules.
   If a scheduled attempt is interrupted, the recorded send stage determines
   whether it needs review or its outcome is unknown. A send that may have
   reached the provider is not retried; later matching Sent evidence resolves it.
+- A second booking or immediate send of either exact generated report is
+  refused while that report has an outstanding booking. A fresh generation is
+  a different report. The refusals are **This report is already scheduled.
+  Cancel the scheduled email first.**, **This report is already being sent.**,
+  or **Send outcome unknown. Check Sent Items first.**, according to its state.
+  A booking is also refused while an immediate send of that report is underway
+  or accepted but not yet matched in Sent Items, with **This report is already
+  being sent.** An unreadable booking blocks report sends on that Case with
+  **The scheduled email could not be read. Check Scheduled emails first.**
+  Other Cases and ordinary correspondence are unaffected.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
 ## Report outcomes and content
@@ -622,12 +632,15 @@ Progress survives a restart without a second send.
 | Failed | Refused; nothing was sent |
 | Unknown | Ambiguous answer (server error, 408, 429, time-out) |
 
-- Unknown stays Unknown until the Sent Items check finds it. Nothing
-  settles, lists or counts it, and it is never resent; its key replays it.
+- Unknown stays Unknown until the Sent Items check finds it. It is never
+  resent automatically; its key replays it. An outstanding scheduled send
+  remains visible in Scheduled emails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
-- An Unknown send blocks nothing: staff send again under a new key. A send
-  still under way does block. Send status lines show the newest send.
+- An immediate Unknown send does not block a new key. An Unknown scheduled
+  report booking blocks another booking or immediate send of that report
+  until resolved. A send still under way also blocks a booking of that report.
+  Send status lines show the newest send.
 
 ## Sent evidence
 

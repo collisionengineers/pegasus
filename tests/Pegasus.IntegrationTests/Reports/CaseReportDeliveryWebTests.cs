@@ -1106,6 +1106,10 @@ public sealed partial class AssessmentReportDraftWebTests
         CaseReportDeliveryPolicy.DispatchChanged,
         CaseReportDeliveryPolicy.SubjectTooLong,
         CaseReportDeliveryNaming.FileNameTooLong,
+        ScheduledReportConflictException.Booked,
+        ScheduledReportConflictException.Sending,
+        ScheduledReportConflictException.Unknown,
+        ScheduledReportConflictException.Unreadable,
     };
 
     /// <summary>
