@@ -90,6 +90,7 @@ public partial class IndexModel(
     public int NewCasesPage { get; private set; } = 1;
 
     public int SystemActionsPage { get; private set; } = 1;
+    public int ScheduledEmailsPage { get; private set; } = 1;
 
     public NeedsAttentionPage? Attention { get; private set; }
 
@@ -235,11 +236,12 @@ public partial class IndexModel(
         // outranks the query string; bind the list's page from the query.
         [FromQuery(Name = "page")] int page = 1,
         int newPage = 1,
-        int sysPage = 1)
+        int sysPage = 1,
+        int schedPage = 1)
     {
         using var timing = DocumentReadTelemetry.Start("web.workcentre.main");
         var refusal = await LoadAsync(
-            scope, kind, q, tab, arrival, sys, ai, selected, assign, refresh, since, page, newPage, sysPage, cancellationToken);
+            scope, kind, q, tab, arrival, sys, ai, selected, assign, refresh, since, page, newPage, sysPage, schedPage, cancellationToken);
         return refusal ?? Page();
     }
 
@@ -261,7 +263,8 @@ public partial class IndexModel(
         CancellationToken cancellationToken,
         [FromQuery(Name = "page")] int page = 1,
         int newPage = 1,
-        int sysPage = 1)
+        int sysPage = 1,
+        int schedPage = 1)
     {
         using var timing = DocumentReadTelemetry.Start("web.workcentre.refresh.main");
         // A refresh is never the one-shot instruction to reopen an assignment
@@ -281,6 +284,7 @@ public partial class IndexModel(
             page: page,
             newPage: newPage,
             sysPage: sysPage,
+            schedPage: schedPage,
             cancellationToken: cancellationToken);
         if (refusal is not null)
         {
@@ -437,6 +441,7 @@ public partial class IndexModel(
         Guid? selected = null,
         int? newPage = null,
         int? sysPage = null,
+        int? schedPage = null,
         bool assign = false,
         string? fragment = null,
         string? tab = null,
@@ -475,6 +480,10 @@ public partial class IndexModel(
         {
             query.Add(string.Create(CultureInfo.InvariantCulture, $"sysPage={actionsPage}"));
         }
+
+        var scheduledPage = schedPage ?? ScheduledEmailsPage;
+        if (scheduledPage > 1)
+            query.Add(string.Create(CultureInfo.InvariantCulture, $"schedPage={scheduledPage}"));
 
         if (!clearArrival && ArrivalSlug(arrival ?? Arrival) is { } arrivalSlug)
         {
@@ -635,6 +644,7 @@ public partial class IndexModel(
         int page,
         int newPage,
         int sysPage,
+        int schedPage,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actor))
@@ -656,6 +666,7 @@ public partial class IndexModel(
         CurrentPage = Math.Max(1, page);
         NewCasesPage = Math.Max(1, newPage);
         SystemActionsPage = Math.Max(1, sysPage);
+        ScheduledEmailsPage = Math.Max(1, schedPage);
 
         // The three sections read side by side, each on its own database
         // contexts, and each keeps its own failure: one unreadable section
@@ -746,6 +757,7 @@ public partial class IndexModel(
         try
         {
             ScheduledEmails = await scheduledRead;
+            ScheduledEmailsPage = ScheduledEmails.Page;
         }
         catch (StaffAuthorizationException)
         {
@@ -797,7 +809,7 @@ public partial class IndexModel(
 
     private async Task<ScheduledMailWorkPage> ReadScheduledEmailsAsync(ActionActor actor, CancellationToken cancellationToken) =>
         await HttpContext.RequestServices.GetRequiredService<ScheduleMail>().ListWorkAsync(actor,
-            Tab == ScheduledEmailsTab ? Search : null, Tab == ScheduledEmailsTab ? CurrentPage : 1, cancellationToken);
+            Tab == ScheduledEmailsTab ? Search : null, Tab == ScheduledEmailsTab ? ScheduledEmailsPage : 1, cancellationToken);
 
     /// <summary>What the Needs attention section read, set on the page together.</summary>
     private sealed record AttentionRead(

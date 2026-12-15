@@ -57,9 +57,13 @@ public sealed class WorkCentreWebTests
     private sealed class ScheduledWorkStore(ScheduledMailWorkPage page) : IScheduledMailStore
     {
         public string? Search { get; private set; }
+        public int SelectedPage { get; private set; }
+        public bool Throw { get; init; }
         public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int selectedPage, CancellationToken token)
         {
+            if (Throw) throw new InvalidOperationException("scheduled read failed");
             Search = search;
+            SelectedPage = selectedPage;
             return Task.FromResult(page);
         }
         public Task BookAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
@@ -70,6 +74,23 @@ public sealed class WorkCentreWebTests
         public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
         public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken token) => throw new NotSupportedException();
         public Task RecoverExpiredAsync(DateTimeOffset now, CancellationToken token) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task ScheduledEmailPagingSurvivesAnEmptyAttentionListAndRefresh()
+    {
+        var store = new ScheduledWorkStore(new([], 26, 26, 2));
+        using var host = Host(new FakeSnapshot(), configure: services =>
+        {
+            services.RemoveAll<IScheduledMailStore>();
+            services.AddSingleton<IScheduledMailStore>(store);
+        });
+        using var client = Client(host);
+        var html = await GetOkAsync(client, "/?handler=Refresh&tab=scheduled-emails&schedPage=2&q=missing");
+        Assert.Equal(2, store.SelectedPage);
+        Assert.Contains("name=\"schedPage\" value=\"2\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-wc-empty", html, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WorkCentre.NoMatches, html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -711,7 +732,12 @@ public sealed class WorkCentreWebTests
             new FakeRecentCases { Throw = true },
             new FakeAiJobs { Throw = true },
             activity: new FakeActivity { Throw = true },
-            systemActions: new FakeSystemActions { Throw = true });
+            systemActions: new FakeSystemActions { Throw = true },
+            configure: services =>
+            {
+                services.RemoveAll<IScheduledMailStore>();
+                services.AddSingleton<IScheduledMailStore>(new ScheduledWorkStore(new([], 0, 0, 1)) { Throw = true });
+            });
         using var client = Client(host);
 
         var html = await GetOkAsync(client, "/?handler=Refresh&refresh=true");
@@ -724,7 +750,8 @@ public sealed class WorkCentreWebTests
         Assert.Contains("data-wc-refresh-section=\"new-cases\" data-wc-refresh-state=\"unavailable\"", html, StringComparison.Ordinal);
         Assert.Contains("data-wc-refresh-section=\"ai-actions\" data-wc-refresh-state=\"unavailable\"", html, StringComparison.Ordinal);
         // Every failed section keeps its tab, with a dash.
-        Assert.Equal(4, Regex.Count(html, "<span class=\"tab-count\">&#x2014;</span>"));
+        Assert.Contains("Scheduled emails are unavailable.", html, StringComparison.Ordinal);
+        Assert.Equal(5, Regex.Count(html, "<span class=\"tab-count\">&#x2014;</span>"));
     }
 
     [Fact]

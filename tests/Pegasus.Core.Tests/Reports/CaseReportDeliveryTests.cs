@@ -1898,7 +1898,7 @@ public sealed class CaseReportDeliveryTests
         var use = new ScheduleMail(new BatchScheduleStore([]), new FixedTime());
         foreach (var actor in new[] { ActionActor.StaffViaConnector(Guid.NewGuid(), [StaffRole.User], "grant"),
                      ActionActor.Automation("connector"), ActionActor.Principal(Guid.NewGuid()) })
-            Assert.Throws<StaffAuthorizationException>(() => use.ListWorkAsync(actor, null, 1, CancellationToken.None));
+            Assert.Throws<StaffAuthorizationException>(() => { _ = use.ListWorkAsync(actor, null, 1, CancellationToken.None); });
     }
 
     private sealed class BatchScheduleStore(IReadOnlyList<ScheduledMail> items) : IScheduledMailStore

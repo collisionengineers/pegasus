@@ -53,6 +53,10 @@
     {
         refreshFields.Add(new("sysPage", Model.SystemActionsPage.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
+    if (Model.ScheduledEmailsPage > 1)
+    {
+        refreshFields.Add(new("schedPage", Model.ScheduledEmailsPage.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
     if (Model.DividerUtc is { } refreshSince)
     {
         refreshFields.Add(new("since", refreshSince.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
@@ -248,19 +252,19 @@
          hidden="@(Model.Tab != IndexModel.ScheduledEmailsTab || !Model.ShowScheduledEmails)">
         @if (Model.ScheduledEmailsUnavailable)
         {
-            <p>@Labels.ScheduledEmailsUnavailable</p>
+            <div class="notice notice--warning" role="status"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg><span>@Labels.ScheduledEmailsUnavailable</span></div>
         }
         else if (Model.ScheduledEmails is { } scheduled)
         {
             @if (scheduled.Items.Count == 0)
             {
-                <p>@Labels.NoMatches</p>
+                <div class="wc-none" data-wc-empty>@Labels.NoMatches</div>
             }
             else
             {
-                <div class="table-scroll">
+                <div class="wc-table">
                     <table class="table wc-ledger-table" aria-label="@Labels.ScheduledEmails">
-                        <thead><tr><th>Case</th><th>Subject</th><th>Owner</th><th>Due</th><th>Status</th><th>Reason</th></tr></thead>
+                        <thead><tr><th scope="col">Case</th><th scope="col">Subject</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
                         <tbody>
                         @foreach (var mail in scheduled.Items)
                         {
@@ -279,8 +283,8 @@
             <div class="pagination" data-wc-paging>
                 <span>@Labels.AttentionPaging(scheduled.Page, scheduled.PageCount)</span>
                 <div class="button-row">
-                    @if (scheduled.Page > 1) { <a class="btn btn--small" href="@Model.PageUrl(page: scheduled.Page - 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Previous</a> }
-                    @if (scheduled.Page < scheduled.PageCount) { <a class="btn btn--small" href="@Model.PageUrl(page: scheduled.Page + 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Next</a> }
+                    @if (scheduled.Page > 1) { <a class="btn btn--small" href="@Model.PageUrl(schedPage: scheduled.Page - 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Previous</a> }
+                    @if (scheduled.Page < scheduled.PageCount) { <a class="btn btn--small" href="@Model.PageUrl(schedPage: scheduled.Page + 1, tab: IndexModel.ScheduledEmailsTab)">@Labels.Next</a> }
                 </div>
             </div>
         }
