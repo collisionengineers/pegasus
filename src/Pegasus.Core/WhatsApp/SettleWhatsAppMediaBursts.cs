@@ -543,17 +543,18 @@ public sealed class SettleWhatsAppMediaBursts(
             && files.Count > 1
             && destination is { DeclaredCaseId: null, TypedRegistration: null })
         {
-            reads = await ReadPlatesAsync(files, plateReads, cancellationToken);
-            if (reads is null)
+            var taken = await ReadPlatesAsync(files, plateReads, cancellationToken);
+            if (taken is null)
             {
                 return (0, setAside.Count);
             }
 
+            reads = taken;
             runs =
             [
                 .. WhatsAppVehicleGrouping.SplitByPlates(
                         [.. files.Select(file => new WhatsAppPlatedPicture(
-                            file.Image.MessageId, file.Image.TimestampUtc, reads[file.Image.MessageId]))],
+                            file.Image.MessageId, file.Image.TimestampUtc, taken[file.Image.MessageId]))],
                         burst.ChatLinkedRegistrations)
                     .Select(cut => files.Where(file => cut.Contains(file.Image.MessageId)).ToList())
             ];
