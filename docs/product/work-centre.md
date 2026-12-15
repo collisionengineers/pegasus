@@ -558,7 +558,7 @@ Clear.
   the Triage state and opens the Triage Case page.
 - An exact Image reference or a registration also lists the matching
   vehicle-images records in their own table with their own states
-  ("Awaiting definitive instruction", "Merged into Instruction-initiated
+  ("Awaiting instruction", "Merged into Instruction-initiated
   Case", "Staff-closed").
 - Search finds Cases and vehicle-images records only; Unidentified items
   are reached through Unassigned Images.

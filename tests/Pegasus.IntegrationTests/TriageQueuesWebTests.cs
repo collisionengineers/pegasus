@@ -827,7 +827,7 @@ public sealed class TriageQueuesWebTests
         var awaitingHtml = await awaiting.Content.ReadAsStringAsync();
         Assert.Contains(imageIntake.ImageIntakeReference, awaitingHtml, StringComparison.Ordinal);
         Assert.DoesNotContain(instructionCaseReference, awaitingHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Awaiting definitive instruction", awaitingHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Awaiting instruction", awaitingHtml, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -714,13 +714,13 @@ public static partial class OperatorLabels
 
     /// <summary>
     /// The Image-initiated Case lifecycle state, in the operator's words.
-    /// "Awaiting definitive instruction" is the established term for the open
+    /// "Awaiting instruction" is the established term for the open
     /// state (see the Image intake glossary entry in CONTEXT.md); the other
     /// two are the permanent outcomes the state can settle into.
     /// </summary>
     public static string ImageIntakeLifecycleState(ImageInitiatedCaseState state) => state switch
     {
-        ImageInitiatedCaseState.AwaitingInstruction => "Awaiting definitive instruction",
+        ImageInitiatedCaseState.AwaitingInstruction => "Awaiting instruction",
         ImageInitiatedCaseState.MergedIntoInstructionCase => "Merged into Instruction-initiated Case",
         ImageInitiatedCaseState.StaffClosed => "Closed",
         _ => Humanise(state.ToString())
