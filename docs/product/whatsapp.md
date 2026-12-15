@@ -200,12 +200,14 @@ past retention with it and the system never links it again.
   a message afterwards leaves the Case's files alone.
 - A late choice counts staff links, Automation links and system links
   supported by the message's own quoted reply, reference or registration.
-  A merge's links for photographs or nearby chat do not count. Neither
-  does a link based only on another message in the same album or from
-  the same sender within 75 seconds. Linking a nearby chat or album
-  message to the same Case by hand confirms that standing link. It
-  records who chose it, when and why, adds the usual History entry
-  and counts as already linked.
+  A merge's links for photographs or nearby chat do not count. Links made
+  before this release because another message shared the album or came
+  from the same sender within 75 seconds still stand until staff end or
+  confirm them. An old link based solely on that neighbour
+  (`burst_or_album_sibling`) cannot make a late choice. Linking that
+  message or a nearby chat message from a merge to the same Case by hand
+  confirms the standing link. It records who chose it, when and why,
+  adds the usual History entry and counts as already linked.
 - **At a Vehicle images merge** the Case takes the correspondence the
   record shows. In the merge transaction Pegasus links the photographs'
   own messages and the retained conversation in that chat from 15 minutes
@@ -231,20 +233,21 @@ past retention with it and the system never links it again.
   the still-retained correspondence of records merged before this rule
   applied. Only a completed merge can give a marked message an automatic
   link. Expired text is gone.
-- A completed merge takes precedence over text, quotation and sibling
-  matches. A photograph follows its own merge. Where the surrounding
+- A completed merge takes precedence over text and quoted replies.
+  A photograph follows its own merge. Where the surrounding
   message has no link and two completed merges would put it on different
   Cases, staff decide. An archived Case still counts in this comparison
   but takes no new link. A direct receipt link from Unidentified does
   not complete a Vehicle images merge or link its surrounding chat.
-- **Other automatic links** require an undecided message. Pegasus looks
-  for non-archived Cases (including Triage) linked to a quoted message,
-  linked to a message of the same album or from the same sender within 75
-  seconds, named by Case or claim reference in the text, or matching the
-  text's one vehicle registration. A reference shaped like a plate does
-  not count as a registration. A registration staff cleared matches
-  nothing. The sets that offer a Case must have exactly one Case in
-  common. The chat's contact never breaks a tie.
+- **Other automatic links** require an undecided message with evidence
+  of its own. Pegasus looks for unarchived Cases (including Triage) linked
+  to the message it quotes, named by a Case or claim reference in its text,
+  or matching its one typed vehicle registration. Sharing an album or
+  arriving close together from the same sender never supplies a Case.
+  A reference shaped like a plate does not count as a registration. A
+  registration staff cleared matches nothing. The sets that offer a Case
+  must have exactly one Case in common. The chat's contact never breaks
+  a tie.
 - **A plate read is evidence, not a signal.** A raw photographic plate read
   supplies evidence to staff and the classifier, as a term to search Cases
   with; the automatic association does not link a message from that read
@@ -253,9 +256,9 @@ past retention with it and the system never links it again.
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
   already on the Case is left as it is unless staff are confirming a nearby
-  chat or album link as above. Repeating a request after staff have unlinked a
-  message leaves it unlinked. A request that links or confirms messages
-  leaves one entry in the Case's history.
+  chat link or an old neighbour link as above. Repeating a request after
+  staff have unlinked a message leaves it unlinked. A request that links
+  or confirms messages leaves one entry in the Case's history.
 - A revoked message cannot be newly linked to a Case or marked by staff or
   Automation. A standing link made before revocation can still be unlinked.
   If a Link or Mark selection includes deleted messages, the other messages
@@ -295,11 +298,13 @@ past retention with it and the system never links it again.
   a Case that is open: one with a workflow that is not archived, at a known
   stage and not ended (cancelled, rejected, created in error or its source
   e-mail unlinked) — a Triage Case, which has no workflow, is not; and not
-  while the
-  automatic association's own signals, read at the write, name another Case
-  for a link or any Case for a mark. That read at the write is what yields the
-  rule the messages it would link; the listing's age alone is not. A link to
-  the Case the rule names proceeds, since it is the rule's own effect. Every other message is left and reported:
+  while the automatic association's own signals, read at the write, name
+  another Case for a link or any Case for a mark. A link on a neighbouring
+  message cannot block either action just because the messages share an
+  album or arrived close together. The age of the listing alone cannot
+  settle this check. A link to the Case the rule names proceeds, since
+  it is the rule's own effect. Every other message is left
+  and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
   `ineligible_type`. Such a link asks for no follow-on. Ordinary automatic
@@ -338,7 +343,8 @@ is limited by the server to its reads, run record and guarded link and mark
   request or messages about a single Case (such as "I will, thanks mate!"
   shortly after a Case request, or a brief "Thank you" after one Case's images,
   without its own explicit Case reference or registration) is left undecided
-  for staff rather than linked by proximity or marked `NoCaseNeeded`.
+  for staff. The automatic association cannot link it by proximity.
+  The classifier leaves it unlinked and does not mark it `NoCaseNeeded`.
 
 ## Files into Image Intake
 

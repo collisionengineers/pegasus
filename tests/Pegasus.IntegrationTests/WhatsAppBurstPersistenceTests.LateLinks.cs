@@ -331,7 +331,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task OneStaffChoiceAndASiblingLinkCannotMoveAMixedSetUntilStaffConfirmTheSecondMessage()
+    public async Task OneStaffChoiceAndAnOldSiblingLinkCannotMoveAMixedSetUntilStaffConfirmTheSecondMessage()
     {
         var clock = new SweepClock();
         using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new TwoPlates());
@@ -346,12 +346,31 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var links = services.GetRequiredService<IWhatsAppCaseAssociationStore>();
         await links.LinkAsync(new(LinkActor(), target, [ids[0]], null, "first-car"), clock.GetUtcNow(), default);
 
-        // The ordinary sweep links the second picture by proximity alone.
-        // Both messages now stand linked, but staff chose only the first.
         var association = new AssociateRetainedWhatsAppWithCase(links, new(), clock);
-        Assert.Equal(1, (await association.ExecuteAsync(10, default)).Linked);
+        Assert.Equal(0, (await association.ExecuteAsync(10, default)).Linked);
         var second = db.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking().Where(row => row.MessageId == ids[1]);
+        Assert.False(await second.AnyAsync());
+
+        // An existing v3 neighbour link still stands. Only the first
+        // photograph has been chosen by staff so far.
+        var oldId = Guid.NewGuid();
+        db.Add(new WhatsAppMessageCaseLinkEntity
+        {
+            Id = oldId,
+            MessageId = ids[1],
+            CaseId = target,
+            LinkedByActor = WhatsAppCaseAssociationPolicy.SystemActorId,
+            LinkedAtUtc = clock.GetUtcNow(),
+            LinkReason = "burst_or_album_sibling",
+            PolicyKey = WhatsAppCaseAssociationPolicy.PolicyKey,
+            PolicyVersion = 3,
+            OperationKey = $"whatsapp-association:{ids[1]:N}"
+        });
+        await db.SaveChangesAsync();
+        Assert.Equal(0, (await association.ExecuteAsync(10, default)).Linked);
         var sibling = await second.SingleAsync();
+        Assert.Equal(oldId, sibling.Id);
+        Assert.Equal(3, sibling.PolicyVersion);
         Assert.Equal(target, sibling.CaseId);
         Assert.Equal("burst_or_album_sibling", sibling.LinkReason);
         var sweep = ActivatorUtilities.CreateInstance<ReconcileLinkedWhatsAppBursts>(services);

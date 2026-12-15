@@ -19,7 +19,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
 {
     internal const string SystemActorId = WhatsAppCaseAssociationPolicy.SystemActorId;
     private const string DefaultManualReason = "staff";
-    private const string PolicyVersion = "whatsapp-case-association/v3";
+    private const string PolicyVersion = "whatsapp-case-association/v4";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
 
     // A mark still excludes ordinary association. It cannot exclude a message
@@ -101,12 +101,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             {
                 item.Id,
                 item.ChatId,
-                item.FromMe,
-                IsGroup = context.Set<WhatsAppChatEntity>().Any(chat => chat.Id == item.ChatId && chat.IsGroup),
-                item.AuthorJid,
                 item.TimestampUtc,
                 item.QuotedStanzaId,
-                item.ParentAlbumMessageKey,
                 item.Body,
                 item.Caption,
                 item.FileName,
@@ -150,27 +146,6 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                     .Select(item => item.Id),
                 cancellationToken);
 
-        var burstFrom = message.TimestampUtc.AddSeconds(-WhatsAppCaseAssociationPolicy.BurstSeconds);
-        var burstTo = message.TimestampUtc.AddSeconds(WhatsAppCaseAssociationPolicy.BurstSeconds);
-        var album = message.ParentAlbumMessageKey;
-        var author = message.AuthorJid;
-        var fromMe = message.FromMe;
-        // In a group, an inbound message with no author could be anyone's.
-        var canBurst = !message.IsGroup || fromMe || author != null;
-        var siblings = await LinkedCaseIdsAsync(
-            context,
-            context.Set<RetainedWhatsAppMessageEntity>()
-                .Where(item => item.ChatId == message.ChatId
-                    && item.Id != message.Id
-                    && ((album != null && item.ParentAlbumMessageKey == album)
-                        || (canBurst
-                            && item.FromMe == fromMe
-                            && item.AuthorJid == author
-                            && item.TimestampUtc >= burstFrom
-                            && item.TimestampUtc <= burstTo)))
-                .Select(item => item.Id),
-            cancellationToken);
-
         // The message's own words: a Case's reference or a claim reference
         // they name, and the one registration they name.
         var claimTokens = MailClaimReferenceTokens.Extract(message.Body, message.Caption, message.FileName);
@@ -203,12 +178,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         // policy cannot tell the difference.
         var linkable = await LinkableCaseIdsAsync(
             context,
-            [.. quoted, .. siblings, .. referenceCaseIds, .. registrationCaseIds],
+            [.. quoted, .. referenceCaseIds, .. registrationCaseIds],
             cancellationToken);
         return new(
             message.Id,
             [.. quoted.Where(linkable.Contains)],
-            [.. siblings.Where(linkable.Contains)],
             [.. referenceCaseIds.Where(linkable.Contains)],
             [.. registrationCaseIds.Where(linkable.Contains)],
             []);
@@ -404,7 +378,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         return photos.Count == 0 && nearby.Count == 0 ? null
-            : new(messageId, [], [], [], [], photos) { ImageCorrespondenceCaseIds = nearby };
+            : new(messageId, [], [], [], photos) { ImageCorrespondenceCaseIds = nearby };
     }
 
     private static async Task<LockedMessage[]> LockWindowsAsync(
