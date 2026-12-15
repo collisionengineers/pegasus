@@ -1,3 +1,4 @@
+using System.Globalization;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
@@ -32,6 +33,9 @@ internal static class AudatexEstimateFixture
     /// A Calculation block prints when <paramref name="calculationPaintMaterials"/>
     /// is given, mirroring either a fixed-cost report's "Paint Material Costs"
     /// + "Fixed" rows or a standard report's "Total Paint/Material" row.
+    /// <paramref name="calculation"/> adds the block's totals under it: Total
+    /// Labour, Total Parts, the Additional Costs list indented under its
+    /// heading, and the Grand Total, VAT and Grand Total Incl VAT rows.
     /// </summary>
     internal static byte[] Build(
         string partsSubTotal = "£620.20",
@@ -54,7 +58,8 @@ internal static class AudatexEstimateFixture
         string? labourPrice = "£80.00",
         string? paintPrice = "£80.00",
         bool paintColumnHeading = true,
-        (string Label, string Amount, bool FixedRow)? calculationPaintMaterials = null)
+        (string Label, string Amount, bool FixedRow)? calculationPaintMaterials = null,
+        AudatexCalculationRows? calculation = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -211,7 +216,7 @@ internal static class AudatexEstimateFixture
         Text(357, 414, "Extras");
         Text(501, 414, "£110.00");
 
-        if (calculationPaintMaterials is { } calcPaint)
+        if (calculationPaintMaterials is not null || calculation is not null)
         {
             Text(20, 390, "Calculation");
             Text(20, 378, "Labour");
@@ -219,13 +224,46 @@ internal static class AudatexEstimateFixture
             Text(490, 366, "£168.00");
             Text(159, 354, "Total Paintwork");
             Text(490, 354, "£129.60");
-            Text(20, 342, calcPaint.Label);
-            Text(490, 342, calcPaint.Amount);
-            if (calcPaint.FixedRow)
+            if (calculationPaintMaterials is { } calcPaint)
             {
-                Text(20, 330, "Fixed");
+                Text(20, 342, calcPaint.Label);
+                Text(490, 342, calcPaint.Amount);
+                if (calcPaint.FixedRow)
+                {
+                    Text(20, 330, "Fixed");
+                }
             }
-            Text(20, 318, "Assessment Notes");
+            var y = 318d;
+            void CalculationRow(double x, string label, string? amount)
+            {
+                Text(x, y, label);
+                if (amount is not null)
+                {
+                    Text(490, y, amount);
+                }
+                y -= 12;
+            }
+            if (calculation is { } calc)
+            {
+                CalculationRow(20, "Total Labour", calc.TotalLabour);
+                CalculationRow(20, "Total Parts", calc.TotalParts);
+                if (calc.AdditionalCosts.Count > 0)
+                {
+                    CalculationRow(20, "Additional Costs", null);
+                    foreach (var (itemLabel, itemAmount) in calc.AdditionalCosts)
+                    {
+                        CalculationRow(159, itemLabel, itemAmount);
+                    }
+                }
+                if (calc.TotalAdditionalCosts is not null)
+                {
+                    CalculationRow(20, "Total Additional Costs", calc.TotalAdditionalCosts);
+                }
+                CalculationRow(20, "Grand Total Excl VAT", calc.GrandTotalExclVat);
+                CalculationRow(159, "VAT @ 20 %", calc.Vat);
+                CalculationRow(20, "Grand Total Incl VAT", calc.GrandTotalInclVat);
+            }
+            Text(20, y, "Assessment Notes");
         }
 
         Text(20, 22, "Audatex System Using Manufacturer Times");
@@ -255,7 +293,10 @@ internal static class AudatexEstimateFixture
         string panelMechanical = "£708.84",
         string paintwork = "£502.10",
         string extrasTotal = "£132.50",
-        bool paintColumnHeading = true)
+        bool paintColumnHeading = true,
+        string additionalCostsTotal = "£132.50",
+        string overallDiscount = "£0.00",
+        string? grandTotalExclVat = null)
     {
         const string created = "01/12/2026";
         var builder = new PdfDocumentBuilder();
@@ -331,16 +372,22 @@ internal static class AudatexEstimateFixture
         Text(first, 536, 567.9, panelMechanical);
         Text(first, 215, 556.9, "Total Paintwork");
         Text(first, 536, 556.9, paintwork);
-        AmountAbove(533.8, "Total Labour", "£1,210.94", 527);
+        // The block's totals follow from the labour money and the additional
+        // costs given, so a rate test's own figures still add up; a refusal
+        // test overrides the Grand Total.
+        var totalLabour = Money(panelMechanical) + Money(paintwork);
+        var net = totalLabour + 412.36m + 348.80m + Money(additionalCostsTotal) - Money(overallDiscount.TrimStart('-'));
+        var vat = decimal.Round(net * 0.2m, 2, MidpointRounding.AwayFromZero);
+        AmountAbove(533.8, "Total Labour", Printed(totalLabour), 527);
         AmountAbove(510.7, "Total Paint/Materials Costs", "£412.36", 536);
         AmountAbove(487.6, "Total Parts", "£348.80", 536);
-        AmountAbove(464.5, "Total Additional Costs", "£132.50", 536);
-        AmountAbove(441.4, "Overall Discount", "£0.00", 548);
-        AmountAbove(418.3, "Repair Grand Total Excl VAT", "£2,104.60", 527);
-        AmountAbove(395.2, "Grand Total Excl VAT", "£2,104.60", 527);
-        AmountAbove(372.1, "VAT", "£420.92", 536);
-        AmountAbove(349.0, "Grand Total Incl VAT", "£2,525.52", 527);
-        AmountAbove(325.9, "Total Due", "£2,525.52", 527);
+        AmountAbove(464.5, "Total Additional Costs", additionalCostsTotal, 536);
+        AmountAbove(441.4, "Overall Discount", overallDiscount, 548);
+        AmountAbove(418.3, "Repair Grand Total Excl VAT", Printed(net), 527);
+        AmountAbove(395.2, "Grand Total Excl VAT", grandTotalExclVat ?? Printed(net), 527);
+        AmountAbove(372.1, "VAT", Printed(vat), 536);
+        AmountAbove(349.0, "Grand Total Incl VAT", Printed(net + vat), 527);
+        AmountAbove(325.9, "Total Due", Printed(net + vat), 527);
         Text(first, 20, 300, "Repair Information");
 
         Text(first, 20, 280, "LABOUR");
@@ -446,6 +493,14 @@ internal static class AudatexEstimateFixture
         return builder.Build();
     }
 
+    /// <summary>A printed amount ("£1,210.94") as money.</summary>
+    internal static decimal Money(string printed) =>
+        decimal.Parse(printed.TrimStart('£'), NumberStyles.Number, CultureInfo.InvariantCulture);
+
+    /// <summary>Money as Audatex prints it: "£1,210.94".</summary>
+    internal static string Printed(decimal amount) =>
+        string.Create(CultureInfo.InvariantCulture, $"£{amount:N2}");
+
     /// <summary>Where the invoice form prints an inline price: right-aligned, by its length.</summary>
     private static double PriceX(string price) => price.Length switch
     {
@@ -457,4 +512,41 @@ internal static class AudatexEstimateFixture
     /// <summary>A heading's " Price = £80.00/HR", or nothing when the price is null.</summary>
     private static string PricePerHour(string? price) =>
         price is null ? string.Empty : $" Price = {price}/HR";
+}
+
+/// <summary>
+/// The totals a full report's Calculation block prints under its labour and
+/// paint money (<see cref="AudatexEstimateFixture.Build"/>).
+/// </summary>
+internal sealed record AudatexCalculationRows(
+    string TotalLabour,
+    string TotalParts,
+    IReadOnlyList<(string Label, string Amount)> AdditionalCosts,
+    string? TotalAdditionalCosts,
+    string GrandTotalExclVat,
+    string Vat,
+    string GrandTotalInclVat)
+{
+    /// <summary>
+    /// The rows that add up for the default report: labour £168.00 and paint
+    /// £129.60, the given paint and material total, parts £620.20 and the
+    /// given Additional Costs rows, with VAT at 20 %.
+    /// </summary>
+    internal static AudatexCalculationRows For(
+        decimal materials, IReadOnlyList<(string Label, string Amount)> additionalCosts)
+    {
+        const decimal labour = 168.00m + 129.60m;
+        const decimal parts = 620.20m;
+        var additional = additionalCosts.Sum(item => AudatexEstimateFixture.Money(item.Amount));
+        var net = labour + materials + parts + additional;
+        var vat = decimal.Round(net * 0.2m, 2, MidpointRounding.AwayFromZero);
+        return new(
+            AudatexEstimateFixture.Printed(labour),
+            AudatexEstimateFixture.Printed(parts),
+            additionalCosts,
+            AudatexEstimateFixture.Printed(additional),
+            AudatexEstimateFixture.Printed(net),
+            AudatexEstimateFixture.Printed(vat),
+            AudatexEstimateFixture.Printed(net + vat));
+    }
 }
