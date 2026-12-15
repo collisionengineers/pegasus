@@ -10,8 +10,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The Image Source of a record's photographs: the chat its messages came
 /// from, who sent them, the chat's confirmed contacts with the active
-/// Principals behind them, and (when requested) any chat messages within the
-/// burst's ±15-minute window that name a vehicle registration. The messages
+/// Principals behind them, and (when requested) any chat messages within 15
+/// minutes before or after one of the burst's photographs
+/// (<see cref="ImageIntakeSource.CorrespondenceIntervals"/>) that name a vehicle
+/// registration. The messages
 /// are found by the member token each keeps as its mark or, for a burst
 /// published but not yet marked, through the first message the token names
 /// (<see cref="EfImageSourceResolution"/>), so the read answers before the
