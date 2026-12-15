@@ -617,7 +617,7 @@ public sealed class EfTriageStore(
                 "The originating intake receipt has no established Principal.");
         }
 
-        var entity = TriageCaseRows.Add(
+        var (entity, _) = TriageCaseRows.Add(
             context,
             principal,
             allocated,
