@@ -200,14 +200,23 @@
             @* The image is on the Case but its bytes are not readable:
                still arriving, or storage failed. The tile names the file
                and its state and offers nothing that would act on content
-               that cannot be read. *@
-            <li class="image-tile" data-image-tile="@occurrence.Id">
+               that cannot be read; while editing it still offers Remove file
+               as Documents does, since logical removal acts on the record alone. *@
+            <li class="image-tile@(mayEdit ? " image-tile--tools" : null)" data-image-tile="@occurrence.Id">
                 <span class="gallery-item th th--placeholder" data-gallery-placeholder>
                     <span class="gallery-caption">
                         <strong>@version.FileName</strong>
                         <small>@(version.CustodyStatus == DocumentCustodyStatus.Failed ? FilesLabels.StorageNotReady : OperatorLabels.CustodyState(version.CustodyStatus))</small>
                     </span>
                 </span>
+                @if (mayEdit)
+                {
+                    <div class="image-tile-panel image-tile-actions">
+                        <div class="image-tile-row image-tile-toolbar">
+                            <button type="button" class="icon-button btn--danger" data-dialog-open="remove-doc-@occurrence.Id" title="@FilesLabels.RemoveFile" aria-label="@FilesLabels.RemoveFile @version.FileName"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-trash-2")" /></svg></button>
+                        </div>
+                    </div>
+                }
             </li>
             return;
         }
@@ -318,10 +327,11 @@
                                 <button type="button" class="icon-button" data-preparation-rotate="90" title="@ReportImageLabels.Rotate" aria-label="@ReportImageLabels.Rotate"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-rotate-cw")" /></svg></button>
                                 <button type="button" class="icon-button" data-image-full-page hidden="@(preparation.InReport ? null : "hidden")" aria-pressed="@(preparation.FullPage ? "true" : "false")" title="@ReportImageLabels.PrintOnItsOwnPage" aria-label="@ReportImageLabels.PrintOnItsOwnPage"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-file-image")" /></svg></button>
                             </span>
-                            @if (!placeFixed)
-                            {
-                                <span class="grip" data-image-report hidden draggable="true" title="@ReportImageLabels.DragToReorder" aria-hidden="true"><svg class="icon"><use href="@IconSprite.Href("icon-grip-vertical")" /></svg></span>
-                            }
+                        }
+                        <button type="button" class="icon-button btn--danger" data-dialog-open="remove-doc-@occurrence.Id" title="@FilesLabels.RemoveFile" aria-label="@FilesLabels.RemoveFile @version.FileName"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-trash-2")" /></svg></button>
+                        @if (mayPrepareImages && preparation is not null && !placeFixed)
+                        {
+                            <span class="grip" data-image-report hidden draggable="true" title="@ReportImageLabels.DragToReorder" aria-hidden="true"><svg class="icon"><use href="@IconSprite.Href("icon-grip-vertical")" /></svg></span>
                         }
                     </div>
                 </div>
@@ -535,6 +545,31 @@ else
         </ul>
     }
     <p class="muted image-grid-count"><b data-image-report-count>@ReportImageLabels.InReportCount(includedCount, printableCount)</b></p>
+
+    @if (mayEdit && images.Count > 0)
+    {
+        var removeAction = Url.Page("/Cases/Custody", "RemoveDocument", new { id = workflow.CaseId });
+        @foreach (var file in images)
+        {
+            var occurrence = file.Occurrence;
+            <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
+            {
+                ["DialogId"] = $"remove-doc-{occurrence.Id}",
+                ["DialogTitle"] = FilesLabels.RemoveFile,
+                ["DialogActionUrl"] = removeAction,
+                ["DialogHiddenFields"] = new Dictionary<string, string?>
+                {
+                    ["id"] = workflow.CaseId.ToString(),
+                    ["occurrenceId"] = occurrence.Id.ToString(),
+                    ["expectedVersion"] = workflow.Version.ToString(),
+                    ["operationKey"] = CaseMutationPageModel.NewOperationKey(),
+                    ["editLeaseToken"] = leaseToken,
+                    ["view"] = Model.ViewRoute,
+                    ["returnTab"] = "images"
+                }
+            })" />
+        }
+    }
 
     @* The photographs of a Vehicle images record associated with the Case and
        not yet merged into it, under the record they arrived on. They are not

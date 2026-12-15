@@ -371,8 +371,11 @@ span.blocker-name{cursor:default;text-decoration:none}
 .image-tile-tools{display:inline-flex;gap:2px;align-items:center}
 /* A narrow tile keeps the order box and names it on hover instead. */
 @container (max-width:175px){.image-tile-order>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}}
+.image-tile-toolbar{flex-wrap:wrap;gap:2px}
 .image-tile-toolbar .icon-button,.image-tile-toolbar .tag-picker>summary{display:inline-grid;place-items:center;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border:1px solid transparent;border-radius:3px;background:none;color:var(--muted);cursor:pointer}
 .image-tile-toolbar .icon-button:hover,.image-tile-toolbar .tag-picker>summary:hover,.image-tile-toolbar .tag-picker[open]>summary{border-color:var(--line);background:var(--surface-3);color:var(--navy)}
+.image-tile-toolbar .icon-button.btn--danger{color:var(--danger)}
+.image-tile-toolbar .icon-button.btn--danger:hover{border-color:#d6a4a7;background:var(--danger-bg);color:var(--danger)}
 .image-tile-toolbar .icon-button[aria-pressed="true"]{border-color:var(--navy);color:var(--navy);background:#f4f7fa}
 .image-tile-toolbar .icon{width:16px;height:16px}
 .image-tile-toolbar .grip{display:inline-grid;place-items:center;width:22px;height:28px;margin-left:auto;color:var(--quiet);cursor:grab}
