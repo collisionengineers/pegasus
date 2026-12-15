@@ -90,6 +90,11 @@ internal static class CustodyModelConfiguration
             entity.Property(value => value.RecognisedEstimateProvider)
                 .HasMaxLength(Pegasus.Core.Assessment.EstimatePolicy.MaximumNameLength);
             entity.HasIndex(value => new { value.DocumentId, value.Version }).IsUnique();
+            // Whether Pegasus already holds a picture is asked by its hash alone,
+            // for every set of pictures a chat sends before anything is created
+            // for it: a seek by hash, with the Document and custody state beside it.
+            entity.HasIndex(value => value.Sha256)
+                .IncludeProperties(value => new { value.DocumentId, value.CustodyStatus });
             // The thumbnail sweep scans only recent, live image versions.
             // Seek its rolling age bound without walking older document history.
             entity.HasIndex(value => new { value.CreatedAtUtc, value.Id })

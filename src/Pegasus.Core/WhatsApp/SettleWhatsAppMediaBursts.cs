@@ -14,7 +14,28 @@ public sealed record WhatsAppBurstImage(
 {
     /// <summary>The plate read taken before claim for this staged file, when there is one.</summary>
     public WhatsAppStoredPlateRead? PlateRead { get; init; }
+
+    /// <summary>
+    /// The SHA-256 of the staged file in lowercase hex, which the held check
+    /// compares with the hashes of the pictures Pegasus holds; null when the
+    /// message has none recorded, so the picture is never judged held.
+    /// </summary>
+    public string? Sha256 { get; init; }
 }
+
+/// <summary>A picture of a set that is judged already held: the file its message holds and its hash.</summary>
+public sealed record WhatsAppHeldPicture(Guid MessageId, string StagedBlobKey, string Sha256);
+
+/// <summary>
+/// A set of pictures judged already held, marked as one under the same row
+/// conditions as a claim. <paramref name="DeclaredCaseId"/> is the Case every
+/// picture is linked to, when there is one: the held check then looks only at
+/// that Case.
+/// </summary>
+public sealed record WhatsAppAlreadyHeldSet(
+    IReadOnlyList<WhatsAppHeldPicture> Pictures,
+    Guid? DeclaredCaseId,
+    string? TypedRegistration);
 
 /// <summary>
 /// Images one sender sent together in a chat whose files Pegasus wants, quiet
@@ -161,6 +182,27 @@ public interface IWhatsAppBurstStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Of the lowercase hex SHA-256 hashes given, those Pegasus already holds:
+    /// on a Case that is not archived (any custody state but failed, removed
+    /// pictures included), or on an open Vehicle images record. With
+    /// <paramref name="declaredCaseId"/> only that Case's pictures count, so a
+    /// staff link to a Case is never skipped because another Case holds the bytes.
+    /// </summary>
+    Task<IReadOnlySet<string>> FindHeldHashesAsync(
+        IReadOnlyCollection<string> sha256s, Guid? declaredCaseId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks every message of <paramref name="held"/> as already held, under the
+    /// row conditions and lock order of a claim: each must still be unmarked, not
+    /// filed, not revoked and hold the file named, and under the locks the
+    /// pictures must still all be held and the set's destination must still be the
+    /// one judged. Returns false, leaving every message as it was, when any of
+    /// that has changed; the set is then judged again on the next pass.
+    /// </summary>
+    Task<bool> MarkAlreadyHeldAsync(
+        WhatsAppAlreadyHeldSet held, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Keeps the plate read of a picture on its message, for the staged file
     /// the read names, while the message is not yet claimed. A read for a file
     /// the message no longer holds is dropped, and so is one for bytes that
@@ -256,7 +298,8 @@ public interface IWhatsAppBurstStore
 /// <param name="Images">Images in them.</param>
 /// <param name="Receipts">Messages whose receipt was found this pass.</param>
 /// <param name="Skipped">Images that can never be filed and were set aside.</param>
-public sealed record WhatsAppBurstSummary(int Bursts, int Images, int Receipts, int Skipped = 0);
+/// <param name="AlreadyHeld">Images of sets Pegasus already holds, which were marked and filed nowhere.</param>
+public sealed record WhatsAppBurstSummary(int Bursts, int Images, int Receipts, int Skipped = 0, int AlreadyHeld = 0);
 
 /// <summary>
 /// Images sent together in a chat whose files Pegasus wants are filed as one
@@ -285,6 +328,13 @@ public sealed class SettleWhatsAppMediaBursts(
     /// </summary>
     internal const int ReceiptLinksPerBurst = 50;
 
+    /// <summary>
+    /// Sets already held are marked without using one of a pass's slots or any of
+    /// its plate reads; this many more sets than the slots are listed so a
+    /// backlog of them drains without hiding a new set, and no more.
+    /// </summary>
+    internal const int MaximumAlreadyHeldBurstsPerPass = 50;
+
     /// <summary>Bounded page size for scanning pending burst claims.</summary>
     internal const int PendingPageSize = 4;
 
@@ -302,6 +352,7 @@ public sealed class SettleWhatsAppMediaBursts(
         var bursts = 0;
         var images = 0;
         var skipped = 0;
+        var alreadyHeld = 0;
 
         // Recover pending claims using a bounded keyset-paged sweep ordered by
         // (LastAttemptedAtUtc, ClaimedAtUtc, FirstMessageId). Deferred claims
@@ -366,12 +417,19 @@ public sealed class SettleWhatsAppMediaBursts(
         var remaining = maximumBursts - bursts;
         if (remaining > 0)
         {
-            var settled = await store.ListSettledAsync(now, remaining, cancellationToken);
+            var settled = await store.ListSettledAsync(
+                now, remaining + MaximumAlreadyHeldBurstsPerPass, cancellationToken);
             var plateReads = new PlateReadBudget(MaximumPlateReadsPerPass);
             foreach (var burst in settled)
             {
+                if (bursts >= maximumBursts)
+                {
+                    break;
+                }
+
                 var outcome = await SubmitBurstAsync(burst, plateReads, now, cancellationToken);
                 skipped += outcome.Skipped;
+                alreadyHeld += outcome.AlreadyHeld;
                 if (outcome.Submitted > 0)
                 {
                     bursts++;
@@ -381,7 +439,7 @@ public sealed class SettleWhatsAppMediaBursts(
         }
 
         var receipts = await store.LinkReceiptsAsync(maximumBursts * ReceiptLinksPerBurst, cancellationToken);
-        return new(bursts, images, receipts, skipped);
+        return new(bursts, images, receipts, skipped, alreadyHeld);
     }
 
     private async Task<(int Submitted, int Skipped)> RecoverPendingClaimAsync(
@@ -506,7 +564,7 @@ public sealed class SettleWhatsAppMediaBursts(
     /// <summary>One picture of a burst and the size of its staged file.</summary>
     private sealed record BurstFile(WhatsAppBurstImage Image, long Length);
 
-    private async Task<(int Submitted, int Skipped)> SubmitBurstAsync(
+    private async Task<(int Submitted, int Skipped, int AlreadyHeld)> SubmitBurstAsync(
         WhatsAppBurst burst,
         PlateReadBudget plateReads,
         DateTimeOffset now,
@@ -540,7 +598,7 @@ public sealed class SettleWhatsAppMediaBursts(
 
         if (files.Count == 0)
         {
-            return (0, setAside.Count);
+            return (0, setAside.Count, 0);
         }
 
         var destination = WhatsAppVehicleGrouping.DestinationOf(
@@ -549,7 +607,19 @@ public sealed class SettleWhatsAppMediaBursts(
             burst.LinkedCaseIds,
             burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
             burst.CaseRegistrations);
+
+        // First gate, before any plate is read: a set every picture of which
+        // Pegasus already holds creates nothing. A mixed set goes through whole.
+        var held = await HeldHashesAsync(files, destination.DeclaredCaseId, cancellationToken);
+        if (AllHeld(files, held))
+        {
+            return await MarkHeldAsync(files, destination.DeclaredCaseId, burst.TypedRegistration, now, cancellationToken)
+                ? (0, setAside.Count, files.Count)
+                : (0, setAside.Count, 0);
+        }
+
         var runs = new List<List<BurstFile>> { files };
+        var alreadyHeld = 0;
         Dictionary<Guid, WhatsAppStoredPlateRead>? reads = null;
 
         // No typed registration and no staff or Automation link on every
@@ -562,7 +632,7 @@ public sealed class SettleWhatsAppMediaBursts(
             var taken = await ReadPlatesAsync(files, plateReads, cancellationToken);
             if (taken is null)
             {
-                return (0, setAside.Count);
+                return (0, setAside.Count, 0);
             }
 
             reads = taken;
@@ -574,6 +644,46 @@ public sealed class SettleWhatsAppMediaBursts(
                         burst.ChatLinkedRegistrations)
                     .Select(cut => files.Where(file => cut.Contains(file.Image.MessageId)).ToList())
             ];
+
+            // Second gate, per vehicle: a run every picture of which is held is
+            // judged as the whole run it is (before any size cut), scoped to its own
+            // Case when its links declare one; the vehicles not held go on.
+            if (runs.Count > 1)
+            {
+                var kept = new List<List<BurstFile>>(runs.Count);
+                foreach (var run in runs)
+                {
+                    var runDeclared = WhatsAppVehicleGrouping.DestinationOf(
+                        null,
+                        [.. run.Select(file => file.Image.MessageId)],
+                        burst.LinkedCaseIds,
+                        burst.StaffLinkedCaseIds ?? burst.LinkedCaseIds,
+                        burst.CaseRegistrations).DeclaredCaseId;
+                    var runHeld = runDeclared is null
+                        ? held
+                        : await HeldHashesAsync(run, runDeclared, cancellationToken);
+                    if (!AllHeld(run, runHeld))
+                    {
+                        kept.Add(run);
+                        continue;
+                    }
+
+                    if (!await MarkHeldAsync(run, runDeclared, null, now, cancellationToken))
+                    {
+                        // Changed underneath: nothing more is claimed this pass.
+                        return (0, setAside.Count, alreadyHeld);
+                    }
+
+                    alreadyHeld += run.Count;
+                }
+
+                if (kept.Count == 0)
+                {
+                    return (0, setAside.Count, alreadyHeld);
+                }
+
+                runs = kept;
+            }
         }
 
         // Every part of every run is claimed in one step before any is
@@ -616,7 +726,7 @@ public sealed class SettleWhatsAppMediaBursts(
         var claimed = await store.ClaimAllAsync(parts, now, cancellationToken);
         if (claimed is null)
         {
-            return (0, setAside.Count);
+            return (0, setAside.Count, alreadyHeld);
         }
 
         var submitted = 0;
@@ -628,8 +738,37 @@ public sealed class SettleWhatsAppMediaBursts(
             skipped += outcome.Skipped;
         }
 
-        return (submitted, skipped);
+        return (submitted, skipped, alreadyHeld);
     }
+
+    /// <summary>Of the hashes of these pictures, those Pegasus already holds.</summary>
+    private async Task<HashSet<string>> HeldHashesAsync(
+        List<BurstFile> files, Guid? declaredCaseId, CancellationToken cancellationToken)
+    {
+        string[] hashes = [.. files.Select(file => file.Image.Sha256).OfType<string>().Distinct(StringComparer.Ordinal)];
+        return hashes.Length == 0
+            ? new(StringComparer.Ordinal)
+            : new(await store.FindHeldHashesAsync(hashes, declaredCaseId, cancellationToken), StringComparer.Ordinal);
+    }
+
+    /// <summary>True when every picture has a hash and Pegasus holds it.</summary>
+    private static bool AllHeld(List<BurstFile> files, HashSet<string> held) =>
+        files.Count > 0 && files.All(file => file.Image.Sha256 is { } sha && held.Contains(sha));
+
+    private Task<bool> MarkHeldAsync(
+        List<BurstFile> files,
+        Guid? declaredCaseId,
+        string? typedRegistration,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
+        store.MarkAlreadyHeldAsync(
+            new(
+                [.. files.Select(file => new WhatsAppHeldPicture(
+                    file.Image.MessageId, file.Image.StagedBlobKey, file.Image.Sha256!))],
+                declaredCaseId,
+                typedRegistration),
+            now,
+            cancellationToken);
 
     /// <summary>A run cut into consecutive parts of at most <paramref name="budget"/> bytes each.</summary>
     private static List<List<BurstFile>> Chunks(List<BurstFile> run, long budget)

@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -174,7 +175,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                         message.PreClaimPlateEngineVersion,
                         message.PreClaimPlateModelHashes,
                         message.PreClaimPlateFailureCode,
-                        message.PreClaimPlateFailureReason))
+                        message.PreClaimPlateFailureReason,
+                        message.StagedBlobSha256))
                 .Take(PageSize)
                 .AsNoTracking()
                 .ToListAsync(cancellationToken);
@@ -245,7 +247,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     image.MimeType,
                     FileNameOf(image))
                 {
-                    PlateRead = image.PlateRead
+                    PlateRead = image.PlateRead,
+                    Sha256 = image.StagedBlobSha256?.Trim().ToLowerInvariant()
                 })],
                 item.Burst.ToDictionary(
                     image => image.MessageId,
@@ -290,6 +293,148 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     .SetProperty(message => message.PreClaimPlateFailureReason, read.FailureReason),
                 cancellationToken);
         return kept == 1;
+    }
+
+    public async Task<IReadOnlySet<string>> FindHeldHashesAsync(
+        IReadOnlyCollection<string> sha256s, Guid? declaredCaseId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sha256s);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await HeldHashesAsync(context, sha256s, declaredCaseId, cancellationToken);
+    }
+
+    /// <summary>
+    /// The hashes among those given that Pegasus holds: a picture of a Case that
+    /// is not archived (a version in any custody state but failed, one staff took
+    /// off the Case included), or, when no Case is declared, a picture of a Vehicle
+    /// images record still awaiting instruction. A hash is compared as it is
+    /// stored, never through a function of the column, so the index is used.
+    /// </summary>
+    private static async Task<HashSet<string>> HeldHashesAsync(
+        PegasusDbContext context,
+        IReadOnlyCollection<string> sha256s,
+        Guid? declaredCaseId,
+        CancellationToken cancellationToken)
+    {
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        string[] hashes =
+        [
+            .. sha256s.Select(hash => hash.ToLowerInvariant())
+                .Concat(sha256s.Select(hash => hash.ToUpperInvariant()))
+                .Distinct(StringComparer.Ordinal)
+        ];
+        if (hashes.Length == 0)
+        {
+            return held;
+        }
+
+        var failed = DocumentCustodyStatus.Failed;
+        var onCases = await (
+                from version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                where hashes.Contains(version.Sha256) && version.CustodyStatus != failed
+                join document in context.Set<CaseDocumentEntity>().AsNoTracking() on version.DocumentId equals document.Id
+                join workflow in context.Set<CaseWorkflowEntity>().AsNoTracking() on document.CaseId equals workflow.CaseId
+                where workflow.ArchivedAtUtc == null
+                    && (declaredCaseId == null || document.CaseId == declaredCaseId)
+                select version.Sha256)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        held.UnionWith(onCases.Select(hash => hash.ToLowerInvariant()));
+        if (declaredCaseId is not null)
+        {
+            return held;
+        }
+
+        var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+        var inGroups = await (
+                from record in context.ImageIntakes.AsNoTracking()
+                where record.LifecycleState == awaiting && record.SubmissionGroupId != null
+                join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
+                    on record.SubmissionGroupId equals (Guid?)member.GroupId
+                where hashes.Contains(member.SourceHash)
+                select member.SourceHash)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var single = await context.ImageIntakes.AsNoTracking()
+            .Where(record => record.LifecycleState == awaiting
+                && record.SubmissionGroupId == null
+                && hashes.Contains(record.SourceHash))
+            .Select(record => record.SourceHash)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        held.UnionWith(inGroups.Concat(single).Select(hash => hash.ToLowerInvariant()));
+        return held;
+    }
+
+    public async Task<bool> MarkAlreadyHeldAsync(
+        WhatsAppAlreadyHeldSet held, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        if (held.Pictures.Count == 0)
+        {
+            throw new ArgumentException("A held set must contain at least one picture.", nameof(held));
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        try
+        {
+            // Rows are locked in MessageId order as a claim locks them, so two
+            // writers never take two of them in opposite orders. Each must still be
+            // unmarked, not filed, not revoked and hold the file that was judged.
+            foreach (var picture in held.Pictures.OrderBy(item => item.MessageId))
+            {
+                var id = picture.MessageId;
+                var key = picture.StagedBlobKey;
+                var updated = await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(item => item.Id == id
+                        && item.MediaBurstKey == null
+                        && item.IntakeReceiptId == null
+                        && item.RevokedAtUtc == null
+                        && item.StagedBlobKey == key)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(item => item.MediaBurstKey, WhatsAppBurstIntake.AlreadyHeldKey)
+                            .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                            .SetProperty(item => item.Version, item => item.Version + 1),
+                        cancellationToken);
+                if (updated != 1)
+                {
+                    return false;
+                }
+            }
+
+            // Under the locks: a link written since the listing changes where the
+            // set goes, and a Case archived or a picture removed since changes what
+            // is held. Either way the set is judged again on the next pass.
+            var ids = held.Pictures.Select(item => item.MessageId).ToList();
+            var facts = await WhatsAppDestinationLinks.ReadAsync(context, ids, cancellationToken);
+            var destination = WhatsAppVehicleGrouping.DestinationOf(
+                held.TypedRegistration, ids, facts.Linked, facts.Staff, facts.Registrations);
+            if (destination.DeclaredCaseId != held.DeclaredCaseId)
+            {
+                return false;
+            }
+
+            var stillHeld = await HeldHashesAsync(
+                context, [.. held.Pictures.Select(item => item.Sha256)], held.DeclaredCaseId, cancellationToken);
+            if (held.Pictures.Any(item => !stillHeld.Contains(item.Sha256.ToLowerInvariant())))
+            {
+                return false;
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException exception)
+            when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 or 1205 })
+        {
+            return false;
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627 or 1205)
+        {
+            return false;
+        }
     }
 
     public async Task<WhatsAppBurstClaim?> ClaimAsync(
@@ -582,7 +727,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     var id = facts.Id;
                     var updated = await context.Set<RetainedWhatsAppMessageEntity>()
                         .Where(item => item.Id == id
-                            && item.MediaBurstKey == null
+                            && (item.MediaBurstKey == null || item.MediaBurstKey == WhatsAppBurstIntake.AlreadyHeldKey)
                             && item.IntakeReceiptId == null
                             && item.RevokedAtUtc == null)
                         .ExecuteUpdateAsync(
@@ -1149,7 +1294,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         string? PlateEngineVersion,
         string? PlateModelHashes,
         string? PlateFailureCode,
-        string? PlateFailureReason)
+        string? PlateFailureReason,
+        string? StagedBlobSha256)
     {
         /// <summary>The read taken before claim, when it is of the file the message holds now.</summary>
         public WhatsAppStoredPlateRead? PlateRead =>
