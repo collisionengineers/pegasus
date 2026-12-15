@@ -693,6 +693,14 @@ internal sealed partial class EfCaseArtifactCustody(
                 value => value.Id == existing.Version.DocumentId, cancellationToken), existing.Version, existing.Occurrence);
         if (existing is null)
         {
+            if (request.IsAutomaticIntakeEvidencePromotion
+                && request.PromotionSourceChannel == IntakeSourceChannel.Mailbox
+                && request.Folder == CaseCustodyFolder.Case
+                && document.CustodySubfolder is null
+                && string.IsNullOrWhiteSpace(CaseCustodyFolders.RootOf(caseEntity, document)))
+            {
+                version.CanFileBeforeInlineGrace = true;
+            }
             if (reservation is not null)
             {
                 reservation.VersionId = version.Id;
@@ -2128,7 +2136,12 @@ public sealed partial class ReconcilePendingArtifactCustody
                 on document.CaseId equals caseEntity.Id
             where version.CustodyStatus == DocumentCustodyStatus.Pending
                 && version.PendingContentStorageKey != null
-                && version.CreatedAtUtc <= recordedBefore
+                && (version.CreatedAtUtc <= recordedBefore
+                    || (version.CanFileBeforeInlineGrace == true
+                        && document.CustodyFolder == CaseCustodyFolders.Case
+                        && document.CustodySubfolder == null
+                        && caseEntity.CustodyRootRemoteId != null
+                        && caseEntity.CustodyRootRemoteId != ""))
                 && !waiting.Contains(version.Id)
                 && !leftAlone.Contains(version.Id)
                 && !heldCases.Contains(caseEntity.Id)
@@ -2221,6 +2234,21 @@ public sealed partial class ReconcilePendingArtifactCustody
                     await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, TargetChangedReason);
                     retained++;
                     continue;
+                }
+                if (candidate.Version.CreatedAtUtc > recordedBefore)
+                {
+                    var consumed = await db.Set<DocumentVersionEntity>()
+                        .Where(value => value.Id == candidate.Version.Id
+                            && value.CustodyStatus == DocumentCustodyStatus.Pending
+                            && value.CanFileBeforeInlineGrace == true)
+                        .ExecuteUpdateAsync(
+                            setters => setters.SetProperty(value => value.CanFileBeforeInlineGrace, false),
+                            cancellationToken);
+                    if (consumed != 1)
+                    {
+                        retained++;
+                        continue;
+                    }
                 }
                 var write = await contentStore.StoreVersionAsync(
                     address, bytes, candidate.Version.Sha256, cancellationToken);

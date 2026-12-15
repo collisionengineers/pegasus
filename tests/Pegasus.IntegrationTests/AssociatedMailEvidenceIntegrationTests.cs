@@ -611,6 +611,89 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
+    /// A mailbox follow-up recorded for the main Case folder before that
+    /// folder existed (and before any Box upload call began) files on the first
+    /// reconciliation sweep once the folder exists, inside inline grace, and
+    /// replays confirm without a second upload.
+    /// </summary>
+    [Fact]
+    public async Task FilesOnFirstReadySweep()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var box = new CaseFolderBox();
+        var boxStore = BoxStore(box);
+        var promotion = BoxPromotion(services, boxStore);
+        var received = await ReceiveAndDispatchFollowUpAsync(services, $"early-mail:{Guid.NewGuid():N}");
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, promotion)
+                .ExecuteAsync(received.StagedReceiptId, default));
+        Assert.Equal(0, box.FileCount);
+
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var versions = await (from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                                  join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                                      on occurrence.VersionId equals version.Id
+                                  where occurrence.CaseId == caseId
+                                  select version)
+                .ToArrayAsync();
+            Assert.Equal(2, versions.Length);
+            Assert.All(versions, version =>
+            {
+                Assert.Equal(DocumentCustodyStatus.Pending, version.CustodyStatus);
+                Assert.True(version.CanFileBeforeInlineGrace);
+            });
+
+            await db.Cases.Where(value => value.Id == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.CustodyRootRemoteId, "case-root"));
+        }
+
+        var insideGrace = new FixedTestClock(
+            services.GetRequiredService<TimeProvider>().GetUtcNow() + TimeSpan.FromSeconds(30));
+        var reconciler = new ReconcilePendingArtifactCustody(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            boxStore,
+            services.GetRequiredService<IIntakeArtifactStore>(),
+            insideGrace);
+        var reconciled = await reconciler.ExecuteAsync(20, default);
+        Assert.Equal((2, 0, 0), (reconciled.Confirmed, reconciled.Retained, reconciled.Failures));
+        Assert.Equal(2, box.Requests.Count(request => request == CaseFolderBox.Upload));
+
+        // Confirmed replay (both pipeline replay, promotion replay, and another sweep inside grace) never uploads again.
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp,
+            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, promotion)
+                .ExecuteAsync(received.StagedReceiptId, default));
+        var evaluation = Assert.IsType<IntakeEvaluationRevision>(await services.GetRequiredService<IIntakeWorkStore>()
+            .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        var receipt = Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(evaluation.ProcessedReceiptId, default));
+        Assert.Equal(AutomaticCaseEvidencePromotionOutcome.NotApplicable,
+            await promotion.ExecuteAsync(receipt, cancellationToken: default));
+        var replaySweep = await reconciler.ExecuteAsync(20, default);
+        Assert.Equal(0, replaySweep.Candidates);
+        Assert.Equal(2, box.Requests.Count(request => request == CaseFolderBox.Upload));
+
+        await using var verify = await (await factory.DatabaseAsync).CreateContextAsync();
+        var confirmed = await (from occurrence in verify.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                               join version in verify.Set<DocumentVersionEntity>().AsNoTracking()
+                                   on occurrence.VersionId equals version.Id
+                               where occurrence.CaseId == caseId
+                               select version)
+            .ToArrayAsync();
+        Assert.Equal(2, confirmed.Length);
+        Assert.All(confirmed, version =>
+        {
+            Assert.Equal(DocumentCustodyStatus.Confirmed, version.CustodyStatus);
+            Assert.False(version.CanFileBeforeInlineGrace);
+            Assert.StartsWith("file-", version.BoxFileId, StringComparison.Ordinal);
+        });
+    }
+
+    /// <summary>
     /// A matched follow-up is read back once when it is processed, after its
     /// association is written. The allocator is handed the receipt the processor
     /// holds, and declines a receipt that has its Case without a read of its own.

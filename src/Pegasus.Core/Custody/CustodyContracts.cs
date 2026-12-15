@@ -815,7 +815,8 @@ public sealed record CaseArtifactCustodyRequest(
     IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null,
     Guid? ImageReservationId = null,
     UploadImageOverride? Override = null,
-    string? DuplicateArrival = null);
+    string? DuplicateArrival = null,
+    IntakeSourceChannel? PromotionSourceChannel = null);
 
 public sealed record CaseArtifactFilingProof(
     Guid AssetId, Guid VersionId, string? BoxFileId, string? BoxVersionId, string? CaseRootRemoteId);

@@ -232,6 +232,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     DocumentSource.Intake,
                     preparation.ExpectedCaseVersion,
                     IsAutomaticIntakeEvidencePromotion: true,
+                    PromotionSourceChannel: receipt.SourceIdentity.Channel,
                     // The bytes were just read, and verified, from this copy.
                     RetainedStorageKey: asset.StorageKey,
                     ExpectedAssociationVersion: associationVersion,
