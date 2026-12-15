@@ -269,8 +269,31 @@ estimate.
   labour hours (Total Work Units over the time basis), to the penny, and the
   paint rate is `Total Paintwork` over the paint hours. A rate is kept only
   when it gives the printed money back to the penny; otherwise there is
-  none, as for a report that prints no rate. The block's other rows are not
-  read.
+  none, as for a report that prints no rate.
+- The Calculation block's Additional Costs list is the rows printed indented
+  under its `Additional Costs` heading, above `Total Additional Costs`. Its
+  `Cost of Specialist` row is the Extras total, already imported as the
+  Extras lines, and must equal `Total Extras`. Every other row above zero
+  becomes one fixed Specialist line named as printed, at its printed amount,
+  so the spec's Specialist figure equals `Total Additional Costs`; a row at
+  zero adds no line. A row whose amount cannot be read, an item or total
+  printed twice, or a VAT row whose "@ N %" cannot be read, refuses the
+  import.
+- When the Calculation block prints `Grand Total Excl VAT`, the document must
+  add up to it from what the lines carry: the Additional Costs rows to their
+  total (a block that prints no rows has `Total Additional Costs` equal to
+  `Total Extras`); `Total Labour` to `Total Panel/Mechanical` plus
+  `Total Paintwork`; its `Total Parts` to the parts total; a standard
+  report's `Total Paint/Material` to the MATERIAL COST total; Total Labour,
+  the paint and material total, Total Parts and Total Additional Costs, less
+  an `Overall Discount` that must be zero, to `Grand Total Excl VAT`; VAT at
+  its printed percentage to the VAT row; and a printed `Grand Total Incl VAT`
+  to Excl VAT plus a printed VAT. Otherwise the import is refused with "The
+  document's printed totals do not reconcile; nothing was imported." A
+  report that prints no Grand Total imports as before: its Additional Costs
+  list adds no line, and none of these rows refuses it. On the
+  invoice form, the amounts of Overall Discount, the Grand Total rows and
+  VAT print just above their labels, as the Total rows' do.
 - An imported Audatex line is tagged "imported · Auda".
 
 ### Glass's calculation sheets and XML exports

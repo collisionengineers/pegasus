@@ -617,6 +617,225 @@ public sealed class AudatexEstimatePdfParserTests
             rejection.Message);
     }
 
+    private const string PrintedTotalsDoNotReconcile =
+        "The document's printed totals do not reconcile; nothing was imported.";
+
+    /// <summary>
+    /// The default report's Calculation block with an Additional Costs list of
+    /// an invented £18.40 row beside Cost of Specialist (the £110.00 Extras),
+    /// a fixed paint and material cost of £50.00, and totals that add up.
+    /// </summary>
+    private static AudatexCalculationRows CalculationWithAdditionalCost(string specialist = "£110.00") =>
+        AudatexCalculationRows.For(50.00m, [("Underbody Wax External", "£18.40"), ("Cost of Specialist", specialist)]);
+
+    private static byte[] ReportWithCalculation(AudatexCalculationRows calculation, string? paintMaterials = null) =>
+        AudatexEstimateFixture.Build(
+            paintMaterials: paintMaterials,
+            calculationPaintMaterials: paintMaterials is null
+                ? ("Paint Material Costs", "£50.00", FixedRow: true)
+                : ("Total Paint/Material", paintMaterials, FixedRow: false),
+            calculation: calculation);
+
+    /// <summary>
+    /// #2772: a row of the Calculation block's Additional Costs list other
+    /// than Cost of Specialist is one fixed Specialist line named as printed
+    /// (operator, 15 December 2026), and the lines then add up to the printed
+    /// Grand Total: £297.60 labour + £50.00 materials + £620.20 parts +
+    /// £110.00 Extras + £18.40 = £1,096.20, VAT £219.24.
+    /// </summary>
+    [Fact]
+    public void CalculationAdditionalCostBecomesOneSpecialistLineAtItsPrintedAmount()
+    {
+        var result = Parse(ReportWithCalculation(CalculationWithAdditionalCost()));
+
+        var additional = Assert.Single(LinesOf(result, "additional"));
+        Assert.Equal("specialist_fixed", additional.Type);
+        Assert.Equal("Underbody Wax External", additional.Description);
+        Assert.Equal(18.40m, additional.Price);
+        Assert.Equal(7, result.Lines.Count);
+        Assert.Equal(110.00m, LinesOf(result, "extras").Sum(line => line.Price));
+
+        var totals = result.SourceTotals!;
+        Assert.Equal(128.40m, totals.Specialist);
+        Assert.Equal(1096.20m, totals.Net);
+        Assert.Equal(219.24m, totals.Vat);
+        Assert.Equal(1315.44m, totals.Gross);
+        Assert.Equal(
+            totals.Net,
+            result.Lines.Sum(line => (line.Price ?? 0m) + (line.Materials ?? 0m))
+                + ((totals.PanelWorkUnits + totals.PaintWorkUnits) * result.LabourRate));
+    }
+
+    [Fact]
+    public void ZeroAdditionalCostAddsNoLine()
+    {
+        var result = Parse(ReportWithCalculation(AudatexCalculationRows.For(
+            50.00m, [("Underbody Wax External", "£0.00"), ("Cost of Specialist", "£110.00")])));
+
+        Assert.Empty(LinesOf(result, "additional"));
+        Assert.Equal(6, result.Lines.Count);
+        Assert.Equal(1077.80m, result.SourceTotals!.Net);
+    }
+
+    [Fact]
+    public void AStandardReportsTotalPaintMaterialRowJoinsTheGrandTotal()
+    {
+        var result = Parse(ReportWithCalculation(
+            AudatexCalculationRows.For(240.55m, [("Cost of Specialist", "£110.00")]), paintMaterials: "£240.55"));
+
+        Assert.Empty(LinesOf(result, "additional"));
+        Assert.Equal(240.55m, result.SourceTotals!.Materials);
+        Assert.Equal(1268.35m, result.SourceTotals.Net);
+    }
+
+    [Theory]
+    [InlineData("cost-of-specialist-is-not-total-extras")]
+    [InlineData("rows-miss-their-total")]
+    [InlineData("list-without-its-total")]
+    [InlineData("grand-total-a-penny-out")]
+    [InlineData("total-paint-material-is-not-the-material-cost")]
+    [InlineData("gross-without-its-vat")]
+    public void ACalculationBlockThatDoesNotAddUpRefusesTheImport(string scenario)
+    {
+        var calculation = CalculationWithAdditionalCost();
+        var bytes = scenario switch
+        {
+            "cost-of-specialist-is-not-total-extras" => ReportWithCalculation(CalculationWithAdditionalCost("£110.01")),
+            "rows-miss-their-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = "£128.41" }),
+            "list-without-its-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = null }),
+            "grand-total-a-penny-out" => ReportWithCalculation(calculation with { GrandTotalExclVat = "£1,096.21" }),
+            "gross-without-its-vat" => ReportWithCalculation(calculation with { Vat = null, GrandTotalInclVat = "£1,000.00" }),
+            _ => AudatexEstimateFixture.Build(
+                paintMaterials: "£240.55",
+                calculationPaintMaterials: ("Total Paint/Material", "£240.56", FixedRow: false),
+                calculation: AudatexCalculationRows.For(240.55m, [("Cost of Specialist", "£110.00")])),
+        };
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(PrintedTotalsDoNotReconcile, rejection.Message);
+    }
+
+    [Fact]
+    public void AnAdditionalCostRowWithoutAReadableAmountRefusesTheImport()
+    {
+        var bytes = ReportWithCalculation(CalculationWithAdditionalCost() with
+        {
+            AdditionalCosts = [("Underbody Wax External", "TBA"), ("Cost of Specialist", "£110.00")],
+        });
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate's Additional Costs row could not be read as an amount, so nothing was imported.",
+            rejection.Message);
+    }
+
+    /// <summary>
+    /// A repeated row refuses even when the totals balance with it: two
+    /// £18.40 rows of one label beside Cost of Specialist, totalled £146.80.
+    /// </summary>
+    [Fact]
+    public void ARepeatedAdditionalCostRowRefusesTheImportEvenWhenTheTotalsBalance()
+    {
+        var bytes = ReportWithCalculation(AudatexCalculationRows.For(50.00m,
+        [
+            ("Underbody Wax External", "£18.40"),
+            ("Underbody Wax External", "£18.40"),
+            ("Cost of Specialist", "£110.00"),
+        ]));
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate prints more than one Underbody Wax External row, so nothing was imported.",
+            rejection.Message);
+    }
+
+    [Fact]
+    public void DistinctAdditionalCostRowsAtOneAmountEachBecomeALine()
+    {
+        var result = Parse(ReportWithCalculation(AudatexCalculationRows.For(50.00m,
+        [
+            ("Underbody Wax External", "£18.40"),
+            ("Cavity Wax Internal", "£18.40"),
+            ("Cost of Specialist", "£110.00"),
+        ])));
+
+        Assert.Equal(
+            ["Underbody Wax External", "Cavity Wax Internal"],
+            LinesOf(result, "additional").Select(line => line.Description ?? string.Empty));
+        Assert.Equal(146.80m, result.SourceTotals!.Specialist);
+    }
+
+    [Fact]
+    public void AVatRowWhosePercentCannotBeReadRefusesTheImport()
+    {
+        var bytes = ReportWithCalculation(CalculationWithAdditionalCost() with { VatLabel = "VAT @ TBA %" });
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate's VAT row could not be read as an amount, so nothing was imported.",
+            rejection.Message);
+    }
+
+    /// <summary>
+    /// A report that prints no Grand Total imports exactly as before
+    /// (operator, 15 December 2026), however its Additional Costs list reads:
+    /// here an unreadable row and a total that matches nothing.
+    /// </summary>
+    [Fact]
+    public void AReportWithoutAGrandTotalImportsAsBefore()
+    {
+        var before = Parse(AudatexEstimateFixture.Build(
+            calculationPaintMaterials: ("Paint Material Costs", "£50.00", FixedRow: true)));
+        var result = Parse(ReportWithCalculation(CalculationWithAdditionalCost() with
+        {
+            AdditionalCosts = [("Underbody Wax External", "£18.40"), ("Cavity Wax Internal", "TBA")],
+            TotalAdditionalCosts = "£999.00",
+            GrandTotalExclVat = null,
+            Vat = null,
+            GrandTotalInclVat = null,
+        }));
+
+        Assert.Equal(before.Lines, result.Lines);
+        Assert.Equal(before.SourceTotals, result.SourceTotals);
+        Assert.Equal(before.LabourRate, result.LabourRate);
+        Assert.Null(result.SourceTotals!.Net);
+    }
+
+    /// <summary>
+    /// The invoice form prints its Calculation totals' amounts alone just
+    /// above their labels; Overall Discount, the Grand Total rows and VAT are
+    /// joined to their labels as the "Total" rows are, and the block adds up:
+    /// £1,210.94 + £412.36 + £348.80 + £132.50 = £2,104.60.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormsGrandTotalRowsAreReadAndReconciled()
+    {
+        var totals = Parse(AudatexEstimateFixture.BuildInvoiceForm()).SourceTotals!;
+        Assert.Equal(2104.60m, totals.Net);
+        Assert.Equal(420.92m, totals.Vat);
+        Assert.Equal(2525.52m, totals.Gross);
+
+        // A discount printed signed and zero is no discount.
+        Assert.Equal(2104.60m, Parse(AudatexEstimateFixture.BuildInvoiceForm(overallDiscount: "-£0.00")).SourceTotals!.Net);
+    }
+
+    [Theory]
+    [InlineData("overall-discount")]
+    [InlineData("additional-costs-above-total-extras")]
+    [InlineData("grand-total-a-penny-out")]
+    public void AnInvoiceFormThatDoesNotAddUpRefusesTheImport(string scenario)
+    {
+        var bytes = scenario switch
+        {
+            "overall-discount" => AudatexEstimateFixture.BuildInvoiceForm(overallDiscount: "-£5.00"),
+            "additional-costs-above-total-extras" => AudatexEstimateFixture.BuildInvoiceForm(additionalCostsTotal: "£150.00"),
+            _ => AudatexEstimateFixture.BuildInvoiceForm(grandTotalExclVat: "£2,104.61"),
+        };
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(PrintedTotalsDoNotReconcile, rejection.Message);
+    }
+
     /// <summary>A section's lines, by the section their row identity names.</summary>
     private static EstimateLineInput[] LinesOf(ParsedEstimate result, string section) =>
         result.Lines

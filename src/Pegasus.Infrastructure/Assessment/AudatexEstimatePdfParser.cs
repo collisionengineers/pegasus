@@ -70,6 +70,19 @@ namespace Pegasus.Infrastructure.Assessment;
 /// Panel/Mechanical", "Total Paintwork") where a full report prints a rate;
 /// the rate is worked out from that money and the section's printed hours.
 /// Everything else is read and reconciled as on a full report.
+///
+/// The Calculation block's Additional Costs list (the rows between its
+/// "Additional Costs" heading and "Total Additional Costs") is read by that
+/// structure, not by any one label. Its "Cost of Specialist" row is the
+/// Extras total already imported; every other row above zero is one fixed
+/// Specialist line named as printed. When the block prints "Grand Total Excl
+/// VAT", the document's own figures must add up to it: Total Labour, the
+/// paint and material total, Total Parts and Total Additional Costs, less an
+/// Overall Discount that must be zero, then VAT and Grand Total Incl VAT.
+/// Each is checked against what the lines carry, so a money row the reader
+/// does not know makes the sum miss and refuses the import rather than
+/// leaving the spec short. A report that prints no Grand Total imports as it
+/// did before.
 /// </summary>
 internal static class AudatexEstimatePdfParser
 {
@@ -223,13 +236,27 @@ internal static class AudatexEstimatePdfParser
         && row.Words[1].Text == "Reference:";
 
     /// <summary>
+    /// The invoice form's Calculation labels that take an amount printed just
+    /// above them and do not start "Total ".
+    /// </summary>
+    private static readonly HashSet<string> AmountAboveLabels = new(StringComparer.Ordinal)
+    {
+        "Overall Discount",
+        "Repair Grand Total Excl VAT",
+        "Grand Total Excl VAT",
+        "VAT",
+        "Grand Total Incl VAT",
+    };
+
+    /// <summary>
     /// The invoice form prints some totals' amounts alone on a baseline
     /// about a point above their label ("Total Extras", the Calculation
     /// block's totals), where a full report prints a line's value one
     /// baseline below its line. Each such amount is joined to its label's
     /// row before the rows are read, so it is read as that total's and is
     /// never matched to a line. Rows arrive top of page first, so the label
-    /// is the next row on the same page.
+    /// is the next row on the same page. An amount may print signed
+    /// ("-£0.00" for Overall Discount).
     /// </summary>
     private static List<VisualRow> WithAmountsOnTheirLabels(IReadOnlyList<VisualRow> rows)
     {
@@ -243,8 +270,9 @@ internal static class AudatexEstimatePdfParser
                 && label.Page == row.Page
                 && row.Y - label.Y is > 0d and <= ValuePairingTolerance
                 && row.Words.Count == 1
-                && ParseAmount(row.Words[0].Text) is not null
-                && label.JoinedText.StartsWith("Total ", StringComparison.Ordinal)
+                && ParseAmount(row.Words[0].Text.TrimStart('-')) is not null
+                && (label.JoinedText.StartsWith("Total ", StringComparison.Ordinal)
+                    || AmountAboveLabels.Contains(label.JoinedText))
                 && label.Words.All(word => ParseAmount(word.Text) is null))
             {
                 var amount = row.Words[0];
@@ -366,6 +394,28 @@ internal static class AudatexEstimatePdfParser
         private decimal? partsTotal;
         private bool sawAudatexFooter;
 
+        // The Calculation block's totals and its Additional Costs list.
+        private VisualRow? calculationLabel;
+        private bool inAdditionalCosts;
+        private bool sawAdditionalCostsHeading;
+        private readonly List<(string Label, decimal Amount)> additionalCosts = [];
+        private decimal? calculationLabour;
+        private decimal? calculationParts;
+        private decimal? calculationPaintMaterial;
+        private decimal? totalAdditionalCosts;
+        private decimal? overallDiscount;
+        private decimal? grandTotalNet;
+        private decimal? vatAmount;
+        private decimal? vatPercent;
+        private decimal? grandTotalGross;
+        private decimal? printedPanelMechanical;
+        private decimal? printedPaintwork;
+
+        // The block's first unreadable or repeated row. It refuses the import
+        // only when the block prints a Grand Total: a report that prints none
+        // imports as before (operator, 15 December 2026).
+        private EstimateParseRejectedException? calculationRefusal;
+
         public void Read(VisualRow row)
         {
             if (row.Words.Count == 0)
@@ -434,6 +484,7 @@ internal static class AudatexEstimatePdfParser
             var lastState = sections.GetValueOrDefault(current);
             ResolveBare(lastState);
             FlushPending(lastState);
+            FlushCalculationLabel();
             if (!sawAudatexFooter || sections.Values.All(state => state.Lines.Count == 0))
             {
                 throw new EstimateParseRejectedException(
@@ -455,6 +506,8 @@ internal static class AudatexEstimatePdfParser
             VerifySection(Section.Parts, "parts");
             var discounts = VerifyPartsFooter();
             VerifySection(Section.Extras, "specialist charges");
+            VerifyGrandTotal();
+            var additionalLines = AdditionalCostLines();
             PlaceMaterials();
             sections[Section.Labour].RatePerHour ??= DerivedRate(Section.Labour, panelMechanical);
             sections[Section.Paint].RatePerHour ??= DerivedRate(Section.Paint, paintwork);
@@ -463,6 +516,7 @@ internal static class AudatexEstimatePdfParser
                 .Concat(sections[Section.Paint].Lines)
                 .Concat(sections[Section.Parts].Lines)
                 .Concat(sections[Section.Extras].Lines)
+                .Concat(additionalLines)
                 .ToArray();
             if (lines.Length > AssessmentPolicy.MaximumEstimateLines)
             {
@@ -480,7 +534,12 @@ internal static class AudatexEstimatePdfParser
                     PanelWorkUnits: InHours(Section.Labour, sections[Section.Labour].PrintedTotal),
                     PaintWorkUnits: InHours(Section.Paint, sections[Section.Paint].PrintedTotal),
                     Materials: paintMaterials,
-                    Specialist: sections[Section.Extras].PrintedTotal),
+                    Specialist: grandTotalNet is null
+                        ? sections[Section.Extras].PrintedTotal
+                        : totalAdditionalCosts ?? sections[Section.Extras].PrintedTotal,
+                    Net: grandTotalNet,
+                    Vat: grandTotalNet is null ? null : vatAmount,
+                    Gross: grandTotalNet is null ? null : grandTotalGross),
                 Discounts: discounts,
                 LabourRate: sections[Section.Labour].RatePerHour ?? sections[Section.Paint].RatePerHour);
         }
@@ -642,33 +701,347 @@ internal static class AudatexEstimatePdfParser
         }
 
         /// <summary>
-        /// The Calculation block, read for three rows only: the paint and
-        /// material total ("Total Paint/Materials Costs" on the invoice form,
-        /// or "Paint Material Costs" on a full report whose assessor set a
-        /// fixed cost with no MATERIAL COST section), and "Total
-        /// Panel/Mechanical" and "Total Paintwork" (the money labour and paint
-        /// rates are worked out from by <see cref="DerivedRate"/> when a
-        /// section heading prints no rate). Every other row there, a lone
-        /// amount or "Fixed" included, is not read.
+        /// The Calculation block. The paint and material total ("Total
+        /// Paint/Materials Costs" on the invoice form, or "Paint Material
+        /// Costs" on a full report whose assessor set a fixed cost with no
+        /// MATERIAL COST section) is placed as Total Paint And Material Cost
+        /// is; "Total Panel/Mechanical" and "Total Paintwork" give the money
+        /// labour and paint rates are worked out from by
+        /// <see cref="DerivedRate"/> when a heading prints no rate. The rows
+        /// indented under "Additional Costs" are its Additional Costs list,
+        /// and the block's totals are kept for <see cref="VerifyGrandTotal"/>.
+        /// Any other row ("Fixed", "Excess", the date) is not read; a money row
+        /// among them makes the Grand Total miss.
+        ///
+        /// A full report prints an indented row's amount in a larger font on
+        /// its own baseline about a point below the label ("Total
+        /// Panel/Mechanical", then "£1,264.00"; "VAT @ 20 %", then its VAT),
+        /// where the margin rows share one baseline with theirs. An indented
+        /// row with no amount is therefore held until the next row: a lone
+        /// amount within <see cref="ValuePairingTolerance"/> below it is its
+        /// amount; anything else leaves the label to be read alone.
         /// </summary>
         private void CaptureCalculation(VisualRow row)
         {
+            if (calculationLabel is { } label)
+            {
+                calculationLabel = null;
+                if (row.Page == label.Page
+                    && label.Y - row.Y is > 0d and <= ValuePairingTolerance
+                    && row.Words.Count == 1
+                    && ParseAmount(row.Words[0].Text) is not null)
+                {
+                    var amount = row.Words[0];
+                    ReadCalculationRow(
+                        label with
+                        {
+                            Words = [.. label.Words, amount],
+                            JoinedText = $"{label.JoinedText} {amount.Text}",
+                        },
+                        joinedBelow: true);
+                    return;
+                }
+                ReadCalculationRow(label);
+            }
+            if (row.Words[0].X >= CalculationIndent && ParseAmount(row.Words[^1].Text) is null)
+            {
+                calculationLabel = row;
+                return;
+            }
+            ReadCalculationRow(row);
+        }
+
+        /// <summary>
+        /// A held indented label with no amount after it is read on its own,
+        /// as it would have been before.
+        /// </summary>
+        private void FlushCalculationLabel()
+        {
+            if (calculationLabel is { } label)
+            {
+                calculationLabel = null;
+                ReadCalculationRow(label);
+            }
+        }
+
+        /// <summary>
+        /// One Calculation row, with its amount as its last word where it has
+        /// one. Only "Grand Total Excl VAT" refuses here; every other row the
+        /// reconciliation reads keeps its first refusal for
+        /// <see cref="VerifyGrandTotal"/>. <paramref name="joinedBelow"/> is a
+        /// full report's indented row joined to the amount printed below it,
+        /// which is read for the reconciliation only.
+        /// </summary>
+        private void ReadCalculationRow(VisualRow row, bool joinedBelow = false)
+        {
             var text = row.JoinedText;
-            if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal)
+            // The list's rows print indented under its heading; a row at the
+            // margin (its total, or any other) ends it.
+            if (row.Words[0].X < CalculationIndent)
+            {
+                inAdditionalCosts = false;
+            }
+            if (text == "Additional Costs")
+            {
+                if (sawAdditionalCostsHeading)
+                {
+                    Refuse(MoreThanOneFooterRow("Additional Costs"));
+                }
+                sawAdditionalCostsHeading = true;
+                inAdditionalCosts = true;
+            }
+            else if (inAdditionalCosts && row.Words[0].X >= CalculationIndent)
+            {
+                CaptureAdditionalCost(row);
+            }
+            else if (text.StartsWith("Total Additional Costs", StringComparison.Ordinal))
+            {
+                inAdditionalCosts = false;
+                Keep(ref totalAdditionalCosts, row, "Total Additional Costs");
+            }
+            else if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal)
                 || text.StartsWith("Paint Material Costs", StringComparison.Ordinal))
             {
                 CapturePaintMaterials(row);
             }
+            else if (text.StartsWith("Total Paint/Material", StringComparison.Ordinal))
+            {
+                // A standard full report's own row for the MATERIAL COST total.
+                Keep(ref calculationPaintMaterial, row, "Total Paint/Material");
+            }
             else if (text.StartsWith("Total Panel/Mechanical", StringComparison.Ordinal))
             {
-                // An unreadable amount is no rate, never a refusal.
-                panelMechanical ??= ParseAmount(row.Words[^1].Text);
+                Keep(ref printedPanelMechanical, row, "Total Panel/Mechanical");
+                if (!joinedBelow)
+                {
+                    // The rate's money, as before: an unreadable amount is no
+                    // rate, never a refusal.
+                    panelMechanical ??= ParseAmount(row.Words[^1].Text);
+                }
             }
             else if (text.StartsWith("Total Paintwork", StringComparison.Ordinal))
             {
-                paintwork ??= ParseAmount(row.Words[^1].Text);
+                Keep(ref printedPaintwork, row, "Total Paintwork");
+                if (!joinedBelow)
+                {
+                    paintwork ??= ParseAmount(row.Words[^1].Text);
+                }
+            }
+            else if (text.StartsWith("Total Labour", StringComparison.Ordinal))
+            {
+                Keep(ref calculationLabour, row, "Total Labour");
+            }
+            else if (text.StartsWith("Total Parts", StringComparison.Ordinal))
+            {
+                Keep(ref calculationParts, row, "Total Parts");
+            }
+            else if (text.StartsWith("Overall Discount", StringComparison.Ordinal))
+            {
+                // Printed signed, as the parts deduction is ("-£0.00").
+                Keep(ref overallDiscount, row, "Overall Discount", signed: true);
+            }
+            else if (text.StartsWith("Grand Total Excl VAT", StringComparison.Ordinal))
+            {
+                grandTotalNet = Once(grandTotalNet, row, "Grand Total Excl VAT");
+            }
+            else if (text.StartsWith("Grand Total Incl VAT", StringComparison.Ordinal))
+            {
+                Keep(ref grandTotalGross, row, "Grand Total Incl VAT");
+            }
+            else if (text == "VAT" || text.StartsWith("VAT ", StringComparison.Ordinal))
+            {
+                Keep(ref vatAmount, row, "VAT");
+                vatPercent ??= ReadVatPercent(row);
             }
         }
+
+        /// <summary>Keeps the block's first refusal.</summary>
+        private void Refuse(EstimateParseRejectedException refusal) => calculationRefusal ??= refusal;
+
+        /// <summary>
+        /// The row's last word as the target's one amount. A second such row,
+        /// or an unreadable amount, keeps a refusal and leaves the first.
+        /// </summary>
+        private void Keep(ref decimal? target, VisualRow row, string label, bool signed = false)
+        {
+            if (target is not null)
+            {
+                Refuse(MoreThanOneFooterRow(label));
+                return;
+            }
+            var amount = row.Words[^1].Text;
+            target = ParseAmount(signed && amount.StartsWith('-') ? amount[1..] : amount);
+            if (target is null)
+            {
+                Refuse(UnreadableFooterRow(label));
+            }
+        }
+
+        /// <summary>
+        /// One row of the Additional Costs list: its label, then its amount
+        /// as the row's last word. A row whose amount cannot be read, or a
+        /// label printed twice, keeps a refusal.
+        /// </summary>
+        private void CaptureAdditionalCost(VisualRow row)
+        {
+            if (row.Words.Count < 2 || ParseAmount(row.Words[^1].Text) is not { } amount)
+            {
+                Refuse(UnreadableFooterRow("Additional Costs"));
+                return;
+            }
+            var name = string.Join(' ', row.Words.Take(row.Words.Count - 1).Select(word => word.Text));
+            if (additionalCosts.Any(item => item.Label == name))
+            {
+                Refuse(MoreThanOneFooterRow(name));
+                return;
+            }
+            additionalCosts.Add((name, amount));
+        }
+
+        /// <summary>The row's last word as its one amount; a second such row, or an unreadable amount, refuses.</summary>
+        private static decimal Once(decimal? already, VisualRow row, string label)
+        {
+            if (already is not null)
+            {
+                throw MoreThanOneFooterRow(label);
+            }
+            return ParseAmount(row.Words[^1].Text) ?? throw UnreadableFooterRow(label);
+        }
+
+        /// <summary>
+        /// The N of a "VAT @ N %" row; none when the row prints no "@" (the
+        /// invoice form's bare "VAT"). An "@" without a readable percent keeps
+        /// a refusal.
+        /// </summary>
+        private decimal? ReadVatPercent(VisualRow row)
+        {
+            for (var index = 0; index < row.Words.Count; index++)
+            {
+                if (row.Words[index].Text != "@")
+                {
+                    continue;
+                }
+                if (index + 1 < row.Words.Count
+                    && decimal.TryParse(
+                        row.Words[index + 1].Text.TrimEnd('%'),
+                        NumberStyles.AllowDecimalPoint,
+                        CultureInfo.InvariantCulture,
+                        out var percent))
+                {
+                    return percent;
+                }
+                Refuse(UnreadableFooterRow("VAT"));
+                return null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The Additional Costs list as lines. Its "Cost of Specialist" row is
+        /// the Extras total, already imported as the Extras lines, and adds no
+        /// line; every other row above zero is one fixed Specialist line named
+        /// as printed (operator, 15 December 2026). A report that prints no
+        /// Grand Total imports as before, without them.
+        /// </summary>
+        private List<EstimateLineInput> AdditionalCostLines()
+        {
+            var lines = new List<EstimateLineInput>();
+            if (grandTotalNet is null)
+            {
+                return lines;
+            }
+            foreach (var (label, amount) in additionalCosts)
+            {
+                if (label == CostOfSpecialist || amount == 0m)
+                {
+                    continue;
+                }
+                lines.Add(new(
+                    "specialist_fixed", null, label,
+                    WorkUnits: null, Price: amount, Unpriced: false,
+                    PartNumber: null, Betterment: null,
+                    EvidenceLabel: "case", Justification: null,
+                    SourceRowIdentity: string.Create(
+                        CultureInfo.InvariantCulture, $"additional:{lines.Count + 1}")));
+            }
+            return lines;
+        }
+
+        private const string CostOfSpecialist = "Cost of Specialist";
+
+        /// <summary>
+        /// The Calculation block prints its headings and totals at the left
+        /// margin (x about 20) and the rows under them indented (x 159 and
+        /// more).
+        /// </summary>
+        private const double CalculationIndent = 40;
+
+        /// <summary>
+        /// A Calculation block that prints "Grand Total Excl VAT" must add up
+        /// to it from what the lines carry, as the Glass's sheet must
+        /// (operator, 15 December 2026: the same refusal sentence):
+        /// <list type="bullet">
+        /// <item>no row the block's totals are read from was unreadable or
+        /// printed twice;</item>
+        /// <item>the Additional Costs rows add up to Total Additional Costs,
+        /// and its Cost of Specialist row (none counts as zero) is Total
+        /// Extras; a block with no list prints Total Extras as its
+        /// total;</item>
+        /// <item>Total Labour is Total Panel/Mechanical plus Total Paintwork
+        /// when both print;</item>
+        /// <item>its Total Parts is the parts total the parts lines were
+        /// reconciled to, and a standard report's Total Paint/Material is the
+        /// MATERIAL COST total;</item>
+        /// <item>Total Labour, the paint and material total, Total Parts and
+        /// Total Additional Costs, less an Overall Discount that is zero (no
+        /// line can carry one), are Grand Total Excl VAT;</item>
+        /// <item>its VAT at the printed percentage, rounded to the penny, is
+        /// the VAT row, and a printed Grand Total Incl VAT is Excl VAT plus a
+        /// printed VAT.</item>
+        /// </list>
+        /// A report that prints no Grand Total is not checked here, and its
+        /// Calculation rows change nothing it imports.
+        /// </summary>
+        private void VerifyGrandTotal()
+        {
+            if (grandTotalNet is not { } net)
+            {
+                return;
+            }
+            if (calculationRefusal is { } refusal)
+            {
+                throw refusal;
+            }
+
+            var extras = sections[Section.Extras].PrintedTotal ?? 0m;
+            var additional = totalAdditionalCosts ?? extras;
+            // At most one: a repeated label was refused above.
+            var specialist = additionalCosts.Where(item => item.Label == CostOfSpecialist).Sum(item => item.Amount);
+            var partsMoney = partsTotal ?? sections[Section.Parts].PrintedTotal ?? 0m;
+            var materials = paintMaterials ?? 0m;
+            if (calculationLabour is not { } labour
+                || (sawAdditionalCostsHeading
+                    && (totalAdditionalCosts is null
+                        || additionalCosts.Sum(item => item.Amount) != additional
+                        || specialist != extras))
+                || (!sawAdditionalCostsHeading && additional != extras)
+                || (printedPanelMechanical is { } panel && printedPaintwork is { } paint && panel + paint != labour)
+                || (calculationParts is { } printedParts && printedParts != partsMoney)
+                || (calculationPaintMaterial is { } printedMaterials && printedMaterials != materials)
+                || (overallDiscount ?? 0m) != 0m
+                || labour + materials + partsMoney + additional != net
+                || (vatAmount is { } vat
+                    && vatPercent is { } percent
+                    && decimal.Round(net * percent / 100m, 2, MidpointRounding.AwayFromZero) != vat)
+                || (grandTotalGross is { } gross && (vatAmount is not { } printedVat || net + printedVat != gross)))
+            {
+                throw new EstimateParseRejectedException(PrintedTotalsDoNotReconcile);
+            }
+        }
+
+        /// <summary>The Glass's sheet's sentence, reused (operator, 15 December 2026).</summary>
+        private const string PrintedTotalsDoNotReconcile =
+            "The document's printed totals do not reconcile; nothing was imported.";
 
         /// <summary>
         /// The invoice form prints no rate on its headings. A section's rate is
@@ -912,6 +1285,7 @@ internal static class AudatexEstimatePdfParser
             var previousState = sections.GetValueOrDefault(current);
             ResolveBare(previousState);
             FlushPending(previousState);
+            FlushCalculationLabel();
             current = target;
             if (target is Section.Labour or Section.Paint && ReadTimeBasis(row) is { } unitsPerHour)
             {
