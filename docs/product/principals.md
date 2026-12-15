@@ -389,10 +389,13 @@ are absent.
   the template. Where the firm's name is only in the footer, which is read
   apart from the body, the body is known by its heading: "URGENT NEW
   INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
-  Claims Solutions)". The Total Claims Solutions heading counts only on a line
-  of its own. A body with neither a firm name nor one of those headings
-  matches no profile. On the Total Claims form, a blank Insurer Claim No stays
-  blank when Excess waived follows it.
+  Claims Solutions)" on any channel, or, on mail whose accepted sender route
+  is PCH (direct or an active PCH intermediary), any standalone
+  "URGENT NEW INSTRUCTION (…)" heading line with non-empty company text inside
+  the brackets and neither assessor exclusion (no template variant inferred).
+  Each heading counts only on a line of its own. A body with neither a firm
+  name nor a matching heading matches no profile. On the Total Claims form,
+  a blank Insurer Claim No stays blank when Excess waived follows it.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.

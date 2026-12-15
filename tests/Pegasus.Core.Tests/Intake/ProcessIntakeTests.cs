@@ -1650,6 +1650,245 @@ public sealed class ProcessIntakeTests
         Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
     }
 
+    [Theory]
+    [InlineData("direct-pch")]
+    [InlineData("proved-forward")]
+    [InlineData("connexus-linked-pch")]
+    public async Task PchHeadingRequiresAcceptedSender(string scenario)
+    {
+        var form = PchHeadingForm("33 Legal Limited");
+        var transportEvidence = scenario switch
+        {
+            "direct-pch" => new IntakeTransportEvidence[]
+            {
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.Transport, "outer")
+            },
+            "proved-forward" => new IntakeTransportEvidence[]
+            {
+                new(IntakeEvidenceSource.Sender, "staff@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "outer"),
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.InlineForwardedOriginal, "inline")
+            },
+            _ => new IntakeTransportEvidence[]
+            {
+                new(IntakeEvidenceSource.Sender, "handler@connexus.co.uk", IntakeSenderIdentityKind.Transport, "outer")
+            }
+        };
+        var intermediaries = scenario == "connexus-linked-pch"
+            ? new IntermediaryDomains([("desk@connexus.co.uk", "PCH")])
+            : IntermediaryDomains.Empty;
+        var registry = new FixedIntermediaryRegistry(intermediaries);
+        var read = Readable(
+            transportEvidence: transportEvidence,
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment Request.DOC", form),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Footer.pdf", "Performance Car Hire")
+            ]);
+
+        var receipt = await CreateSut(
+                new StubReader(read),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy(), new FwInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
+                intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "pch.eml",
+                MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, $"pch-{scenario}")
+            });
+
+        Assert.Equal(MailRouteDisposition.Accepted, receipt.MailRouteDecision?.Disposition);
+        Assert.Equal("PCH", receipt.MailRouteDecision?.SelectedRoute?.PrincipalCode);
+        Assert.Equal(
+            scenario == "connexus-linked-pch" ? MailRouteKind.Intermediary : MailRouteKind.DirectPrincipal,
+            receipt.MailRouteDecision?.SelectedRoute?.Kind);
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        Assert.Equal(PchInstructionExtractionPolicy.Key, receipt.ExtractionPolicyKey);
+        Assert.Equal(CaseType.InspectionAndAudit, receipt.MailClassificationDecision?.CaseType);
+        Assert.Equal("CH07TAE", receipt.InstructionDraft?.VehicleRegistration);
+        Assert.Equal(1, registry.Loads);
+    }
+
+    [Theory]
+    [InlineData("connexus-absent")]
+    [InlineData("connexus-other-principal")]
+    [InlineData("connexus-subdomain")]
+    public async Task PchHeadingWithUnlinkedOrSubdomainIntermediaryStaysNeedsSorting(string scenario)
+    {
+        var sender = scenario == "connexus-subdomain"
+            ? "handler@mail.connexus.co.uk"
+            : "handler@connexus.co.uk";
+        var domains = scenario switch
+        {
+            "connexus-other-principal" => new IntermediaryDomains([("desk@connexus.co.uk", "QDOS")]),
+            "connexus-subdomain" => new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]),
+            _ => IntermediaryDomains.Empty
+        };
+        var registry = new FixedIntermediaryRegistry(domains);
+        var read = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, sender, IntakeSenderIdentityKind.Transport, "outer")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment Request.DOC", PchHeadingForm("Irevolution Claims"))
+            ]);
+
+        var receipt = await CreateSut(
+                new StubReader(read),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
+                intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "pch.eml",
+                MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, $"pch-{scenario}")
+            });
+
+        Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Null(receipt.InstructionDraft);
+        Assert.Null(receipt.ExtractionPolicyKey);
+        Assert.Null(EstablishedIntakePrincipal.CodeFor(receipt));
+    }
+
+    [Fact]
+    public async Task DirectPchSenderAlsoRegisteredAsPchIntermediaryFailsClosedOnDualIdentity()
+    {
+        // A sender matching both a direct PCH domain and a PCH intermediary link
+        // must hit PrincipalMailRoutePolicy's dual-identity guard at candidate recheck.
+        var registry = new FixedIntermediaryRegistry(new IntermediaryDomains([("claims@pch-ltd.com", "PCH")]));
+        var read = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.Transport, "outer")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment Request.DOC", PchHeadingForm("33 Legal Limited"))
+            ]);
+
+        var receipt = await CreateSut(
+                new StubReader(read),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
+                intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "pch.eml",
+                MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "pch-dual-identity")
+            });
+
+        Assert.Equal(MailRouteDisposition.NeedsSorting, receipt.MailRouteDecision?.Disposition);
+        Assert.Null(receipt.MailRouteDecision?.SelectedRoute);
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Null(receipt.InstructionDraft);
+        Assert.Null(receipt.ExtractionPolicyKey);
+        Assert.Null(EstablishedIntakePrincipal.CodeFor(receipt));
+        Assert.Equal(1, registry.Loads);
+    }
+
+    [Fact]
+    public async Task AnotherDirectPrincipalTakesOnlyItsOrdinaryRouteAndManualUploadIgnoresEmbeddedSender()
+    {
+        var registry = new FixedIntermediaryRegistry(new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]));
+        var otherDirectRead = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "handler@fairwaylegal.co.uk", IntakeSenderIdentityKind.Transport, "outer")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "fw.eml, attachment Request.DOC", PchHeadingForm("33 Legal Limited"))
+            ]);
+        var otherDirectReceipt = await CreateSut(
+                new StubReader(otherDirectRead),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy(), new FwInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("FW"), new PrincipalMailClassificationPolicy("PCH")],
+                intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "fw.eml",
+                MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "other-direct-pch-heading")
+            });
+
+        Assert.Equal(MailRouteDisposition.Accepted, otherDirectReceipt.MailRouteDecision?.Disposition);
+        Assert.Equal("FW", otherDirectReceipt.MailRouteDecision?.SelectedRoute?.PrincipalCode);
+        Assert.Equal(IntakeDecision.NeedsSorting, otherDirectReceipt.Decision);
+        Assert.Null(otherDirectReceipt.InstructionDraft);
+        Assert.Null(otherDirectReceipt.ExtractionPolicyKey);
+        Assert.Equal(0, registry.Loads);
+
+        // Manual upload with embedded PCH sender never enters provisional PCH selection.
+        var manualRead = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.Transport, "embedded")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "Request.DOC", PchHeadingForm("33 Legal Limited"))
+            ]);
+        var manualReceipt = await CreateSut(
+                new StubReader(manualRead),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
+                intermediaryRegistry: registry)
+            .ExecuteAsync(CreateSource() with
+            {
+                SourceIdentity = new(IntakeSourceChannel.ManualUpload, "manual-pch-heading")
+            });
+
+        Assert.Null(manualReceipt.MailRouteDecision);
+        Assert.Equal(IntakeDecision.NeedsSorting, manualReceipt.Decision);
+        Assert.Null(manualReceipt.InstructionDraft);
+        Assert.Null(manualReceipt.ExtractionPolicyKey);
+
+        // Competing profile from another Principal on PCH mail still trips the conflict guard.
+        var competingRead = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com", IntakeSenderIdentityKind.Transport, "outer")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment Request.DOC",
+                    "New INSTRUCTIONS:\nVehicle Registration Number: AB12CDE\nMake/Model: Ford Fiesta")
+            ]);
+        var competingReceipt = await CreateSut(
+                new StubReader(competingRead),
+                new RecordingStore(),
+                extractionPolicies: [new PchInstructionExtractionPolicy(), new FwInstructionExtractionPolicy()],
+                classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")])
+            .ExecuteAsync(CreateSource() with
+            {
+                FileName = "pch.eml",
+                MediaType = "message/rfc822",
+                SourceIdentity = new(IntakeSourceChannel.Mailbox, "pch-competing-profile")
+            });
+
+        Assert.Equal(MailRouteDisposition.Accepted, competingReceipt.MailRouteDecision?.Disposition);
+        Assert.Equal("PCH", competingReceipt.MailRouteDecision?.SelectedRoute?.PrincipalCode);
+        Assert.Equal(IntakeDecision.NeedsSorting, competingReceipt.Decision);
+        Assert.Contains("conflicts", competingReceipt.DecisionReason, StringComparison.Ordinal);
+        Assert.Null(competingReceipt.InstructionDraft);
+    }
+
+    private static string PchHeadingForm(string companyInBrackets) =>
+        Pegasus.Core.Tests.Intake.Pch.PchInstructionExtractionPolicyTests.TotalClaimsInstruction.Replace(
+            "URGENT NEW INSTRUCTION (Total Claims Solutions)",
+            $"URGENT NEW INSTRUCTION ({companyInBrackets})",
+            StringComparison.Ordinal);
+
     private static IntakeSourceReadResult RouteRead(string label, string text) =>
         Readable(
             transportEvidence:

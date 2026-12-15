@@ -258,6 +258,84 @@ public sealed class PchMailClassificationTests
         Assert.Null(result.CaseType);
     }
 
+    [Theory]
+    [InlineData("Total Claims Solutions", true)]
+    [InlineData("33 Legal Limited", false)]
+    [InlineData("Irevolution Claims", false)]
+    public void AcceptedSenderHeadingsWithSeparateFootersClassifyAsInspectionAndAuditWithoutVariant(
+        string companyInBrackets, bool selectedByOrdinarySelector)
+    {
+        var bodyText = PchInstructionExtractionPolicyTests.TotalClaimsInstruction.Replace(
+            "URGENT NEW INSTRUCTION (Total Claims Solutions)",
+            $"URGENT NEW INSTRUCTION ({companyInBrackets})",
+            StringComparison.Ordinal);
+        var read = new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.eml, attachment Request.DOC", bodyText),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Footer.pdf",
+                    "Performance Car Hire Ltd, 1210 Centre Park Square, Warrington"),
+                new(IntakeEvidenceSource.PdfContent, "pch.eml, attachment Unrelated.pdf",
+                    "Please see attached invoice.")
+            ],
+            [
+                new(IntakeEvidenceSource.Sender, "claims@pch-ltd.com"),
+                new(IntakeEvidenceSource.Subject, "New instruction")
+            ],
+            [],
+            RequiresOcr: false);
+        var selector = new InstructionExtractionPolicySelector([new PchInstructionExtractionPolicy()]);
+
+        var ordinary = selector.Select(read, InstructionDocumentSignature.InstructionRole);
+        var selection = selectedByOrdinarySelector
+            ? ordinary
+            : selector.SelectProvisionalPchCandidate(read);
+        if (!selectedByOrdinarySelector)
+        {
+            Assert.Equal(InstructionPolicySelectionOutcome.NotApplicable, ordinary.Outcome);
+        }
+
+        Assert.Equal(InstructionPolicySelectionOutcome.Selected, selection.Outcome);
+        Assert.Equal("PCH", selection.Policy?.PrincipalCode);
+        Assert.Empty(selection.MatchedVariantKeys);
+        Assert.Single(selection.InstructionContent);
+        Assert.Equal("pch.eml, attachment Request.DOC", selection.InstructionContent[0].SourceLabel);
+
+        var classified = Classify(read, selection.InstructionContent);
+        Assert.Equal(MailClassificationOutcome.Classified, classified.Outcome);
+        Assert.Equal(CaseType.InspectionAndAudit, classified.CaseType);
+    }
+
+    [Theory]
+    [InlineData("empty-brackets")]
+    [InlineData("whitespace-brackets")]
+    [InlineData("missing-reg")]
+    [InlineData("missing-make")]
+    [InlineData("prose-mention")]
+    [InlineData("connexus-assessor")]
+    [InlineData("exclusive-assessor")]
+    [InlineData("unrelated")]
+    public void ProvisionalPchCandidateRejectsNegativeHeadingsSignalsAndUnrelatedDocuments(string caseName)
+    {
+        var documentText = caseName switch
+        {
+            "empty-brackets" => "URGENT NEW INSTRUCTION ()\nVehicle Make: BMW X6\nRegistration No: F11RWC\nArrange inspection",
+            "whitespace-brackets" => "URGENT NEW INSTRUCTION (   )\nVehicle Make: BMW X6\nRegistration No: F11RWC\nArrange inspection",
+            "missing-reg" => "URGENT NEW INSTRUCTION (33 Legal Limited)\nVehicle Make: BMW X6\nArrange inspection",
+            "missing-make" => "URGENT NEW INSTRUCTION (33 Legal Limited)\nRegistration No: F11RWC\nArrange inspection",
+            "prose-mention" => "Please do not inspect; the old form was headed URGENT NEW INSTRUCTION (33 Legal Limited)\nVehicle Make: BMW X6\nRegistration No: F11RWC",
+            "connexus-assessor" => "URGENT NEW INSTRUCTION (33 Legal Limited)\nConnexus Vehicle Assessors\nVehicle Make: BMW X6\nRegistration No: F11RWC",
+            "exclusive-assessor" => "URGENT NEW INSTRUCTION (33 Legal Limited)\nExclusive Vehicle Assessors\nVehicle Make: BMW X6\nRegistration No: F11RWC",
+            _ => "Vehicle Make: BMW X6\nRegistration No: F11RWC\nPlease see attached correspondence."
+        };
+        var read = Read(documentText);
+        var selector = new InstructionExtractionPolicySelector([new PchInstructionExtractionPolicy()]);
+
+        Assert.Equal(
+            InstructionPolicySelectionOutcome.NotApplicable,
+            selector.SelectProvisionalPchCandidate(read).Outcome);
+    }
+
     private static InstructionPolicySelection Select(IntakeSourceReadResult read) =>
         new InstructionExtractionPolicySelector([new PchInstructionExtractionPolicy()])
             .Select(read, InstructionDocumentSignature.InstructionRole);

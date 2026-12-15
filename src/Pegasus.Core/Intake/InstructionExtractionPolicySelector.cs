@@ -191,11 +191,7 @@ public sealed class InstructionExtractionPolicySelector(
             return InstructionPolicySelection.NotApplicable();
         }
 
-        var documents = PrincipalMailRoutePolicy.CurrentInstructionContent(readResult)
-            .GroupBy(fragment => DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
-            .Select(group => group.ToArray())
-            .Select(content => (Content: content, Text: string.Join('\n', content.Select(fragment => fragment.Text))))
-            .ToArray();
+        var documents = CurrentDocuments(readResult);
         var matches = this.policies
             .Select(policy => (Policy: policy, Profile: policy as IInstructionDocumentProfile))
             .Where(entry => entry.Profile is not null
@@ -237,6 +233,58 @@ public sealed class InstructionExtractionPolicySelector(
             _ => InstructionPolicySelection.Ambiguous([.. matches.Select(entry => entry.Policy)])
         };
     }
+
+    /// <summary>
+    /// Selects the PCH instruction policy for a readable mail document
+    /// carrying a standalone <c>URGENT NEW INSTRUCTION (…)</c> heading with
+    /// non-empty text in brackets, its two required labels and neither
+    /// assessor exclusion, inferring no template variant.
+    /// </summary>
+    internal InstructionPolicySelection SelectProvisionalPchCandidate(IntakeSourceReadResult readResult)
+    {
+        ArgumentNullException.ThrowIfNull(readResult);
+        if (readResult.Status != IntakeSourceReadStatus.Readable)
+        {
+            return InstructionPolicySelection.NotApplicable();
+        }
+
+        if (ForPrincipal(PchInstructionExtractionPolicy.SupportedPrincipalCode) is not { } pchPolicy
+            || pchPolicy is not IInstructionDocumentProfile profile
+            || !string.Equals(
+                profile.Signature.DocumentRole,
+                InstructionDocumentSignature.InstructionRole,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return InstructionPolicySelection.NotApplicable();
+        }
+
+        var matchingDocuments = CurrentDocuments(readResult)
+            .Where(document => MatchesAcceptedSenderPchHeading(profile, document.Text))
+            .SelectMany(document => document.Content)
+            .ToArray();
+        return matchingDocuments.Length == 0
+            ? InstructionPolicySelection.NotApplicable()
+            : InstructionPolicySelection.Selected(pchPolicy) with
+            {
+                InstructionContent = matchingDocuments
+            };
+    }
+
+    private static (IntakeContentFragment[] Content, string Text)[] CurrentDocuments(
+        IntakeSourceReadResult readResult) =>
+        PrincipalMailRoutePolicy.CurrentInstructionContent(readResult)
+            .GroupBy(fragment => DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
+            .Select(group => group.ToArray())
+            .Select(content => (Content: content, Text: string.Join('\n', content.Select(fragment => fragment.Text))))
+            .ToArray();
+
+    private static bool MatchesAcceptedSenderPchHeading(
+        IInstructionDocumentProfile profile,
+        string text) =>
+        Matches(profile.Signature, text)
+        && InstructionFieldEngine.FoldApostrophes(text)
+            .Split(LineBreaks)
+            .Any(PchInstructionExtractionPolicy.HasUrgentNewInstructionHeading);
 
     /// <summary>
     /// Whether any instruction profile's own text test recognises an e-mail's
