@@ -485,11 +485,14 @@ public sealed partial class WhatsAppBurstPersistenceTests
             filedAnywhere |= uncut.Length > 0;
             if (pattern is "allX" or "allXAndLastY" or "allXAndFirstTwoY" or "allXByStaffAndLastYBySystem")
             {
-                Assert.Equal([caseX], uncut);
+                Guid[] expected = [caseX];
+                Assert.Equal(expected, uncut);
             }
 
-            Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "head")), $"{pattern}: cut (head) differs from uncut");
-            Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "last")), $"{pattern}: cut (last) differs from uncut");
+            var head = await ListedAsync(pattern, "head");
+            Assert.True(uncut.SequenceEqual(head), $"{pattern}: cut (head) differs from uncut");
+            var last = await ListedAsync(pattern, "last");
+            Assert.True(uncut.SequenceEqual(last), $"{pattern}: cut (last) differs from uncut");
         }
 
         Assert.True(filedAnywhere);
