@@ -339,6 +339,14 @@ Where a change belongs:
   handoff; image and cache copies are derived; reads authorise before
   fetching bytes through the logical document boundary. **Why.** One
   custody owner and no parallel archive or path bypass.
+- For retentions recorded with the `Generated` source (reports, fee notes,
+  estimate and valuation documents, Glass's estimate files, and incoming
+  holding retentions that use the request's default source) Azure quarantine
+  borrows custody's exclusive staging file during upload. It checks the length
+  and hashes the file independently. Custody compares the result with the
+  expected SHA-256 and verifies the durable copy before recording the pending
+  version. A batch waits for outstanding cache copies to finish and release
+  their staging files.
 - **Decision.** Core's `CaseImageFiling` selects incoming Images.
   `EfDocumentCustodyStore.ReserveCaseImagesAsync` takes the destination's
   workflow or Triage lock and checks the whole batch before any Box write.
@@ -396,9 +404,12 @@ Where a change belongs:
 - **Decision.** Reports, fee notes and Estimate documents render in process
   with QuestPDF behind Core's renderer ports: embedded fonts and logo, one
   render at a time, page counts from the layout, signature images cached by
-  content; a generation supersedes earlier rows in one update. Reused source
-  is folded in, never packaged. **Why.** No browser or native container, and
-  one owner versioned with the code.
+  content. Freeze checks the sources again under the workflow lock and
+  reads the eligible Engineers with the projected signatory's signature in
+  one query. Confirmation checks the artifact with all its siblings under
+  the same Case lock. A generation supersedes earlier rows in one update.
+  Reused source is folded in, never packaged. **Why.** No browser or native
+  container, and one owner versioned with the code.
 
 ### AI and OCR
 

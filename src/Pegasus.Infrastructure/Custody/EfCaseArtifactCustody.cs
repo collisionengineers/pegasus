@@ -119,8 +119,14 @@ internal sealed partial class EfCaseArtifactCustody(
             if (retained is null)
             {
                 staged.Content.Position = 0;
-                retained = await quarantineArtifactStore.StoreStreamAsync(
-                    staged.Content, request.ContentLength, cancellationToken);
+                // StageVerifiedAsync owns an exclusive, flushed file. The
+                // generated document can lend it to quarantine until the
+                // upload ends, before any Box or cache reader can start.
+                retained = request.Source == DocumentSource.Generated
+                    ? await quarantineArtifactStore.StoreStagedStreamAsync(
+                        staged.Content, request.ContentLength, cancellationToken)
+                    : await quarantineArtifactStore.StoreStreamAsync(
+                        staged.Content, request.ContentLength, cancellationToken);
                 if (retained.ContentLength != request.ContentLength
                     || !string.Equals(retained.ContentHash, NormalizeHash(request.Sha256), StringComparison.OrdinalIgnoreCase))
                 {
