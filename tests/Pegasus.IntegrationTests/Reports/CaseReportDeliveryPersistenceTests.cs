@@ -152,8 +152,7 @@ public sealed class CaseReportDeliveryPersistenceTests
         Assert.True(Assert.Single(await store.ListAsync(harness.CaseId, CancellationToken.None)).CanReschedule);
         await harness.SetGenerationVersionAsync(2);
         Assert.False(Assert.Single(await store.ListAsync(harness.CaseId, CancellationToken.None)).CanReschedule);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            store.ChangeAsync(harness.CaseId, item.Id, 1, StartUtc.AddDays(2), CancellationToken.None));
+        Assert.False(await store.ChangeAsync(harness.CaseId, item.Id, 1, StartUtc.AddDays(2), CancellationToken.None));
         await harness.SetGenerationVersionAsync(1);
         await using (var db = await harness.Factory.CreateDbContextAsync())
             await db.Set<DocumentVersionEntity>().Where(row => row.Id == harness.ArtifactVersionId)

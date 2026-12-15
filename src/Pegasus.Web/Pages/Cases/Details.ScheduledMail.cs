@@ -20,7 +20,7 @@ public sealed partial class DetailsModel
                     change == "cancel", sendAt, cancellationToken))
                 TempData["CaseError"] = "The scheduled email has changed.";
         }
-        catch (Exception error) when (error is UnauthorizedAccessException or StaffAuthorizationException)
+        catch (StaffAuthorizationException)
         {
             return Forbid();
         }

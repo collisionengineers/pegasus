@@ -288,7 +288,7 @@ public sealed class StaffMailSendPersistenceTests
             await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
                 .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 2L));
         Assert.False(Assert.Single(await store.ListAsync(item.CaseId, token)).CanReschedule);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
+        Assert.False(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
         await using (var db = await factory.CreateDbContextAsync())
             await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
                 .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
@@ -313,7 +313,7 @@ public sealed class StaffMailSendPersistenceTests
         await store.FinishAsync(second.Id, 2, ScheduledMailState.Review, ScheduledMailReasons.NotSent, token);
         var failed = Assert.Single(await store.ListAsync(item.CaseId, token), row => row.Id == second.Id);
         Assert.False(failed.CanReschedule);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => store.ChangeAsync(item.CaseId, second.Id, failed.Version, due.AddMinutes(2), token));
+        Assert.False(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, due.AddMinutes(2), token));
         Assert.True(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, null, token));
     }
 
