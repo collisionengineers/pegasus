@@ -775,6 +775,15 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
 .password-reveal{position:absolute;z-index:3;right:3px;top:3px;height:30px;min-width:54px;padding:0 8px;border:0;border-radius:var(--radius);background:transparent;color:var(--muted);font-size:11px;font-weight:600;cursor:pointer}
 .password-reveal:hover{background:var(--surface-3);color:var(--ink)}
 .password-reveal:focus-visible{outline-offset:0}
+/* Down for maintenance (MaintenanceGate.cs and site.js enterMaintenance):
+   the navless frame with a cool workspace ground and a single amber-accented
+   status panel so the heading stands framed rather than bare on white. */
+.external-shell--maintenance .auth-panel{background:var(--bg);padding:48px 40px 72px}
+.auth-card--maintenance{max-width:440px;padding:30px 32px;background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--amber);border-radius:var(--radius-lg);box-shadow:var(--shadow)}
+.auth-card--maintenance h1{margin:0;min-width:0;font-size:22px;font-weight:650;line-height:1.25;letter-spacing:-.025em;color:var(--ink);overflow-wrap:break-word}
+.maintenance-heading{display:flex;align-items:center;gap:14px;min-width:0}
+.maintenance-indicator{width:30px;height:30px;border-radius:50%;background:var(--amber-bg);border:1px solid var(--amber);display:grid;place-items:center;flex:none}
+.maintenance-indicator::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--amber)}
 @media(max-width:979px){
 .external-shell{grid-template-columns:1fr;grid-template-rows:auto 1fr}
 .auth-identity{padding:28px 40px;grid-template-columns:1fr auto;grid-template-rows:auto;align-items:center;gap:24px}
@@ -785,17 +794,27 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
 .auth-company{border:0;padding:0;width:auto;justify-self:end}
 .auth-panel{padding:48px 24px 100px}
 .auth-card{padding-bottom:0}
+.external-shell--maintenance .auth-panel{padding:40px 24px 64px}
+.auth-card--maintenance{padding:24px 28px}
 }
 @media(max-width:479px){
 .auth-identity{padding:24px;grid-template-columns:1fr;gap:16px}
 .auth-company{justify-self:start}
 .auth-panel{padding:36px 18px 84px}
+.external-shell--maintenance .auth-panel{padding:28px 18px 48px}
+.auth-card--maintenance{padding:22px 20px}
+.auth-card--maintenance h1{font-size:20px}
+.maintenance-heading{gap:12px}
+.maintenance-indicator{width:28px;height:28px}
 }
 @media(forced-colors:active){
 .auth-identity{border:1px solid CanvasText}
 .password-reveal{border:1px solid ButtonText}
 .auth-brand img{forced-color-adjust:none}
 .auth-brand span,.auth-company{color:CanvasText}
+.auth-card--maintenance{border:1px solid CanvasText;border-top-width:3px;box-shadow:none}
+.maintenance-indicator{border-color:CanvasText}
+.maintenance-indicator::before{forced-color-adjust:none}
 }
 .auth-foot{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .auth-reference{display:flex;align-items:center;gap:8px;margin-top:4px}

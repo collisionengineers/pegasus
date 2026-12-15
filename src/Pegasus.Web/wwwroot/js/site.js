@@ -4393,7 +4393,7 @@ window.pegasusPreferences = (function () {
         var existingCopy = document.querySelector('.brand .brand-copy');
 
         var shell = document.createElement('div');
-        shell.className = 'external-shell';
+        shell.className = 'external-shell external-shell--maintenance';
 
         var identity = document.createElement('aside');
         identity.className = 'auth-identity';
@@ -4431,17 +4431,27 @@ window.pegasusPreferences = (function () {
         main.setAttribute('tabindex', '-1');
 
         var card = document.createElement('section');
-        card.className = 'auth-card';
+        card.className = 'auth-card auth-card--maintenance';
         card.setAttribute('role', 'status');
         card.setAttribute('aria-live', 'polite');
 
+        var headingRow = document.createElement('div');
+        headingRow.className = 'maintenance-heading';
+
+        var indicator = document.createElement('span');
+        indicator.className = 'maintenance-indicator';
+        indicator.setAttribute('aria-hidden', 'true');
+        headingRow.appendChild(indicator);
+
         var title = document.createElement('h1');
         title.textContent = heading;
-        card.appendChild(title);
+        headingRow.appendChild(title);
+        card.appendChild(headingRow);
         main.appendChild(card);
         shell.appendChild(main);
 
         var kept = envBanner ? [envBanner, shell] : [shell];
+        document.body.classList.remove('has-viewer', 'has-expanded');
         document.body.replaceChildren.apply(document.body, kept);
         document.title = heading ? heading + ' \u00b7 Pegasus' : 'Pegasus';
         interval = window.setInterval(poll, maintenancePollMs);

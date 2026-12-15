@@ -98,8 +98,7 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
             var html = await response.Content.ReadAsStringAsync();
-            Assert.Contains("<title>Down for maintenance · Pegasus</title>", html, StringComparison.Ordinal);
-            Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+            AssertMaintenanceHtml(html);
             Assert.Contains("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.Contains("<script src=\"", html, StringComparison.Ordinal);
             Assert.DoesNotContain("data-maintenance-return", html, StringComparison.Ordinal);
@@ -113,7 +112,7 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, post.StatusCode);
             Assert.Equal("no-store", post.Headers.CacheControl?.ToString());
             var html = await post.Content.ReadAsStringAsync();
-            Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+            AssertMaintenanceHtml(html);
             Assert.Contains("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.Contains("data-maintenance-return=\"/Cases/Create?keep=1\"", html, StringComparison.Ordinal);
         }
@@ -126,7 +125,7 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
             Assert.Equal("no-store", signIn.Headers.CacheControl?.ToString());
             var html = await signIn.Content.ReadAsStringAsync();
-            Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+            AssertMaintenanceHtml(html);
             Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
         }
@@ -138,7 +137,7 @@ public sealed class ShutdownStatusWebTests
             Assert.Equal(HttpStatusCode.OK, signInPost.StatusCode);
             Assert.Equal("no-store", signInPost.Headers.CacheControl?.ToString());
             var html = await signInPost.Content.ReadAsStringAsync();
-            Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+            AssertMaintenanceHtml(html);
             Assert.DoesNotContain("data-maintenance-active", html, StringComparison.Ordinal);
             Assert.DoesNotContain("<script", html, StringComparison.Ordinal);
         }
@@ -487,6 +486,19 @@ public sealed class ShutdownStatusWebTests
         check.ShouldRenew = true;
         await options.Events.CheckSlidingExpiration(check);
         Assert.True(check.ShouldRenew);
+    }
+
+    private static void AssertMaintenanceHtml(string html)
+    {
+        Assert.Contains("<title>Down for maintenance · Pegasus</title>", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"external-shell external-shell--maintenance\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"auth-card auth-card--maintenance\" role=\"status\" aria-live=\"polite\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"maintenance-heading\"", html, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"maintenance-indicator\" aria-hidden=\"true\"></span>", html, StringComparison.Ordinal);
+        Assert.Contains("<h1>Down for maintenance</h1>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("lucide-sprite.svg", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<style", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("style=\"", html, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed record Status(Guid Id, long RemainingMilliseconds, long DurationMilliseconds, long UntilStartMilliseconds, bool Maintenance);

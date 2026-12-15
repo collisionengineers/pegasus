@@ -163,7 +163,12 @@ Below 980px the identity panel becomes a strip above the card with the mark
 at 64px. The sign-in password field has a Show / Hide control
 (`password-reveal`), shipped hidden and revealed by `site.js`. The Glass's
 window's card uses `glass-wait` for its status line and `glass-case` for the
-Case's reference and registration.
+Case's reference and registration. The Down for maintenance screen
+(`external-shell--maintenance`) renders the right plane on `--bg` and frames
+the status heading inside a white `auth-card--maintenance` panel with a 3px
+`--amber` top border and a static amber `maintenance-indicator` beside the
+heading (`maintenance-heading`), matching between host-served responses and
+the client-side countdown swap.
 
 ### Record frames
 
@@ -620,7 +625,7 @@ is not vocabulary for new work.
 | `rail-health`, `rail-user`, `avatar` | Rail foot |
 | `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px |
 | `bell-wrap`, `bell-count`, `row-list`, `row-form`, `row-button--unread` | The bell and the Notifications dialog's one-button rows |
-| `external-shell`, `auth-identity`, `auth-brand`, `auth-company`, `auth-panel`, `auth-card`, `auth-card--wide`, `password-reveal`, `glass-wait`, `glass-case` | The navless frame and the Glass's window card |
+| `external-shell`, `external-shell--maintenance`, `auth-identity`, `auth-brand`, `auth-company`, `auth-panel`, `auth-card`, `auth-card--wide`, `auth-card--maintenance`, `maintenance-heading`, `maintenance-indicator`, `password-reveal`, `glass-wait`, `glass-case` | The navless frame, the Down for maintenance panel and the Glass's window card |
 | `skip-link`, `sr-only` | Accessibility |
 
 ### Page classes

@@ -287,7 +287,7 @@ internal static class MaintenanceGate
                 <link rel="stylesheet" href="{encodedCss}" />
             </head>
             <body>
-            {banner}    <div class="external-shell">
+            {banner}    <div class="external-shell external-shell--maintenance">
                     <aside class="auth-identity">
                         <div class="auth-brand">
                             <img src="{encodedMark}" alt="" width="96" height="96" />
@@ -299,8 +299,11 @@ internal static class MaintenanceGate
                         <p class="auth-company">Collision Engineers</p>
                     </aside>
                     <main id="main-content" class="auth-panel" tabindex="-1">
-                        <section class="auth-card" role="status" aria-live="polite">
-                            <h1>{heading}</h1>
+                        <section class="auth-card auth-card--maintenance" role="status" aria-live="polite">
+                            <div class="maintenance-heading">
+                                <span class="maintenance-indicator" aria-hidden="true"></span>
+                                <h1>{heading}</h1>
+                            </div>
                         </section>
                     </main>
                 </div>
