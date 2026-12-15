@@ -400,8 +400,9 @@ bar's **Send to Vehicle images**. It works whether or not the chat's files are
 wanted. The selected received JPEG and PNG pictures, up to 100 messages at a
 click, are claimed in time order as one set, the same durable claim a settled
 burst has with no declared Case, and the Worker's minute step files it as channel
-*WhatsApp* with the chat's Image Source. It is identified as any other burst is
-([image-intake](image-intake.md#whatsapp-bursts)): one registration read from
+*WhatsApp* with the chat's Image Source. It follows staff-upload identification
+([image-intake](image-intake.md#whatsapp-bursts)): a Case linked in the chat
+cannot confirm an unsure plate. One registration read from
 the pictures makes a Vehicle images record, none or conflicting readings make
 one Unidentified item whose registration staff set as they do for any upload.
 The set is not cut by a number of pictures: "a set is anything. defining it
