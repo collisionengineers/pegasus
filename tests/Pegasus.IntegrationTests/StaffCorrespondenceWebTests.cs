@@ -978,6 +978,29 @@ public sealed class StaffCorrespondenceWebTests
         Assert.Contains("required", rescheduleInput, StringComparison.Ordinal);
         Assert.Contains($"id=\"{rescheduleId}\"", files, StringComparison.Ordinal);
 
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, header.Workflow.Version + 1));
+        }
+        var staleFiles = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
+        Assert.Contains("Cancel and compose again.", staleFiles, StringComparison.Ordinal);
+        Assert.DoesNotContain($"id=\"{rescheduleId}\"", staleFiles, StringComparison.Ordinal);
+        using var denied = await client.PostAsync($"/Cases/{caseId:D}?handler=ScheduledMail", new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = InputValue(staleFiles, "__RequestVerificationToken"),
+                ["scheduleId"] = scheduledId.ToString("D"),
+                ["version"] = "1",
+                ["change"] = "reschedule",
+                ["sendAt"] = "2099-01-01T12:00"
+            }));
+        Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
+        var changed = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, denied.Headers.Location!.OriginalString));
+        Assert.Contains("The scheduled email has changed.", changed, StringComparison.Ordinal);
+
         var status = await IntakeWebDriver.GetHtmlAsync(
             client,
             $"/Cases/{caseId:D}/NewMessage?handler=Dialog&mailOperationId={ExtractOperationId(response.Headers.Location):D}");
@@ -2151,6 +2174,25 @@ public sealed class StaffCorrespondenceWebTests
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Empty(send.Commands);
+    }
+
+    [Fact]
+    public async Task RolelessScheduledMailChangeIsForbidden()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{Guid.NewGuid():D}?handler=ScheduledMail");
+        request.Headers.Add("X-Test-Roleless", "1");
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["scheduleId"] = Guid.NewGuid().ToString("D"),
+            ["version"] = "1",
+            ["change"] = "cancel"
+        });
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     /// <summary>

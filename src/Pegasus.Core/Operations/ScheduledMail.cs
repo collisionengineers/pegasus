@@ -15,6 +15,7 @@ public sealed record ScheduledMail(
     public string? FromAddress { get; init; }
     public string? ReasonCode { get; init; }
     public bool Unreadable { get; init; }
+    public bool CanReschedule { get; init; }
     internal static TimeSpan Window => TimeSpan.FromMinutes(1);
 }
 

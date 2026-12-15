@@ -129,6 +129,38 @@ public sealed class CaseReportDeliveryPersistenceTests
     }
 
     [Fact]
+    public async Task ReschedulingRequiresTheFrozenReportAndAttachmentToRemainReady()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var report = await harness.SendAsync(harness.Request());
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+        {
+            var staffId = Guid.Parse(harness.Staff.SubjectId);
+            var role = await db.Roles.SingleAsync(value => value.NormalizedName == "USER");
+            db.Users.Add(new PegasusIdentityUser { Id = staffId, UserName = "report.reschedule",
+                NormalizedUserName = "REPORT.RESCHEDULE", IsEnabled = true });
+            db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = staffId, RoleId = role.Id });
+            db.ApprovedMailboxes.Add(new ApprovedMailboxEntity { Id = report.Mail.ApprovedMailboxId,
+                Address = ChosenMailboxAddress, AllowOutgoing = true, MailboxGeneration = report.Mail.ExpectedMailboxGeneration,
+                MailboxIdentity = "report-reschedule", SentFolderIdentity = "sent", ActivatedAtUtc = StartUtc });
+            await db.SaveChangesAsync();
+        }
+        var store = new EfScheduledMailStore(harness.Factory);
+        var item = new ScheduledMail(Guid.NewGuid(), harness.CaseId, 1, StartUtc.AddDays(1), 1,
+            ScheduledMailState.Review, report.Mail, report.Report);
+        await store.BookAsync(item, CancellationToken.None);
+        Assert.True(Assert.Single(await store.ListAsync(harness.CaseId, CancellationToken.None)).CanReschedule);
+        await harness.SetGenerationVersionAsync(2);
+        Assert.False(Assert.Single(await store.ListAsync(harness.CaseId, CancellationToken.None)).CanReschedule);
+        Assert.False(await store.ChangeAsync(harness.CaseId, item.Id, 1, StartUtc.AddDays(2), CancellationToken.None));
+        await harness.SetGenerationVersionAsync(1);
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await db.Set<DocumentVersionEntity>().Where(row => row.Id == harness.ArtifactVersionId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsLogicallyRemoved, true));
+        Assert.False(Assert.Single(await store.ListAsync(harness.CaseId, CancellationToken.None)).CanReschedule);
+    }
+
+    [Fact]
     public async Task SendRefusesAPendingSupersededOrStaleVersionGeneration()
     {
         await using var harness = await Harness.CreateAsync();

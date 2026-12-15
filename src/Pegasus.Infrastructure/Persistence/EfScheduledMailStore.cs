@@ -2,7 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Reports;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -22,6 +24,7 @@ internal sealed class ScheduledMailEntity
 
 internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> factory) : IScheduledMailStore
 {
+    private static readonly string[] AuthorizedRoleNames = ["USER", "ENGINEER", "ADMINISTRATOR"];
     // Persist the initiating staff identity only. The send engine verifies the
     // enabled account and casework rights again at each provider boundary.
     private sealed class StaffConverter : JsonConverter<ActionActor>
@@ -111,20 +114,92 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 From = db.ApprovedMailboxes.Where(mailbox => mailbox.Id == row.MailboxId)
                     .Select(mailbox => mailbox.Address).FirstOrDefault()
             }).ToListAsync(cancellationToken);
-        return rows.ConvertAll(entry => Read(entry.Row) with { FromAddress = entry.From });
+        var result = new List<ScheduledMail>(rows.Count);
+        foreach (var entry in rows)
+        {
+            var item = Read(entry.Row) with { FromAddress = entry.From };
+            result.Add(item with { CanReschedule = await CanRescheduleAsync(db, entry.Row, item, cancellationToken) });
+        }
+        return result;
     }
+
+    private static async Task<bool> CanRescheduleAsync(PegasusDbContext db, ScheduledMailEntity row,
+        ScheduledMail item, CancellationToken cancellationToken)
+    {
+        if (item.Unreadable || row.State is not (ScheduledMailState.Pending or ScheduledMailState.Review)
+            || !await db.CaseWorkflows.AnyAsync(work => work.CaseId == row.CaseId && work.Version == item.CaseVersion, cancellationToken)
+            || await db.Set<StaffMailSendOperationEntity>().AnyAsync(operation => operation.ActorSubjectId == row.ActorSubjectId
+                && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey, cancellationToken))
+            return false;
+        if (!Guid.TryParse(row.ActorSubjectId, out var staffId) || staffId == Guid.Empty) return false;
+        if (!await db.Users.AsNoTracking().Where(user => user.Id == staffId && user.IsEnabled)
+            .AnyAsync(user => db.UserRoles.Where(role => role.UserId == user.Id)
+                .Join(db.Roles, role => role.RoleId, role => role.Id, (_, role) => role.NormalizedName)
+                .Any(roleName => AuthorizedRoleNames.Contains(roleName!)), cancellationToken)) return false;
+        if (!await db.ApprovedMailboxes.AnyAsync(mailbox => mailbox.Id == row.MailboxId && mailbox.AllowOutgoing
+            && mailbox.ActivatedAtUtc != null && mailbox.MailboxIdentity != null && mailbox.SentFolderIdentity != null
+            && mailbox.MailboxGeneration == item.Mail.ExpectedMailboxGeneration, cancellationToken)) return false;
+        if (item.Report is { } report && !await ReportCurrentAsync(db, row.CaseId, report, cancellationToken)) return false;
+        if (item.Second is { } second && !await ReportCurrentAsync(db, row.CaseId, second, cancellationToken)) return false;
+        if (item.Mail.OriginalMessage is { } original && !await db.Set<RetainedMailboxMessageEntity>().AnyAsync(message =>
+            message.Id == original.RetainedMessageId && message.MailboxId == original.ApprovedMailboxId
+            && message.ImmutableMessageId == original.ImmutableMessageId
+            && message.InternetMessageIdentity == original.InternetMessageId
+            && message.ConversationIdentity == original.ConversationId, cancellationToken)) return false;
+        foreach (var attachment in item.Mail.Attachments)
+        {
+            if (attachment.IntakeAssetId is { } assetId)
+            {
+                if (!await db.IntakeAssets.AnyAsync(asset => asset.Id == assetId
+                    && asset.IntakeReceiptId == attachment.IntakeReceiptId && asset.CustodyStatus == "confirmed"
+                    && asset.BoxFileId != null && asset.BoxVersionId != null && asset.BoxParentFolderId != null
+                    && asset.ContentHash == attachment.Sha256 && asset.ContentLength == attachment.ContentLength, cancellationToken)) return false;
+            }
+            else if (!await (from version in db.Set<DocumentVersionEntity>()
+                join document in db.Set<CaseDocumentEntity>() on version.DocumentId equals document.Id
+                where version.Id == attachment.VersionId && document.Id == attachment.DocumentId
+                    && document.CaseId == row.CaseId && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    && !version.IsLogicallyRemoved && version.Sha256 == attachment.Sha256
+                    && version.ContentLength == attachment.ContentLength
+                select version.Id).AnyAsync(cancellationToken)) return false;
+        }
+        return true;
+    }
+
+    private static Task<bool> ReportCurrentAsync(PegasusDbContext db, Guid caseId,
+        ReportSendReadinessRequest report, CancellationToken cancellationToken) =>
+        db.Set<CaseReportGenerationEntity>().AnyAsync(generation => generation.Id == report.GenerationId
+            && generation.CaseId == caseId && generation.Version == report.ExpectedGenerationVersion
+            && generation.State == nameof(CaseReportGenerationState.Confirmed), cancellationToken);
 
     public async Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
         CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfStaffMailSendStore.AcquireTransactionLockAsync(db, transaction, "staff-mail-prepare", cancellationToken);
+        var row = await db.Set<ScheduledMailEntity>().AsNoTracking().SingleOrDefaultAsync(value => value.Id == id
+            && value.CaseId == caseId && value.Version == version
+            && (value.State == ScheduledMailState.Pending || value.State == ScheduledMailState.Review), cancellationToken);
+        if (row is null) return false;
+        var item = Read(row);
+        if (dueUtc.HasValue && !await CanRescheduleAsync(db, row, item, cancellationToken))
+            return false;
         var state = dueUtc.HasValue ? ScheduledMailState.Pending : ScheduledMailState.Cancelled;
-        return await db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.CaseId == caseId
+        var query = db.Set<ScheduledMailEntity>().Where(row => row.Id == id && row.CaseId == caseId
                 && row.Version == version && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Review))
+            .AsQueryable();
+        if (dueUtc.HasValue)
+            query = query.Where(row => db.CaseWorkflows.Any(work => work.CaseId == row.CaseId && work.Version == item.CaseVersion)
+                && !db.Set<StaffMailSendOperationEntity>().Any(operation => operation.ActorSubjectId == row.ActorSubjectId
+                    && operation.MailboxId == row.MailboxId && operation.OperationKey == row.OperationKey));
+        var changed = await query
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, state)
                 .SetProperty(row => row.DueUtc, row => dueUtc ?? row.DueUtc)
                 .SetProperty(row => row.ReasonCode, (string?)null)
                 .SetProperty(row => row.Version, version + 1), cancellationToken) == 1;
+        await transaction.CommitAsync(cancellationToken);
+        return changed;
     }
 
     public async Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken cancellationToken)

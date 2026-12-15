@@ -248,12 +248,25 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     [Fact]
-    public async Task ScheduledReplySurvivesReloadAndOnlyOneClaimOrCancellationWins()
+    public async Task ScheduledMessageSurvivesReloadAndOnlyOneClaimOrCancellationWins()
     {
         await using var database = await CreateDatabaseAsync();
+        var mailbox = Guid.NewGuid();
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.reschedule.race");
         await using var scope = database.CreateAsyncScope();
-        var store = new EfScheduledMailStore(scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
-        var command = ReplyCommand(Guid.NewGuid(), Guid.NewGuid(), "scheduled-reply");
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "reschedule-race", true, "sent"));
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+            await db.SaveChangesAsync();
+        }
+        var store = new EfScheduledMailStore(factory);
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "scheduled-message");
         var due = new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero);
         var item = new ScheduledMail(Guid.NewGuid(), command.ContextId, command.ExpectedContextVersion,
             due, 1, ScheduledMailState.Pending, command);
@@ -266,6 +279,19 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Equal(command.OriginalMessage, loaded.Mail.OriginalMessage);
         Assert.Equal(command.Body, loaded.Mail.Body);
         Assert.Equal(command.To, loaded.Mail.To);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Set<ScheduledMailEntity>().Where(row => row.Id == item.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Review)
+                    .SetProperty(row => row.ReasonCode, ScheduledMailReasons.TimePassed));
+        Assert.True(Assert.Single(await store.ListAsync(item.CaseId, token)).CanReschedule);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 2L));
+        Assert.False(Assert.Single(await store.ListAsync(item.CaseId, token)).CanReschedule);
+        Assert.False(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
         Assert.True(await store.ChangeAsync(item.CaseId, item.Id, 1, due.AddMinutes(1), token));
         Assert.False(await store.ClaimAsync(loaded, token));
         var changed = Assert.Single(await store.ListAsync(item.CaseId, token));
@@ -274,6 +300,21 @@ public sealed class StaffMailSendPersistenceTests
             store.ChangeAsync(item.CaseId, item.Id, changed.Version, null, token));
         Assert.Single(results, won => won);
         Assert.Empty(await store.DueAsync(changed.DueUtc, null, token));
+
+        var second = item with { Id = Guid.NewGuid(), Mail = command with { OperationKey = "already-prepared" } };
+        await store.BookAsync(second, token);
+        Assert.True(await store.ClaimAsync(second, token));
+        var journal = new EfStaffMailSendStore(factory);
+        var operation = await journal.PrepareAsync(second.Mail with { ScheduleId = second.Id, ScheduleVersion = 2 }, new string('A', 64), due, token);
+        operation = await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, token);
+        await journal.TransitionAsync(actor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, token);
+        await store.FinishAsync(second.Id, 2, ScheduledMailState.Review, ScheduledMailReasons.NotSent, token);
+        var failed = Assert.Single(await store.ListAsync(item.CaseId, token), row => row.Id == second.Id);
+        Assert.False(failed.CanReschedule);
+        Assert.False(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, due.AddMinutes(2), token));
+        Assert.True(await store.ChangeAsync(item.CaseId, second.Id, failed.Version, null, token));
     }
 
     [Fact]

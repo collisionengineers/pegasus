@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Identity;
 
 namespace Pegasus.Web.Pages.Cases;
 
@@ -18,6 +19,10 @@ public sealed partial class DetailsModel
             if (!await PostService<ScheduleMail>().ChangeAsync(actor, id, scheduleId, version,
                     change == "cancel", sendAt, cancellationToken))
                 TempData["CaseError"] = "The scheduled email has changed.";
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
         }
         catch (ArgumentException error)
         {
