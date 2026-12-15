@@ -51,8 +51,15 @@
                     <form method="post" asp-page="/Cases/Details" asp-page-handler="ScheduledMail" asp-route-id="@item.CaseId" class="cluster scheduled-mail-actions">
                         <input type="hidden" name="scheduleId" value="@item.Id" />
                         <input type="hidden" name="version" value="@item.Version" />
-                        <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" aria-labelledby="@rescheduleId" required />
-                        <button type="submit" id="@rescheduleId" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        @if (item.CanReschedule)
+                        {
+                            <input type="datetime-local" name="sendAt" value="@local.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)" aria-labelledby="@rescheduleId" required />
+                            <button type="submit" id="@rescheduleId" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small" name="change" value="reschedule">Reschedule</button>
+                        }
+                        else
+                        {
+                            <span>Cancel and compose again.</span>
+                        }
                         <button type="submit" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--small btn--danger" name="change" value="cancel" formnovalidate>Cancel</button>
                     </form>
                 }

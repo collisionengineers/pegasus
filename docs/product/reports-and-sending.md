@@ -42,7 +42,9 @@ names and sending rules.
   A definite provider refusal is shown as **The email was refused.**
 - **Files → Correspondence → Scheduled emails** lists the reviewed message,
   recipients, file names and time. Staff with casework rights can cancel
-  or reschedule before dispatch. To change content, cancel and compose again.
+  or reschedule before dispatch when the original booking can still be sent.
+  Otherwise **Cancel and compose again.** is shown beside **Cancel**. To change
+  content, cancel and compose again.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
   checks the Case version, report readiness, mailbox and sender eligibility
