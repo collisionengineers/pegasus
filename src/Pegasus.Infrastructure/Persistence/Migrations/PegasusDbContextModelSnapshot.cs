@@ -9760,12 +9760,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<bool>("RunUnresolved")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(false);
+                    b.Property<Guid?>("RunKey")
+                        .HasColumnType("uniqueidentifier");
 
-                    b.Property<bool>("SizeCutRun")
+                    b.Property<bool>("RunUnresolved")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(false);

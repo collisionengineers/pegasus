@@ -44,9 +44,6 @@ public sealed partial class EfImageIntakeStore
                 .OrderBy(member => member.Ordinal).Select(member => (Guid?)member.MessageId).FirstOrDefault()
                 equals (Guid?)destination.MessageId
             where claim.State == WhatsAppBurstClaimStates.Submitted && submission.SourceChannel == "whatsapp"
-                // A part of a run cut by size is judged with the whole run, which
-                // this sweep cannot see: it never files a part by its own links.
-                && !claim.SizeCutRun
                 && (claim.LastAttemptedAtUtc == null || claim.LastAttemptedAtUtc <= retryBefore)
                 && submission.DiscardedAtUtc == null
                 && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
@@ -61,6 +58,22 @@ public sealed partial class EfImageIntakeStore
                             && index.NormalizedVrm == claim.TypedRegistration))
                     || !members.Any(member => member.FirstMessageId == claim.FirstMessageId
                         && !links.Any(link => link.MessageId == member.MessageId && link.CaseId == destination.CaseId
+                            && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
+                // A size cut is transport, not grouping: a part of a cut run is filed
+                // only when the link stands on every surviving picture of the whole run.
+                && (claim.RunKey == null
+                    || !members.Any(runMember =>
+                        db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
+                            && sibling.FirstMessageId == runMember.FirstMessageId)
+                        && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == destination.CaseId)))
+                && (claim.RunKey == null || claim.StaffChosen
+                    || (claim.TypedRegistration != null
+                        && db.CaseMatchIndex.Any(index => index.CaseId == destination.CaseId
+                            && index.NormalizedVrm == claim.TypedRegistration))
+                    || !members.Any(runMember =>
+                        db.Set<WhatsAppBurstClaimEntity>().Any(sibling => sibling.RunKey == claim.RunKey
+                            && sibling.FirstMessageId == runMember.FirstMessageId)
+                        && !links.Any(link => link.MessageId == runMember.MessageId && link.CaseId == destination.CaseId
                             && link.LinkedByActor != WhatsAppCaseAssociationPolicy.SystemActorId)))
                 && !links.Any(other => other.MessageId == destination.MessageId && other.CaseId != destination.CaseId
                     && !members.Any(member => member.FirstMessageId == claim.FirstMessageId
@@ -172,20 +185,25 @@ public sealed partial class EfImageIntakeStore
         var ids = roster.Where(row => row.RevokedAtUtc is null).Select(row => row.MessageId).ToArray();
         var claimed = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
             .Where(claim => claim.FirstMessageId == burst.FirstMessageId)
-            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.SizeCutRun }).SingleAsync(cancellationToken);
-        if (claimed.SizeCutRun)
-        {
-            throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");
-        }
+            .Select(claim => new { claim.TypedRegistration, claim.StaffChosen, claim.RunKey }).SingleAsync(cancellationToken);
 
-        var facts = await WhatsAppDestinationLinks.ReadAsync(db, ids, cancellationToken);
+        // The parts of a run cut by size are judged on every surviving picture of the run.
+        var judged = claimed.RunKey is { } runKey
+            ? await (from sibling in db.Set<WhatsAppBurstClaimEntity>()
+                     join member in db.Set<WhatsAppBurstClaimMemberEntity>() on sibling.FirstMessageId equals member.FirstMessageId
+                     join message in db.Set<RetainedWhatsAppMessageEntity>() on member.MessageId equals message.Id
+                     where sibling.RunKey == runKey && message.RevokedAtUtc == null
+                     orderby member.MessageId
+                     select member.MessageId).ToArrayAsync(cancellationToken)
+            : ids;
+        var facts = await WhatsAppDestinationLinks.ReadAsync(db, judged, cancellationToken);
         // A set staff chose by hand goes by any eligible link; an automatic one by
         // its typed registration or a link staff or Automation made.
         var destinationCase = claimed.StaffChosen
             ? WhatsAppBurstIntake.DeclaredCase(
-                [.. ids.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))])
+                [.. judged.Select(id => (IReadOnlyCollection<Guid>)(facts.Linked.GetValueOrDefault(id) ?? []))])
             : WhatsAppVehicleGrouping.DestinationOf(
-                claimed.TypedRegistration, ids, facts.Linked, facts.Staff, facts.Registrations).DeclaredCaseId;
+                claimed.TypedRegistration, judged, facts.Linked, facts.Staff, facts.Registrations).DeclaredCaseId;
         if (destinationCase != authority.Case.Id)
         {
             throw new IntakeAssociationConflictException("The WhatsApp links changed before filing.");

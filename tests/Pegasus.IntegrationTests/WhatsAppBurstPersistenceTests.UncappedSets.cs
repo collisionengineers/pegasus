@@ -212,7 +212,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 ])
             {
                 RunUnresolved = true,
-                SizeCutRun = true
+                RunKey = held
             },
             At.AddMinutes(1),
             CancellationToken.None));
@@ -220,7 +220,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var token = WhatsAppBurstIntake.GroupToken(held);
 
         Assert.True((await PendingClaimAsync(store, held)).RunUnresolved);
-        Assert.True((await PendingClaimAsync(store, held)).SizeCutRun);
+        Assert.Equal(held, (await PendingClaimAsync(store, held)).RunKey);
         Assert.True((await reads.ReadSplitRunAsync(token, CancellationToken.None))!.Unresolved);
 
         var release = await store.ReleaseUnheldMembersAsync(
@@ -228,7 +228,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         Assert.True(release.Released);
         Assert.True(release.Remaining!.RunUnresolved);
-        Assert.True(release.Remaining.SizeCutRun);
+        Assert.Equal(held, release.Remaining.RunKey);
         Assert.True((await reads.ReadSplitRunAsync(token, CancellationToken.None))!.Unresolved);
     }
 
@@ -274,8 +274,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
                 [.. Enumerable.Range(0, count).Select(index => new WhatsAppBurstClaimMember(
                     ids[from + index], index, WhatsAppBurstIntake.MemberToken(ids[from], index), At, keys[from + index], "image/jpeg", "m.jpg"))])
             {
-                RunKey = ids[0],
-                SizeCutRun = true
+                RunKey = ids[0]
             };
 
         var claimed = await StoreOf(database).ClaimAllAsync([Part(0, 2), Part(2, 1)], At.AddMinutes(1), CancellationToken.None);
@@ -292,7 +291,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task APartOfARunCutBySizeIsNeverFiledByALateLinkOnItsOwnPictures()
+    public async Task APartOfARunCutBySizeIsFiledByALateLinkOnlyWhenItStandsOnEverySurvivingPictureOfTheRun()
     {
         using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         await using var scope = host.Services.CreateAsyncScope();
@@ -325,10 +324,40 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .SetProperty(row => row.LinkReason, "staff"));
         var sweep = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
 
-        await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.SizeCutRun, true));
+        // The claim becomes one part of a run whose other part holds a picture nobody linked:
+        // its own pictures are linked, the run is not.
+        var claim = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking().SingleAsync();
+        await ApplyAsync(database, Image("late-2", At.AddSeconds(20)));
+        var sibling = await MessageIdAsync(database, "late-2");
+        await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.RunKey, claim.FirstMessageId));
+        db.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+        {
+            FirstMessageId = sibling,
+            ChatId = claim.ChatId,
+            SubmissionToken = "sibling-part",
+            State = WhatsAppBurstClaimStates.Submitted,
+            FirstTimestampUtc = At.AddSeconds(20),
+            ClaimedAtUtc = At.AddMinutes(1),
+            RunKey = claim.FirstMessageId
+        });
+        db.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+        {
+            MessageId = sibling,
+            FirstMessageId = sibling,
+            Ordinal = 0,
+            MemberToken = "sibling-member",
+            TimestampUtc = At.AddSeconds(20),
+            StagedBlobKey = "sibling-key",
+            MimeType = "image/jpeg",
+            FileName = "late-2.jpg"
+        });
+        await db.SaveChangesAsync();
         Assert.Empty(await sweep.ListLinkedBurstsAsync(5, default));
 
-        await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.SizeCutRun, false));
+        await LinkAsync(database, target, "late-2");
+        await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteUpdateAsync(set => set
+            .SetProperty(row => row.LinkedByActor, "staff-1")
+            .SetProperty(row => row.LinkReason, "staff"));
         Assert.Single(await sweep.ListLinkedBurstsAsync(5, default));
     }
 }

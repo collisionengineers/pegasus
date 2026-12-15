@@ -365,10 +365,11 @@ filed by the Worker's minute step as one submission per burst, channel
   picture order, into as many submissions as it needs; the sizes come from the
   staged files' properties, not from downloading them. A size cut is transport,
   not grouping: a staff or Automation link decides a destination only when it
-  stands on every picture of the run as it was grouped before the cut (the
+  stands on every surviving picture of the run as it was grouped before the cut (the
   vehicle's set where the plates cut it, the whole burst where not), so a link
-  on some pictures never files one part, and the late-link sweep never files a
-  part of a cut run by the links of its own pictures. Every part of a burst is
+  on some pictures never files one part, and the late-link sweep files a
+  part of a cut run only when the links stand on every surviving picture of all
+  its parts, never by the links of its own pictures. Every part of a burst is
   claimed in one step before any is filed, so a stop in between leaves each
   part pending, and each is filed with the same typed registration or Case. A
   part cut from an unlabelled vehicle's run keeps that vehicle's plate read

@@ -108,17 +108,11 @@ public sealed record WhatsAppBurstClaim(
     public bool RunUnresolved { get; init; }
 
     /// <summary>
-    /// True when this claim is one part of a run cut by size. A cut is
-    /// transport, not grouping: a link decides the destination only when it
-    /// stands on every picture of the whole run, so the parts of a run are
-    /// claimed together under that rule and none is filed later by the links
-    /// of its own pictures alone.
-    /// </summary>
-    public bool SizeCutRun { get; init; }
-
-    /// <summary>
-    /// Names the run the parts claimed together were cut from (its first
-    /// message). Never stored; the claim step uses it to judge the parts as one.
+    /// Names the run (its first message) when this claim is one part of a run
+    /// cut by size, null otherwise. A cut is transport, not grouping: a link
+    /// decides the destination only when it stands on every picture of the whole
+    /// run, so the parts are claimed, rechecked and filed together under that
+    /// rule and none by the links of its own pictures alone.
     /// </summary>
     public Guid? RunKey { get; init; }
 }
@@ -612,7 +606,7 @@ public sealed class SettleWhatsAppMediaBursts(
                 : null;
             foreach (var chunk in chunks)
             {
-                parts.Add(ClaimOf(burst, chunk, runDestination, typedInput, inherited, unresolved, isCut, isCut ? run[0].Image.MessageId : null));
+                parts.Add(ClaimOf(burst, chunk, runDestination, typedInput, inherited, unresolved, isCut ? run[0].Image.MessageId : null));
             }
         }
 
@@ -756,7 +750,6 @@ public sealed class SettleWhatsAppMediaBursts(
         string? typedInput,
         string? inheritedPlate,
         bool runUnresolved,
-        bool sizeCutRun,
         Guid? runKey)
     {
         var first = files[0].Image.MessageId;
@@ -782,7 +775,6 @@ public sealed class SettleWhatsAppMediaBursts(
             TypedInput = typedInput,
             InheritedPlateRegistration = inheritedPlate,
             RunUnresolved = runUnresolved,
-            SizeCutRun = sizeCutRun,
             RunKey = runKey
         };
     }

@@ -358,44 +358,63 @@ public sealed class SettleWhatsAppMediaBurstsTests
     [InlineData(true)]
     public async Task ASizeCutNeverCreatesAUnanimityTheRunDidNotHave(bool failedRead)
     {
-        // 4 pictures, two to a part; only the last is linked by staff: the cut
-        // must not make the second part a set linked on every picture.
-        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        // 9 pictures cut 8 + 1; only the ninth is linked to a Case by staff. The
+        // cut must not make the single-picture part a set linked on every picture.
+        var images = Enumerable.Range(1, 9).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
         var linked = images.ToDictionary(
             image => image.MessageId,
-            image => (IReadOnlyList<Guid>)(image == images[3] ? [CaseA] : []));
+            image => (IReadOnlyList<Guid>)(image == images[8] ? [CaseA] : []));
         var store = new FakeStore(new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = linked });
+        var plates = Enumerable.Repeat("AB12CDE", 9).ToArray();
+        if (failedRead)
+        {
+            plates[0] = "!";
+        }
 
         await new SettleWhatsAppMediaBursts(
                 store,
-                LargeStaging(images),
+                EightAndOneStaging(images),
                 new FakeGroupSubmission(),
                 new FixedTime(At.AddMinutes(5)),
-                new SequenceEngine(failedRead ? "!" : "AB12CDE", "AB12CDE", "", ""))
+                new SequenceEngine(plates))
             .ExecuteAsync(5, CancellationToken.None);
 
-        Assert.Equal(2, store.Claimed.Count);
+        Assert.Equal([8, 1], store.Claimed.Select(claim => claim.Members.Count).ToArray());
         Assert.All(store.Claimed, claim =>
         {
             Assert.Null(claim.DeclaredCaseId);
-            Assert.True(claim.SizeCutRun);
+            Assert.Equal(images[0].MessageId, claim.RunKey);
             Assert.Equal(failedRead, claim.RunUnresolved);
         });
     }
 
     [Fact]
-    public async Task ALinkOnEveryPictureOfARunCutBySizeDeclaresItsCaseOnEveryPart()
+    public async Task ALinkOnEverySurvivingPictureOfARunCutBySizeDeclaresItsCaseOnEveryPart()
     {
-        var images = Enumerable.Range(1, 4).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var images = Enumerable.Range(1, 9).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
         var linked = images.ToDictionary(image => image.MessageId, _ => (IReadOnlyList<Guid>)[CaseA]);
         var store = new FakeStore(new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = linked });
 
         await new SettleWhatsAppMediaBursts(
-                store, LargeStaging(images), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
+                store, EightAndOneStaging(images), new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)), new SequenceEngine())
             .ExecuteAsync(5, CancellationToken.None);
 
-        Assert.Equal(2, store.Claimed.Count);
+        Assert.Equal([8, 1], store.Claimed.Select(claim => claim.Members.Count).ToArray());
         Assert.All(store.Claimed, claim => Assert.Equal(CaseA, claim.DeclaredCaseId));
+    }
+
+    // Nine pictures of a ninth of a submission and a little more: eight fit, nine do not.
+    private static FakeStaging EightAndOneStaging(params WhatsAppBurstImage[] images)
+    {
+        var budget = IntakeEnvelopeLimits.MaximumBatchContentLength - IntakeEnvelopeLimits.MultipartOverhead;
+        var large = new byte[(int)(budget / 9) + 1024];
+        var staging = new FakeStaging(Bytes);
+        foreach (var image in images)
+        {
+            staging.ByKey[image.StagedBlobKey] = large;
+        }
+
+        return staging;
     }
 
     [Fact]
