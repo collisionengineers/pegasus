@@ -431,8 +431,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
             {
                 "someX" => picture < 2 ? [caseX] : [],
                 "lastOnlyX" => last ? [caseX] : [],
-                "allX" or "allXBySystem" or "allXByStaffAndLastYBySystem" => [caseX],
-                "allXAndLastY" => last ? [caseX, caseY] : [caseX],
+                "allX" or "allXBySystem" => [caseX],
+                "allXAndLastY" or "allXByStaffAndLastYBySystem" => last ? [caseX, caseY] : [caseX],
                 "allXAndFirstTwoY" => last ? [caseX] : [caseX, caseY],
                 "allXAndAllY" => [caseX, caseY],
                 _ => []
@@ -453,9 +453,10 @@ public sealed partial class WhatsAppBurstPersistenceTests
             Guid? bySystem = pattern switch { "allXBySystem" => caseX, "allXByStaffAndLastYBySystem" => caseY, _ => null };
             if (bySystem is { } systemCase)
             {
-                await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.CaseId == systemCase).ExecuteUpdateAsync(set => set
+                var changed = await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.CaseId == systemCase).ExecuteUpdateAsync(set => set
                     .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
                     .SetProperty(row => row.LinkReason, "quoted_reply"));
+                Assert.Equal(pattern == "allXBySystem" ? 3 : 1, changed);
             }
 
             // "whole": all three pictures on the listed claim. "head": the listed
@@ -482,6 +483,11 @@ public sealed partial class WhatsAppBurstPersistenceTests
         {
             var uncut = await ListedAsync(pattern, "whole");
             filedAnywhere |= uncut.Length > 0;
+            if (pattern is "allX" or "allXAndLastY" or "allXAndFirstTwoY" or "allXByStaffAndLastYBySystem")
+            {
+                Assert.Equal([caseX], uncut);
+            }
+
             Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "head")), $"{pattern}: cut (head) differs from uncut");
             Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "last")), $"{pattern}: cut (last) differs from uncut");
         }

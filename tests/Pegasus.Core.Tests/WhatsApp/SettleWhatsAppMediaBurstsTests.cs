@@ -425,8 +425,8 @@ public sealed class SettleWhatsAppMediaBurstsTests
             {
                 "someX" => index < 4 ? [CaseA] : [],
                 "lastOnlyX" => last ? [CaseA] : [],
-                "allX" or "allXBySystem" or "allXByStaffAndLastYBySystem" => [CaseA],
-                "allXAndLastY" => last ? [CaseA, CaseB] : [CaseA],
+                "allX" or "allXBySystem" => [CaseA],
+                "allXAndLastY" or "allXByStaffAndLastYBySystem" => last ? [CaseA, CaseB] : [CaseA],
                 "allXAndFirstEightY" => last ? [CaseA] : [CaseA, CaseB],
                 "allXAndAllY" => [CaseA, CaseB],
                 _ => []
@@ -455,6 +455,10 @@ public sealed class SettleWhatsAppMediaBurstsTests
         var cut = await DeclaredAsync(EightAndOneStaging(images), 2);
 
         Assert.All(cut, declared => Assert.Equal(uncut[0], declared));
+        if (pattern is "allX" or "allXAndLastY" or "allXAndFirstEightY" or "allXByStaffAndLastYBySystem")
+        {
+            Assert.Equal(CaseA, uncut[0]);
+        }
     }
 
     // Nine pictures of a ninth of a submission and a little more: eight fit, nine do not.
