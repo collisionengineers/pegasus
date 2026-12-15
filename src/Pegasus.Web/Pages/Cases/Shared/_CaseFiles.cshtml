@@ -122,6 +122,10 @@
         </div>
         <div id="case-files-correspondence" role="tabpanel" data-file-tab-panel="correspondence">
             <h3 class="tab-panel-title">@FilesLabels.CorrespondenceTab</h3>
+            @if (Model.FilesSection is { ScheduledEmails.Count: > 0 } files)
+            {
+                <partial name="Cases/Shared/_ScheduledMail" model="files.ScheduledEmails" />
+            }
             <partial name="Cases/Shared/_CaseCorrespondence" model="@(new CaseCorrespondenceView(correspondenceEmails) { OpenQueryCaseId = Model.CanOpenQuery ? Model.CurrentWorkflow!.CaseId : null })" />
         </div>
         @if (Model.WhatsAppConfigured)

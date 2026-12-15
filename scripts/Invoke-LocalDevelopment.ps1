@@ -825,6 +825,7 @@ function Get-WorkerEnvironment {
         Intake__LocalArtifactPath = [string]$Manifest.resources.paths.intake
         PendingWorkRecoverySchedule = '0 * * * * *'
         IntakeStagedArtifactReconciliationSchedule = '0 * * * * *'
+        ScheduledMailSchedule = '0 * * * * *'
         SentEvidencePollSchedule = '0 * * * * *'
         ApprovedInbox__LocalRootPath = [string]$Manifest.resources.paths.mailbox
         ApprovedSent__MailboxId = 'instructions'

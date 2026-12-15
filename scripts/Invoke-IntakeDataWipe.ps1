@@ -61,7 +61,7 @@ $wipeTables = @(
     'PhotoCaptureBatches', 'PhotoCaptureItems', 'PhotoCaptures', 'PhotoCaptureTokens',
     'PrincipalSubmissions', 'ProblemReports',
     'RetainedInstructionAnalyses', 'RetainedMailboxAttachments', 'RetainedMailboxMessages',
-    'SentEmailEvidence', 'StaffMailSendOperations', 'StaffNotifications', 'StandaloneAuditEvidence',
+    'ScheduledMail', 'SentEmailEvidence', 'StaffMailSendOperations', 'StaffNotifications', 'StandaloneAuditEvidence',
     'Triage', 'TriageFindings', 'TriageHistory', 'TriageResponseEvidenceLinks',
     'UnidentifiedHistory', 'UnidentifiedItems',
     'VehicleLookupObservations', 'VehicleLookupRequests', 'WorkCentreDismissals'

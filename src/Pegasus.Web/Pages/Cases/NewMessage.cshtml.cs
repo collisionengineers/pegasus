@@ -194,23 +194,29 @@ public sealed class NewMessageModel(
 
         try
         {
-            Operation = await staffMailSend.SendAsync(
-                new(
-                    actor,
-                    sender.Mailbox.Id,
-                    sender.Mailbox.Generation,
-                    StaffMailPurpose.GeneralCorrespondence,
-                    Id,
-                    ExpectedContextVersion,
-                    StaffMailComposeMode.New,
-                    OriginalMessage: null,
-                    to,
-                    cc,
-                    Subject!.Trim(),
-                    Body!.Trim(),
-                    selection.Attachments,
-                    OperationKey),
-                cancellationToken);
+            var command = new StaffMailSendCommand(
+                actor,
+                sender.Mailbox.Id,
+                sender.Mailbox.Generation,
+                StaffMailPurpose.GeneralCorrespondence,
+                Id,
+                ExpectedContextVersion,
+                StaffMailComposeMode.New,
+                OriginalMessage: null,
+                to,
+                cc,
+                Subject!.Trim(),
+                Body!.Trim(),
+                selection.Attachments,
+                OperationKey);
+            if (MailTiming.Requested(Request, out var time))
+            {
+                await HttpContext.RequestServices.GetRequiredService<ScheduleMail>()
+                    .BookAsync(command, time, cancellationToken);
+                TempData["CaseStatus"] = "Email scheduled.";
+                return RedirectToPage("/Cases/Details", null, new { id = Id, section = "files" }, "case-files-correspondence");
+            }
+            Operation = await staffMailSend.SendAsync(command, cancellationToken);
         }
         catch (StaffAuthorizationException)
         {

@@ -1062,41 +1062,47 @@ public sealed partial class DetailsModel
         StaffMailOperation operation;
         try
         {
-            operation = await sendCaseReport.ExecuteAsync(
-                new(
-                    actor,
-                    id,
-                    expectedCaseVersion,
-                    editLeaseToken!,
-                    generationId,
-                    expectedGenerationVersion,
-                    operationKey,
-                    coveringMessage!,
-                    new(toRecipients ?? [], ccRecipients ?? []),
-                    attach,
-                    WorkSelector,
-                    fromMailboxId,
-                    // The other work's report, when its tick is on: always
-                    // its report, with the documents of it ticked.
-                    secondGenerationId is { } secondId && secondExpectedGenerationVersion is { } secondVersion
-                        ? new(secondId, secondVersion,
-                            [CaseReportArtifactKind.AssessmentReport, .. (secondAttach ?? [])],
-                            PostedAttachmentNames("secondFileName"))
-                        : null,
-                    DispatchFingerprint: dispatchFingerprint,
-                    AcknowledgedHolds: holdsDone ?? [],
-                    StopOverrideReason: stopOverrideReason,
-                    // The subject and the documents' names as staff left them
-                    // in the composer (v48 items C and E).
-                    Subject: subject,
-                    AttachmentNames: PostedAttachmentNames("fileName"),
-                    // The dialog's Delete case correspondence tick.
-                    TidiesCaseCorrespondence: deleteCaseCorrespondence,
-                    // The offered Case files staff ticked, and the
-                    // names staff gave the Case's files.
-                    OfferedFileIds: offeredFile ?? [],
-                    CaseFileNames: PostedCaseFileNames()),
-                cancellationToken);
+            var command = new SendCaseReportRequest(
+                actor,
+                id,
+                expectedCaseVersion,
+                editLeaseToken!,
+                generationId,
+                expectedGenerationVersion,
+                operationKey,
+                coveringMessage!,
+                new(toRecipients ?? [], ccRecipients ?? []),
+                attach,
+                WorkSelector,
+                fromMailboxId,
+                // The other work's report, when its tick is on: always
+                // its report, with the documents of it ticked.
+                secondGenerationId is { } secondId && secondExpectedGenerationVersion is { } secondVersion
+                    ? new(secondId, secondVersion,
+                        [CaseReportArtifactKind.AssessmentReport, .. (secondAttach ?? [])],
+                        PostedAttachmentNames("secondFileName"))
+                    : null,
+                DispatchFingerprint: dispatchFingerprint,
+                AcknowledgedHolds: holdsDone ?? [],
+                StopOverrideReason: stopOverrideReason,
+                // The subject and the documents' names as staff left them
+                // in the composer (v48 items C and E).
+                Subject: subject,
+                AttachmentNames: PostedAttachmentNames("fileName"),
+                // The dialog's Delete case correspondence tick.
+                TidiesCaseCorrespondence: deleteCaseCorrespondence,
+                // The offered Case files staff ticked, and the
+                // names staff gave the Case's files.
+                OfferedFileIds: offeredFile ?? [],
+                CaseFileNames: PostedCaseFileNames());
+            if (MailTiming.Requested(Request, out var time))
+            {
+                var prepared = await PostService<SendCaseReport>().PrepareAsync(command, cancellationToken);
+                await PostService<ScheduleMail>().BookReportAsync(prepared, expectedCaseVersion, time, cancellationToken);
+                TempData["CaseStatus"] = "Email scheduled.";
+                return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
+            }
+            operation = await sendCaseReport.ExecuteAsync(command, cancellationToken);
         }
         catch (StaffAuthorizationException)
         {
@@ -1113,9 +1119,9 @@ public sealed partial class DetailsModel
             or InvalidOperationException
             or KeyNotFoundException)
         {
-            TempData["CaseError"] = MutationRefusalMessage(
-                exception,
-                "The report was not sent. Retry the operation.");
+            TempData["CaseError"] = exception is ArgumentException && Request.Form["sendTiming"] == "later"
+                ? exception.Message
+                : MutationRefusalMessage(exception, "The report was not sent. Retry the operation.");
             return RedirectToReport(id, reopenSend: true);
         }
 
