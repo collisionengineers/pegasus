@@ -403,6 +403,60 @@ public sealed class SettleWhatsAppMediaBurstsTests
         Assert.All(store.Claimed, claim => Assert.Equal(CaseA, claim.DeclaredCaseId));
     }
 
+    [Theory]
+    [InlineData("none")]
+    [InlineData("someX")]
+    [InlineData("lastOnlyX")]
+    [InlineData("allX")]
+    [InlineData("allXAndLastY")]
+    [InlineData("allXAndFirstEightY")]
+    [InlineData("allXAndAllY")]
+    [InlineData("allXBySystem")]
+    [InlineData("allXByStaffAndLastYBySystem")]
+    public async Task ARunCutBySizeReachesTheDestinationTheSameRunReachesUncut(string pattern)
+    {
+        var images = Enumerable.Range(1, 9).Select(index => Image(index, At.AddSeconds(index * 5))).ToArray();
+        var linked = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        var staff = new Dictionary<Guid, IReadOnlyList<Guid>>();
+        for (var index = 0; index < images.Length; index++)
+        {
+            var last = index == images.Length - 1;
+            List<Guid> cases = pattern switch
+            {
+                "someX" => index < 4 ? [CaseA] : [],
+                "lastOnlyX" => last ? [CaseA] : [],
+                "allX" or "allXBySystem" or "allXByStaffAndLastYBySystem" => [CaseA],
+                "allXAndLastY" => last ? [CaseA, CaseB] : [CaseA],
+                "allXAndFirstEightY" => last ? [CaseA] : [CaseA, CaseB],
+                "allXAndAllY" => [CaseA, CaseB],
+                _ => []
+            };
+            linked[images[index].MessageId] = cases;
+            staff[images[index].MessageId] = pattern switch
+            {
+                "allXBySystem" => [],
+                "allXByStaffAndLastYBySystem" => [CaseA],
+                _ => cases
+            };
+        }
+
+        async Task<Guid?[]> DeclaredAsync(FakeStaging staging, int parts)
+        {
+            var store = new FakeStore(new WhatsAppBurst(images[0].MessageId, ChatId, images, linked) { StaffLinkedCaseIds = staff });
+            await new SettleWhatsAppMediaBursts(
+                    store, staging, new FakeGroupSubmission(), new FixedTime(At.AddMinutes(5)),
+                    new SequenceEngine(Enumerable.Repeat("AB12CDE", 9).ToArray()))
+                .ExecuteAsync(5, CancellationToken.None);
+            Assert.Equal(parts, store.Claimed.Count);
+            return [.. store.Claimed.Select(claim => claim.DeclaredCaseId)];
+        }
+
+        var uncut = await DeclaredAsync(new FakeStaging(Bytes), 1);
+        var cut = await DeclaredAsync(EightAndOneStaging(images), 2);
+
+        Assert.All(cut, declared => Assert.Equal(uncut[0], declared));
+    }
+
     // Nine pictures of a ninth of a submission and a little more: eight fit, nine do not.
     private static FakeStaging EightAndOneStaging(params WhatsAppBurstImage[] images)
     {

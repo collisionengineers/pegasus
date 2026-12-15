@@ -376,4 +376,116 @@ public sealed partial class WhatsAppBurstPersistenceTests
             .SetProperty(row => row.LinkReason, "staff"));
         Assert.Empty(await sweep.ListLinkedBurstsAsync(5, default));
     }
+
+    [Fact]
+    public async Task ARunCutBySizeIsListedByTheLateSweepForTheCaseTheSameRunUncutWouldGet()
+    {
+        using var host = new IntakeWebApplicationFactory("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        var caseX = await CreateDestinationAsync(services, "MJ68WFB");
+        var caseY = await CreateDestinationAsync(services, "EF34GHI");
+        string[] providers = ["par-0", "par-1", "par-2"];
+        await ApplyAsync(database, Image("par-0", At), Image("par-1", At.AddSeconds(10)), Image("par-2", At.AddSeconds(20)));
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        await StageContentAsync(database, staging, "default", "par-0", MultiFormatFixture.Photograph(1), At);
+        await StageContentAsync(database, staging, "default", "par-1", MultiFormatFixture.Photograph(2), At.AddSeconds(10));
+        await StageContentAsync(database, staging, "default", "par-2", MultiFormatFixture.Photograph(3), At.AddSeconds(20));
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var settle = new SettleWhatsAppMediaBursts(bursts, staging, services.GetRequiredService<IGroupedIntakeSubmission>(),
+            new FixedTimeProvider(At.AddMinutes(10)));
+        Assert.Equal(3, (await settle.ExecuteAsync(5, default)).Images);
+        await using var db = await database.CreateContextAsync();
+        var staged = await db.IntakeSubmissionGroupMembers.OrderBy(row => row.Ordinal)
+            .Select(row => row.StagedReceiptId).ToArrayAsync();
+        foreach (var id in staged)
+        {
+            await IntakeWebDriver.DrainStagedAsync(services, id);
+        }
+
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(services);
+        Assert.Equal(3, await bursts.LinkReceiptsAsync(10, default));
+
+        var claim = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking().SingleAsync();
+        var messages = new[] { await MessageIdAsync(database, "par-0"), await MessageIdAsync(database, "par-1"), await MessageIdAsync(database, "par-2") };
+        await ApplyAsync(database, Image("par-key", At.AddSeconds(30)));
+        var siblingKey = await MessageIdAsync(database, "par-key");
+        db.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+        {
+            FirstMessageId = siblingKey,
+            ChatId = claim.ChatId,
+            SubmissionToken = "sibling-part",
+            State = WhatsAppBurstClaimStates.Submitted,
+            FirstTimestampUtc = At.AddSeconds(30),
+            ClaimedAtUtc = At.AddMinutes(1)
+        });
+        await db.SaveChangesAsync();
+        var sweep = services.GetRequiredService<ILinkedWhatsAppBurstStore>();
+
+        Guid[] CasesOf(string pattern, int picture)
+        {
+            var last = picture == 2;
+            return pattern switch
+            {
+                "someX" => picture < 2 ? [caseX] : [],
+                "lastOnlyX" => last ? [caseX] : [],
+                "allX" or "allXBySystem" or "allXByStaffAndLastYBySystem" => [caseX],
+                "allXAndLastY" => last ? [caseX, caseY] : [caseX],
+                "allXAndFirstTwoY" => last ? [caseX] : [caseX, caseY],
+                "allXAndAllY" => [caseX, caseY],
+                _ => []
+            };
+        }
+
+        async Task<Guid[]> ListedAsync(string pattern, string layout)
+        {
+            await db.Set<WhatsAppMessageCaseLinkEntity>().ExecuteDeleteAsync();
+            for (var picture = 0; picture < providers.Length; picture++)
+            {
+                foreach (var caseId in CasesOf(pattern, picture))
+                {
+                    await LinkAsync(database, caseId, providers[picture]);
+                }
+            }
+
+            Guid? bySystem = pattern switch { "allXBySystem" => caseX, "allXByStaffAndLastYBySystem" => caseY, _ => null };
+            if (bySystem is { } systemCase)
+            {
+                await db.Set<WhatsAppMessageCaseLinkEntity>().Where(row => row.CaseId == systemCase).ExecuteUpdateAsync(set => set
+                    .SetProperty(row => row.LinkedByActor, WhatsAppCaseAssociationPolicy.SystemActorId)
+                    .SetProperty(row => row.LinkReason, "quoted_reply"));
+            }
+
+            // "whole": all three pictures on the listed claim. "head": the listed
+            // claim keeps the first two and the third is another part of the run.
+            // "last": the listed claim keeps only the third.
+            var runKey = layout == "whole" ? (Guid?)null : claim.FirstMessageId;
+            await db.Set<WhatsAppBurstClaimEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.RunKey, runKey));
+            Guid[] away = layout switch { "head" => [messages[2]], "last" => [messages[0], messages[1]], _ => [] };
+            await db.Set<WhatsAppBurstClaimMemberEntity>().Where(row => away.Contains(row.MessageId))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.FirstMessageId, siblingKey));
+            await db.Set<WhatsAppBurstClaimMemberEntity>().Where(row => !away.Contains(row.MessageId) && messages.Contains(row.MessageId))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.FirstMessageId, claim.FirstMessageId));
+            await db.Set<WhatsAppBurstClaimEntity>().Where(row => row.FirstMessageId == siblingKey)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.RunKey, runKey));
+            return [.. (await sweep.ListLinkedBurstsAsync(5, default)).Select(item => item.CaseId).OrderBy(id => id)];
+        }
+
+        var filedAnywhere = false;
+        foreach (var pattern in new[]
+        {
+            "none", "someX", "lastOnlyX", "allX", "allXAndLastY", "allXAndFirstTwoY", "allXAndAllY",
+            "allXBySystem", "allXByStaffAndLastYBySystem"
+        })
+        {
+            var uncut = await ListedAsync(pattern, "whole");
+            filedAnywhere |= uncut.Length > 0;
+            Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "head")), $"{pattern}: cut (head) differs from uncut");
+            Assert.True(uncut.SequenceEqual(await ListedAsync(pattern, "last")), $"{pattern}: cut (last) differs from uncut");
+        }
+
+        Assert.True(filedAnywhere);
+    }
 }
