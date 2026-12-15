@@ -524,6 +524,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var (staging, held) = await StageTwoAsync(database, "rs");
+        await HoldOnCaseAsync(database, 71, Sha(Picture(21)));
+        await HoldOnCaseAsync(database, 72, Sha(Picture(22)));
         Assert.True(await StoreOf(database).MarkAlreadyHeldAsync(held, At.AddMinutes(11), CancellationToken.None));
         await database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.SkippedKey}' WHERE ProviderMessageId = N'rs-1'");

@@ -351,9 +351,8 @@ filed by the Worker's minute step as one submission per burst, channel
   the Case still counts) as the Case's own held-picture lookup finds it: a
   confirmed copy, or a pending one whose content is kept. A reservation with no
   copy yet, or a pending version with no stored content, does not count, so the
-  set goes through
-  or among the photographs a Vehicle images record still awaiting instruction
-  shows (its own and its registered members', as its page lists them: a staged
+  set goes through. A picture is also held when it is among the photographs a
+  Vehicle images record still awaiting instruction shows (its own and its registered members', as its page lists them: a staged
   sibling that never registered on it does not count, and a photograph an e-mail
   carried counts by the photograph, not by the e-mail). A burst linked to a
   Case is judged on that Case's pictures alone, so a staff link is never

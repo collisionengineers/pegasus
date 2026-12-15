@@ -348,7 +348,9 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             ? []
             : (await EfDocumentCustodyStore.HeldImagesAsync(
                     context,
-                    [.. candidates.Select(pair => new EfDocumentCustodyStore.HeldImage(pair.CaseId, pair.Sha256))],
+                    [.. candidates
+                        .Select(pair => new EfDocumentCustodyStore.HeldImage(pair.CaseId, pair.Sha256.ToLowerInvariant()))
+                        .Distinct()],
                     cancellationToken))
                 .Select(pair => pair.Sha256)
                 .ToList();
