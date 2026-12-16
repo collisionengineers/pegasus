@@ -180,7 +180,8 @@ public sealed class ThirdPartyInsurerIntakeTests
 
         var engineerId = await SeedEngineerAsync(factory, $"hastings-audit-{scenario}");
         await SetAssignedEngineerAsync(factory, caseId, engineerId);
-        var servicesForAudit = factory.Services;
+        await using var auditScope = factory.Services.CreateAsyncScope();
+        var servicesForAudit = auditScope.ServiceProvider;
         var workflow = await servicesForAudit.GetRequiredService<ICaseWorkflowQueries>()
             .GetAsync(caseId, CancellationToken.None)
             ?? throw new InvalidOperationException("The accepted Case has no workflow.");
