@@ -378,6 +378,33 @@ public sealed class CaseVehicleWebTests
     }
 
     /// <summary>
+    /// While staff edit a Case with no mileage, the range the lookup gave is
+    /// not typed into the Mileage input: the box stays blank for them to fill.
+    /// </summary>
+    [Fact]
+    public async Task TheMileageInputStaysBlankWhileTheMotReadingsDisagree()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            VehicleLookupEvidence = RangeEvidence(MotMileageRangeReason.LatestRise, 50_550, 263_115)
+        };
+        var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+            ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+        store.DataOverride = data with
+        {
+            Vehicle = data.Vehicle with { Mileage = new(null, null, null), MileageUnit = new(null, null, null) }
+        };
+        using var workspace = await EnterEditModeAsync(store, _ => { });
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=vehicle");
+
+        var input = Regex.Match(html, "<input[^>]*name=\"vehicleMileage\"[^>]*>");
+        Assert.True(input.Success, "The Mileage input is not rendered while editing.");
+        Assert.DoesNotMatch("value=\"[^\"]", input.Value);
+        Assert.DoesNotContain("50550", input.Value, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A lookup fills the fields the case left empty, so the values themselves
     /// are the lookup's answer and each says so.
     /// </summary>
