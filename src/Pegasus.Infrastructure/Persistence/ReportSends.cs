@@ -14,31 +14,41 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal static class ReportSends
 {
+    /// <summary>
+    /// The single SQL definition of every counted report send: observed
+    /// Pegasus report e-mails and standing declared marks, never initial
+    /// reports. <see cref="All"/> composes it directly, and SQL callers that
+    /// filter on counted sends embed it rather than keeping a second copy of
+    /// its predicates.
+    /// </summary>
+    internal const string AllSql = """
+        SELECT [s].[Id] AS [SendId], [c].[CaseId], [c].[WorkId], [c].[Id] AS [GenerationId],
+            COALESCE([s].[ProviderSentAtUtc], [s].[ObservedSentAtUtc]) AS [SentAtUtc],
+            [s].[ObservedSentAtUtc] AS [RecordedAtUtc],
+            CAST([s].[ActorKind] AS nvarchar(40)) AS [ActorKind],
+            CAST([s].[ActorSubjectId] AS nvarchar(200)) AS [ActorSubjectId]
+        FROM [StaffMailSendOperations] AS [s]
+        CROSS JOIN [CaseReportGenerations] AS [c]
+        WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
+            AND [c].[IsInitial] = CAST(0 AS bit)
+            AND [s].[Purpose] = N'CaseReport'
+            AND [s].[State] = N'Sent'
+            AND [s].[ObservedSentAtUtc] IS NOT NULL
+        UNION ALL
+        SELECT [d].[Id] AS [SendId], [dg].[CaseId], [dg].[WorkId], [dg].[Id] AS [GenerationId],
+            [d].[MarkedAtUtc] AS [SentAtUtc],
+            [d].[MarkedAtUtc] AS [RecordedAtUtc],
+            CAST(N'Staff' AS nvarchar(40)) AS [ActorKind],
+            LOWER(CONVERT(nvarchar(200), [d].[CreditedEngineerId])) AS [ActorSubjectId]
+        FROM [CaseDeclaredReportSends] AS [d]
+        INNER JOIN [CaseReportGenerations] AS [dg]
+            ON [dg].[Id] = [d].[GenerationId] AND [dg].[WorkId] = [d].[WorkId]
+        WHERE [d].[UndoneAtUtc] IS NULL AND [dg].[IsInitial] = CAST(0 AS bit)
+        """;
+
     /// <summary>Every observed send of every report, as a query a reader composes.</summary>
-    public static IQueryable<ReportSendRow> All(PegasusDbContext db)
-    {
-        return db.Database.SqlQuery<ReportSendRow>($"""
-            SELECT [s].[Id] AS [SendId], [c].[CaseId], [c].[WorkId], [c].[Id] AS [GenerationId],
-                COALESCE([s].[ProviderSentAtUtc], [s].[ObservedSentAtUtc]) AS [SentAtUtc],
-                CAST([s].[ActorKind] AS nvarchar(40)) AS [ActorKind],
-                CAST([s].[ActorSubjectId] AS nvarchar(200)) AS [ActorSubjectId]
-            FROM [StaffMailSendOperations] AS [s]
-            CROSS JOIN [CaseReportGenerations] AS [c]
-            WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
-                AND [c].[IsInitial] = CAST(0 AS bit)
-                AND [s].[Purpose] = N'CaseReport'
-                AND [s].[State] = N'Sent'
-                AND [s].[ObservedSentAtUtc] IS NOT NULL
-            UNION ALL
-            SELECT [d].[Id] AS [SendId], [dg].[CaseId], [dg].[WorkId], [dg].[Id] AS [GenerationId],
-                [d].[MarkedAtUtc] AS [SentAtUtc], CAST(N'Staff' AS nvarchar(40)) AS [ActorKind],
-                LOWER(CONVERT(nvarchar(200), [d].[CreditedEngineerId])) AS [ActorSubjectId]
-            FROM [CaseDeclaredReportSends] AS [d]
-            INNER JOIN [CaseReportGenerations] AS [dg]
-                ON [dg].[Id] = [d].[GenerationId] AND [dg].[WorkId] = [d].[WorkId]
-            WHERE [d].[UndoneAtUtc] IS NULL AND [dg].[IsInitial] = CAST(0 AS bit)
-            """);
-    }
+    public static IQueryable<ReportSendRow> All(PegasusDbContext db) =>
+        db.Database.SqlQueryRaw<ReportSendRow>(AllSql);
 
     /// <summary>
     /// Every send in the half-open period <c>[from, to)</c>, each marked first
@@ -161,6 +171,8 @@ internal sealed class ReportSendRow
     public Guid GenerationId { get; init; }
 
     public DateTimeOffset SentAtUtc { get; init; }
+
+    public DateTimeOffset RecordedAtUtc { get; init; }
 
     public string ActorKind { get; init; } = string.Empty;
 

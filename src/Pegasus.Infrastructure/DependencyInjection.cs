@@ -458,6 +458,9 @@ public static class DependencyInjection
         services.AddScoped<IPrincipalAttachmentAdmission, PrincipalAttachmentAdmission>();
         services.AddScoped<SubmitPrincipalInstruction>();
         services.AddScoped<GetPrincipalSubmissionResult>();
+        services.AddScoped<IPrincipalCaseReadStore, EfPrincipalCaseReadStore>();
+        services.AddScoped<ListPrincipalCases>();
+        services.AddScoped<GetPrincipalCase>();
         services.AddScoped<IGetPrincipal, GetPrincipal>();
         services.AddScoped<IReplacePrincipal, ReplacePrincipal>();
         services.AddScoped<IUpdatePrincipalReportSettings, UpdatePrincipalReportSettings>();
