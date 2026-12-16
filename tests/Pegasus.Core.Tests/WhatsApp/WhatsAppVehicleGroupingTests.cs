@@ -36,6 +36,31 @@ public sealed class WhatsAppVehicleGroupingTests
     }
 
     [Fact]
+    public void TheFourteenDecemberRunsTypedAfterTheirPicturesSplitIntoThreeSets()
+    {
+        var pictures = new List<WhatsAppGroupingPicture>();
+        (string Registration, int Start, int Count)[] vehicles =
+        [
+            ("AB12CDE", 0, 11),
+            ("EF34GHI", 22, 7),
+            ("JK56LMN", 93, 11)
+        ];
+        var typed = new List<WhatsAppTypedMessage>();
+        var number = 0;
+        foreach (var (registration, start, count) in vehicles)
+        {
+            pictures.AddRange(Enumerable.Range(0, count).Select(index =>
+                Picture(number++, start + ((index * 2) / (count - 1)))));
+            typed.Add(Typed(start + 2, registration));
+        }
+
+        var sets = WhatsAppVehicleGrouping.Split(pictures, typed);
+
+        Assert.Equal([11, 7, 11], sets.Select(set => set.Pictures.Count).ToArray());
+        Assert.Equal(["AB12CDE", "EF34GHI", "JK56LMN"], sets.Select(set => set.TypedRegistration!).ToArray());
+    }
+
+    [Fact]
     public void ARegistrationTypedAfterThePicturesGroupsThemAsOneTypedBeforeWould()
     {
         var sets = WhatsAppVehicleGrouping.Split(

@@ -155,13 +155,11 @@ once its answer is written into the doc that owns it.
   - Whether the audit's well-evidenced chat attributions start as confirmed
     links in production or all start as suggestions.
   - Image bursts: a gap of 75 seconds, 90 seconds of quiet before a burst
-    settles, any number of images, received JPEG and PNG only; a file not yet
+    settles, received JPEG and PNG only; a file not yet
     sent is waited for up to an hour from the message's time when a
     reader's PC holds it, and never less than five minutes from when Pegasus
     kept the message, and a file that comes after its burst settled goes
-    as a submission of its own; a burst whose messages share exactly one
-    linked Case is filed on it without reading a plate; the two Intake log
-    reasons.
+    as a submission of its own; the two Intake log reasons.
   - Work from a message: a file is filed to the Case once, as an image only
     when JPEG or PNG and otherwise as an Other document, shown as uploaded
     by the member of staff; one chase and one query are kept on a message's

@@ -33,6 +33,56 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
+    public async Task TheFourteenDecemberRunsSettleAsThreeSetsWhicheverMinuteTheWorkerLists()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        const string middleCaseRegistration = "EF34GHI";
+        var middleCaseId = await SeedCaseAsync(database, 75);
+        await IndexAsync(database, middleCaseId, middleCaseRegistration);
+        var messages = new List<WhatsAppMessageInput>();
+        (string Registration, string Vehicle, int Start, int Count)[] vehicles =
+        [
+            ("AB12CDE", "a", 0, 11),
+            ("EF34GHI", "b", 22, 7),
+            ("JK56LMN", "c", 93, 11)
+        ];
+        foreach (var (registration, vehicle, start, count) in vehicles)
+        {
+            for (var index = 0; index < count; index++)
+            {
+                var seconds = start + ((index * 2) / (count - 1));
+                messages.Add(Image($"pic-{vehicle}-{index}", At.AddSeconds(seconds)));
+            }
+
+            messages.Add(Typed($"text-{vehicle}", At.AddSeconds(start + 2), registration));
+        }
+
+        await ApplyAsync(database, [.. messages]);
+        await ReadyAsync(database, wanted: true);
+        var store = StoreOf(database);
+        var listings = new List<WhatsAppBurst>();
+        for (var minute = 0; minute <= 5; minute++)
+        {
+            listings.AddRange(await store.ListSettledAsync(At.AddMinutes(minute), 10, CancellationToken.None));
+        }
+
+        foreach (var set in listings)
+        {
+            var providerIds = (await NamesAsync(database, set)).Split(',');
+            Assert.All(providerIds, id => Assert.StartsWith("pic-", id, StringComparison.Ordinal));
+            var run = providerIds[0].Split('-')[1];
+            Assert.All(providerIds, id => Assert.StartsWith($"pic-{run}-", id, StringComparison.Ordinal));
+            Assert.Equal(run switch { "a" => 11, "b" => 7, "c" => 11, _ => 0 }, providerIds.Length);
+            if (run == "b")
+            {
+                Assert.Equal(middleCaseRegistration, set.TypedRegistration);
+            }
+        }
+
+        Assert.Contains(listings, set => set.TypedRegistration == middleCaseRegistration && set.Images.Count == 7);
+    }
+
+    [Fact]
     public async Task AStaffLinkAddedAfterListingStopsTheClaimAndTheTypedRegistrationIsKeptOnTheClaim()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
