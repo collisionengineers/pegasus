@@ -692,7 +692,10 @@ public sealed class AudatexEstimatePdfParserTests
     [InlineData("cost-of-specialist-is-not-total-extras")]
     [InlineData("rows-miss-their-total")]
     [InlineData("list-without-its-total")]
-    [InlineData("grand-total-a-penny-out")]
+    [InlineData("total-labour-two-pence-low")]
+    [InlineData("grand-total-two-pence-out")]
+    [InlineData("vat-two-pence-out")]
+    [InlineData("gross-two-pence-low")]
     [InlineData("total-paint-material-is-not-the-material-cost")]
     [InlineData("gross-without-its-vat")]
     public void ACalculationBlockThatDoesNotAddUpRefusesTheImport(string scenario)
@@ -703,7 +706,10 @@ public sealed class AudatexEstimatePdfParserTests
             "cost-of-specialist-is-not-total-extras" => ReportWithCalculation(CalculationWithAdditionalCost("£110.01")),
             "rows-miss-their-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = "£128.41" }),
             "list-without-its-total" => ReportWithCalculation(calculation with { TotalAdditionalCosts = null }),
-            "grand-total-a-penny-out" => ReportWithCalculation(calculation with { GrandTotalExclVat = "£1,096.21" }),
+            "total-labour-two-pence-low" => ReportWithCalculation(calculation with { TotalLabour = "£297.58" }),
+            "grand-total-two-pence-out" => ReportWithCalculation(calculation with { GrandTotalExclVat = "£1,096.22" }),
+            "vat-two-pence-out" => ReportWithCalculation(calculation with { Vat = "£219.26" }),
+            "gross-two-pence-low" => ReportWithCalculation(calculation with { GrandTotalInclVat = "£1,315.42" }),
             "gross-without-its-vat" => ReportWithCalculation(calculation with { Vat = null, GrandTotalInclVat = "£1,000.00" }),
             _ => AudatexEstimateFixture.Build(
                 paintMaterials: "£240.55",
@@ -713,6 +719,34 @@ public sealed class AudatexEstimatePdfParserTests
 
         var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
         Assert.Equal(PrintedTotalsDoNotReconcile, rejection.Message);
+    }
+
+    /// <summary>
+    /// Total Labour, Grand Total Excl VAT, VAT and Grand Total Incl VAT pass
+    /// when they are within 1p (operator, 16 December 2026): a print that
+    /// works a total from unrounded figures sits a penny off the rounded rows
+    /// above it. The block adds up as £168.00 + £129.60 = £297.60 labour,
+    /// £1,096.20 net, £219.24 VAT, £1,315.44 gross; each scenario prints one
+    /// of those a penny out, and every line still imports.
+    /// </summary>
+    [Theory]
+    [InlineData("total-labour-a-penny-low")]
+    [InlineData("grand-total-a-penny-out")]
+    [InlineData("vat-a-penny-out")]
+    [InlineData("gross-a-penny-low")]
+    public void ACalculationTotalAPennyOutStillImports(string scenario)
+    {
+        var calculation = CalculationWithAdditionalCost();
+        var result = Parse(ReportWithCalculation(scenario switch
+        {
+            "total-labour-a-penny-low" => calculation with { TotalLabour = "£297.59" },
+            "grand-total-a-penny-out" => calculation with { GrandTotalExclVat = "£1,096.21" },
+            "vat-a-penny-out" => calculation with { Vat = "£219.25" },
+            _ => calculation with { GrandTotalInclVat = "£1,315.43" },
+        }));
+
+        Assert.Equal(7, result.Lines.Count);
+        Assert.Equal(128.40m, result.SourceTotals!.Specialist);
     }
 
     [Fact]
@@ -817,19 +851,22 @@ public sealed class AudatexEstimatePdfParserTests
 
         // A discount printed signed and zero is no discount.
         Assert.Equal(2104.60m, Parse(AudatexEstimateFixture.BuildInvoiceForm(overallDiscount: "-£0.00")).SourceTotals!.Net);
+
+        // A Grand Total a penny out still imports, as on a full report.
+        Assert.Equal(2104.61m, Parse(AudatexEstimateFixture.BuildInvoiceForm(grandTotalExclVat: "£2,104.61")).SourceTotals!.Net);
     }
 
     [Theory]
     [InlineData("overall-discount")]
     [InlineData("additional-costs-above-total-extras")]
-    [InlineData("grand-total-a-penny-out")]
+    [InlineData("grand-total-two-pence-out")]
     public void AnInvoiceFormThatDoesNotAddUpRefusesTheImport(string scenario)
     {
         var bytes = scenario switch
         {
             "overall-discount" => AudatexEstimateFixture.BuildInvoiceForm(overallDiscount: "-£5.00"),
             "additional-costs-above-total-extras" => AudatexEstimateFixture.BuildInvoiceForm(additionalCostsTotal: "£150.00"),
-            _ => AudatexEstimateFixture.BuildInvoiceForm(grandTotalExclVat: "£2,104.61"),
+            _ => AudatexEstimateFixture.BuildInvoiceForm(grandTotalExclVat: "£2,104.62"),
         };
 
         var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));

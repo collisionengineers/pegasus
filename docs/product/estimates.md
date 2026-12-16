@@ -288,8 +288,11 @@ estimate.
   the paint and material total, Total Parts and Total Additional Costs, less
   an `Overall Discount` that must be zero, to `Grand Total Excl VAT`; VAT at
   its printed percentage to the VAT row; and a printed `Grand Total Incl VAT`
-  to Excl VAT plus a printed VAT. Otherwise the import is refused with "The
-  document's printed totals do not reconcile; nothing was imported." A
+  to Excl VAT plus a printed VAT. Four of these pass when they are within
+  1p: `Total Labour`, `Grand Total Excl VAT`, VAT and `Grand Total Incl VAT`;
+  anything more is still refused, and every other check is exact. Otherwise
+  the import is refused with "The document's printed totals do not
+  reconcile; nothing was imported." A
   report that prints no Grand Total imports as before: its Additional Costs
   list adds no line, and none of these rows refuses it. On the
   invoice form, the amounts of Overall Discount, the Grand Total rows and

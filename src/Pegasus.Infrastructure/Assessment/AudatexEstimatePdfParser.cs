@@ -988,17 +988,23 @@ internal static class AudatexEstimatePdfParser
         /// Extras; a block with no list prints Total Extras as its
         /// total;</item>
         /// <item>Total Labour is Total Panel/Mechanical plus Total Paintwork
-        /// when both print;</item>
+        /// when both print, to within a penny;</item>
         /// <item>its Total Parts is the parts total the parts lines were
         /// reconciled to, and a standard report's Total Paint/Material is the
         /// MATERIAL COST total;</item>
         /// <item>Total Labour, the paint and material total, Total Parts and
         /// Total Additional Costs, less an Overall Discount that is zero (no
-        /// line can carry one), are Grand Total Excl VAT;</item>
+        /// line can carry one), are Grand Total Excl VAT to within a
+        /// penny;</item>
         /// <item>its VAT at the printed percentage, rounded to the penny, is
         /// the VAT row, and a printed Grand Total Incl VAT is Excl VAT plus a
-        /// printed VAT.</item>
+        /// printed VAT, each to within a penny.</item>
         /// </list>
+        /// Those four (Total Labour, Grand Total Excl VAT, VAT and Grand Total
+        /// Incl VAT) pass when they are within 1p and anything more is still
+        /// refused (operator, 16 December 2026): a print that works a total
+        /// from unrounded figures can sit a penny off the rounded rows it
+        /// prints above it. Every other check here stays exact.
         /// A report that prints no Grand Total is not checked here, and its
         /// Calculation rows change nothing it imports.
         /// </summary>
@@ -1025,19 +1031,25 @@ internal static class AudatexEstimatePdfParser
                         || additionalCosts.Sum(item => item.Amount) != additional
                         || specialist != extras))
                 || (!sawAdditionalCostsHeading && additional != extras)
-                || (printedPanelMechanical is { } panel && printedPaintwork is { } paint && panel + paint != labour)
+                || (printedPanelMechanical is { } panel && printedPaintwork is { } paint
+                    && !WithinAPenny(panel + paint, labour))
                 || (calculationParts is { } printedParts && printedParts != partsMoney)
                 || (calculationPaintMaterial is { } printedMaterials && printedMaterials != materials)
                 || (overallDiscount ?? 0m) != 0m
-                || labour + materials + partsMoney + additional != net
+                || !WithinAPenny(labour + materials + partsMoney + additional, net)
                 || (vatAmount is { } vat
                     && vatPercent is { } percent
-                    && decimal.Round(net * percent / 100m, 2, MidpointRounding.AwayFromZero) != vat)
-                || (grandTotalGross is { } gross && (vatAmount is not { } printedVat || net + printedVat != gross)))
+                    && !WithinAPenny(decimal.Round(net * percent / 100m, 2, MidpointRounding.AwayFromZero), vat))
+                || (grandTotalGross is { } gross
+                    && (vatAmount is not { } printedVat || !WithinAPenny(net + printedVat, gross))))
             {
                 throw new EstimateParseRejectedException(PrintedTotalsDoNotReconcile);
             }
         }
+
+        /// <summary>The 1p the Calculation block's own totals may differ by.</summary>
+        private static bool WithinAPenny(decimal worked, decimal printed) =>
+            Math.Abs(worked - printed) <= 0.01m;
 
         /// <summary>The Glass's sheet's sentence, reused (operator, 15 December 2026).</summary>
         private const string PrintedTotalsDoNotReconcile =
