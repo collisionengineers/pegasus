@@ -549,6 +549,51 @@ public sealed class ImageViewingWebTests
         else Assert.IsType<TimeoutException>(entry.Exception);
     }
 
+    [Theory]
+    [InlineData("scripted-pending", true, true, HttpStatusCode.Accepted, 2)]
+    [InlineData("plain-pending", true, false, HttpStatusCode.ServiceUnavailable, 5)]
+    [InlineData("scripted-timeout", false, true, HttpStatusCode.ServiceUnavailable, 5)]
+    public async Task OnlyScriptedPendingReturnsAccepted(
+        string scenario,
+        bool pending,
+        bool withPreviewHeader,
+        HttpStatusCode expectedStatus,
+        int expectedRetrySeconds)
+    {
+        _ = scenario;
+        using var baseFactory = new IntakeWebApplicationFactory();
+        var logs = new DiagnosticLogCapture<AssetModel>();
+        using var factory = WithAsset(baseFactory,
+            new FixedAssetDownload("report.docx", IntakeUploadFilePolicy.DocxMediaType, WordContent))
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IRenderDocumentAsPdf>();
+                services.AddSingleton<IRenderDocumentAsPdf>(new FailingPdfRenderer(pending));
+                services.RemoveAll<ILogger<AssetModel>>();
+                services.AddSingleton<ILogger<AssetModel>>(logs);
+            }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/Received/{Guid.NewGuid():D}/Asset/{Guid.NewGuid():D}?handler=Pdf");
+        if (withPreviewHeader)
+        {
+            request.Headers.TryAddWithoutValidation("X-Pegasus-Document-Preview", "1");
+        }
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(expectedRetrySeconds), response.Headers.RetryAfter!.Delta);
+        Assert.True(response.Headers.CacheControl!.Private);
+        Assert.True(response.Headers.CacheControl.NoStore);
+        Assert.Null(response.Headers.ETag);
+        var entry = Assert.Single(logs.Entries);
+        Assert.Equal(pending ? LogLevel.Information : LogLevel.Warning, entry.Level);
+        if (pending) Assert.Null(entry.Exception);
+        else Assert.IsType<TimeoutException>(entry.Exception);
+    }
+
     private sealed class FailingPdfRenderer(bool pending) : IRenderDocumentAsPdf
     {
         public Task<byte[]?> RenderAsync(ActionActor actor, CaseDocumentPreview preview, CancellationToken cancellationToken) =>

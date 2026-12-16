@@ -82,12 +82,15 @@
     }
 
     // A preview the viewer fetches before it shows it: a rendered report, or
-    // the PDF rendering of a Word document. The route answers a rendering
-    // still being made with 503 and Retry-After, so the fetch comes back for
-    // it twice at that pace, as a gallery tile does. Resolves to a Blob URL
-    // and the file name the answer gave; rejects with the words to show.
+    // the PDF rendering of a Word document. A rendering still being made answers
+    // 202 with Retry-After, so the viewer keeps trying for 30 seconds from
+    // View (letting a PDF already arriving finish); an ordinary transient read
+    // answers 503 with Retry-After, retried twice. Resolves to a Blob URL and
+    // the file name the answer gave; rejects with the words to show.
     function fetchPreview(url) {
         var unavailable = 'Preview unavailable';
+        var waitLimitMs = 30000;
+        var deadline = Date.now() + waitLimitMs;
         function mediaType(response) {
             return (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         }
@@ -105,9 +108,42 @@
             });
         }
         function attempt(retries) {
-            return fetch(url, { credentials: 'same-origin', headers: { 'X-Pegasus-Document-Preview': '1' } })
+            var remaining = deadline - Date.now();
+            if (remaining <= 0) {
+                return Promise.reject({ refusal: unavailable });
+            }
+            var controller = typeof AbortController === 'function' ? new AbortController() : null;
+            var abortTimer = controller
+                ? window.setTimeout(function () { controller.abort(); }, remaining)
+                : 0;
+            function clearAbortTimer() {
+                if (abortTimer) {
+                    window.clearTimeout(abortTimer);
+                    abortTimer = 0;
+                }
+            }
+            var requestInit = { credentials: 'same-origin', headers: { 'X-Pegasus-Document-Preview': '1' } };
+            if (controller) {
+                requestInit.signal = controller.signal;
+            }
+            return fetch(url, requestInit)
                 .then(function (response) {
+                    clearAbortTimer();
                     var seconds = Number(response.headers.get('retry-after'));
+                    if (response.status === 202 && seconds > 0) {
+                        var delayMs = Math.min(seconds, 30) * 1000;
+                        if (Date.now() + delayMs >= deadline) {
+                            return Promise.reject({ refusal: unavailable });
+                        }
+                        return new Promise(function (resolve) {
+                            window.setTimeout(resolve, delayMs);
+                        }).then(function () {
+                            if (Date.now() >= deadline) {
+                                return Promise.reject({ refusal: unavailable });
+                            }
+                            return attempt(retries);
+                        });
+                    }
                     if (response.status === 503 && retries < 2 && seconds > 0) {
                         return new Promise(function (resolve) {
                             window.setTimeout(resolve, Math.min(seconds, 30) * 1000);
@@ -120,6 +156,9 @@
                     return response.blob().then(function (blob) {
                         return { url: URL.createObjectURL(blob), name: named ? named[1] : '' };
                     });
+                }, function (error) {
+                    clearAbortTimer();
+                    throw error;
                 });
         }
         return attempt(0).catch(function (error) {

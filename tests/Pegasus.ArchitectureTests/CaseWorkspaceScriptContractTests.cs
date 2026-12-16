@@ -675,7 +675,24 @@ public sealed class CaseWorkspaceScriptContractTests
 
         var fetchPreview = FunctionBody(site, "function fetchPreview(url) {", "    ");
         Assert.Contains("headers: { 'X-Pegasus-Document-Preview': '1' }", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var waitLimitMs = 30000;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var deadline = Date.now() + waitLimitMs;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("new AbortController()", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("controller.abort()", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("requestInit.signal = controller.signal;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("Date.now() + delayMs >= deadline", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("if (Date.now() >= deadline)", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("response.status === 503 && retries < 2 && seconds > 0", fetchPreview, StringComparison.Ordinal);
+
+        var clearAbortIndex = fetchPreview.IndexOf("clearAbortTimer();", StringComparison.Ordinal);
+        var acceptedIndex = fetchPreview.IndexOf("response.status === 202 && seconds > 0", StringComparison.Ordinal);
+        var pdfValidationIndex = fetchPreview.IndexOf("mediaType(response) !== 'application/pdf'", StringComparison.Ordinal);
+        var blobIndex = fetchPreview.IndexOf("response.blob()", StringComparison.Ordinal);
+        Assert.True(clearAbortIndex > 0, "fetchPreview must clear the header abort timer once headers arrive.");
+        Assert.True(acceptedIndex > clearAbortIndex, "202 handling must follow header timer clearance.");
+        Assert.True(pdfValidationIndex > acceptedIndex, "202 must be handled before PDF validation.");
+        Assert.True(blobIndex > clearAbortIndex, "Header abort timer must be cleared before reading a PDF blob.");
+
         Assert.Contains("fetchPreview: fetchPreview", site, StringComparison.Ordinal);
         Assert.DoesNotContain("X-Pegasus-Document-Preview", workspace, StringComparison.Ordinal);
 
