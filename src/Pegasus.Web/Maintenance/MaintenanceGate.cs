@@ -25,6 +25,14 @@ namespace Pegasus.Web.Maintenance;
 /// </remarks>
 internal static class MaintenanceGate
 {
+    /// <summary>
+    /// Inline Lucide <c>wrench</c> path shared with <c>site.js</c>
+    /// <c>enterMaintenance()</c> so the host-served screen never depends on
+    /// the icon sprite file while the app is being replaced.
+    /// </summary>
+    internal const string WrenchIconPath =
+        "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z";
+
     public static bool IsAllowedDuringMaintenance(
         PathString path,
         Func<PathString, bool> isMachineSurface) =>
@@ -256,6 +264,9 @@ internal static class MaintenanceGate
         string? returnUrl)
     {
         var heading = WebUtility.HtmlEncode(OperatorLabels.Shell.DownForMaintenance);
+        var message = WebUtility.HtmlEncode(authenticated
+            ? OperatorLabels.Shell.DownForMaintenanceSignedInMessage
+            : OperatorLabels.Shell.DownForMaintenanceSignedOutMessage);
         var encodedCss = WebUtility.HtmlEncode(cssUrl);
         var encodedMark = WebUtility.HtmlEncode(markUrl);
         var htmlAttributes = new StringBuilder("lang=\"en\"");
@@ -287,7 +298,7 @@ internal static class MaintenanceGate
                 <link rel="stylesheet" href="{encodedCss}" />
             </head>
             <body>
-            {banner}    <div class="external-shell">
+            {banner}    <div class="external-shell external-shell--maintenance">
                     <aside class="auth-identity">
                         <div class="auth-brand">
                             <img src="{encodedMark}" alt="" width="96" height="96" />
@@ -299,8 +310,13 @@ internal static class MaintenanceGate
                         <p class="auth-company">Collision Engineers</p>
                     </aside>
                     <main id="main-content" class="auth-panel" tabindex="-1">
-                        <section class="auth-card" role="status" aria-live="polite">
+                        <section class="auth-card auth-card--maintenance" role="status" aria-live="polite">
+                            <div class="maintenance-emblem" aria-hidden="true">
+                                <svg class="maintenance-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="{WrenchIconPath}" /></svg>
+                            </div>
                             <h1>{heading}</h1>
+                            <p class="maintenance-message">{message}</p>
+                            <div class="maintenance-bar" aria-hidden="true"></div>
                         </section>
                     </main>
                 </div>

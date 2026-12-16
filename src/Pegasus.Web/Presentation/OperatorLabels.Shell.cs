@@ -343,6 +343,10 @@ public static partial class OperatorLabels
         public const string ReleaseNotes = "Release notes";
         public const string TestEnvironment = "TEST ENVIRONMENT";
         public const string DownForMaintenance = "Down for maintenance";
+        public const string DownForMaintenanceSignedInMessage =
+            "Pegasus is being updated. This page will return automatically when it is ready.";
+        public const string DownForMaintenanceSignedOutMessage =
+            "Pegasus is being updated. Refresh this page shortly to sign in.";
 
         /// <summary>"Notifications · 3 unread", the bell's accessible name while anything is unread.</summary>
         public static string BellLabel(int unread) =>
