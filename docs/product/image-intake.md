@@ -300,12 +300,13 @@ filed by the Worker's minute step as one submission per burst, channel
   the pages can stall one. For its wait, a send is one sender's pictures in a
   chat with no pause over two minutes, with an album kept together; this does
   not change the filing sets above. Its 90-second quiet wait starts at the later
-  of the send's last message and newest file arrival. A cached but unstaged file stays
-  in the send until an hour from the later of its message time and the first
-  file arrival in the send; every unstaged file waits at least five minutes
-  from retention. A missing file is left out after its wait, and a later arrival
-  settles as a burst of its own. Without a recorded arrival in its send, the
-  existing message-time wait applies. Only images
+  of the send's last message and newest file arrival. An unstaged file holds
+  only its own filing set. A cached file can hold that set until an hour from
+  the later of its message time and the first file arrival in the send; every
+  unstaged file waits at least five minutes from retention. A missing file is
+  left out after its wait, and a later arrival settles as a burst of its own.
+  Without a recorded arrival in its send, the existing message-time wait
+  applies. Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
 - When every message in the burst has a standing link made by staff or
   Automation and exactly one Case is common to all of them, the pictures go

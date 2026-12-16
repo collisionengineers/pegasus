@@ -396,12 +396,13 @@ several, each filed under the same typed registration or Case
 ([image-intake](image-intake.md#whatsapp-bursts)).
 A send for the file wait is one sender's pictures in a chat with no pause over
 two minutes, with an album kept together; filing sets stay as described above.
-A cached but unstaged file waits up to an hour from the later of its message
-time and the first file arrival in its send; every unstaged file waits at least
-five minutes from retention. The 90-second quiet wait starts at the later of the
-send's last message and newest file arrival. Without a recorded arrival in its
-send, the existing message-time wait applies. A missing file is left out after
-its wait, and a later arrival settles as a burst of its own. A
+A cached but unstaged file holds only its own filing set for up to an hour
+from the later of its message time and the first file arrival in its send; every
+unstaged file waits at least five minutes from retention. The send-wide 90-second
+quiet wait starts at the later of the send's last message and newest file arrival.
+Without a recorded arrival in its send, the existing message-time wait applies.
+A missing file is left out after its wait, and a later arrival settles as a burst
+of its own. A
 message sent by Collision Engineers is never filed. Each settled burst's
 ordered messages, submission token and declared Case are claimed durably before
 submission, so a retry after a crash or concurrent passes replay the original
