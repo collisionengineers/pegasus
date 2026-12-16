@@ -31,22 +31,17 @@ once its answer is written into the doc that owns it.
 ## Returning completed Cases to a Principal by API: what PCH needs
 
 - **Owner**: the operator, with PCH.
-- **Affects**: the return of completed Cases and rejections to a Principal
-  by API, an extension of the [Principal API](product/principal-api.md) that
-  is not built. What is already decided is stated there.
+- **Affects**: returning reports and rejections to a Principal by API,
+  extending the [Principal API](product/principal-api.md). The Case read
+  endpoints return a Principal's eligible Cases from any intake route,
+  including e-mail-instructed Cases correlated by claim number, with each
+  work's latest sent report figures.
 - **Decision needed**, each "to clarify with PCH" in the operator's words:
-  - whether the return also covers PCH Cases instructed by e-mail,
-    correlated on the claim number;
   - how Pegasus holds PCH's own reference to quote back: an optional
     `returnReference` member in the submission, or the `Idempotency-Key`
     kept;
-  - whether a supplementary or revised report is sent again as a new
-    completed result with a higher sequence carrying the whole result (the
-    recommended option, which the operator likely agrees with), or only the
-    first report is returned.
-
-  Push or pull, and PCH's schemas for a completed result and a rejection,
-  are also still to come from PCH.
+  - push or pull for returning the report itself, and PCH's schema for a
+    rejection.
 
 ## Contacts: four details of the directory as the audit left it
 

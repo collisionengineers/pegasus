@@ -1,10 +1,11 @@
 # Principal API
 
 The Principal API is the machine surface a Principal's own systems use to
-send Collision Engineers new instructions, with their files, and to read
-back what became of each one. It is create-only: it never changes, links
-material to or reads an existing Case. Administrators issue and manage each
-Principal's credential. The wire contract Principals integrate against is
+send Collision Engineers new instructions, with their files, to read back
+what became of each submission, and to read the Principal's own eligible
+Cases and their sent report figures. It never changes or links material to
+an existing Case. Administrators issue and manage each Principal's
+credential. The wire contract Principals integrate against is
 [`principal-api.openapi.yaml`](../engineering/principal-api.openapi.yaml).
 
 ## In short
@@ -17,7 +18,8 @@ Principal's credential. The wire contract Principals integrate against is
   values back out of its files, except an Audit's original report.
 - Every answer under `/api/principal/` is JSON or a problem document, never
   a sign-in redirect or an HTML page.
-- A Principal reads only its own submissions; another Principal's is
+- A Principal reads only its own submissions and its own eligible Cases;
+  another Principal's submission or Case, or an ineligible Case, is
   indistinguishable from one that does not exist.
 
 ## The surface
@@ -26,14 +28,15 @@ Principal's credential. The wire contract Principals integrate against is
 | --- | --- |
 | `POST /api/principal/v1/submissions` | Submit one instruction |
 | `GET /api/principal/v1/submissions/{id}` | Read one submission's result |
+| `GET /api/principal/v1/cases` | List the Principal's eligible Cases and their sent report figures |
+| `GET /api/principal/v1/cases/{reference}` | Read one eligible Case and its sent report figures |
 
 - The surface exists only where `Features:PrincipalApi` is on; deployed
   estates turn it on. With it off, every path under `/api/principal/` is a
   404 problem document.
 - It takes only a Principal credential as a bearer token: no cookie, no
   session and no staff identity. A Principal credential is accepted nowhere
-  else. It gives no staff access, no Case search or read and no workflow
-  change.
+  else. It gives no staff access and no Case or workflow change.
 - Every answer under `/api/principal/` is the contract's JSON or an RFC 9457
   problem document:
 
@@ -67,7 +70,7 @@ A credential is `pgs_<key id>_<secret>`, presented as
   credential makes it active again, and a revoked credential may be issued
   afresh, which clears the revocation.
 
-| State | Submit | Read own results |
+| State | Submit | Read own results and Cases |
 | --- | --- | --- |
 | Active | Allowed | Allowed |
 | Paused | 403, recorded as `principal_credential_paused` | Allowed |
@@ -246,6 +249,82 @@ retries with the same key.
   reference once the Triage Case exists; the receipt and the Intake log
   keep their own words.
 - A result is not proof that any reply was e-mailed.
+
+## Reading Cases and report figures
+
+`GET /api/principal/v1/cases` (and `/api/principal/v1/cases/`) returns a
+page `{ "items": [Case], "nextCursor": string or null }`.
+`GET /api/principal/v1/cases/{reference}` returns one `Case`. Both routes
+use the same bearer credential, paused-credential read access and shared
+rate limit as the submission routes.
+
+**Eligibility.** A Case is readable by a credential when it belongs to the
+credential's Principal, its type is not Triage, and its workflow state is
+neither Created in error nor Source e-mail unlinked. Every intake route
+(API, e-mail or staff-created), open or closed, is included. Nothing follows
+a replacement, merge, receipt or predecessor link.
+
+**Reference lookup.** `{reference}` is one path segment of at most 43
+characters, matched ignoring letter case against the Case/PO
+(`Cases.Reference`) or its Audit report reference (`Cases.AuditReference`).
+The response always carries the Case/PO in `caseReference`. A reference over
+43 characters, an unknown reference, another Principal's Case and an
+ineligible Case all return the same 404 problem document.
+
+**Case object.**
+
+| Member | Source |
+| --- | --- |
+| `caseReference` | The Case/PO |
+| `caseType` | `inspection`, `audit` or `auditreport` (matching the submission vocabulary) |
+| `claimNumber` | Current accepted claim number on the primary work, or `null` when absent or cleared |
+| `vehicleRegistration` | Current accepted vehicle registration on the primary work, or `null` when absent or cleared |
+| `createdAtUtc` | When the Case was created |
+| `lastActivityAtUtc` | Greatest of Case creation, workflow stage entry, the instant Pegasus recorded each counted report send (`ObservedSentAtUtc` for an observed report e-mail or `MarkedAtUtc` for a declared mark, never `ProviderSentAtUtc`), and the undo time of an undone declared mark |
+| `closed` | `null` while open; `principal-cancelled` or `collision-engineers-rejected` when closed |
+| `reports` | Zero, one or two sent report objects, primary work first |
+
+**Report object.** One entry per work that has a counted report send: an
+observed Sent report e-mail or a standing declared mark, never an initial
+report ([reports-and-sending](reports-and-sending.md)). A work with no
+counted send is omitted (`reports: []` when neither work has one). Each
+entry serves the generation carried by that work's latest counted send
+(ordered by sent time, then send id), even if that generation has since gone
+Stale. Every figure is read from that generation's frozen snapshot and never
+from the live Case; a snapshot missing a valid figure faults the read rather
+than returning zero or silently dropping the Case. Money is JSON numbers
+with two decimal places.
+
+| Member | Meaning |
+| --- | --- |
+| `reference` | Report Our Ref frozen in the snapshot |
+| `kind` | `inspection` (primary work of an Inspection or Inspection + Audit Case), `audit` (primary work of a standalone Audit Case, or Audit work of an Inspection + Audit Case), or `second-audit` (Audit work of a standalone Audit Case) |
+| `outcome` | `total-loss`, `repairable`, `cash-in-lieu` or `contract-repair` |
+| `sentAtUtc` | Sent time of that latest counted send |
+| `repairCosts` | Always present: `labour` (panel plus paint labour), `paint` (materials), `parts`, `additionalCosts` (specialist), `net`, `vat` and `gross`; components reconcile to `net` and `net + vat` reconciles to `gross` |
+| `totalLoss` | `null` unless `outcome` is `total-loss`; then `preAccidentValue`, `salvageCategory`, `salvageValue` and `settlement` (`preAccidentValue - salvageValue`) |
+
+**Filtering, paging and polling.**
+
+- The list is ordered by `createdAtUtc` then Case id ascending, paged over
+  Cases so a Case's two reports are never split across pages.
+- `limit` defaults to 50 and caps at 100; empty, non-integer or out-of-range
+  values return 400 on `limit`.
+- `since` is optional and inclusive over `lastActivityAtUtc`. It accepts an
+  RFC 3339 instant with an explicit offset (such as `2026-12-01T09:30:00Z`)
+  or a calendar date (`2026-12-01`, read as `00:00:00Z`). Empty or malformed
+  values return 400 on `since`.
+- `cursor` is opaque from `nextCursor`, scoped to the query, the Principal,
+  the UTC-normalised `since` value and the effective `limit`. An empty,
+  invalid or mismatched cursor returns 400 on `cursor`. `nextCursor` is
+  `null` on the last page.
+- `since` is a filter over recorded activity, not a guaranteed checkpoint.
+  An integrator polling incrementally should ask from a day before its last
+  poll and replace what it holds for each Case returned. A Case that should
+  be removed from local state (such as one closed as created in error) is
+  found only by a complete unfiltered read, so reconcile membership only
+  after an unfiltered read finishes and keep the previous inventory if a
+  read fails part-way.
 
 ## Returning reports to a Principal
 
