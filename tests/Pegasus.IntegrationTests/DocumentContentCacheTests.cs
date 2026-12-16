@@ -2655,40 +2655,39 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
 
     /// <summary>
     /// The Worker's sweep makes one new Word document's PDF rendering as the
-    /// system worker: a version Box was still making it for is tried once more
-    /// the next run and then left for a day, and one that now has a live
-    /// rendering is not a candidate again.
+    /// system worker through the viewer's own renderer: a version Box was
+    /// still making it for is tried once more the next run and then left for
+    /// a day, the made rendering ends it, and the first staff view that
+    /// follows asks Box nothing.
     /// </summary>
     [Fact]
     public async Task WorkerWarmsWordOnce()
     {
         var estate = await Estate.CreateDocumentAsync(
-            "word document"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
         await using (estate)
         {
             var versionId = estate.Request.VersionId!.Value;
             await SeedWordOccurrenceAsync(estate);
+            var box = WordRepresentationBox();
             await using var scope = estate.Database.CreateAsyncScope();
             var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            var cache = new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock);
-            var renderer = new ScriptedWordRenderer(cache);
-            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), renderer);
+            var reader = new CaseDocumentPdfRenditionReader(
+                PdfRepresentationStore(estate, factory, box),
+                new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock));
+            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), reader);
 
-            // Box still making it: tried again the next run, once.
-            renderer.Script.Enqueue(false);
-            renderer.Script.Enqueue(false);
+            // Box still making it: tried again the next run, once, then left.
+            box.ContentStatus = HttpStatusCode.Accepted;
             Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
             Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
             Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
-            Assert.Equal(2, renderer.Previews.Count);
-            Assert.All(renderer.Previews, request =>
+            await using (var db = await estate.Database.CreateContextAsync())
             {
-                Assert.Equal(ActorKind.SystemWorker, request.Actor.Kind);
-                Assert.Equal(versionId, request.Preview.VersionId);
-                Assert.Equal(estate.Request.CaseId, request.Preview.CaseId);
-            });
+                Assert.Empty(await db.Set<DocumentContentCacheEntryEntity>().ToArrayAsync());
+            }
 
-            // A day later it is offered again, and the made rendering ends it.
+            // A day later it is offered again and Box has made it.
             estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
             await using (var db = await estate.Database.CreateContextAsync())
             {
@@ -2696,7 +2695,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                     estate.Clock.GetUtcNow().AddHours(-1);
                 await db.SaveChangesAsync();
             }
-            renderer.Script.Enqueue(true);
+            box.ContentStatus = HttpStatusCode.OK;
             Assert.Equal(new PrepareWordPreviewsResult(1, 1, 0, 0, 0, null), await sweep.ExecuteAsync());
             await using (var db = await estate.Database.CreateContextAsync())
             {
@@ -2705,7 +2704,77 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 Assert.Equal(versionId, rendering.DocumentVersionId);
             }
             Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
-            Assert.Equal(3, renderer.Previews.Count);
+
+            // The first staff view reads the kept copy: no further Box request.
+            var asked = box.Requests.Count;
+            var preview = WordPreview(estate, IntakeUploadFilePolicy.DocxMediaType, "letter.docx");
+            Assert.Equal(box.Rendering, await reader.RenderAsync(estate.Request.Actor, preview, CancellationToken.None));
+            Assert.Equal(asked, box.Requests.Count);
+        }
+    }
+
+    /// <summary>
+    /// A rendering the cache refused to keep is not a prepared one: the first
+    /// view would ask Box again. It is the version's failure, set aside for a
+    /// day, and the next run reaches the next file.
+    /// </summary>
+    [Fact]
+    public async Task ARenderingTheCacheCouldNotKeepIsAFailureAndNotPrepared()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            await SeedWordOccurrenceAsync(estate);
+            var box = WordRepresentationBox();
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var reader = new CaseDocumentPdfRenditionReader(
+                PdfRepresentationStore(estate, factory, box),
+                new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock));
+            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), reader);
+
+            estate.Blob.FailUploads = true;
+            Assert.Equal(
+                new PrepareWordPreviewsResult(1, 0, 0, 0, 1, nameof(IOException)),
+                await sweep.ExecuteAsync());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                Assert.Empty(await db.Set<DocumentContentCacheEntryEntity>().ToArrayAsync());
+            }
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+        }
+    }
+
+    /// <summary>
+    /// A version that gave up its place (its attempt ended with the run's
+    /// budget, or it was set aside) no longer comes first: the next run lists
+    /// the next Word file.
+    /// </summary>
+    [Fact]
+    public async Task ASetAsideRetryLeavesTheNextWordFileFirst()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            var newest = estate.Request.VersionId!.Value;
+            await SeedWordOccurrenceAsync(estate);
+            var older = await AddWordVersionAsync(estate);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var candidates = new EfDocumentThumbnailCandidates(factory, estate.Clock);
+
+            Assert.Equal(newest, (await candidates.ListWordAsync(CancellationToken.None))!.VersionId);
+            candidates.RetryWord(newest);
+            var retried = (await candidates.ListWordAsync(CancellationToken.None))!;
+            Assert.Equal(newest, retried.VersionId);
+            Assert.True(retried.IsRetry);
+
+            candidates.Defer(newest);
+            var next = (await candidates.ListWordAsync(CancellationToken.None))!;
+            Assert.Equal(older, next.VersionId);
+            Assert.False(next.IsRetry);
         }
     }
 
@@ -2797,37 +2866,34 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         await db.SaveChangesAsync();
     }
 
-    /// <summary>
-    /// A viewer's renderer with Box's answers scripted: false is Box still
-    /// making the PDF, true is a rendering, which is kept in the cache as the
-    /// real renderer keeps it.
-    /// </summary>
-    private sealed class ScriptedWordRenderer(DocumentThumbnailCache cache) : IRenderDocumentAsPdf
+    /// <summary>A second, older Word version in the estate's Case, filed in Box under its own ids.</summary>
+    private static async Task<Guid> AddWordVersionAsync(Estate estate)
     {
-        public Queue<bool> Script { get; } = new();
-
-        public List<(ActionActor Actor, CaseDocumentPreview Preview)> Previews { get; } = [];
-
-        public async Task<byte[]?> RenderAsync(
-            ActionActor actor,
-            CaseDocumentPreview preview,
-            CancellationToken cancellationToken)
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using var db = await estate.Database.CreateContextAsync();
+        db.Add(new CaseDocumentEntity
         {
-            Previews.Add((actor, preview));
-            if (!Script.Dequeue())
-            {
-                throw new PdfRenderingPendingException();
-            }
-            byte[] pdf = "%PDF-1.7"u8.ToArray();
-            await cache.WriteAsync(preview.VersionId, CaseDocumentPreviews.RenditionVariant, pdf, cancellationToken);
-            return pdf;
-        }
-
-        public Task<byte[]?> RenderIntakeAssetAsync(
-            ActionActor actor,
-            IntakeAssetPreview asset,
-            CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            Id = documentId, CaseId = estate.Request.CaseId!.Value, Ordinal = 2,
+            SourceOccurrenceIdentity = "document-cache-older"
+        });
+        db.Add(new DocumentVersionEntity
+        {
+            Id = versionId, DocumentId = documentId, Version = 1, FileName = "older.docx",
+            MediaType = IntakeUploadFilePolicy.DocxMediaType, ContentLength = estate.Request.ExpectedContentLength,
+            Sha256 = estate.Request.ExpectedSha256, BoxFileId = "box-file-2", BoxVersionId = "box-version-2",
+            CustodyStatus = DocumentCustodyStatus.Confirmed, CreatedAtUtc = estate.Clock.GetUtcNow().AddHours(-2),
+            CreatedBy = "test", IsCurrent = true
+        });
+        db.Add(new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value, DocumentId = documentId,
+            VersionId = versionId, Ordinal = 1, SourceOccurrenceIdentity = "word-sweep-older",
+            OperationKey = "word-sweep-older", SemanticRole = DocumentSemanticRole.Instruction,
+            Source = DocumentSource.StaffUpload, RecordedAtUtc = estate.Clock.GetUtcNow().AddHours(-2)
+        });
+        await db.SaveChangesAsync();
+        return versionId;
     }
 
     /// <summary>

@@ -105,27 +105,33 @@ public sealed class PrepareWordPreviewsTests
     }
 
     /// <summary>
-    /// A Word document Box is slow to render takes no thumbnail's place: the
-    /// image sweep is a separate class over its own list and makes every image
-    /// whatever the Word attempt does.
+    /// A Box that holds a retried version past the run's budget gives that
+    /// version up: it is set aside and no longer first, so the next run
+    /// reaches the next file; the cancellation itself still ends the run.
     /// </summary>
     [Fact]
-    public async Task PendingWordDoesNotBlockImages()
+    public async Task ABudgetEndedAttemptSetsItsVersionAsideAndStillEndsTheRun()
     {
-        var image = new DocumentThumbnailCandidate(
-            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new string('a', 64), 10, "image/jpeg");
-        var listed = new Candidates(Candidate(isRetry: false)) { Images = [image] };
-        var thumbnails = new MadeThumbnails();
+        var held = Candidate(isRetry: true);
+        var listed = new Candidates(held);
+        using var budget = new CancellationTokenSource();
+        await budget.CancelAsync();
 
-        var word = new PrepareWordPreviews(listed, new Renderer(RenderOutcome.Pending));
-        var images = new PrepareDocumentThumbnails(listed, thumbnails);
-        var wordRun = word.ExecuteAsync();
-        var imageRun = images.ExecuteAsync(12);
-        await Task.WhenAll(wordRun, imageRun);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new PrepareWordPreviews(listed, new Renderer(RenderOutcome.Made, honourCancellation: true))
+                .ExecuteAsync(budget.Token));
 
-        Assert.Equal(1, (await wordRun).Pending);
-        Assert.Equal(new PrepareDocumentThumbnailsResult(1, 1, 0, 0, null), await imageRun);
-        Assert.Equal(image.VersionId, Assert.Single(thumbnails.Opened));
+        Assert.Equal(held.VersionId, Assert.Single(listed.Deferred));
+        Assert.Empty(listed.Retried);
+
+        // The next run, with a live token, takes the next file.
+        var next = Candidate(isRetry: false);
+        listed.Next = next;
+        var renderer = new Renderer(RenderOutcome.Made);
+        Assert.Equal(
+            new PrepareWordPreviewsResult(1, 1, 0, 0, 0, null),
+            await new PrepareWordPreviews(listed, renderer).ExecuteAsync());
+        Assert.Equal(next.VersionId, Assert.Single(renderer.Requests).Preview.VersionId);
     }
 
     private static DocumentWordCandidate Candidate(bool isRetry) =>
@@ -154,8 +160,6 @@ public sealed class PrepareWordPreviewsTests
     {
         public DocumentWordCandidate? Next { get; set; } = next;
 
-        public DocumentThumbnailCandidate[] Images { get; init; } = [];
-
         public List<Guid> Retried { get; } = [];
 
         public List<Guid> Deferred { get; } = [];
@@ -163,7 +167,7 @@ public sealed class PrepareWordPreviewsTests
         public Task<IReadOnlyList<DocumentThumbnailCandidate>> ListAsync(
             int maximumItems,
             CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([.. Images.Take(maximumItems)]);
+            Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([]);
 
         public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Next);
@@ -202,22 +206,5 @@ public sealed class PrepareWordPreviewsTests
             IntakeAssetPreview asset,
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class MadeThumbnails : IReadCaseDocumentThumbnail
-    {
-        public List<Guid> Opened { get; } = [];
-
-        public Task<CaseDocumentThumbnail?> OpenAsync(
-            CaseDocumentThumbnailRequest request,
-            CancellationToken cancellationToken)
-        {
-            Opened.Add(request.VersionId);
-            return Task.FromResult<CaseDocumentThumbnail?>(new(
-                new MemoryStream([1, 2, 3], writable: false),
-                CaseDocumentThumbnails.MediaType,
-                3,
-                request.Sha256));
-        }
     }
 }

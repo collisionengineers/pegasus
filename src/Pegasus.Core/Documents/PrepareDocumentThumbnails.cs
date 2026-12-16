@@ -236,6 +236,15 @@ public sealed class PrepareWordPreviews(
             }
             return new(1, 1, 0, 0, 0, null);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The run's budget ended, or the host is stopping. The version
+            // gives up its place either way, so a Box that holds it past the
+            // budget cannot keep the one Word slot every minute; the host
+            // stopping is the caller's to see, so the exception goes on.
+            candidates.Defer(candidate.VersionId);
+            throw;
+        }
         catch (PdfRenderingPendingException)
         {
             // Box is still making it, which is an expected wait and not a

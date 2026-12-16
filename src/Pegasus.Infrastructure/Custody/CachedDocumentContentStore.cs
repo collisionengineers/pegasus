@@ -1786,6 +1786,22 @@ internal sealed class DocumentThumbnailCache(
         }
     }
 
+    /// <summary>
+    /// Whether a live entry of the variant stands for the version, one no
+    /// cleanup pass holds: what a rendering the Worker made must be before it
+    /// counts as made, because a refused write leaves the first view to ask
+    /// again.
+    /// </summary>
+    public async Task<bool> IsKeptAsync(Guid versionId, string variant, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        return await Query(db, versionId, variant).AsNoTracking().AnyAsync(
+            entry => entry.ExpiresAtUtc > now
+                && (entry.ReadLeaseExpiresAtUtc == null || entry.ReadLeaseExpiresAtUtc <= now),
+            cancellationToken);
+    }
+
     private static IQueryable<DocumentContentCacheEntryEntity> Query(
         PegasusDbContext db,
         Guid versionId,
@@ -1921,8 +1937,14 @@ internal static partial class DerivedRenderings
             if (actor.Kind == ActorKind.SystemWorker)
             {
                 // The Worker's sweep exists to make the cached copy and counts
-                // what it made, so it waits for the write.
+                // what it made, so it waits for the write and counts a copy
+                // that was not kept (a refused upload, a cleanup in progress)
+                // as that version's failure; a viewer's read stays best effort.
                 await cache.WriteAsync(versionId, variant, rendered, cancellationToken);
+                if (!await cache.IsKeptAsync(versionId, variant, cancellationToken))
+                {
+                    throw new IOException("The rendering was made but could not be kept in the cache.");
+                }
             }
             else
             {

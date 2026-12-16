@@ -718,7 +718,7 @@ by its name where it arrived as `application/octet-stream`.
   rendering per run beside the photograph thumbnails, as the system worker
   through the viewer's own renderer: Box still making it is tried once more
   the next run and then left for a day, and a version it could not make one
-  for is left to its first view. A rendering the sweep did not make in time is
+  for, or could not keep in the cache, is left to its first view. A rendering the sweep did not make in time is
   made at the first Preview, behind the busy state: a request waits up to 3
   seconds for a rendering still being made, then answers that it is not ready
   yet. That answer is an expected wait, logged as information and not as an
