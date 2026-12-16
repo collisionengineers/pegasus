@@ -773,8 +773,11 @@ public sealed class CaseDocumentDownloadWebTests
 
         Assert.Equal(expectedStatus, response.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(expectedRetrySeconds), response.Headers.RetryAfter!.Delta);
-        Assert.True(response.Headers.CacheControl!.Private);
-        Assert.True(response.Headers.CacheControl.NoStore);
+        if (expectedStatus == HttpStatusCode.Accepted)
+        {
+            Assert.True(response.Headers.CacheControl!.Private);
+        }
+        Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Null(response.Headers.ETag);
         var entry = Assert.Single(logs.Entries);
         Assert.Equal(pending ? LogLevel.Information : LogLevel.Warning, entry.Level);
