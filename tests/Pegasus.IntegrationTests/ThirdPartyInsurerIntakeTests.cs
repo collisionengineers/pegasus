@@ -174,7 +174,20 @@ public sealed class ThirdPartyInsurerIntakeTests
             }
             else
             {
-                Assert.Equal(0, claimSourceCount);
+                var expectedClaimSources = scenario == "yellow-note" ? 1 : 0;
+                Assert.Equal(expectedClaimSources, claimSourceCount);
+                if (scenario == "yellow-note")
+                {
+                    var sourceValue = Assert.Single(await context.CaseDataFields.AsNoTracking()
+                        .Where(field => field.WorkId == caseId && field.FieldName == CaseDataFieldNames.ClaimSourceId)
+                        .Select(field => field.Value)
+                        .ToListAsync());
+                    var sourceName = await context.Organizations.AsNoTracking()
+                        .Where(item => item.Id == Guid.Parse(sourceValue))
+                        .Select(item => item.Name)
+                        .SingleAsync();
+                    Assert.Equal("Hastings Insurance", sourceName);
+                }
             }
         }
 
