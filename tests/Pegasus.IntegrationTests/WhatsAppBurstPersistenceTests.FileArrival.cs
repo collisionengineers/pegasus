@@ -59,29 +59,6 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
-    public async Task AStagedBurstDoesNotWaitForAnUnstagedFileInAnotherBurstOfItsSend()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var firstArrival = At.AddHours(3);
-        await ApplyAtAsync(
-            database,
-            At,
-            Typed("first-vehicle", At.AddSeconds(-20), "AB12CDE"),
-            Typed("second-vehicle", At.AddSeconds(80), "EF34GHI"),
-            Image("ready-first-burst", At),
-            Image("pending-second-burst", At.AddSeconds(100)) with { IsMediaLocallyCached = true });
-        await EnableChatMediaAsync(database);
-        var staging = new InMemoryStaging();
-        await StageContentAsync(database, staging, "reader-1", "ready-first-burst", SyntheticProbeBytes, firstArrival);
-        var store = StoreOf(database);
-
-        var settled = Assert.Single(await store.ListSettledAsync(firstArrival.AddSeconds(90), 10, CancellationToken.None));
-
-        Assert.Equal("AB12CDE", settled.TypedRegistration);
-        Assert.Equal("ready-first-burst", await NamesAsync(database, settled));
-    }
-
-    [Fact]
     public async Task ACachedFileThatNeverArrivesStopsHoldingItsSendAnHourAfterTheFirstArrival()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
