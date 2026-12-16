@@ -683,11 +683,25 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("isWordRendition && typeof AbortController === 'function' ? new AbortController() : null", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("controller.abort()", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("requestInit.signal = controller.signal;", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("if (isWordRendition && Date.now() + delayMs >= deadline)", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("if (isWordRendition && Date.now() >= deadline)", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries);", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("response.status === 503 && retries < 2 && seconds > 0", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries + 1);", fetchPreview, StringComparison.Ordinal);
+
+        var retryHelper = FunctionBody(fetchPreview, "function retryAfterSeconds(delayMs, nextRetries) {", "        ");
+        var fitCheckIndex = retryHelper.IndexOf("if (delayMs >= remaining)", StringComparison.Ordinal);
+        var remainingTimerIndex = retryHelper.IndexOf("window.setTimeout(resolve, remaining);", StringComparison.Ordinal);
+        var delayTimerIndex = retryHelper.IndexOf("window.setTimeout(resolve, delayMs);", StringComparison.Ordinal);
+        var wakeCheckIndex = retryHelper.IndexOf("if (isWordRendition && Date.now() >= deadline)", StringComparison.Ordinal);
+        var nextAttemptIndex = retryHelper.IndexOf("return attempt(nextRetries);", StringComparison.Ordinal);
+        Assert.True(fitCheckIndex > 0, "retryAfterSeconds must check whether the retry fits before the deadline.");
+        Assert.True(
+            remainingTimerIndex > fitCheckIndex && remainingTimerIndex < delayTimerIndex,
+            "When a retry cannot fit before the deadline, retryAfterSeconds must wait the remaining time before rejecting.");
+        Assert.Contains("return Promise.reject({ refusal: unavailable });", retryHelper[remainingTimerIndex..delayTimerIndex], StringComparison.Ordinal);
+        Assert.DoesNotContain("attempt(", retryHelper[remainingTimerIndex..delayTimerIndex], StringComparison.Ordinal);
+        Assert.True(
+            wakeCheckIndex > delayTimerIndex && nextAttemptIndex > wakeCheckIndex,
+            "A scheduled retry must recheck the deadline on wake before starting the next fetch.");
 
         var clearAbortIndex = fetchPreview.IndexOf("clearAbortTimer();", StringComparison.Ordinal);
         var acceptedIndex = fetchPreview.IndexOf("isWordRendition && response.status === 202 && seconds > 0", StringComparison.Ordinal);

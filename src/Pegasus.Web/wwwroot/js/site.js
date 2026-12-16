@@ -118,8 +118,18 @@
             });
         }
         function retryAfterSeconds(delayMs, nextRetries) {
-            if (isWordRendition && Date.now() + delayMs >= deadline) {
-                return Promise.reject({ refusal: unavailable });
+            if (isWordRendition) {
+                var remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    return Promise.reject({ refusal: unavailable });
+                }
+                if (delayMs >= remaining) {
+                    return new Promise(function (resolve) {
+                        window.setTimeout(resolve, remaining);
+                    }).then(function () {
+                        return Promise.reject({ refusal: unavailable });
+                    });
+                }
             }
             return new Promise(function (resolve) {
                 window.setTimeout(resolve, delayMs);
