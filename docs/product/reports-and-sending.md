@@ -52,8 +52,9 @@ names and sending rules.
   A submitted send stays visible until matching Sent evidence arrives.
 - An unknown outcome offers **Check Sent Items**. Until the exact sent email
   is found, it stays **Send outcome unknown** with **The send result is not yet
-  known.** and the report remains blocked. Where the recorded attempt proves
-  it stopped before sending, it becomes **Review required** with its reason.
+  known.** and the report remains blocked. A send that stops before it is sent
+  (while the draft or an attachment is being prepared) is not unknown: it is
+  **Review required** with **The email was not sent.**
   Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
@@ -654,9 +655,36 @@ Progress survives a restart without a second send.
 | --- | --- |
 | Submitted | The provider accepted it; not yet sent |
 | Sent | Its exact Sent item was matched |
-| Failed | Refused; nothing was sent |
-| Unknown | Ambiguous answer (server error, 408, 429, time-out) |
+| Failed | Refused or stopped before the send; nothing was sent |
+| Unknown | Ambiguous answer to the send itself (server error, 408, 429, time-out) |
 
+- A stop proved to be before the send is Failed, and staff can send again at
+  once (operator, 16 December 2026: "A stop that is proved to be before the
+  send shows as failed with the existing wording, and staff can send again at
+  once. Not yet known stays for the cases where Pegasus really cannot tell.").
+  The proof is the operation's stage: it had not reached the send and nothing
+  was submitted. That covers a fault or the caller leaving while the draft was
+  being created or an attachment added, a draft that could not be found among
+  the drafts read, and a stop before the send step. The failure codes are
+  `staff_mail_pre_send_failed`, `staff_mail_pre_send_cancelled` and
+  `staff_mail_draft_lookup_incomplete`; staff read the existing wording ("The
+  report send failed." for a report, "Nothing was sent." for every other
+  send) and Automation reads the state Failed and the code. The fault is
+  logged once at Error with the step.
+- A refusal at any step is Failed with its own code, as before. A fault in the
+  send itself, or after it was started, is Unknown.
+- Each preparation step (creating the draft, an attachment, an upload
+  session) is tried up to three times (operator, 16 December 2026: "Each
+  preparation step is tried up to three times, waiting a quarter then half a
+  second, or the wait Microsoft asks for up to 10 seconds. After that it
+  stops. A scheduled send stops trying once it is outside its booked
+  minute."). Microsoft's refusal with 429 means the request was not carried
+  out, so it is made again from the same bytes; a wait over 10 seconds stops
+  the step at once. A reply that was lost is settled by looking, never by
+  guessing: a draft only when exactly one is found with the operation's
+  markers; an attachment when one is found with its name, type, size and hash,
+  or an upload at the offset the live session reports; where that cannot be
+  shown the step stops. The send itself is never repeated.
 - Unknown stays Unknown until the Sent Items check finds it. It is never
   resent automatically; its key replays it. An outstanding scheduled send
   remains visible in Scheduled emails.

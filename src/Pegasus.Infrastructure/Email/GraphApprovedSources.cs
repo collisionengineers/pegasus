@@ -556,8 +556,26 @@ internal sealed class GraphMailClient(
             throw new StaffMailTransportRejectedException(
                 $"graph_rejected_{(int)response.StatusCode}");
         }
+        // A refused request was not carried out; it names the wait Microsoft
+        // asked for, or none, and the shared 30-second fallback is not applied
+        // to a staff mail step (the engine decides whether to try again).
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = RetryAfterOf(response);
+            response.Dispose();
+            throw new StaffMailThrottledException(retryAfter);
+        }
         await ThrowForFailureAsync(response, cancellationToken);
         return response;
+    }
+
+    /// <summary>The wait a response asks for (seconds or a date), or null when it asks for none.</summary>
+    internal static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta
+            ?? (header?.Date is { } at ? at - DateTimeOffset.UtcNow : (TimeSpan?)null);
+        return wait is { } asked && asked > TimeSpan.Zero ? asked : null;
     }
 
     private async Task<HttpResponseMessage> SendAsync(

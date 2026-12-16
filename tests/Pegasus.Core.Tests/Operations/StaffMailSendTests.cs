@@ -433,8 +433,8 @@ public sealed class StaffMailSendTests
     }
 
     /// <summary>
-    /// An ambiguous provider answer (a Graph server error or a timeout) is
-    /// recorded Unknown and thrown named, carrying that operation and the
+    /// An ambiguous provider answer to the send itself (a Graph server error or
+    /// a timeout) is recorded Unknown and thrown named, carrying that operation and the
     /// provider's fault, so the page the send came from shows the state.
     /// A replay under the same key returns the Unknown operation
     /// and asks the provider nothing.
@@ -451,7 +451,7 @@ public sealed class StaffMailSendTests
             ? new TaskCanceledException("The request timed out.", new TimeoutException())
             : new HttpRequestException(
                 "Microsoft Graph returned 503.", null, System.Net.HttpStatusCode.ServiceUnavailable);
-        var transport = new Transport { RejectCreate = fault };
+        var transport = new Transport { RejectSend = fault };
         var send = new StaffMailSend(store,
             new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
             new Reader([], new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), 1,
@@ -468,12 +468,205 @@ public sealed class StaffMailSendTests
         var replay = await send.SendAsync(command, CancellationToken.None);
         Assert.Equal(unknown.Operation, replay);
         Assert.Equal(1, transport.CreateCount);
+        Assert.Equal(1, transport.SendCount);
+    }
+
+    private static StaffMailSend PreSendSend(
+        StaffMailSendCommand command, Store store, Transport transport,
+        List<(string Code, Exception Fault, StaffMailAttemptStage? Stage)>? logged = null,
+        TimeProvider? clock = null) => new(store,
+            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            new Reader([], new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), 1,
+                "unused", "application/octet-stream")), transport, clock ?? new ImmediateClock(),
+            new ExecutionLock(), NoJobs, NoConfirm,
+            preSendFaultLog: (operation, code, fault) => logged?.Add((code, fault, operation.AttemptStage)));
+
+    /// <summary>
+    /// A fault before the send (here the draft request) is a stop proved to be
+    /// before it: Failed with the step it stopped at, logged once with the
+    /// original fault, and replayed under the same key as Failed; the send is
+    /// never reached.
+    /// </summary>
+    [Fact]
+    public async Task PreSendFaultFailsWithoutSubmit()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var store = new Store();
+        var fault = new HttpRequestException("Microsoft Graph returned 503.", null, System.Net.HttpStatusCode.ServiceUnavailable);
+        var transport = new Transport { RejectCreate = fault };
+        var logged = new List<(string Code, Exception Fault, StaffMailAttemptStage? Stage)>();
+        var send = PreSendSend(command, store, transport, logged);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal("staff_mail_pre_send_failed", operation.FailureCode);
+        Assert.Equal(StaffMailAttemptStage.CreateDraft, operation.AttemptStage);
+        Assert.Null(operation.SubmittedAtUtc);
+        Assert.Equal(0, transport.SendCount);
+        var entry = Assert.Single(logged);
+        Assert.Same(fault, entry.Fault);
+        Assert.Equal("staff_mail_pre_send_failed", entry.Code);
+        Assert.Equal(StaffMailAttemptStage.CreateDraft, entry.Stage);
+        var replay = await send.SendAsync(command, CancellationToken.None);
+        Assert.Equal(operation, replay);
+        Assert.Equal(1, transport.CreateCount);
+        Assert.Single(logged);
+    }
+
+    /// <summary>An attachment that could not be added stops the send at Attach, still before it, and keeps the draft it made.</summary>
+    [Fact]
+    public async Task AnAttachmentFaultFailsAtAttachWithTheDraftKept()
+    {
+        var bytes = new byte[] { 1, 2, 3 };
+        var attachment = new StaffMailAttachment(
+            Guid.NewGuid(), Guid.NewGuid(),
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+            bytes.Length, "report.pdf", "application/pdf");
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])) with { Attachments = [attachment] };
+        var store = new Store();
+        var transport = new Transport { RejectAttach = new IOException("The connection was reset.") };
+        var send = new StaffMailSend(store,
+            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            new Reader(bytes, attachment), transport, new ImmediateClock(),
+            new ExecutionLock(), NoJobs, NoConfirm);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal("staff_mail_pre_send_failed", operation.FailureCode);
+        Assert.Equal(StaffMailAttemptStage.Attach, operation.AttemptStage);
+        Assert.Equal(1, transport.AttachCount);
+        Assert.Equal(0, transport.SendCount);
+    }
+
+    /// <summary>The caller leaving before the send is Failed too, saved without the caller's token, and its cancellation propagates.</summary>
+    [Fact]
+    public async Task ACallerLeavingBeforeTheSendIsFailedAndPropagates()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var store = new Store();
+        using var abandoned = new CancellationTokenSource();
+        await abandoned.CancelAsync();
+        var transport = new Transport { RejectCreate = new OperationCanceledException(abandoned.Token) };
+        var send = PreSendSend(command, store, transport);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            send.SendAsync(command, abandoned.Token));
+
+        Assert.Equal(StaffMailState.Failed, store.Operation!.State);
+        Assert.Equal("staff_mail_pre_send_cancelled", store.Operation.FailureCode);
+        Assert.Equal(0, transport.SendCount);
+    }
+
+    /// <summary>A resumed send whose drafts could not all be read stops Failed, as no send has left.</summary>
+    [Fact]
+    public async Task AnIncompleteDraftLookupFailsWithoutSubmit()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var store = new Store { InitialState = StaffMailState.DraftCreating };
+        var transport = new Transport { IncompleteLookup = true };
+        var send = PreSendSend(command, store, transport);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal("staff_mail_draft_lookup_incomplete", operation.FailureCode);
+        Assert.Equal(0, transport.CreateCount);
         Assert.Equal(0, transport.SendCount);
     }
 
     /// <summary>
-    /// A send the caller abandoned is recorded Unknown and its cancellation
-    /// propagates as it is: no one is left to show the state to.
+    /// A request Microsoft refused with 429 is tried again: the wait is a
+    /// quarter of a second, then half, or the wait Microsoft asked for; a third
+    /// attempt spent, a wait over 10 seconds, or nothing left to wait for stops
+    /// the step with the fault it had. The send is made once.
+    /// </summary>
+    [Fact]
+    public async Task AThrottledPreparationStepIsTriedAgainAfterItsWait()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var transport = new Transport();
+        transport.CreateFaults.Enqueue(new StaffMailThrottledException(null));
+        transport.CreateFaults.Enqueue(new StaffMailThrottledException(TimeSpan.FromSeconds(3)));
+        var clock = new ImmediateClock();
+        var send = PreSendSend(command, new Store(), transport, clock: clock);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Submitted, operation.State);
+        Assert.Equal(3, transport.CreateCount);
+        Assert.Equal(1, transport.SendCount);
+        Assert.Equal(2, clock.Waits.Count);
+        Assert.Equal(TimeSpan.FromMilliseconds(250), clock.Waits[0]);
+        Assert.Equal(TimeSpan.FromSeconds(3), clock.Waits[1]);
+    }
+
+    /// <summary>
+    /// The third attempt's fault stops the step; so does a wait Microsoft asks
+    /// for beyond 10 seconds, at the first.
+    /// </summary>
+    [Theory]
+    [InlineData(null, 3)]
+    [InlineData(11, 1)]
+    public async Task ASpentOrTooLongPreparationStepStops(int? retryAfterSeconds, int creates)
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]));
+        var transport = new Transport();
+        for (var count = 0; count < 3; count++)
+        {
+            transport.CreateFaults.Enqueue(new StaffMailThrottledException(
+                retryAfterSeconds is { } asked ? TimeSpan.FromSeconds(asked) : null));
+        }
+        var send = PreSendSend(command, new Store(), transport);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal("staff_mail_pre_send_failed", operation.FailureCode);
+        Assert.Equal(creates, transport.CreateCount);
+        Assert.Equal(0, transport.SendCount);
+    }
+
+    /// <summary>A scheduled send stops trying once it is outside its booked minute.</summary>
+    [Fact]
+    public async Task AScheduledSendStopsTryingOutsideItsMinute()
+    {
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var command = Command(actor) with
+        {
+            ScheduleId = Guid.NewGuid(),
+            CheckSchedule = _ => throw new ReportSendNotReadyException("expired")
+        };
+        var transport = new Transport();
+        transport.CreateFaults.Enqueue(new StaffMailThrottledException(null));
+        var send = PreSendSend(command, new Store(), transport);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal(1, transport.CreateCount);
+        Assert.Equal(0, transport.SendCount);
+    }
+
+    [Theory]
+    [InlineData(1, null, 250)]
+    [InlineData(2, null, 500)]
+    [InlineData(3, null, null)]
+    [InlineData(1, 3000, 3000)]
+    [InlineData(2, 10000, 10000)]
+    [InlineData(1, 10001, null)]
+    public void PreparationWaitsFollowTheOperatorsRule(int attemptsMade, int? retryAfterMilliseconds, int? expectedMilliseconds)
+    {
+        var delay = StaffMailPreparationRetry.DelayAfter(
+            attemptsMade, retryAfterMilliseconds is { } asked ? TimeSpan.FromMilliseconds(asked) : null);
+
+        Assert.Equal(expectedMilliseconds is { } expected ? TimeSpan.FromMilliseconds(expected) : null, delay);
+    }
+
+    /// <summary>
+    /// A send the caller abandoned at the send itself is recorded Unknown and
+    /// its cancellation propagates as it is: no one is left to show the state to.
     /// </summary>
     [Fact]
     public async Task ACallerCancellationIsRecordedUnknownAndPropagates()
@@ -483,7 +676,7 @@ public sealed class StaffMailSendTests
         var store = new Store();
         using var abandoned = new CancellationTokenSource();
         await abandoned.CancelAsync();
-        var transport = new Transport { RejectCreate = new OperationCanceledException(abandoned.Token) };
+        var transport = new Transport { RejectSend = new OperationCanceledException(abandoned.Token) };
         var send = new StaffMailSend(store,
             new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
             new Reader([], new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), 1,
@@ -939,6 +1132,13 @@ public sealed class StaffMailSendTests
         public int SendCount { get; private set; }
         public bool BlockSend { get; init; }
         public Exception? RejectCreate { get; init; }
+        public Exception? RejectAttach { get; init; }
+        public Exception? RejectSend { get; init; }
+        public bool IncompleteLookup { get; init; }
+        /// <summary>Faults the draft request meets in turn; after each the transport asks whether to try again, as the Graph adapter does.</summary>
+        public Queue<Exception> CreateFaults { get; } = [];
+        public int AttachCount { get; private set; }
+        public List<(int AttemptsMade, TimeSpan? RetryAfter)> RetryAsks { get; } = [];
         public TaskCompletionSource SendEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseSend { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<byte[]> Attached { get; } = [];
@@ -947,19 +1147,36 @@ public sealed class StaffMailSendTests
         public Task<StaffMailDraftLookupResult> FindDraftAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, CancellationToken cancellationToken)
         {
             FindCount++;
-            return Task.FromResult(new StaffMailDraftLookupResult(null, null, true));
+            return Task.FromResult(new StaffMailDraftLookupResult(null, null, !IncompleteLookup));
         }
-        public Task<StaffMailDraftResult> CreateDraftAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, StaffMailSendCommand command, CancellationToken cancellationToken)
+        public async Task<StaffMailDraftResult> CreateDraftAsync(ApprovedStaffSendMailbox mailbox, StaffMailOperation operation, StaffMailSendCommand command, CancellationToken cancellationToken, StaffMailMayRetry? mayRetry = null)
         {
-            CreateCount++;
-            if (RejectCreate is { } rejection)
+            for (var attempts = 1; ; attempts++)
+            {
+                CreateCount++;
+                if (RejectCreate is { } rejection)
+                {
+                    throw rejection;
+                }
+                if (!CreateFaults.TryDequeue(out var fault))
+                {
+                    return new StaffMailDraftResult("draft");
+                }
+                var retryAfter = (fault as StaffMailThrottledException)?.RetryAfter;
+                RetryAsks.Add((attempts, retryAfter));
+                if (mayRetry is null || !await mayRetry(attempts, retryAfter, cancellationToken))
+                {
+                    throw fault;
+                }
+            }
+        }
+        public async Task AttachAsync(ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId, StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken, StaffMailMayRetry? mayRetry = null)
+        {
+            AttachCount++;
+            if (RejectAttach is { } rejection)
             {
                 throw rejection;
             }
-            return Task.FromResult(new StaffMailDraftResult("draft"));
-        }
-        public async Task AttachAsync(ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId, StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken)
-        {
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
             AttachedNames.Add(attachment.FileName);
@@ -970,6 +1187,10 @@ public sealed class StaffMailSendTests
             if (beforeSend is not null) await beforeSend(cancellationToken);
             SendCount++;
             SendEntered.SetResult();
+            if (RejectSend is { } rejection)
+            {
+                throw rejection;
+            }
             if (BlockSend) await ReleaseSend.Task.WaitAsync(cancellationToken);
             return new StaffMailSubmitResult(DateTimeOffset.UtcNow);
         }
@@ -1075,13 +1296,15 @@ public sealed class StaffMailSendTests
         private StaffMailOperation? operation;
         public StaffMailOperation? Operation => operation;
         public bool RejectCurrentStaff { get; init; }
+        /// <summary>The state a prepared operation is found in, for a send resumed after a crash.</summary>
+        public StaffMailState InitialState { get; init; } = StaffMailState.Prepared;
         public int CurrentStaffChecks { get; private set; }
         public int ExecutionReads { get; private set; }
         public int LatestOriginalReads { get; private set; }
         public Guid? LatestOriginalMessageId { get; private set; }
         public Task<StaffMailOperation> PrepareAsync(StaffMailSendCommand command, string payloadHash, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
-            operation ??= new(Guid.NewGuid(), StaffMailState.Prepared, null, 1, nowUtc,
+            operation ??= new(Guid.NewGuid(), InitialState, null, 1, nowUtc,
                 null, null, null, command.ApprovedMailboxId, command.ExpectedMailboxGeneration,
                 payloadHash, null, null, command.Purpose, command.ContextId,
                 command.ExpectedContextVersion, command.OriginalMessage?.RetainedMessageId);
@@ -1120,5 +1343,17 @@ public sealed class StaffMailSendTests
             return Task.FromResult(operation);
         }
         public Task TransitionObservedSentAsync(ActionActor systemActor, Guid operationId, long expectedVersion, string immutableMessageId, DateTimeOffset providerSentAtUtc, DateTimeOffset observedAtUtc, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>A clock whose delays end at once and are recorded, so a retry's wait is read without being waited out.</summary>
+    private sealed class ImmediateClock : TimeProvider
+    {
+        public List<TimeSpan> Waits { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waits.Add(dueTime);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 }
