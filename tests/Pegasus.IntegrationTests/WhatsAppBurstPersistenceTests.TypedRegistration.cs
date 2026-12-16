@@ -165,7 +165,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var database = await host.DatabaseAsync;
         await ApplyAtAsync(
             database,
-            firstArrival,
+            sentAt,
             Typed("replay-registration", sentAt.AddSeconds(-20), "AB12CDE"),
             Image("replay-first", sentAt),
             Image("replay-last", sentAt.AddSeconds(5)) with { IsMediaLocallyCached = true });

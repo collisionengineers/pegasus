@@ -67,14 +67,16 @@ public sealed class SettleWhatsAppMediaBurstsTests
             new(Guid.NewGuid(), ChatId, "sender", null, At.AddMinutes(2)),
             new(Guid.NewGuid(), ChatId, "sender", null, At.AddMinutes(4).AddSeconds(1)),
             new(Guid.NewGuid(), ChatId, "sender", "album", At.AddMinutes(8)),
-            new(Guid.NewGuid(), ChatId, "other-sender", "album", At.AddHours(1))
+            new(Guid.NewGuid(), ChatId, "other-sender", "album", At.AddHours(1)),
+            new(Guid.NewGuid(), ChatId, "sender", "album", At.AddHours(2))
         ]);
 
         Assert.Collection(
             groups,
             group => Assert.Equal(2, group.Count),
             group => Assert.Single(group),
-            group => Assert.Equal(2, group.Count));
+            group => Assert.Equal(2, group.Count),
+            group => Assert.Single(group));
     }
 
     [Fact]

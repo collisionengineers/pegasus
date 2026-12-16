@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.IntegrationTests;
@@ -11,7 +12,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var firstArrival = At.AddHours(3);
         await ApplyAtAsync(
             database,
-            firstArrival,
+            At,
             Image("backlog-arrived", At),
             Image("backlog-uploading", At.AddSeconds(5)) with { IsMediaLocallyCached = true });
         await EnableChatMediaAsync(database);
@@ -38,7 +39,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var firstArrival = At.AddHours(3);
         await ApplyAtAsync(
             database,
-            firstArrival,
+            At,
             Image("paused-first", At),
             Image("paused-last", At.AddSeconds(5)) with { IsMediaLocallyCached = true });
         await EnableChatMediaAsync(database);
@@ -55,6 +56,29 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         var settled = Assert.Single(await store.ListSettledAsync(lastArrival.AddSeconds(90), 10, CancellationToken.None));
         Assert.Equal("paused-first,paused-last", await NamesAsync(database, settled));
+    }
+
+    [Fact]
+    public async Task AStagedBurstDoesNotWaitForAnUnstagedFileInAnotherBurstOfItsSend()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var firstArrival = At.AddHours(3);
+        await ApplyAtAsync(
+            database,
+            At,
+            Typed("first-vehicle", At.AddSeconds(-20), "AB12CDE"),
+            Typed("second-vehicle", At.AddSeconds(80), "EF34GHI"),
+            Image("ready-first-burst", At),
+            Image("pending-second-burst", At.AddSeconds(100)) with { IsMediaLocallyCached = true });
+        await EnableChatMediaAsync(database);
+        var staging = new InMemoryStaging();
+        await StageContentAsync(database, staging, "reader-1", "ready-first-burst", SyntheticProbeBytes, firstArrival);
+        var store = StoreOf(database);
+
+        var settled = Assert.Single(await store.ListSettledAsync(firstArrival.AddSeconds(90), 10, CancellationToken.None));
+
+        Assert.Equal("AB12CDE", settled.TypedRegistration);
+        Assert.Equal("ready-first-burst", await NamesAsync(database, settled));
     }
 
     [Fact]
@@ -78,6 +102,26 @@ public sealed partial class WhatsAppBurstPersistenceTests
         var settled = Assert.Single(await store.ListSettledAsync(
             firstArrival.Add(WhatsAppBurstIntake.FileWait), 10, CancellationToken.None));
         Assert.Equal("expired-first", await NamesAsync(database, settled));
+    }
+
+    [Fact]
+    public async Task AnOldCachedFileInAQuietChatIsExcludedByTheSqlListing()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var oldAt = At.AddHours(-3);
+        await ApplyAtAsync(database, oldAt, Image("quiet-old-cached", oldAt) with { IsMediaLocallyCached = true });
+        await EnableChatMediaAsync(database);
+        counter.Reset();
+        var store = StoreOf(database);
+
+        Assert.Empty(await store.ListSettledAsync(At, 10, CancellationToken.None));
+
+        var candidateQuery = Assert.Single(counter.Reads.Where(read =>
+            read.CommandText.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
+            && read.CommandText.Contains("[PreClaimPlateBlobKey]", StringComparison.Ordinal)));
+        Assert.Equal(0, candidateQuery.Rows);
     }
 
     [Fact]

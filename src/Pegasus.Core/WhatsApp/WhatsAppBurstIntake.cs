@@ -84,7 +84,7 @@ public static class WhatsAppBurstIntake
         }
 
         var lastBySender = new Dictionary<(Guid ChatId, string SenderKey), int>();
-        var firstByAlbum = new Dictionary<(Guid ChatId, string AlbumKey), int>();
+        var firstByAlbum = new Dictionary<(Guid ChatId, string SenderKey, string AlbumKey), int>();
         for (var index = 0; index < ordered.Length; index++)
         {
             var picture = ordered[index];
@@ -101,7 +101,7 @@ public static class WhatsAppBurstIntake
 
             if (picture.AlbumKey is not null)
             {
-                var album = (picture.ChatId, picture.AlbumKey);
+                var album = (picture.ChatId, picture.SenderKey, picture.AlbumKey);
                 if (firstByAlbum.TryGetValue(album, out var albumFirst))
                 {
                     Join(albumFirst, index);
