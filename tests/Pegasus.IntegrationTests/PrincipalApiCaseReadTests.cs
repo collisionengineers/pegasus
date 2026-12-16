@@ -349,17 +349,17 @@ public sealed class PrincipalApiCaseReadTests
         await SeedDeclaredSendAsync(api.Services, resendCaseId, gen1Id, markedAtUtc: BaseTime.AddHours(3));
 
         // Before the later send, the declared mark's figures are returned
-        // with explicit two-decimal money formatting in the raw JSON text.
+        // with exact two-decimal money tokens in the JSON response.
         using (var declaredResponse = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/QDOS26203-p", qdosSecret))
         {
             Assert.Equal(HttpStatusCode.OK, declaredResponse.StatusCode);
-            var rawBody = await declaredResponse.Content.ReadAsStringAsync();
-            Assert.Contains("\"gross\":480.00", rawBody, StringComparison.Ordinal);
-            Assert.Contains("\"additionalCosts\":0.00", rawBody, StringComparison.Ordinal);
-            using var document = JsonDocument.Parse(rawBody);
-            var report = Assert.Single(document.RootElement.GetProperty("reports").EnumerateArray());
+            var item = await ReadJsonAsync(declaredResponse);
+            var report = Assert.Single(item.GetProperty("reports").EnumerateArray());
+            var costs = report.GetProperty("repairCosts");
             Assert.Equal("repairable", report.GetProperty("outcome").GetString());
-            Assert.Equal(480.00m, report.GetProperty("repairCosts").GetProperty("gross").GetDecimal());
+            Assert.Equal("480.00", costs.GetProperty("gross").GetRawText());
+            Assert.Equal("0.00", costs.GetProperty("additionalCosts").GetRawText());
+            Assert.Equal(480.00m, costs.GetProperty("gross").GetDecimal());
             Assert.Equal(JsonValueKind.Null, report.GetProperty("totalLoss").ValueKind);
         }
 
@@ -630,10 +630,11 @@ public sealed class PrincipalApiCaseReadTests
         await AssertValidationProblemAsync(client, $"{CasesPath}?limit=3&cursor={encodedCursor}", qdosSecret, "cursor");
         await AssertValidationProblemAsync(client, $"{CasesPath}?cursor=not-a-valid-cursor", qdosSecret, "cursor");
         await AssertValidationProblemAsync(client, $"{CasesPath}?cursor=", qdosSecret, "cursor");
-        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=abc", qdosSecret, "limit");
-        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=", qdosSecret, "limit");
-        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=0", qdosSecret, "limit");
-        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=101", qdosSecret, "limit");
+        const string expectedLimitTitle = "The page limit must be between 1 and 100.";
+        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=abc", qdosSecret, "limit", expectedLimitTitle);
+        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=", qdosSecret, "limit", expectedLimitTitle);
+        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=0", qdosSecret, "limit", expectedLimitTitle);
+        await AssertValidationProblemAsync(client, $"{CasesPath}?limit=101", qdosSecret, "limit", expectedLimitTitle);
         await AssertValidationProblemAsync(client, $"{CasesPath}?since=", qdosSecret, "since");
         await AssertValidationProblemAsync(client, $"{CasesPath}?since=2026-12-01T09:30:00", qdosSecret, "since");
         await AssertValidationProblemAsync(client, $"{CasesPath}?since=not-a-date", qdosSecret, "since");
@@ -675,7 +676,8 @@ public sealed class PrincipalApiCaseReadTests
         HttpClient client,
         string path,
         string secret,
-        string expectedField)
+        string expectedField,
+        string? expectedTitle = null)
     {
         using var response = await SendAsync(client, HttpMethod.Get, path, secret);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -683,6 +685,10 @@ public sealed class PrincipalApiCaseReadTests
         var problem = await ReadJsonAsync(response);
         Assert.Equal(400, problem.GetProperty("status").GetInt32());
         Assert.Equal(expectedField, problem.GetProperty("field").GetString());
+        if (expectedTitle is not null)
+        {
+            Assert.Equal(expectedTitle, problem.GetProperty("title").GetString());
+        }
     }
 
     private static async Task<(string Body, string? ContentType, string[] Headers)> ReadNotFoundSnapshotAsync(

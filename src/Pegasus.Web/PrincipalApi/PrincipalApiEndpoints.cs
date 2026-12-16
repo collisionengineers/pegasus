@@ -303,11 +303,10 @@ public static class PrincipalApiEndpoints
             sinceUtc = parsedSince;
         }
 
+        var invalidLimitTitle = $"The page limit must be between 1 and {CursorPaging.MaximumLimit}.";
         if (!TryReadOptionalQueryParameter(query, "limit", out var limitText))
         {
-            return ValidationProblem(
-                "limit",
-                $"The page limit must be between 1 and {CursorPaging.MaximumLimit}.");
+            return ValidationProblem("limit", invalidLimitTitle);
         }
 
         int? limit = null;
@@ -315,9 +314,7 @@ public static class PrincipalApiEndpoints
         {
             if (!int.TryParse(limitText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedLimit))
             {
-                return ValidationProblem(
-                    "limit",
-                    $"The page limit must be between 1 and {CursorPaging.MaximumLimit}.");
+                return ValidationProblem("limit", invalidLimitTitle);
             }
 
             limit = parsedLimit;
@@ -346,7 +343,7 @@ public static class PrincipalApiEndpoints
         }
         catch (ArgumentOutOfRangeException exception) when (string.Equals(exception.ParamName, "limit", StringComparison.Ordinal))
         {
-            return ValidationProblem("limit", exception.Message);
+            return ValidationProblem("limit", invalidLimitTitle);
         }
         catch (CursorRejectedException exception)
         {

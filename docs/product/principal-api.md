@@ -266,7 +266,7 @@ a replacement, merge, receipt or predecessor link.
 
 **Reference lookup.** `{reference}` is one path segment of at most 43
 characters, matched ignoring letter case against the Case/PO
-(`Cases.Reference`) or its Audit report reference (`Cases.AuditReference`).
+(`Cases.Reference`) or its Audit reference (`Cases.AuditReference`).
 The response always carries the Case/PO in `caseReference`. A reference over
 43 characters, an unknown reference, another Principal's Case and an
 ineligible Case all return the same 404 problem document.

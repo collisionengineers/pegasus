@@ -32,16 +32,16 @@ once its answer is written into the doc that owns it.
 
 - **Owner**: the operator, with PCH.
 - **Affects**: returning reports and rejections to a Principal by API,
-  extending the [Principal API](product/principal-api.md). The Case read
-  endpoints return a Principal's eligible Cases from any intake route,
-  including e-mail-instructed Cases correlated by claim number, with each
+  extending the [Principal API](product/principal-api.md), whose Case reads
+  already return e-mail-instructed Cases, with their claim number, and each
   work's latest sent report figures.
 - **Decision needed**, each "to clarify with PCH" in the operator's words:
   - how Pegasus holds PCH's own reference to quote back: an optional
     `returnReference` member in the submission, or the `Idempotency-Key`
-    kept;
-  - push or pull for returning the report itself, and PCH's schema for a
-    rejection.
+    kept.
+
+  Push or pull for returning the report itself, and PCH's schema for a
+  rejection, are also still to come from PCH.
 
 ## Contacts: four details of the directory as the audit left it
 

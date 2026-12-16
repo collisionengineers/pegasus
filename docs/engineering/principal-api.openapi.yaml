@@ -209,7 +209,7 @@ info:
     source e-mail unlinked are excluded from both routes.
 
     * **Reference matching:** `{reference}` accepts a single path segment of at
-      most 43 characters and matches the Case/PO or its Audit report reference
+      most 43 characters and matches the Case/PO or its Audit reference
       ignoring letter case. `caseReference` in the response always carries the
       stored Case/PO.
     * **Reports and figures:** `reports` contains zero, one or two entries
@@ -501,7 +501,7 @@ paths:
                 $ref: '#/components/schemas/CaseListPage'
               examples:
                 casesPage:
-                  summary: Page containing one repairable Case and one total-loss paired Case
+                  summary: Page containing one repairable Case and one total-loss Inspection + Audit Case
                   value:
                     items:
                       - caseReference: EXM26024-p
@@ -586,7 +586,7 @@ paths:
       summary: Read one eligible Case and its sent report figures
       description: |
         Returns one eligible Case belonging to your organisation, matched
-        ignoring letter case against the Case/PO or its Audit report reference.
+        ignoring letter case against the Case/PO or its Audit reference.
         The response always carries the stored Case/PO in `caseReference`. A
         paused credential may still read.
 
@@ -628,7 +628,7 @@ paths:
                           gross: 1200.00
                         totalLoss: null
                 totalLoss:
-                  summary: Total-loss Inspection and Audit Case
+                  summary: Total-loss Inspection + Audit Case
                   value:
                     caseReference: EXM26061-p
                     caseType: auditreport
@@ -721,8 +721,8 @@ components:
       in: path
       required: true
       description: |
-        Case/PO or Audit report reference (one path segment, at most 43
-        characters, matched ignoring letter case).
+        Case/PO or Audit reference (one path segment, at most 43 characters,
+        matched ignoring letter case).
       schema:
         type: string
         minLength: 1
