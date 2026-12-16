@@ -28,7 +28,8 @@ internal static class EfCaseAuditLimit
                 && (field.FieldName == CaseDataFieldNames.ThirdPartyInsurer
                     || field.FieldName == CaseDataFieldNames.ClaimSourceId)
                 && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
-                && field.Value != CaseDataFieldValues.ClearedValue)
+                && (field.FieldName == CaseDataFieldNames.ClaimSourceId
+                    || field.Value != CaseDataFieldValues.ClearedValue))
             .Select(field => new { field.FieldName, field.ValueKind, field.Value })
             .ToListAsync(cancellationToken);
 
@@ -42,7 +43,8 @@ internal static class EfCaseAuditLimit
             return thirdPartyLimit;
         }
 
-        // Staff's confirmed row before the Claim Source fill's fact.
+        // Keep the cleared confirmed row: its empty value prevents the fill's
+        // Claim Source fact from becoming active again.
         var recorded = fields
             .Where(field => field.FieldName == CaseDataFieldNames.ClaimSourceId)
             .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)

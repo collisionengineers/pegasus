@@ -596,6 +596,16 @@ public sealed class CreateAuditPersistenceTests
         await withClaimSource.AssertNoAuditAsync();
     }
 
+    [Fact]
+    public async Task AConfirmedClearedClaimSourceDoesNotFallBackToItsIntakeFact()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.AddClaimSourceFactAsync("Alder Direct", ClaimSourceAuditReportsPolicy.NeverCode);
+        await harness.AddClearedClaimSourceAsync();
+
+        Assert.Null(await ReadLimitAsync(harness));
+    }
+
     /// <summary>
     /// The page's rule is read live from the Claim Source the Case names:
     /// none while it allows Audit reports, and the Inspection's outcome only
@@ -1863,6 +1873,49 @@ public sealed class CreateAuditPersistenceTests
             snapshot.Fields.Add(Field(
                 snapshot, CaseId, CaseDataFieldNames.ClaimSourceId, "confirmed", organizationId.ToString("D"),
                 EngineerId.ToString("D"), DateTimeOffset.UtcNow));
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds an intake Claim Source fact backed by a withholding Claim Source.</summary>
+        public async Task AddClaimSourceFactAsync(string name, string setting)
+        {
+            var organizationId = Guid.NewGuid();
+            await ExecuteSqlAsync(
+                $"INSERT INTO Organizations (Role, Id, Name, Version, AuditReports) VALUES (N'claim_source', '{organizationId:D}', N'{name}', 0, N'{setting}')");
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(new CaseDataFieldEntity
+            {
+                WorkId = CaseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.ClaimSourceId,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = organizationId.ToString("D"),
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "test-claim-source",
+                SourceLabel = "instruction.pdf",
+                PolicyKey = "qdos-instruction",
+                PolicyVersion = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds a staff-cleared Confirmed Claim Source row.</summary>
+        public async Task AddClearedClaimSourceAsync()
+        {
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(Field(
+                snapshot,
+                CaseId,
+                CaseDataFieldNames.ClaimSourceId,
+                CaseDataCodes.Confirmed,
+                CaseDataFieldValues.ClearedValue,
+                EngineerId.ToString("D"),
+                DateTimeOffset.UtcNow));
             await context.SaveChangesAsync();
         }
 
