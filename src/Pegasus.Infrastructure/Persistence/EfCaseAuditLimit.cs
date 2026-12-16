@@ -6,30 +6,48 @@ using Pegasus.Core.Lifecycle;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// The Claim Source rule of an Inspection + Audit Case, read live: Create audit
-/// asks it inside its transaction and the Case page and Cases list ask it with
-/// the frame, so all three see the setting as the Administrator last saved it.
+/// The audit limit of an Inspection + Audit Case, read live: Create audit asks
+/// it inside its transaction and the Case page and Cases list ask it with the
+/// frame, so all three use the latest facts and Claim Source setting.
 /// </summary>
 internal static class EfCaseAuditLimit
 {
     private const string TotalLossOutcome = "total_loss";
 
     /// <summary>
-    /// The rule of the Claim Source the Case's <paramref name="workId"/> names,
-    /// or null when the Case names none or its Claim Source allows Audit
-    /// reports. The Inspection's outcome is read only when the setting turns on it.
+    /// The rule for the Case's third-party insurer, or the Claim Source the
+    /// Case's <paramref name="workId"/> names, or null when neither withholds
+    /// Audit reports. The Inspection's outcome is read only when the Claim
+    /// Source setting turns on it.
     /// </summary>
     public static async Task<CaseAuditLimit?> ReadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var recorded = await context.CaseDataFields.AsNoTracking()
+        var fields = await context.CaseDataFields.AsNoTracking()
             .Where(field => field.WorkId == workId
-                && field.FieldName == CaseDataFieldNames.ClaimSourceId
-                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-            // Staff's confirmed row (an emptied box reads as none) before a fill's fact.
+                && (field.FieldName == CaseDataFieldNames.ThirdPartyInsurer
+                    || field.FieldName == CaseDataFieldNames.ClaimSourceId)
+                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
+                && field.Value != CaseDataFieldValues.ClearedValue)
+            .Select(field => new { field.FieldName, field.ValueKind, field.Value })
+            .ToListAsync(cancellationToken);
+
+        var thirdPartyInsurer = fields
+            .Where(field => field.FieldName == CaseDataFieldNames.ThirdPartyInsurer)
             .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
             .Select(field => field.Value)
-            .FirstOrDefaultAsync(cancellationToken);
+            .FirstOrDefault();
+        if (CaseAuditLimit.ForThirdPartyInsurer(thirdPartyInsurer) is { } thirdPartyLimit)
+        {
+            return thirdPartyLimit;
+        }
+
+        // Staff's confirmed row before the Claim Source fill's fact.
+        var recorded = fields
+            .Where(field => field.FieldName == CaseDataFieldNames.ClaimSourceId)
+            .OrderBy(field => field.ValueKind == CaseDataCodes.Confirmed ? 0 : 1)
+            .Select(field => field.Value)
+            .FirstOrDefault();
         if (!Guid.TryParse(recorded, out var claimSourceId))
         {
             return null;

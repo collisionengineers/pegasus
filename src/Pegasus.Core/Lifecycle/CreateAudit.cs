@@ -107,13 +107,18 @@ public static class ClaimSourceAuditReportsPolicy
 }
 
 /// <summary>
-/// The Claim Source rule that applies to one Inspection + Audit Case: the
-/// Claim Source it names, that Claim Source's setting and whether the
-/// Inspection's outcome is a total loss. Only a Claim Source whose setting is
-/// not <see cref="ClaimSourceAuditReports.Allow"/> yields one.
+/// The audit limit that applies to one Inspection + Audit Case: either the
+/// third-party insurer's rule or the Claim Source it names, that Claim Source's
+/// setting and whether the Inspection's outcome is a total loss.
 /// </summary>
 public sealed record CaseAuditLimit(string ClaimSourceName, ClaimSourceAuditReports Setting, bool TotalLoss)
 {
+    /// <summary>The Hastings rule for an exact recognised third-party insurer value, or null for another value.</summary>
+    public static CaseAuditLimit? ForThirdPartyInsurer(string? insurer) =>
+        string.Equals(insurer, ThirdPartyInsurers.Hastings, StringComparison.Ordinal)
+            ? new(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false)
+            : null;
+
     /// <summary>Whether the rule withholds the Audit from this Case.</summary>
     public bool Withholds => Setting switch
     {
@@ -150,8 +155,8 @@ public static class AuditPolicy
     /// Inspection + Audit Case or a standalone Audit Case on the Original
     /// engineer report workflow, not Created in error or archived, with no
     /// Audit work yet, in work (never Held, never under a closed disposition)
-    /// and with an assigned Engineer, and not withheld by the rule of the
-    /// Claim Source it names (<paramref name="limit"/>, which applies to
+    /// and with an assigned Engineer, and not withheld by the audit limit
+    /// (<paramref name="limit"/>, which applies to
     /// Inspection + Audit Cases only and is asked after every other refusal).
     /// Whether the primary report has been sent does not matter.
     /// </summary>
@@ -222,9 +227,9 @@ public static class AuditPolicy
             return AuditRefusal.NoAssignedEngineer;
         }
 
-        // The Claim Source's rule applies only to Inspection + Audit Cases and
-        // is asked last: every refusal above is about the Case's own state and
-        // holds whatever the Claim Source says.
+        // The third-party-insurer or Claim Source rule applies only to
+        // Inspection + Audit Cases and is asked last: every refusal above is
+        // about the Case's own state and holds whatever the audit limit says.
         if (caseType == CaseType.InspectionAndAudit && limit?.Withholds == true)
         {
             return AuditRefusal.ClaimSourceLimit;

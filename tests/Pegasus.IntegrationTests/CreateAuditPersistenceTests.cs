@@ -560,6 +560,42 @@ public sealed class CreateAuditPersistenceTests
         await harness.AssertNoAuditAsync();
     }
 
+    [Fact]
+    public async Task AThirdPartyInsurerOfHastingsWithholdsCreateAuditWithoutAClaimSourceAndAheadOfAnAllowingClaimSource()
+    {
+        await using var withoutClaimSource = await Harness.CreateAsync();
+        await withoutClaimSource.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        var noSourceLimit = await ReadLimitAsync(withoutClaimSource);
+        Assert.Equal(
+            new CaseAuditLimit(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false),
+            noSourceLimit);
+
+        var noSourceRequest = await withoutClaimSource.RequestAsync("hastings-without-claim-source");
+        var noSourceRefusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => withoutClaimSource.CreateAudit.ExecuteAsync(noSourceRequest, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, noSourceRefusal.Refusal);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on any Case).",
+            noSourceRefusal.Message);
+        await withoutClaimSource.AssertNoAuditAsync();
+
+        await using var withClaimSource = await Harness.CreateAsync();
+        await withClaimSource.NameClaimSourceAsync("Bracken Brokers", ClaimSourceAuditReportsPolicy.NotOnTotalLossCode);
+        await withClaimSource.AddAssessmentFieldsAsync((AssessmentVocabulary.Outcome, "repairable"));
+        await withClaimSource.AddThirdPartyInsurerAsync(ThirdPartyInsurers.Hastings);
+        var claimSourceLimit = await ReadLimitAsync(withClaimSource);
+        Assert.Equal(noSourceLimit, claimSourceLimit);
+
+        var claimSourceRequest = await withClaimSource.RequestAsync("hastings-ahead-of-allowing-claim-source");
+        var claimSourceRefusal = await Assert.ThrowsAsync<AuditCreationException>(
+            () => withClaimSource.CreateAudit.ExecuteAsync(claimSourceRequest, default));
+        Assert.Equal(AuditRefusal.ClaimSourceLimit, claimSourceRefusal.Refusal);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on any Case).",
+            claimSourceRefusal.Message);
+        await withClaimSource.AssertNoAuditAsync();
+    }
+
     /// <summary>
     /// The page's rule is read live from the Claim Source the Case names:
     /// none while it allows Audit reports, and the Inspection's outcome only
@@ -1827,6 +1863,29 @@ public sealed class CreateAuditPersistenceTests
             snapshot.Fields.Add(Field(
                 snapshot, CaseId, CaseDataFieldNames.ClaimSourceId, "confirmed", organizationId.ToString("D"),
                 EngineerId.ToString("D"), DateTimeOffset.UtcNow));
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Adds the instruction's read-only third-party insurer fact to the seeded Inspection.</summary>
+        public async Task AddThirdPartyInsurerAsync(string insurer)
+        {
+            await using var context = await ContextAsync();
+            var snapshot = await context.CaseDataSnapshots.Include(item => item.Fields)
+                .SingleAsync(item => item.WorkId == CaseId);
+            snapshot.Fields.Add(new CaseDataFieldEntity
+            {
+                WorkId = CaseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.ThirdPartyInsurer,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = insurer,
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "test-third-party-insurer",
+                SourceLabel = "instruction.pdf",
+                PolicyKey = "qdos-instruction",
+                PolicyVersion = 1
+            });
             await context.SaveChangesAsync();
         }
 
