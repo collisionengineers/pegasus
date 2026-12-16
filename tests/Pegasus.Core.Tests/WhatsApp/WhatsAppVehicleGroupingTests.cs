@@ -36,7 +36,7 @@ public sealed class WhatsAppVehicleGroupingTests
     }
 
     [Fact]
-    public void TheFourteenDecemberRunsTypedAfterTheirPicturesSplitIntoThreeSets()
+    public void TheFourteenDecemberRunsTypedAtTheirLastPictureSplitIntoThreeSets()
     {
         var pictures = new List<WhatsAppGroupingPicture>();
         (string Registration, int Start, int Count)[] vehicles =
@@ -56,8 +56,23 @@ public sealed class WhatsAppVehicleGroupingTests
 
         var sets = WhatsAppVehicleGrouping.Split(pictures, typed);
 
-        Assert.Equal([11, 7, 11], sets.Select(set => set.Pictures.Count).ToArray());
-        Assert.Equal(["AB12CDE", "EF34GHI", "JK56LMN"], sets.Select(set => set.TypedRegistration!).ToArray());
+        Assert.Collection(
+            sets,
+            set =>
+            {
+                Assert.Equal(11, set.Pictures.Count);
+                Assert.Equal("AB12CDE", set.TypedRegistration);
+            },
+            set =>
+            {
+                Assert.Equal(7, set.Pictures.Count);
+                Assert.Equal("EF34GHI", set.TypedRegistration);
+            },
+            set =>
+            {
+                Assert.Equal(11, set.Pictures.Count);
+                Assert.Equal("JK56LMN", set.TypedRegistration);
+            });
     }
 
     [Fact]

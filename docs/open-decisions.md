@@ -141,12 +141,10 @@ once its answer is written into the doc that owns it.
     chat's name; a phone that matches two contacts suggests both and a name
     two contacts share suggests neither.
   - A message is linked to a Case by itself only when its signals (a quoted
-    message, a message of the same album or from the same sender within 75
-    seconds, a Case or claim reference, one registration) leave exactly one
+    message, a Case or claim reference, one registration) leave exactly one
     Case; a registration two Cases share waits for staff unless the message's
     own photograph is on one of them, and the chat's
-    contact does not narrow it. Whether a neighbour should count only within
-    an album.
+    contact does not narrow it.
   - Every message with no Case link in any state, and that no Image Intake
     item was made from, is deleted after the retention days, whether or not
     its chat is linked to a contact; a message deleted on an office PC for
@@ -154,12 +152,12 @@ once its answer is written into the doc that owns it.
   - The words Administration shows for the reader's health and settings.
   - Whether the audit's well-evidenced chat attributions start as confirmed
     links in production or all start as suggestions.
-  - Image bursts: a gap of 75 seconds, 90 seconds of quiet before a burst
-    settles, received JPEG and PNG only; a file not yet
+  - Image bursts: a gap of 75 seconds for runs with no typed registration,
+    received JPEG and PNG only; a file not yet
     sent is waited for up to an hour from the message's time when a
     reader's PC holds it, and never less than five minutes from when Pegasus
     kept the message, and a file that comes after its burst settled goes
-    as a submission of its own; the two Intake log reasons.
+    as a submission of its own.
   - Work from a message: a file is filed to the Case once, as an image only
     when JPEG or PNG and otherwise as an Other document, shown as uploaded
     by the member of staff; one chase and one query are kept on a message's
