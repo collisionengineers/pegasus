@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
 using Pegasus.Core.Reports;
@@ -125,19 +124,21 @@ public sealed class PrincipalCaseReadTests
     public void ReportSendPolicyLatestBreaksSentTimeTiesByDotNetGuidOrder()
     {
         var workId = Guid.NewGuid();
-        var lowerId = Guid.Parse("00000000-0000-0000-0000-000000000001");
-        var higherId = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        // .NET compares the first group first (dotNetHigher > sqlServerHigher);
+        // SQL Server compares the last six bytes first and orders them oppositely.
+        var dotNetHigher = Guid.Parse("00000001-0000-0000-0000-000000000000");
+        var sqlServerHigher = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var earlier = (WorkId: workId, SentAtUtc: SentAt.AddMinutes(-5), SendId: Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"));
-        var tieLow = (WorkId: workId, SentAtUtc: SentAt, SendId: lowerId);
-        var tieHigh = (WorkId: workId, SentAtUtc: SentAt, SendId: higherId);
+        var tieDotNetHigher = (WorkId: workId, SentAtUtc: SentAt, SendId: dotNetHigher);
+        var tieSqlServerHigher = (WorkId: workId, SentAtUtc: SentAt, SendId: sqlServerHigher);
 
         var latest = Assert.Single(ReportSendPolicy.Latest(
-            [tieHigh, earlier, tieLow],
+            [tieSqlServerHigher, earlier, tieDotNetHigher],
             row => row.WorkId,
             row => row.SentAtUtc,
             row => row.SendId));
 
-        Assert.Equal(higherId, latest.SendId);
+        Assert.Equal(dotNetHigher, latest.SendId);
     }
 
     [Theory]
@@ -280,35 +281,13 @@ public sealed class PrincipalCaseReadTests
             PrincipalCaseReadPolicy.ClosedWireName(CaseClosureOutcome.SourceEmailUnlinked));
     }
 
-    [Theory]
-    [InlineData(CaseType.Inspection, CaseLifecycleState.Review, true)]
-    [InlineData(CaseType.Audit, CaseLifecycleState.PrincipalCancelled, true)]
-    [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.CollisionEngineersRejected, true)]
-    [InlineData(CaseType.Triage, CaseLifecycleState.Review, false)]
-    [InlineData(CaseType.Inspection, CaseLifecycleState.CreatedInError, false)]
-    [InlineData(CaseType.Audit, CaseLifecycleState.SourceEmailUnlinked, false)]
-    public void EligibilityEnforcesTypeAndWorkflowState(
-        CaseType caseType,
-        CaseLifecycleState workflowState,
-        bool expected)
-    {
-        Assert.Equal(expected, PrincipalCaseReadPolicy.IsEligible(PrincipalId, PrincipalId, caseType, workflowState));
-        Assert.False(PrincipalCaseReadPolicy.IsEligible(PrincipalId, OtherPrincipalId, caseType, workflowState));
-    }
-
     [Fact]
-    public void LastActivityAtUtcTakesGreatestNonNullInstant()
+    public void ExcludedWorkflowStatesContainCreatedInErrorAndSourceEmailUnlinked()
     {
-        var t1 = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
-        var t2 = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
-        var t3 = new DateTimeOffset(2026, 12, 3, 9, 0, 0, TimeSpan.Zero);
-        var t4 = new DateTimeOffset(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
-
-        Assert.Equal(t1, PrincipalCaseReadPolicy.LastActivityAtUtc(t1, null, null, null));
-        Assert.Equal(t2, PrincipalCaseReadPolicy.LastActivityAtUtc(t1, t2, null, null));
-        Assert.Equal(t3, PrincipalCaseReadPolicy.LastActivityAtUtc(t1, t2, t3, null));
-        Assert.Equal(t4, PrincipalCaseReadPolicy.LastActivityAtUtc(t1, t2, t3, t4));
-        Assert.Equal(t4, PrincipalCaseReadPolicy.LastActivityAtUtc(t4, t2, t3, t1));
+        Assert.Collection(
+            PrincipalCaseReadPolicy.ExcludedWorkflowStates,
+            first => Assert.Equal(CaseLifecycleState.CreatedInError, first),
+            second => Assert.Equal(CaseLifecycleState.SourceEmailUnlinked, second));
     }
 
     [Theory]
@@ -317,9 +296,12 @@ public sealed class PrincipalCaseReadTests
     [InlineData("utc-lowercase", "2026-12-01t09:30:00z", "2026-12-01T09:30:00Z")]
     [InlineData("utc-millis", "2026-12-01T09:30:00.123Z", "2026-12-01T09:30:00.123Z")]
     [InlineData("utc-ticks", "2026-12-01T09:30:00.1234567Z", "2026-12-01T09:30:00.1234567Z")]
+    [InlineData("utc-nanos-zero", "2026-12-01T09:30:00.123456700Z", "2026-12-01T09:30:00.1234567Z")]
+    [InlineData("utc-nanos-trunc", "2026-12-01T09:30:00.123456789Z", "2026-12-01T09:30:00.1234567Z")]
     [InlineData("pos-offset", "2026-12-01T10:30:00+01:00", "2026-12-01T09:30:00Z")]
     [InlineData("neg-offset", "2026-12-01T04:00:00-05:30", "2026-12-01T09:30:00Z")]
     [InlineData("pos-offset-frac", "2026-12-01T10:30:00.5+01:00", "2026-12-01T09:30:00.5Z")]
+    [InlineData("pos-offset-nanos", "2026-12-01T10:30:00.123456789+01:00", "2026-12-01T09:30:00.1234567Z")]
     public void TryParseSinceAcceptsRfc3339InstantsAndCalendarDates(
         string caseName,
         string input,
@@ -340,6 +322,7 @@ public sealed class PrincipalCaseReadTests
     [InlineData("no-offset-frac", "2026-12-01T09:30:00.123")]
     [InlineData("space-sep", "2026-12-01 09:30:00Z")]
     [InlineData("trailing-dot", "2026-12-01T09:30:00.Z")]
+    [InlineData("non-digit-frac", "2026-12-01T09:30:00.12345678xZ")]
     [InlineData("offset-no-colon", "2026-12-01T09:30:00+0100")]
     [InlineData("bad-calendar", "2026-02-30")]
     [InlineData("single-digit-month", "2026-2-01")]

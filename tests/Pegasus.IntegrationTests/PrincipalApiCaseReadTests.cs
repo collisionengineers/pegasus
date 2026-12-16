@@ -9,7 +9,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
-using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
@@ -349,19 +348,36 @@ public sealed class PrincipalApiCaseReadTests
         var gen2Id = await SeedGenerationAsync(api.Services, resendCaseId, resendCaseId, BaseTime.AddHours(2), RepairableSnapshotJson(resendCaseId, "QDOS26203-p", 300m, 200m, 100m, 350m, 50m, 1000m, 200m, 1200m), state: "Stale");
         await SeedDeclaredSendAsync(api.Services, resendCaseId, gen1Id, markedAtUtc: BaseTime.AddHours(3));
 
-        // Before the later send, the declared mark's figures are returned.
+        // Before the later send, the declared mark's figures are returned
+        // with explicit two-decimal money formatting in the raw JSON text.
         using (var declaredResponse = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/QDOS26203-p", qdosSecret))
         {
             Assert.Equal(HttpStatusCode.OK, declaredResponse.StatusCode);
-            var item = await ReadJsonAsync(declaredResponse);
-            var report = Assert.Single(item.GetProperty("reports").EnumerateArray());
+            var rawBody = await declaredResponse.Content.ReadAsStringAsync();
+            Assert.Contains("\"gross\":480.00", rawBody, StringComparison.Ordinal);
+            Assert.Contains("\"additionalCosts\":0.00", rawBody, StringComparison.Ordinal);
+            using var document = JsonDocument.Parse(rawBody);
+            var report = Assert.Single(document.RootElement.GetProperty("reports").EnumerateArray());
             Assert.Equal("repairable", report.GetProperty("outcome").GetString());
             Assert.Equal(480.00m, report.GetProperty("repairCosts").GetProperty("gross").GetDecimal());
             Assert.Equal(JsonValueKind.Null, report.GetProperty("totalLoss").ValueKind);
         }
 
-        // Later send of the Stale generation replaces figures.
-        await SeedObservedSendAsync(api.Services, gen2Id, providerSentAtUtc: BaseTime.AddHours(4), observedSentAtUtc: BaseTime.AddHours(4));
+        // Later send of the Stale generation replaces figures. Also tie another send at the
+        // exact same instant with a SQL-higher / .NET-lower GUID so .NET ordering is proven over HTTP.
+        var tieTime = BaseTime.AddHours(4);
+        await SeedObservedSendAsync(
+            api.Services,
+            gen1Id,
+            providerSentAtUtc: tieTime,
+            observedSentAtUtc: tieTime,
+            operationId: Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        await SeedObservedSendAsync(
+            api.Services,
+            gen2Id,
+            providerSentAtUtc: tieTime,
+            observedSentAtUtc: tieTime,
+            operationId: Guid.Parse("00000001-0000-0000-0000-000000000000"));
         using (var resentResponse = await SendAsync(client, HttpMethod.Get, $"{CasesPath}/QDOS26203-p", qdosSecret))
         {
             Assert.Equal(HttpStatusCode.OK, resentResponse.StatusCode);
@@ -551,6 +567,15 @@ public sealed class PrincipalApiCaseReadTests
             Assert.Equal(HttpStatusCode.OK, sinceDate.StatusCode);
             var items = (await ReadJsonAsync(sinceDate)).GetProperty("items");
             Assert.Single(items.EnumerateArray());
+        }
+
+        // More than seven fractional digits in since is truncated to seven digits and accepted.
+        using (var sinceNanos = await SendAsync(client, HttpMethod.Get, $"{CasesPath}?since=2026-12-10T09:29:00.123456789Z", qdosSecret))
+        {
+            Assert.Equal(HttpStatusCode.OK, sinceNanos.StatusCode);
+            var items = (await ReadJsonAsync(sinceNanos)).GetProperty("items");
+            var reopened = Assert.Single(items.EnumerateArray());
+            Assert.Equal("QDOS26301-p", reopened.GetProperty("caseReference").GetString());
         }
 
         // Page across 3 pages (limit=2): 2 + 2 + 1 = 5 distinct Cases, no split reports.
@@ -970,12 +995,13 @@ public sealed class PrincipalApiCaseReadTests
         IServiceProvider services,
         Guid generationId,
         DateTimeOffset providerSentAtUtc,
-        DateTimeOffset observedSentAtUtc)
+        DateTimeOffset observedSentAtUtc,
+        Guid? operationId = null)
     {
         await using var scope = services.CreateAsyncScope();
         var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using var context = await contextFactory.CreateDbContextAsync();
-        var id = Guid.NewGuid();
+        var id = operationId ?? Guid.NewGuid();
         context.Set<StaffMailSendOperationEntity>().Add(new StaffMailSendOperationEntity
         {
             Id = id,

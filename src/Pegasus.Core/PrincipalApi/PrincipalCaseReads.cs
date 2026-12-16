@@ -136,15 +136,6 @@ public static class PrincipalCaseReadPolicy
         "yyyy-MM-dd'T'HH:mm:ss.fffffffzzz"
     ];
 
-    public static bool IsEligible(
-        Guid credentialPrincipalId,
-        Guid casePrincipalId,
-        CaseType caseType,
-        CaseLifecycleState workflowState) =>
-        casePrincipalId == credentialPrincipalId
-        && caseType != CaseType.Triage
-        && workflowState is not (CaseLifecycleState.CreatedInError or CaseLifecycleState.SourceEmailUnlinked);
-
     public static bool IsValidReference(string? reference) =>
         !string.IsNullOrWhiteSpace(reference) && reference.Length <= MaximumReferenceLength;
 
@@ -198,36 +189,6 @@ public static class PrincipalCaseReadPolicy
         AssessmentReportOutcome.ContractRepair => "contract-repair",
         _ => throw new InvalidDataException($"Unknown assessment report outcome '{(int)outcome}'.")
     };
-
-    /// <summary>
-    /// The Case's activity instant: the greatest of creation, workflow stage
-    /// entry, counted-send recording instants and undone declared-mark instants,
-    /// ignoring absent parts.
-    /// </summary>
-    public static DateTimeOffset LastActivityAtUtc(
-        DateTimeOffset createdAtUtc,
-        DateTimeOffset? stateEnteredAtUtc,
-        DateTimeOffset? latestSendRecordedAtUtc,
-        DateTimeOffset? latestUndoneDeclaredSendAtUtc)
-    {
-        var latest = createdAtUtc;
-        if (stateEnteredAtUtc is { } stateEntered && stateEntered > latest)
-        {
-            latest = stateEntered;
-        }
-
-        if (latestSendRecordedAtUtc is { } sendRecorded && sendRecorded > latest)
-        {
-            latest = sendRecorded;
-        }
-
-        if (latestUndoneDeclaredSendAtUtc is { } undone && undone > latest)
-        {
-            latest = undone;
-        }
-
-        return latest;
-    }
 
     /// <summary>
     /// Maps one work's frozen snapshot values into the wire report object.
@@ -303,7 +264,8 @@ public static class PrincipalCaseReadPolicy
     /// <summary>
     /// Parses <c>since</c>: an RFC 3339 instant with an explicit offset
     /// (<c>2026-12-01T09:30:00Z</c>, <c>2026-12-01T10:30:00+01:00</c>) or a
-    /// calendar date (<c>2026-12-01</c>, read as 00:00:00 UTC).
+    /// calendar date (<c>2026-12-01</c>, read as 00:00:00 UTC). Fractional
+    /// seconds beyond seven digits are truncated to seven digits before parsing.
     /// </summary>
     public static bool TryParseSince(string? value, out DateTimeOffset utcInstant)
     {
@@ -334,9 +296,54 @@ public static class PrincipalCaseReadPolicy
             return false;
         }
 
+        int timezoneStart;
+        bool isUtcSuffix;
+        if (value[^1] is 'Z' or 'z')
+        {
+            timezoneStart = value.Length - 1;
+            isUtcSuffix = true;
+        }
+        else if (value.Length >= 25
+            && value[^3] == ':'
+            && value[^6] is '+' or '-')
+        {
+            timezoneStart = value.Length - 6;
+            isUtcSuffix = false;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (timezoneStart < 19)
+        {
+            return false;
+        }
+
+        var candidate = value;
+        if (timezoneStart > 19)
+        {
+            if (value[19] != '.' || timezoneStart == 20)
+            {
+                return false;
+            }
+
+            for (var index = 20; index < timezoneStart; index++)
+            {
+                if (!char.IsAsciiDigit(value[index]))
+                {
+                    return false;
+                }
+            }
+
+            if (timezoneStart - 20 > 7)
+            {
+                candidate = string.Concat(value.AsSpan(0, 27), value.AsSpan(timezoneStart));
+            }
+        }
+
         // Normalise ASCII 't'/'z' to uppercase so exact formats accept RFC 3339's
         // case-insensitive designators without accepting arbitrary characters.
-        var candidate = value;
         if (candidate[10] == 't' || candidate[^1] == 'z')
         {
             var chars = candidate.ToCharArray();
@@ -353,7 +360,7 @@ public static class PrincipalCaseReadPolicy
             candidate = new string(chars);
         }
 
-        if (candidate[^1] == 'Z')
+        if (isUtcSuffix)
         {
             return DateTimeOffset.TryParseExact(
                 candidate,
@@ -363,20 +370,12 @@ public static class PrincipalCaseReadPolicy
                 out utcInstant);
         }
 
-        if (candidate.Length >= 25
-            && candidate[^3] == ':'
-            && (candidate[^6] == '+' || candidate[^6] == '-')
-            && DateTimeOffset.TryParseExact(
-                candidate,
-                Rfc3339OffsetFormats,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal,
-                out utcInstant))
-        {
-            return true;
-        }
-
-        return false;
+        return DateTimeOffset.TryParseExact(
+            candidate,
+            Rfc3339OffsetFormats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal,
+            out utcInstant);
     }
 
     private static AssessmentReportOutcome ParseOutcome(Guid generationId, string? raw)
