@@ -907,6 +907,9 @@ public static class DependencyInjection
             // The Worker's sweep makes plain thumbnails through that same
             // reader before the first view.
             services.AddScoped<PrepareDocumentThumbnails>();
+            // ...and the Word documents' PDF renderings, through the viewer's
+            // own renderer, one per run.
+            services.AddScoped<PrepareWordPreviews>();
             // The Worker reads each filed version once for whether it is an
             // estimate; the Files row offers the import only where it is.
             // One candidate list per process, because it remembers deferrals.

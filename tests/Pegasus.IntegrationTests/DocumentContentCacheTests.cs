@@ -2654,6 +2654,183 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The Worker's sweep makes one new Word document's PDF rendering as the
+    /// system worker: a version Box was still making it for is tried once more
+    /// the next run and then left for a day, and one that now has a live
+    /// rendering is not a candidate again.
+    /// </summary>
+    [Fact]
+    public async Task WorkerWarmsWordOnce()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "word document"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            var versionId = estate.Request.VersionId!.Value;
+            await SeedWordOccurrenceAsync(estate);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var cache = new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock);
+            var renderer = new ScriptedWordRenderer(cache);
+            var sweep = new PrepareWordPreviews(new EfDocumentThumbnailCandidates(factory, estate.Clock), renderer);
+
+            // Box still making it: tried again the next run, once.
+            renderer.Script.Enqueue(false);
+            renderer.Script.Enqueue(false);
+            Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(new PrepareWordPreviewsResult(1, 0, 1, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(2, renderer.Previews.Count);
+            Assert.All(renderer.Previews, request =>
+            {
+                Assert.Equal(ActorKind.SystemWorker, request.Actor.Kind);
+                Assert.Equal(versionId, request.Preview.VersionId);
+                Assert.Equal(estate.Request.CaseId, request.Preview.CaseId);
+            });
+
+            // A day later it is offered again, and the made rendering ends it.
+            estate.Clock.Advance(TimeSpan.FromDays(1).Add(TimeSpan.FromMinutes(1)));
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc =
+                    estate.Clock.GetUtcNow().AddHours(-1);
+                await db.SaveChangesAsync();
+            }
+            renderer.Script.Enqueue(true);
+            Assert.Equal(new PrepareWordPreviewsResult(1, 1, 0, 0, 0, null), await sweep.ExecuteAsync());
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var rendering = await db.Set<DocumentContentCacheEntryEntity>().SingleAsync();
+                Assert.Equal(CaseDocumentPreviews.RenditionVariant, rendering.Variant);
+                Assert.Equal(versionId, rendering.DocumentVersionId);
+            }
+            Assert.Equal(new PrepareWordPreviewsResult(0, 0, 0, 0, 0, null), await sweep.ExecuteAsync());
+            Assert.Equal(3, renderer.Previews.Count);
+        }
+    }
+
+    /// <summary>
+    /// Only a confirmed, current, unremoved Word version held in Box, within
+    /// the admitted length and the cache's lifetime, is a candidate: Word by
+    /// its media type, or by its name where it arrived as octet-stream.
+    /// </summary>
+    [Theory]
+    [InlineData("word-media-type", "w.bin", "application/msword", true, null)]
+    [InlineData("octet-stream-docx-name", "w.docx", "application/octet-stream", true, null)]
+    [InlineData("octet-stream-doc-name", "w.doc", "application/octet-stream", true, null)]
+    [InlineData("octet-stream-other-name", "w.bin", "application/octet-stream", false, null)]
+    [InlineData("pdf", "w.docx", "application/pdf", false, null)]
+    [InlineData("image", "w.docx", "image/png", false, null)]
+    [InlineData("not-current", "w.docx", "application/msword", false, "current")]
+    [InlineData("removed", "w.docx", "application/msword", false, "removed")]
+    [InlineData("pending-custody", "w.docx", "application/msword", false, "pending")]
+    [InlineData("no-box-file", "w.docx", "application/msword", false, "boxfile")]
+    [InlineData("no-box-version", "w.docx", "application/msword", false, "boxversion")]
+    [InlineData("empty", "w.docx", "application/msword", false, "empty")]
+    [InlineData("too-long", "w.docx", "application/msword", false, "long")]
+    [InlineData("filed-long-ago", "w.docx", "application/msword", false, "old")]
+    [InlineData("live-rendering", "w.docx", "application/msword", false, "rendered")]
+    public async Task OnlyAWordVersionWithNoLiveRenderingIsACandidate(
+        string row, string fileName, string mediaType, bool listed, string? change)
+    {
+        _ = row;
+        var estate = await Estate.CreateDocumentAsync("word document"u8.ToArray(), mediaType);
+        await using (estate)
+        {
+            await SeedWordOccurrenceAsync(estate);
+            await using var scope = estate.Database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                var version = await db.Set<DocumentVersionEntity>().SingleAsync();
+                version.FileName = fileName;
+                switch (change)
+                {
+                    case "current": version.IsCurrent = false; break;
+                    case "removed": version.IsLogicallyRemoved = true; break;
+                    case "pending": version.CustodyStatus = DocumentCustodyStatus.Pending; break;
+                    case "boxfile": version.BoxFileId = null; break;
+                    case "boxversion": version.BoxVersionId = null; break;
+                    case "empty": version.ContentLength = 0; break;
+                    case "long": version.ContentLength = IntakeEnvelopeLimits.MaximumContentLength + 1L; break;
+                    case "old": version.CreatedAtUtc = estate.Clock.GetUtcNow().AddDays(-31); break;
+                }
+                await db.SaveChangesAsync();
+            }
+            if (change == "rendered")
+            {
+                var cache = new DocumentThumbnailCache(factory, new CacheContainer(estate.Blob), estate.Clock);
+                await cache.WriteAsync(
+                    estate.Request.VersionId!.Value,
+                    CaseDocumentPreviews.RenditionVariant,
+                    "pdf"u8.ToArray(),
+                    CancellationToken.None);
+            }
+
+            var candidate = await new EfDocumentThumbnailCandidates(factory, estate.Clock)
+                .ListWordAsync(CancellationToken.None);
+
+            Assert.Equal(listed, candidate is not null);
+            if (candidate is not null)
+            {
+                Assert.Equal(estate.Request.VersionId, candidate.VersionId);
+                Assert.Equal(estate.Request.DocumentId, candidate.DocumentId);
+                Assert.Equal(estate.Request.CaseId, candidate.CaseId);
+                Assert.False(candidate.IsRetry);
+            }
+        }
+    }
+
+    private static async Task SeedWordOccurrenceAsync(Estate estate)
+    {
+        await using var db = await estate.Database.CreateContextAsync();
+        (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc =
+            estate.Clock.GetUtcNow().AddHours(-1);
+        db.Add(new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+            DocumentId = estate.Request.DocumentId!.Value, VersionId = estate.Request.VersionId!.Value,
+            Ordinal = 1, SourceOccurrenceIdentity = "word-sweep", OperationKey = "word-sweep",
+            SemanticRole = DocumentSemanticRole.Instruction, Source = DocumentSource.StaffUpload,
+            RecordedAtUtc = estate.Clock.GetUtcNow().AddHours(-1)
+        });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// A viewer's renderer with Box's answers scripted: false is Box still
+    /// making the PDF, true is a rendering, which is kept in the cache as the
+    /// real renderer keeps it.
+    /// </summary>
+    private sealed class ScriptedWordRenderer(DocumentThumbnailCache cache) : IRenderDocumentAsPdf
+    {
+        public Queue<bool> Script { get; } = new();
+
+        public List<(ActionActor Actor, CaseDocumentPreview Preview)> Previews { get; } = [];
+
+        public async Task<byte[]?> RenderAsync(
+            ActionActor actor,
+            CaseDocumentPreview preview,
+            CancellationToken cancellationToken)
+        {
+            Previews.Add((actor, preview));
+            if (!Script.Dequeue())
+            {
+                throw new PdfRenderingPendingException();
+            }
+            byte[] pdf = "%PDF-1.7"u8.ToArray();
+            await cache.WriteAsync(preview.VersionId, CaseDocumentPreviews.RenditionVariant, pdf, cancellationToken);
+            return pdf;
+        }
+
+        public Task<byte[]?> RenderIntakeAssetAsync(
+            ActionActor actor,
+            IntakeAssetPreview asset,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    /// <summary>
     /// The sweep also makes a photograph's saved rotation and crop under its
     /// own variant, once: a version whose plain thumbnail is cached is still
     /// listed for a saved variant that is not, a changed crop is a new

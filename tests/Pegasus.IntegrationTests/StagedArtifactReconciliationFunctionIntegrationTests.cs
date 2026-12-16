@@ -95,6 +95,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppBursts(),
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(thumbnailCandidates, new UnreachableDocumentThumbnails()),
+            new PrepareWordPreviews(thumbnailCandidates, new UnreachableDocumentPdfRenderer()),
             new RecogniseFiledEstimates(estimateCandidates, new UnreachableDocumentReads(), []),
             NoDeferredOriginalReports(),
             NoGarageWaits(),
@@ -437,6 +438,8 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             NoWhatsAppPartyFill(),
             new PrepareDocumentThumbnails(
                 thumbnailCandidates ?? new NoDocumentThumbnailCandidates(), new UnreachableDocumentThumbnails()),
+            new PrepareWordPreviews(
+                thumbnailCandidates ?? new NoDocumentThumbnailCandidates(), new UnreachableDocumentPdfRenderer()),
             new RecogniseFiledEstimates(
                 estimateCandidates ?? new RecordingEstimateCandidates(), new UnreachableDocumentReads(), []),
             NoDeferredOriginalReports(),
@@ -901,6 +904,12 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             return Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([]);
         }
 
+        public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<DocumentWordCandidate?>(null);
+
+        public void RetryWord(Guid versionId) =>
+            throw new InvalidOperationException("Nothing is retried without a candidate.");
+
         public void Defer(Guid versionId) =>
             throw new InvalidOperationException("Nothing is deferred without a candidate.");
     }
@@ -948,6 +957,21 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             CaseDocumentThumbnailRequest request,
             CancellationToken cancellationToken) =>
             throw new InvalidOperationException("No thumbnail is made without a candidate.");
+    }
+
+    private sealed class UnreachableDocumentPdfRenderer : IRenderDocumentAsPdf
+    {
+        public Task<byte[]?> RenderAsync(
+            ActionActor actor,
+            CaseDocumentPreview preview,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No rendering is made without a candidate.");
+
+        public Task<byte[]?> RenderIntakeAssetAsync(
+            ActionActor actor,
+            IntakeAssetPreview asset,
+            CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("No rendering is made without a candidate.");
     }
 
     /// <summary>An upload staging with nothing staged, counting its listings.</summary>

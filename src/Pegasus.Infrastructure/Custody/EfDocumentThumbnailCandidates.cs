@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.Reports;
 
@@ -35,6 +36,10 @@ internal sealed class EfDocumentThumbnailCandidates(
     private static readonly TimeSpan DeferInterval = TimeSpan.FromDays(1);
 
     private readonly DeferredVersionSet deferred = new(timeProvider, DeferInterval);
+
+    /// <summary>The Word versions Box was still making the rendering of, tried once more.</summary>
+    private readonly Lock retryGate = new();
+    private readonly HashSet<Guid> retrying = [];
 
     /// <summary>
     /// One statement, driven from the versions filed within the plain
@@ -209,7 +214,137 @@ internal sealed class EfDocumentThumbnailCandidates(
         return listed;
     }
 
-    public void Defer(Guid versionId) => deferred.Defer(versionId);
+    /// <summary>
+    /// The one Word version to make a rendering for. Driven from the versions
+    /// filed within the rendering's idle lifetime (the plain thumbnail's, 30
+    /// days): confirmed, current, unremoved, held in Box by both identifiers,
+    /// within the admitted length, named as Word by its media type or by its
+    /// <c>.doc</c> or <c>.docx</c> name where it arrived as
+    /// <c>application/octet-stream</c>, with no live PDF rendering, newest
+    /// first. One occurrence of the Case's is named, the one a viewer opens it
+    /// by. A version Box was still making the rendering of at the last
+    /// attempt comes first, once, while it still qualifies.
+    /// </summary>
+    public async Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        var filedAfter = now - DocumentThumbnailCache.PlainIdleLifetime;
+        var renditionVariant = CaseDocumentPreviews.RenditionVariant;
+        const long maximumLength = IntakeEnvelopeLimits.MaximumContentLength;
+
+        await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        var query =
+            from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+            join document in db.Set<CaseDocumentEntity>().AsNoTracking()
+                on version.DocumentId equals document.Id
+            join occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                on version.Id equals occurrence.VersionId
+            where version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                && version.IsCurrent
+                && !version.IsLogicallyRemoved
+                && version.CreatedAtUtc > filedAfter
+                && version.BoxFileId != null
+                && version.BoxVersionId != null
+                && version.ContentLength > 0
+                && version.ContentLength <= maximumLength
+                && occurrence.DocumentId == version.DocumentId
+                && occurrence.CaseId == document.CaseId
+                && (EF.Functions.Like(version.MediaType, IntakeUploadFilePolicy.DocxMediaType + "%")
+                    || EF.Functions.Like(version.MediaType, IntakeUploadFilePolicy.DocMediaType + "%")
+                    || (EF.Functions.Like(version.MediaType, "application/octet-stream%")
+                        && (EF.Functions.Like(version.FileName, "%.doc")
+                            || EF.Functions.Like(version.FileName, "%.docx"))))
+                && !db.Set<DocumentContentCacheEntryEntity>().Any(entry =>
+                    entry.DocumentVersionId == version.Id
+                    && entry.Variant == renditionVariant
+                    && entry.ExpiresAtUtc > now)
+            orderby version.CreatedAtUtc descending, version.Id, occurrence.Ordinal, occurrence.Id
+            select new
+            {
+                document.CaseId,
+                OccurrenceId = occurrence.Id,
+                version.DocumentId,
+                VersionId = version.Id,
+                version.FileName,
+                version.MediaType,
+                version.Sha256,
+                version.ContentLength
+            };
+
+        Guid? retry;
+        lock (retryGate)
+        {
+            retry = retrying.Count == 0 ? null : retrying.First();
+        }
+        if (retry is { } retryId)
+        {
+            var again = await query.Where(row => row.VersionId == retryId).FirstOrDefaultAsync(cancellationToken);
+            if (again is not null && IsWord(again.MediaType, again.FileName))
+            {
+                return Candidate(again.CaseId, again.OccurrenceId, again.DocumentId, again.VersionId,
+                    again.FileName, again.MediaType, again.Sha256, again.ContentLength, isRetry: true);
+            }
+            // No longer eligible (rendered since, replaced or removed): the
+            // retry is over.
+            lock (retryGate)
+            {
+                retrying.Remove(retryId);
+            }
+        }
+
+        // Deferred versions are skipped here rather than sent to SQL: each
+        // page asks for enough rows to reach past every one of them.
+        var skipped = deferred.Current(now);
+        var seen = new HashSet<Guid>();
+        const int fresh = 20;
+        var offset = 0;
+        while (true)
+        {
+            var take = fresh + skipped.Count;
+            var page = await query.Skip(offset).Take(take).ToArrayAsync(cancellationToken);
+            offset += page.Length;
+            foreach (var row in page)
+            {
+                if (skipped.Contains(row.VersionId)
+                    || !seen.Add(row.VersionId)
+                    || !IsWord(row.MediaType, row.FileName))
+                {
+                    continue;
+                }
+                return Candidate(row.CaseId, row.OccurrenceId, row.DocumentId, row.VersionId,
+                    row.FileName, row.MediaType, row.Sha256, row.ContentLength, isRetry: false);
+            }
+            if (page.Length < take)
+            {
+                return null;
+            }
+        }
+    }
+
+    public void RetryWord(Guid versionId)
+    {
+        lock (retryGate)
+        {
+            retrying.Add(versionId);
+        }
+    }
+
+    public void Defer(Guid versionId)
+    {
+        lock (retryGate)
+        {
+            retrying.Remove(versionId);
+        }
+        deferred.Defer(versionId);
+    }
+
+    private static bool IsWord(string mediaType, string fileName) =>
+        CaseDocumentPreviews.KindOf(mediaType, fileName) == CaseDocumentPreviewKind.WordAsPdf;
+
+    private static DocumentWordCandidate Candidate(
+        Guid caseId, Guid occurrenceId, Guid documentId, Guid versionId,
+        string fileName, string mediaType, string sha256, long contentLength, bool isRetry) =>
+        new(caseId, occurrenceId, documentId, versionId, fileName, mediaType, sha256, contentLength, isRetry);
 }
 
 /// <summary>
@@ -224,6 +359,13 @@ public sealed class NoDocumentThumbnailCandidates : IListDocumentThumbnailCandid
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         return Task.FromResult<IReadOnlyList<DocumentThumbnailCandidate>>([]);
+    }
+
+    public Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<DocumentWordCandidate?>(null);
+
+    public void RetryWord(Guid versionId)
+    {
     }
 
     public void Defer(Guid versionId)

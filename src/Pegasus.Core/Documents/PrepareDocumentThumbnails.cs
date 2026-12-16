@@ -20,6 +20,23 @@ public sealed record DocumentThumbnailCandidate(
     CaseAssetCrop? Crop = null);
 
 /// <summary>
+/// One confirmed, current Word version whose PDF rendering has not been made,
+/// with the occurrence a viewer would open it by. <paramref name="IsRetry"/> is
+/// set when an earlier run found Box still making the rendering and this is
+/// the one further attempt.
+/// </summary>
+public sealed record DocumentWordCandidate(
+    Guid CaseId,
+    Guid OccurrenceId,
+    Guid DocumentId,
+    Guid VersionId,
+    string FileName,
+    string MediaType,
+    string Sha256,
+    long ContentLength,
+    bool IsRetry);
+
+/// <summary>
 /// The versions the background sweep should make thumbnails for.
 /// </summary>
 public interface IListDocumentThumbnailCandidates
@@ -35,9 +52,24 @@ public interface IListDocumentThumbnailCandidates
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// A version whose thumbnail could not be made this time. It is not
-    /// listed again for a while, so it cannot take a place in every run ahead
-    /// of newer photographs.
+    /// The one Word version the sweep makes a PDF rendering for next: one
+    /// that Box was still making the rendering of at the last attempt first,
+    /// while it is still eligible, otherwise the newest confirmed, current,
+    /// unremoved Word version with no live rendering. None when there is
+    /// none.
+    /// </summary>
+    Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A Word version Box was still making the rendering of: it is listed
+    /// first next run, once, while it is still eligible.
+    /// </summary>
+    void RetryWord(Guid versionId);
+
+    /// <summary>
+    /// A version whose thumbnail or rendering could not be made this time. It
+    /// is not listed again for a while, so it cannot take a place in every
+    /// run ahead of newer photographs.
     /// </summary>
     void Defer(Guid versionId);
 }
@@ -140,6 +172,91 @@ public sealed class PrepareDocumentThumbnails(
         {
             deferredInRun.Add(versionId);
             candidates.Defer(versionId);
+        }
+    }
+}
+
+public sealed record PrepareWordPreviewsResult(
+    int Candidates,
+    int Prepared,
+    int Pending,
+    int Unrenderable,
+    int Failures,
+    string? FirstFailure);
+
+/// <summary>
+/// Makes the PDF rendering of one newly filed Word document each run, before
+/// anyone previews it, so the first view finds it kept instead of waiting for
+/// Box (operator, 11 December 2026: the rendering is prepared in the
+/// background when a Word file is filed).
+/// </summary>
+/// <remarks>
+/// It runs as the system worker through the same <see cref="IRenderDocumentAsPdf"/>
+/// a viewer uses: the same authorisation, custody-hash verification and cache.
+/// The first request for a rendering also starts Box making it, so a run that
+/// finds Box still at it tries the same version once more the next minute and
+/// then sets it aside for a day; it is then made on its first view, exactly as
+/// before. Nothing a user sees changes.
+/// </remarks>
+public sealed class PrepareWordPreviews(
+    IListDocumentThumbnailCandidates candidates,
+    IRenderDocumentAsPdf renderer)
+{
+    private readonly IListDocumentThumbnailCandidates candidates =
+        candidates ?? throw new ArgumentNullException(nameof(candidates));
+    private readonly IRenderDocumentAsPdf renderer =
+        renderer ?? throw new ArgumentNullException(nameof(renderer));
+
+    public async Task<PrepareWordPreviewsResult> ExecuteAsync(CancellationToken cancellationToken = default)
+    {
+        var candidate = await candidates.ListWordAsync(cancellationToken);
+        if (candidate is null)
+        {
+            return new(0, 0, 0, 0, 0, null);
+        }
+        try
+        {
+            var rendering = await renderer.RenderAsync(
+                ActionActor.SystemWorker(PrepareDocumentThumbnails.ActorId),
+                new CaseDocumentPreview(
+                    candidate.CaseId,
+                    candidate.OccurrenceId,
+                    candidate.DocumentId,
+                    candidate.VersionId,
+                    candidate.FileName,
+                    candidate.MediaType,
+                    candidate.ContentLength,
+                    candidate.Sha256,
+                    DocumentCustodyStatus.Confirmed),
+                cancellationToken);
+            if (rendering is null)
+            {
+                candidates.Defer(candidate.VersionId);
+                return new(1, 0, 0, 1, 0, null);
+            }
+            return new(1, 1, 0, 0, 0, null);
+        }
+        catch (PdfRenderingPendingException)
+        {
+            // Box is still making it, which is an expected wait and not a
+            // fault: one more attempt next minute, then a day's rest.
+            if (candidate.IsRetry)
+            {
+                candidates.Defer(candidate.VersionId);
+            }
+            else
+            {
+                candidates.RetryWord(candidate.VersionId);
+            }
+            return new(1, 0, 1, 0, 0, null);
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception)
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // This version's failure, a timed-out read included: its first
+            // view makes the rendering instead.
+            candidates.Defer(candidate.VersionId);
+            return new(1, 0, 0, 0, 1, exception.GetType().Name);
         }
     }
 }
