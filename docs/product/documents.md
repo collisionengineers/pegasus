@@ -724,10 +724,12 @@ by its name where it arrived as `application/octet-stream`.
   waits up to 3 seconds for a rendering still being made, then answers that
   it is not ready yet (`202` with a 2-second `Retry-After` to the viewer,
   `503` to a plain link). That answer is an expected wait, logged as
-  information and not as an exception; the viewer on Case, Triage and message
-  attachments keeps trying for 30 seconds from View (allowing a PDF already
-  arriving to finish) before showing "Preview unavailable", while an ordinary
-  transient read still answers `503` and retries twice.
+  information and not as an exception; for a Word rendering (`renderer=`),
+  the viewer on Case, Triage and message attachments keeps trying for 30
+  seconds from View (covering both `202` waits and up to two transient `503`
+  retries, while allowing a PDF already arriving to finish) before showing
+  "Preview unavailable", whereas report and ordinary PDF previews keep their
+  unbounded request and two `503` retries.
 - The rendering is never the document: Save as and Download give the Word
   file. A view writes no history.
 - A file not yet in Box, or one Box cannot render (protected, damaged, or a

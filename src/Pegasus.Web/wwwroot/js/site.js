@@ -82,15 +82,25 @@
     }
 
     // A preview the viewer fetches before it shows it: a rendered report, or
-    // the PDF rendering of a Word document. A rendering still being made answers
-    // 202 with Retry-After, so the viewer keeps trying for 30 seconds from
-    // View (letting a PDF already arriving finish); an ordinary transient read
-    // answers 503 with Retry-After, retried twice. Resolves to a Blob URL and
-    // the file name the answer gave; rejects with the words to show.
+    // the PDF rendering of a Word document. A Word rendering (carrying
+    // renderer=) still being made answers 202 with Retry-After, so the viewer
+    // keeps trying for 30 seconds from View (bounding both 202 and up to two
+    // 503 retries while letting a PDF already arriving finish). Report and
+    // ordinary PDF previews carry no renderer= parameter and keep their
+    // unbounded request and two 503 retries. Resolves to a Blob URL and the
+    // file name the answer gave; rejects with the words to show.
     function fetchPreview(url) {
         var unavailable = 'Preview unavailable';
         var waitLimitMs = 30000;
-        var deadline = Date.now() + waitLimitMs;
+        function isWordRenditionUrl(address) {
+            try {
+                return Boolean(new URL(address, window.location.origin).searchParams.get('renderer'));
+            } catch (error) {
+                return /[?&]renderer=[^&]+/i.test(address);
+            }
+        }
+        var isWordRendition = isWordRenditionUrl(url);
+        var deadline = isWordRendition ? Date.now() + waitLimitMs : 0;
         function mediaType(response) {
             return (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         }
@@ -107,12 +117,25 @@
                 return unavailable;
             });
         }
-        function attempt(retries) {
-            var remaining = deadline - Date.now();
-            if (remaining <= 0) {
+        function retryAfterSeconds(delayMs, nextRetries) {
+            if (isWordRendition && Date.now() + delayMs >= deadline) {
                 return Promise.reject({ refusal: unavailable });
             }
-            var controller = typeof AbortController === 'function' ? new AbortController() : null;
+            return new Promise(function (resolve) {
+                window.setTimeout(resolve, delayMs);
+            }).then(function () {
+                if (isWordRendition && Date.now() >= deadline) {
+                    return Promise.reject({ refusal: unavailable });
+                }
+                return attempt(nextRetries);
+            });
+        }
+        function attempt(retries) {
+            var remaining = isWordRendition ? deadline - Date.now() : 0;
+            if (isWordRendition && remaining <= 0) {
+                return Promise.reject({ refusal: unavailable });
+            }
+            var controller = isWordRendition && typeof AbortController === 'function' ? new AbortController() : null;
             var abortTimer = controller
                 ? window.setTimeout(function () { controller.abort(); }, remaining)
                 : 0;
@@ -130,24 +153,11 @@
                 .then(function (response) {
                     clearAbortTimer();
                     var seconds = Number(response.headers.get('retry-after'));
-                    if (response.status === 202 && seconds > 0) {
-                        var delayMs = Math.min(seconds, 30) * 1000;
-                        if (Date.now() + delayMs >= deadline) {
-                            return Promise.reject({ refusal: unavailable });
-                        }
-                        return new Promise(function (resolve) {
-                            window.setTimeout(resolve, delayMs);
-                        }).then(function () {
-                            if (Date.now() >= deadline) {
-                                return Promise.reject({ refusal: unavailable });
-                            }
-                            return attempt(retries);
-                        });
+                    if (isWordRendition && response.status === 202 && seconds > 0) {
+                        return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries);
                     }
                     if (response.status === 503 && retries < 2 && seconds > 0) {
-                        return new Promise(function (resolve) {
-                            window.setTimeout(resolve, Math.min(seconds, 30) * 1000);
-                        }).then(function () { return attempt(retries + 1); });
+                        return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries + 1);
                     }
                     if (!response.ok || mediaType(response) !== 'application/pdf') {
                         return refusal(response).then(function (words) { throw { refusal: words }; });

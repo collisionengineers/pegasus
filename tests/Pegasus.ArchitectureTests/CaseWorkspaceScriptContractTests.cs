@@ -676,21 +676,28 @@ public sealed class CaseWorkspaceScriptContractTests
         var fetchPreview = FunctionBody(site, "function fetchPreview(url) {", "    ");
         Assert.Contains("headers: { 'X-Pegasus-Document-Preview': '1' }", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("var waitLimitMs = 30000;", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("var deadline = Date.now() + waitLimitMs;", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("new AbortController()", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("searchParams.get('renderer')", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var isWordRendition = isWordRenditionUrl(url);", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var deadline = isWordRendition ? Date.now() + waitLimitMs : 0;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("if (isWordRendition && remaining <= 0)", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("isWordRendition && typeof AbortController === 'function' ? new AbortController() : null", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("controller.abort()", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("requestInit.signal = controller.signal;", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("Date.now() + delayMs >= deadline", fetchPreview, StringComparison.Ordinal);
-        Assert.Contains("if (Date.now() >= deadline)", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("if (isWordRendition && Date.now() + delayMs >= deadline)", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("if (isWordRendition && Date.now() >= deadline)", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries);", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("response.status === 503 && retries < 2 && seconds > 0", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries + 1);", fetchPreview, StringComparison.Ordinal);
 
         var clearAbortIndex = fetchPreview.IndexOf("clearAbortTimer();", StringComparison.Ordinal);
-        var acceptedIndex = fetchPreview.IndexOf("response.status === 202 && seconds > 0", StringComparison.Ordinal);
+        var acceptedIndex = fetchPreview.IndexOf("isWordRendition && response.status === 202 && seconds > 0", StringComparison.Ordinal);
+        var transientIndex = fetchPreview.IndexOf("response.status === 503 && retries < 2 && seconds > 0", StringComparison.Ordinal);
         var pdfValidationIndex = fetchPreview.IndexOf("mediaType(response) !== 'application/pdf'", StringComparison.Ordinal);
         var blobIndex = fetchPreview.IndexOf("response.blob()", StringComparison.Ordinal);
         Assert.True(clearAbortIndex > 0, "fetchPreview must clear the header abort timer once headers arrive.");
         Assert.True(acceptedIndex > clearAbortIndex, "202 handling must follow header timer clearance.");
-        Assert.True(pdfValidationIndex > acceptedIndex, "202 must be handled before PDF validation.");
+        Assert.True(transientIndex > acceptedIndex, "503 retry handling must stay separate from 202.");
+        Assert.True(pdfValidationIndex > transientIndex, "202 and 503 must be handled before PDF validation.");
         Assert.True(blobIndex > clearAbortIndex, "Header abort timer must be cleared before reading a PDF blob.");
 
         Assert.Contains("fetchPreview: fetchPreview", site, StringComparison.Ordinal);
