@@ -40,6 +40,44 @@ public sealed class SettleWhatsAppMediaBurstsTests
     }
 
     [Fact]
+    public void FileAndQuietWaitsUseSendArrivalsWhenTheyComeAfterTheirMessageTimes()
+    {
+        var messageTime = At;
+        var firstArrival = At.AddHours(3);
+        var lastMessageTime = At.AddSeconds(20);
+        var newestArrival = firstArrival.AddSeconds(25);
+
+        Assert.Equal(firstArrival, WhatsAppBurstIntake.FileWaitBaseUtc(messageTime, firstArrival));
+        Assert.Equal(newestArrival, WhatsAppBurstIntake.QuietBaseUtc(lastMessageTime, newestArrival));
+    }
+
+    [Fact]
+    public void FileAndQuietWaitsFallBackToTheirMessageTimesWithoutRecordedArrivals()
+    {
+        Assert.Equal(At, WhatsAppBurstIntake.FileWaitBaseUtc(At, null));
+        Assert.Equal(At.AddSeconds(20), WhatsAppBurstIntake.QuietBaseUtc(At.AddSeconds(20), null));
+    }
+
+    [Fact]
+    public void FileWaitSendGroupsUseTwoMinuteGapsAndKeepAnAlbumTogether()
+    {
+        var groups = WhatsAppBurstIntake.SendGroups(
+        [
+            new(Guid.NewGuid(), ChatId, "sender", null, At),
+            new(Guid.NewGuid(), ChatId, "sender", null, At.AddMinutes(2)),
+            new(Guid.NewGuid(), ChatId, "sender", null, At.AddMinutes(4).AddSeconds(1)),
+            new(Guid.NewGuid(), ChatId, "sender", "album", At.AddMinutes(8)),
+            new(Guid.NewGuid(), ChatId, "other-sender", "album", At.AddHours(1))
+        ]);
+
+        Assert.Collection(
+            groups,
+            group => Assert.Equal(2, group.Count),
+            group => Assert.Single(group),
+            group => Assert.Equal(2, group.Count));
+    }
+
+    [Fact]
     public async Task AQuietBurstIsSubmittedAsOneWhatsAppGroupInTimeOrderAndEachMessageIsMarked()
     {
         var first = Image(1, At);

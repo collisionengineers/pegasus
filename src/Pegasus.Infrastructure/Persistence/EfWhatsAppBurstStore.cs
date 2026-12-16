@@ -118,8 +118,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
         var chats = EfWhatsAppStore.EligibleChats(context, configuration.WhatsAppAutoIngestLinkedChatImages);
-        var cachedGiveUpBefore = nowUtc - WhatsAppBurstIntake.FileWait;
         var retentionGiveUpBefore = nowUtc - WhatsAppBurstIntake.UncachedFileWait;
+        var mediaFirstSeen = context.Set<WhatsAppMediaReaderObservationEntity>().AsNoTracking()
+            .GroupBy(item => item.MessageId)
+            .Select(group => new { MessageId = group.Key, FirstSeenUtc = group.Min(item => item.FirstSeenUtc) });
         // The list is read in pages by keyset (time, id), each only the
         // metadata of the messages, until it ends. A burst is judged only
         // against the whole list, because a typed registration, an album or a
@@ -139,6 +141,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             var items = await (
                     from message in context.Set<RetainedWhatsAppMessageEntity>()
                     join chat in chats on message.ChatId equals chat.Id
+                    join arrival in mediaFirstSeen on message.Id equals arrival.MessageId into arrivals
+                    from arrival in arrivals.DefaultIfEmpty()
                     where !message.FromMe
                         && !message.IsCollisionEngineersSender
                         && message.RevokedAtUtc == null
@@ -146,12 +150,12 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                         && message.IntakeReceiptId == null
                         && (message.MimeType == "image/jpeg" || message.MimeType == "image/png")
                         && message.MessageType != "sticker"
-                        // An unstaged file waits up to an hour from the message's time
-                        // when the office PC has it cached, and never less than five
-                        // minutes from when Pegasus retained it, before settling without it.
+                        // Cached files stay listed until their send's first arrival
+                        // can set the one-hour deadline; uncached files retain their
+                        // five-minute wait from when Pegasus retained them.
                         && (message.StagedBlobKey != null
                             || message.RetainedAtUtc > retentionGiveUpBefore
-                            || (message.IsMediaLocallyCachedOnHost && message.TimestampUtc > cachedGiveUpBefore))
+                            || message.IsMediaLocallyCachedOnHost)
                         && (!haveAfter
                             || message.TimestampUtc > lastTimestamp
                             || (message.TimestampUtc == lastTimestamp && message.Id.CompareTo(lastId) > 0))
@@ -176,7 +180,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                         message.PreClaimPlateModelHashes,
                         message.PreClaimPlateFailureCode,
                         message.PreClaimPlateFailureReason,
-                        message.StagedBlobSha256))
+                        message.StagedBlobSha256,
+                        message.RetainedAtUtc,
+                        message.IsMediaLocallyCachedOnHost,
+                        arrival == null ? (DateTimeOffset?)null : arrival.FirstSeenUtc))
                 .Take(PageSize)
                 .AsNoTracking()
                 .ToListAsync(cancellationToken);
@@ -191,12 +198,57 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             afterId = items[^1].MessageId;
         }
 
+        // First find each send for its wait clocks. Expired missing files are
+        // then removed before the normal vehicle split, just as today's listing
+        // removes them before grouping.
+        var candidatesById = candidates.ToDictionary(item => item.MessageId);
+        var eligibleCandidates = new List<Candidate>();
+        var sendIdByMessage = new Dictionary<Guid, Guid>();
+        var sendWaits = new Dictionary<Guid, SendWait>();
+        var sendPictures = WhatsAppBurstIntake.SendGroups([.. candidates.Select(GroupingPicture)]);
+        foreach (var send in sendPictures)
+        {
+            var sendId = send[0].MessageId;
+            var sendCandidates = send.Select(item => candidatesById[item.MessageId]).ToList();
+            var firstArrival = sendCandidates.Select(item => item.FirstSeenUtc).Min();
+            var newestArrival = sendCandidates.Select(item => item.FirstSeenUtc).Max();
+            var hasUnstagedFiles = false;
+            foreach (var item in sendCandidates)
+            {
+                var keep = item.StagedBlobKey is not null
+                    || item.RetainedAtUtc > retentionGiveUpBefore
+                    || (item.IsMediaLocallyCachedOnHost
+                        && WhatsAppBurstIntake.FileWaitBaseUtc(item.TimestampUtc, firstArrival)
+                            + WhatsAppBurstIntake.FileWait > nowUtc);
+                if (!keep)
+                {
+                    continue;
+                }
+
+                eligibleCandidates.Add(item);
+                sendIdByMessage.Add(item.MessageId, sendId);
+                hasUnstagedFiles |= item.StagedBlobKey is null;
+            }
+
+            sendWaits.Add(sendId, new(sendCandidates[^1].TimestampUtc, firstArrival, newestArrival, hasUnstagedFiles));
+        }
+
         var settled = new List<(List<Candidate> Burst, string? Typed)>();
-        foreach (var (burst, typed) in await SplitAsync(context, candidates, cancellationToken))
+        foreach (var (burst, typed) in await SplitAsync(context, eligibleCandidates, cancellationToken))
         {
             var last = burst[^1].TimestampUtc;
-            var quiet = last + WhatsAppBurstIntake.Quiet <= nowUtc;
-            var waiting = burst.Any(item => item.StagedBlobKey is null);
+            var sendIds = burst.Select(item => sendIdByMessage[item.MessageId]).Distinct().ToList();
+            var quietBase = sendIds
+                .Where(sendId => sendWaits[sendId].FirstArrivalUtc is not null)
+                .Select(sendId => WhatsAppBurstIntake.QuietBaseUtc(
+                    sendWaits[sendId].LastMessageTimestampUtc,
+                    sendWaits[sendId].NewestArrivalUtc))
+                .Append(last)
+                .Max();
+            var quiet = quietBase + WhatsAppBurstIntake.Quiet <= nowUtc;
+            var waiting = burst.Any(item => item.StagedBlobKey is null)
+                || sendIds.Any(sendId => sendWaits[sendId].FirstArrivalUtc is not null
+                    && sendWaits[sendId].HasUnstagedFiles);
             if (quiet && !waiting)
             {
                 settled.Add((burst, typed));
@@ -1284,12 +1336,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             cancellationToken);
         var byId = images.ToDictionary(image => image.MessageId);
         var sets = WhatsAppVehicleGrouping.Split(
-            [.. images.Select(image => new WhatsAppGroupingPicture(
-                image.MessageId,
-                image.ChatId,
-                EfWhatsAppTypedRegistrations.SenderKey(image.IsGroup, image.AuthorJid, image.MessageId),
-                image.AlbumKey,
-                image.TimestampUtc))],
+            [.. images.Select(GroupingPicture)],
             typedMessages);
         return
         [
@@ -1301,6 +1348,19 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 
     private static string FileNameOf(Candidate item) =>
         FileNameOf(item.FileName, item.MimeType, item.TimestampUtc, item.MessageId);
+
+    private static WhatsAppGroupingPicture GroupingPicture(Candidate image) => new(
+        image.MessageId,
+        image.ChatId,
+        EfWhatsAppTypedRegistrations.SenderKey(image.IsGroup, image.AuthorJid, image.MessageId),
+        image.AlbumKey,
+        image.TimestampUtc);
+
+    private sealed record SendWait(
+        DateTimeOffset LastMessageTimestampUtc,
+        DateTimeOffset? FirstArrivalUtc,
+        DateTimeOffset? NewestArrivalUtc,
+        bool HasUnstagedFiles);
 
     private static string FileNameOf(string? fileName, string mimeType, DateTimeOffset timestampUtc, Guid messageId)
     {
@@ -1335,7 +1395,10 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         string? PlateModelHashes,
         string? PlateFailureCode,
         string? PlateFailureReason,
-        string? StagedBlobSha256)
+        string? StagedBlobSha256,
+        DateTimeOffset RetainedAtUtc,
+        bool IsMediaLocallyCachedOnHost,
+        DateTimeOffset? FirstSeenUtc)
     {
         /// <summary>The read taken before claim, when it is of the file the message holds now.</summary>
         public WhatsAppStoredPlateRead? PlateRead =>

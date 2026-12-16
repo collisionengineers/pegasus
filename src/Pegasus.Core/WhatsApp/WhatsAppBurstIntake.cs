@@ -26,14 +26,115 @@ public static class WhatsAppBurstIntake
     /// <summary>The largest gap between two images of one sender that keeps them one burst.</summary>
     public static readonly TimeSpan Gap = TimeSpan.FromSeconds(WhatsAppCaseAssociationPolicy.BurstSeconds);
 
-    /// <summary>How long a burst stays quiet before it settles.</summary>
+    /// <summary>How long a send stays quiet before its filing sets can settle.</summary>
     public static readonly TimeSpan Quiet = TimeSpan.FromSeconds(90);
 
-    /// <summary>How long after the message's time a burst waits for the office PC to send a file it has cached before settling without it.</summary>
+    /// <summary>The gap that separates sends for their file-wait clocks; vehicle grouping remains unchanged.</summary>
+    public static readonly TimeSpan FileWaitSendGap = TimeSpan.FromMinutes(2);
+
+    /// <summary>How long after a send's file-wait start a cached, unstaged file can hold its filing sets.</summary>
     public static readonly TimeSpan FileWait = TimeSpan.FromHours(1);
 
-    /// <summary>The least a burst waits from when Pegasus retains a message before settling without an unstaged file, whether cached on the office PC or not.</summary>
+    /// <summary>The minimum time from retention before a filing set settles without an unstaged file, whether cached on the office PC or not.</summary>
     public static readonly TimeSpan UncachedFileWait = TimeSpan.FromMinutes(5);
+
+    /// <summary>The cached-file wait starts at the later of the message and the send's first file arrival.</summary>
+    public static DateTimeOffset FileWaitBaseUtc(DateTimeOffset messageTimestampUtc, DateTimeOffset? firstFileArrivalUtc) =>
+        LaterOf(messageTimestampUtc, firstFileArrivalUtc);
+
+    /// <summary>The quiet wait starts at the later of the send's last message and newest file arrival.</summary>
+    public static DateTimeOffset QuietBaseUtc(DateTimeOffset lastMessageTimestampUtc, DateTimeOffset? newestFileArrivalUtc) =>
+        LaterOf(lastMessageTimestampUtc, newestFileArrivalUtc);
+
+    /// <summary>
+    /// Groups pictures into sends for file-wait clocks only. It does not change
+    /// the sets <see cref="WhatsAppVehicleGrouping.Split"/> makes for filing.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<WhatsAppGroupingPicture>> SendGroups(
+        IReadOnlyList<WhatsAppGroupingPicture> pictures)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+        if (pictures.Count == 0)
+        {
+            return [];
+        }
+
+        var ordered = pictures.OrderBy(item => item.TimestampUtc).ThenBy(item => item.MessageId).ToArray();
+        var parents = Enumerable.Range(0, ordered.Length).ToArray();
+
+        int Root(int index)
+        {
+            while (parents[index] != index)
+            {
+                parents[index] = parents[parents[index]];
+                index = parents[index];
+            }
+
+            return index;
+        }
+
+        void Join(int left, int right)
+        {
+            var leftRoot = Root(left);
+            var rightRoot = Root(right);
+            if (leftRoot != rightRoot)
+            {
+                parents[rightRoot] = leftRoot;
+            }
+        }
+
+        var lastBySender = new Dictionary<(Guid ChatId, string SenderKey), int>();
+        var firstByAlbum = new Dictionary<(Guid ChatId, string AlbumKey), int>();
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var picture = ordered[index];
+            var sender = (picture.ChatId, picture.SenderKey);
+            if (lastBySender.TryGetValue(sender, out var previous))
+            {
+                var prior = ordered[previous];
+                if (picture.TimestampUtc - prior.TimestampUtc <= FileWaitSendGap
+                    || (picture.AlbumKey is not null && picture.AlbumKey == prior.AlbumKey))
+                {
+                    Join(previous, index);
+                }
+            }
+
+            if (picture.AlbumKey is not null)
+            {
+                var album = (picture.ChatId, picture.AlbumKey);
+                if (firstByAlbum.TryGetValue(album, out var albumFirst))
+                {
+                    Join(albumFirst, index);
+                }
+                else
+                {
+                    firstByAlbum.Add(album, index);
+                }
+            }
+
+            lastBySender[sender] = index;
+        }
+
+        var groups = new Dictionary<int, List<WhatsAppGroupingPicture>>();
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var root = Root(index);
+            if (!groups.TryGetValue(root, out var group))
+            {
+                group = [];
+                groups.Add(root, group);
+            }
+
+            group.Add(ordered[index]);
+        }
+
+        return [.. groups.Values
+            .OrderBy(group => group[0].TimestampUtc)
+            .ThenBy(group => group[0].MessageId)];
+    }
+
+    private static DateTimeOffset LaterOf(DateTimeOffset baselineUtc, DateTimeOffset? candidateUtc) =>
+        candidateUtc is { } candidate && candidate > baselineUtc ? candidate : baselineUtc;
 
     /// <summary>
     /// What a message keeps instead of a token when its image can never be filed

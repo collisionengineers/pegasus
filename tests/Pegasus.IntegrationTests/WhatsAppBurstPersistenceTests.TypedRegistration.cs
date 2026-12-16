@@ -155,6 +155,50 @@ public sealed partial class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
+    public async Task ABacklogSendInTheReplayWaitsForItsLastUploadAndThenForQuiet()
+    {
+        var sentAt = At.AddHours(-3);
+        var firstArrival = At;
+        using var host = new IntakeWebApplicationFactory("Development", true);
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var database = await host.DatabaseAsync;
+        await ApplyAtAsync(
+            database,
+            firstArrival,
+            Typed("replay-registration", sentAt.AddSeconds(-20), "AB12CDE"),
+            Image("replay-first", sentAt),
+            Image("replay-last", sentAt.AddSeconds(5)) with { IsMediaLocallyCached = true });
+        await EnableChatMediaAsync(database);
+
+        var staging = new InMemoryStaging();
+        var bursts = services.GetRequiredService<IWhatsAppBurstStore>();
+        var submission = services.GetRequiredService<IGroupedIntakeSubmission>();
+        await StageContentAsync(
+            database, staging, "default", "replay-first", MultiFormatFixture.Photograph(1), firstArrival);
+        var beforeLastUpload = new SettleWhatsAppMediaBursts(
+            bursts, staging, submission, new FixedTimeProvider(firstArrival.AddSeconds(21)));
+        Assert.Equal(0, (await beforeLastUpload.ExecuteAsync(10, CancellationToken.None)).Bursts);
+
+        var lastArrival = firstArrival.AddSeconds(22);
+        await StageContentAsync(
+            database, staging, "default", "replay-last", MultiFormatFixture.Photograph(2), lastArrival);
+        var beforeQuietEnds = new SettleWhatsAppMediaBursts(
+            bursts, staging, submission, new FixedTimeProvider(lastArrival.AddSeconds(89)));
+        Assert.Equal(0, (await beforeQuietEnds.ExecuteAsync(10, CancellationToken.None)).Bursts);
+
+        var afterQuiet = new SettleWhatsAppMediaBursts(
+            bursts, staging, submission, new FixedTimeProvider(lastArrival.AddSeconds(90)));
+        var summary = await afterQuiet.ExecuteAsync(10, CancellationToken.None);
+        Assert.Equal(1, summary.Bursts);
+        Assert.Equal(2, summary.Images);
+        await using var context = await database.CreateContextAsync();
+        var claim = await context.Set<WhatsAppBurstClaimEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal("AB12CDE", claim.TypedRegistration);
+        Assert.Equal(2, await context.Set<WhatsAppBurstClaimMemberEntity>().CountAsync());
+    }
+
+    [Fact]
     public async Task AStaffLinkAddedAfterListingStopsTheClaimAndTheTypedRegistrationIsKeptOnTheClaim()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
