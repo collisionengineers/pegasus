@@ -228,7 +228,6 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             var sendCandidates = send.Select(item => candidatesById[item.MessageId]).ToList();
             var firstArrival = sendCandidates.Select(item => item.FirstSeenUtc).Min();
             var newestArrival = sendCandidates.Select(item => item.FirstSeenUtc).Max();
-            var hasUnstagedFiles = false;
             foreach (var item in sendCandidates)
             {
                 var keep = item.StagedBlobKey is not null
@@ -243,10 +242,9 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 
                 eligibleCandidates.Add(item);
                 sendIdByMessage.Add(item.MessageId, sendId);
-                hasUnstagedFiles |= item.StagedBlobKey is null;
             }
 
-            sendWaits.Add(sendId, new(sendCandidates[^1].TimestampUtc, firstArrival, newestArrival, hasUnstagedFiles));
+            sendWaits.Add(sendId, new(sendCandidates[^1].TimestampUtc, firstArrival, newestArrival));
         }
 
         var settled = new List<(List<Candidate> Burst, string? Typed)>();
@@ -262,9 +260,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 .Append(last)
                 .Max();
             var quiet = quietBase + WhatsAppBurstIntake.Quiet <= nowUtc;
-            var waiting = burst.Any(item => item.StagedBlobKey is null)
-                || sendIds.Any(sendId => sendWaits[sendId].FirstArrivalUtc is not null
-                    && sendWaits[sendId].HasUnstagedFiles);
+            var waiting = burst.Any(item => item.StagedBlobKey is null);
             if (quiet && !waiting)
             {
                 settled.Add((burst, typed));
@@ -1375,8 +1371,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     private sealed record SendWait(
         DateTimeOffset LastMessageTimestampUtc,
         DateTimeOffset? FirstArrivalUtc,
-        DateTimeOffset? NewestArrivalUtc,
-        bool HasUnstagedFiles);
+        DateTimeOffset? NewestArrivalUtc);
 
     private static string FileNameOf(string? fileName, string mimeType, DateTimeOffset timestampUtc, Guid messageId)
     {
