@@ -1851,6 +1851,35 @@ public sealed class CaseReportDeliveryTests
         Assert.Equal(reason, store.Reason);
     }
 
+    /// <summary>
+    /// The check a repeated write waits on reads the clock after the holds
+    /// lookup: a lookup that crosses the booked minute refuses the write and
+    /// the booking goes to Review with the elapsed-time reason.
+    /// </summary>
+    [Fact]
+    public async Task AScheduleCheckThatCrossesItsMinuteDuringTheHoldsLookupRefuses()
+    {
+        var send = new RecordingSend { State = StaffMailState.Submitted, AsksScheduleCheck = true };
+        var reports = Use(new FixedGenerations(Generation()), send);
+        var request = Request();
+        var prepared = await reports.PrepareAsync(request, CancellationToken.None);
+        var clock = new SteppingTime(GeneratedAtUtc);
+        var item = new ScheduledMail(Guid.NewGuid(), request.CaseId, request.ExpectedCaseVersion,
+            GeneratedAtUtc.AddMilliseconds(-59900), 1, ScheduledMailState.Pending,
+            prepared.Command.Mail, prepared.Command.Report);
+        // The first check (before the send) is quick; the second, inside the
+        // send, spends 300 ms in its lookup and ends after the minute.
+        var store = new ScheduleStore(item, true, onHoldReasons: read =>
+        {
+            if (read == 2) clock.Now = GeneratedAtUtc.AddMilliseconds(300);
+        });
+
+        await new DispatchScheduledMail(store, null!, reports, clock).ExecuteAsync(CancellationToken.None);
+
+        Assert.Equal(ScheduledMailState.Review, store.Outcome);
+        Assert.Equal(ScheduledMailReasons.TimePassed, store.Reason);
+    }
+
     [Fact]
     public async Task ScheduledReportHoldsAllCurrentReasonsBeforeSending()
     {
@@ -1943,8 +1972,11 @@ public sealed class CaseReportDeliveryTests
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    private sealed class ScheduleStore(ScheduledMail item, bool current, IReadOnlyList<string>? holds = null) : IScheduledMailStore
+    private sealed class ScheduleStore(
+        ScheduledMail item, bool current, IReadOnlyList<string>? holds = null,
+        Action<int>? onHoldReasons = null) : IScheduledMailStore
     {
+        private int holdReads;
         public ScheduledMailState? Outcome { get; private set; }
         public string? Reason { get; private set; }
         public IReadOnlyList<string> Holds { get; private set; } = [];
@@ -1952,8 +1984,11 @@ public sealed class CaseReportDeliveryTests
             Task.FromResult<IReadOnlyList<ScheduledMail>>(after is null ? [item] : []);
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken cancellationToken) =>
             Task.FromResult(Outcome is null);
-        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
+        public Task<IReadOnlyList<string>> HoldReasonsAsync(ScheduledMail selected, CancellationToken cancellationToken)
+        {
+            onHoldReasons?.Invoke(++holdReads);
+            return Task.FromResult<IReadOnlyList<string>>(holds ?? (current && selected.CaseId == item.CaseId && selected.CaseVersion == item.CaseVersion ? [] : [ScheduledMailReasons.Changed]));
+        }
         public Task FinishAsync(Guid id, long claimedVersion, ScheduledMailState state, string? reasonCode, IReadOnlyList<string> holdReasons, CancellationToken cancellationToken)
         {
             Outcome = state;
@@ -2225,6 +2260,12 @@ public sealed class CaseReportDeliveryTests
     private static readonly Guid RetainedId = Guid.NewGuid();
 
     /// <summary>The moment the tests send at.</summary>
+    private sealed class SteppingTime(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private sealed class FixedTime : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => GeneratedAtUtc;
@@ -2351,10 +2392,17 @@ public sealed class CaseReportDeliveryTests
         public StaffMailAttemptStage? Stage { get; init; }
         public string? FailureCode { get; init; }
 
-        public Task<StaffMailOperation> SendAsync(
+        /// <summary>When set, the send asks its schedule check once, as the engine does before it repeats a write.</summary>
+        public bool AsksScheduleCheck { get; init; }
+
+        public async Task<StaffMailOperation> SendAsync(
             StaffReportSendCommand command, CancellationToken cancellationToken)
         {
             Commands.Add(command);
+            if (AsksScheduleCheck)
+            {
+                await command.Mail.CheckSchedule!(cancellationToken);
+            }
             // The operation carries the context of the command that made it (G25).
             var operation = Result with
             {
@@ -2370,7 +2418,7 @@ public sealed class CaseReportDeliveryTests
             {
                 throw new StaffMailOutcomeUnknownException(operation, fault);
             }
-            return Task.FromResult(operation);
+            return operation;
         }
     }
 }
