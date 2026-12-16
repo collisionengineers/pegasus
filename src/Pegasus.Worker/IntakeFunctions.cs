@@ -1115,9 +1115,10 @@ public sealed partial class StagedArtifactReconciliationFunction(
                 var word = await prepareWordPreviews.ExecuteAsync(budget);
                 if (word.Candidates > 0)
                 {
+                    var wordLevel = FailureLevel(word.Failures);
                     LogWordPreviewPreparation(
                         logger,
-                        FailureLevel(word.Failures),
+                        wordLevel,
                         word.Prepared,
                         word.Pending,
                         word.Unrenderable,
