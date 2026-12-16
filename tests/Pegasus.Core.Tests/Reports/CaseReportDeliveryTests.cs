@@ -1828,6 +1828,7 @@ public sealed class CaseReportDeliveryTests
 
     [Theory]
     [InlineData(StaffMailState.Failed, StaffMailAttemptStage.Send, "graph_rejected_403", false, ScheduledMailState.Review, ScheduledMailReasons.Refused)]
+    [InlineData(StaffMailState.Failed, StaffMailAttemptStage.CreateDraft, "staff_mail_pre_send_failed", false, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
     [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft, null, false, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
     [InlineData(StaffMailState.Unknown, StaffMailAttemptStage.Attach, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]
     [InlineData(StaffMailState.Unknown, null, null, true, ScheduledMailState.Review, ScheduledMailReasons.NotSent)]

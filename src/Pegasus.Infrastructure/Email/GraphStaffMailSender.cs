@@ -230,8 +230,8 @@ internal sealed class GraphStaffMailSender(
     {
         StaffMailThrottledException => StepFault.Refused,
         OperationCanceledException when cancellationToken.IsCancellationRequested => StepFault.None,
-        HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError } =>
-            StepFault.Ambiguous,
+        HttpRequestException http when http.StatusCode is null or HttpStatusCode.RequestTimeout
+            || (int)http.StatusCode >= (int)HttpStatusCode.InternalServerError => StepFault.Ambiguous,
         TimeoutException or TaskCanceledException or IOException => StepFault.Ambiguous,
         _ => StepFault.None
     };

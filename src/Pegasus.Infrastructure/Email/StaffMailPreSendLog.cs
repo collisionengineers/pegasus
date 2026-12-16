@@ -11,9 +11,11 @@ namespace Pegasus.Infrastructure.Email;
 internal static partial class StaffMailPreSendLog
 {
     public static StaffMailPreSendFaultLog Writer(ILogger logger) =>
-        (operation, failureCode, fault) => Stopped(
-            logger, operation.Id, operation.ApprovedMailboxId, operation.Purpose,
-            operation.AttemptStage?.ToString() ?? "none", failureCode, fault);
+        (operation, failureCode, fault) =>
+        {
+            var stage = operation.AttemptStage?.ToString() ?? "none";
+            Stopped(logger, operation.Id, operation.ApprovedMailboxId, operation.Purpose, stage, failureCode, fault);
+        };
 
     [LoggerMessage(
         Level = LogLevel.Error,
