@@ -1,13 +1,12 @@
 namespace Pegasus.Core.Operations;
 
 /// <summary>
-/// Microsoft refused a preparation request with 429 (draft, attachment or
-/// upload session): it was not carried out, so the same request may be made
-/// again. <see cref="RetryAfter"/> is the wait Microsoft asked for, or null
-/// when it asked for none.
+/// Microsoft refused a staff mail request with 429: it was not carried out,
+/// so a preparation request may be made again. <see cref="RetryAfter"/> is
+/// the wait Microsoft asked for, or null when it asked for none.
 /// </summary>
 public sealed class StaffMailThrottledException(TimeSpan? retryAfter)
-    : Exception("Microsoft Graph throttled a staff mail preparation request.")
+    : Exception("Microsoft Graph throttled a staff mail request.")
 {
     public TimeSpan? RetryAfter { get; } = retryAfter;
 }
@@ -17,7 +16,11 @@ public sealed class StaffMailThrottledException(TimeSpan? retryAfter)
 /// <paramref name="attemptsMade"/> is how many times the step has been tried
 /// and <paramref name="retryAfter"/> the wait Microsoft asked for, if any.
 /// The answer waits out the delay and rechecks the send before it says yes,
-/// so a no means the step stops with the fault it had.
+/// so a no means the step stops with the fault it had. An
+/// <paramref name="attemptsMade"/> of 0 asks only whether the write is still
+/// allowed (sender, mailbox, and for a scheduled send its minute), with no
+/// wait and no attempt counted: the adapter asks it again after any I/O that
+/// came between the decision and the repeated write.
 /// </summary>
 public delegate Task<bool> StaffMailMayRetry(
     int attemptsMade, TimeSpan? retryAfter, CancellationToken cancellationToken);

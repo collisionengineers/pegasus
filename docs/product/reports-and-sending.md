@@ -659,32 +659,39 @@ Progress survives a restart without a second send.
 | Unknown | Ambiguous answer to the send itself (server error, 408, 429, time-out) |
 
 - A stop proved to be before the send is Failed, and staff can send again at
-  once (operator, 16 December 2026: "A stop that is proved to be before the
-  send shows as failed with the existing wording, and staff can send again at
-  once. Not yet known stays for the cases where Pegasus really cannot tell.").
-  The proof is the operation's stage: it had not reached the send and nothing
-  was submitted. That covers a fault or the caller leaving while the draft was
-  being created or an attachment added, a draft that could not be found among
-  the drafts read, and a stop before the send step. The failure codes are
-  `staff_mail_pre_send_failed`, `staff_mail_pre_send_cancelled` and
+  once. The proof is the operation's stage: it had not reached the send and
+  nothing was submitted. That covers a fault or the caller leaving while the
+  draft was being created or an attachment added, a draft that could not be
+  found among the drafts read, and a stop before the send step. The failure
+  codes are `staff_mail_pre_send_failed`, `staff_mail_pre_send_cancelled` and
   `staff_mail_draft_lookup_incomplete`; staff read the existing wording ("The
-  report send failed." for a report, "Nothing was sent." for every other
-  send) and Automation reads the state Failed and the code. The fault is
-  logged once at Error with the step.
+  report send failed." for a report, "Nothing was sent." for every other send)
+  and Automation reads the state Failed and the code. The fault is logged
+  once at Error with the step.
 - A refusal at any step is Failed with its own code, as before. A fault in the
   send itself, or after it was started, is Unknown.
 - Each preparation step (creating the draft, an attachment, an upload
-  session) is tried up to three times (operator, 16 December 2026: "Each
-  preparation step is tried up to three times, waiting a quarter then half a
-  second, or the wait Microsoft asks for up to 10 seconds. After that it
-  stops. A scheduled send stops trying once it is outside its booked
-  minute."). Microsoft's refusal with 429 means the request was not carried
-  out, so it is made again from the same bytes; a wait over 10 seconds stops
-  the step at once. A reply that was lost is settled by looking, never by
-  guessing: a draft only when exactly one is found with the operation's
-  markers; an attachment when one is found with its name, type, size and hash,
-  or an upload at the offset the live session reports; where that cannot be
-  shown the step stops. The send itself is never repeated.
+  session) is tried up to three times, waiting a quarter then half a second,
+  or the wait Microsoft asks for (Retry-After on a 429, 408 or server error)
+  up to 10 seconds; a longer wait stops the step at once. A scheduled send
+  stops trying once it is outside its booked minute, and that is checked
+  again just before a write is repeated. The send itself is never repeated.
+- What a repeat is allowed to assume depends on what was lost.
+  - A 429 means the request was not carried out, so it is made again from the
+    same bytes.
+  - A lost response to creating an upload session is repeated: no file bytes
+    went to that session, so nothing can be duplicated.
+  - A lost response to creating the draft is settled by looking: the draft is
+    used only when exactly one item in Drafts is marked as a draft and carries
+    the operation's markers.
+  - A lost response to a small attachment, or to the last chunk of an upload,
+    is settled by finding the attachment on the draft with its name, type,
+    size and hash. A lost chunk response in the middle of an upload is settled
+    by asking the live session where it stands, even at zero.
+  - Where that cannot be shown the step stops and the send is Failed with
+    nothing sent. A late first request could still land and a second one
+    could duplicate the attachment, so staff start a fresh send instead of
+    Pegasus guessing.
 - Unknown stays Unknown until the Sent Items check finds it. It is never
   resent automatically; its key replays it. An outstanding scheduled send
   remains visible in Scheduled emails.

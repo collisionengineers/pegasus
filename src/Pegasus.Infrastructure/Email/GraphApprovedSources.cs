@@ -565,7 +565,16 @@ internal sealed class GraphMailClient(
             response.Dispose();
             throw new StaffMailThrottledException(retryAfter);
         }
-        await ThrowForFailureAsync(response, cancellationToken);
+        try
+        {
+            await ThrowForFailureAsync(response, cancellationToken);
+        }
+        catch (HttpRequestException exception) when (RetryAfterOf(response) is { } retryAfter)
+        {
+            // A 5xx or 408 stays ambiguous; the wait it asked for is kept so
+            // the engine can stop a step that is told to wait too long.
+            throw new GraphServiceFaultException(exception.Message, exception.StatusCode, retryAfter, exception);
+        }
         return response;
     }
 
@@ -1768,4 +1777,16 @@ internal sealed record GraphCursor(int Version, Uri PageUri, int SkipCount)
 
     public static string Serialize(Uri pageUri, int skipCount) =>
         JsonSerializer.Serialize(new GraphCursor(1, pageUri, skipCount), JsonOptions);
+}
+
+/// <summary>
+/// A server error or timeout answer from a staff mail request that named a
+/// wait (Retry-After). It is as ambiguous as the same answer without one; the
+/// wait is only what the engine weighs against its 10-second limit.
+/// </summary>
+internal sealed class GraphServiceFaultException(
+    string message, HttpStatusCode? statusCode, TimeSpan? retryAfter, Exception? inner = null)
+    : HttpRequestException(message, inner, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

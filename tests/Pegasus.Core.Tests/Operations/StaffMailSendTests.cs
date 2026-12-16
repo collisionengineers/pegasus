@@ -649,6 +649,33 @@ public sealed class StaffMailSendTests
         Assert.Equal(0, transport.SendCount);
     }
 
+    /// <summary>The booked minute can pass after the wait, before the write is repeated: the engine says no to the check and nothing is repeated.</summary>
+    [Fact]
+    public async Task AMinuteThatPassesBeforeTheRepeatedWriteStopsIt()
+    {
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])) with
+        {
+            ScheduleId = Guid.NewGuid()
+        };
+        var checks = 0;
+        command = command with
+        {
+            CheckSchedule = _ => ++checks == 1
+                ? Task.CompletedTask
+                : throw new ReportSendNotReadyException("expired")
+        };
+        var transport = new Transport { RecheckBeforeRepeat = true };
+        transport.CreateFaults.Enqueue(new StaffMailThrottledException(null));
+        var send = PreSendSend(command, new Store(), transport);
+
+        var operation = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, operation.State);
+        Assert.Equal(2, checks);
+        Assert.Equal(1, transport.CreateCount);
+        Assert.Equal(0, transport.SendCount);
+    }
+
     [Theory]
     [InlineData(1, null, 250)]
     [InlineData(2, null, 500)]
@@ -1135,6 +1162,8 @@ public sealed class StaffMailSendTests
         public Exception? RejectAttach { get; init; }
         public Exception? RejectSend { get; init; }
         public bool IncompleteLookup { get; init; }
+        /// <summary>Asks the engine once more, with no wait, just before a repeated write, as the Graph adapter does after any I/O in between.</summary>
+        public bool RecheckBeforeRepeat { get; init; }
         /// <summary>Faults the draft request meets in turn; after each the transport asks whether to try again, as the Graph adapter does.</summary>
         public Queue<Exception> CreateFaults { get; } = [];
         public int AttachCount { get; private set; }
@@ -1164,7 +1193,8 @@ public sealed class StaffMailSendTests
                 }
                 var retryAfter = (fault as StaffMailThrottledException)?.RetryAfter;
                 RetryAsks.Add((attempts, retryAfter));
-                if (mayRetry is null || !await mayRetry(attempts, retryAfter, cancellationToken))
+                if (mayRetry is null || !await mayRetry(attempts, retryAfter, cancellationToken)
+                    || (RecheckBeforeRepeat && !await mayRetry(0, null, cancellationToken)))
                 {
                     throw fault;
                 }

@@ -512,6 +512,11 @@ public sealed class ProductionGraphSourceTests
         var graph = new DelegateHandler(_ => Response(HttpStatusCode.OK, "{\"value\":[]}"));
         var upload = new DelegateHandler(request =>
         {
+            if (request.Method == HttpMethod.Get)
+            {
+                // A saved session is asked where it stands, even at zero.
+                return Response(HttpStatusCode.OK, "{\"nextExpectedRanges\":[\"0-\"]}");
+            }
             var range = request.Content!.Headers.ContentRange!;
             var body = request.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             puts.Add((range.From!.Value, range.To!.Value, range.Length!.Value, body.Length,
@@ -870,16 +875,35 @@ public sealed class ProductionGraphSourceTests
     {
         public List<(int AttemptsMade, TimeSpan? RetryAfter)> Asked { get; } = [];
 
+        /// <summary>Set to say the booked minute passed: the check before a repeated write then says no.</summary>
+        public bool MinutePassed { get; set; }
+
+        /// <summary>The engine's rule: a check alone (0) is allowed unless the minute passed; a retry follows the operator's wait rule.</summary>
         public Task<bool> MayRetry(int attemptsMade, TimeSpan? retryAfter, CancellationToken cancellationToken)
         {
+            if (attemptsMade == 0)
+            {
+                return Task.FromResult(!MinutePassed);
+            }
             Asked.Add((attemptsMade, retryAfter));
-            return Task.FromResult(attemptsMade < StaffMailPreparationRetry.MaximumAttempts);
+            return Task.FromResult(StaffMailPreparationRetry.DelayAfter(attemptsMade, retryAfter) is not null);
         }
     }
 
     private static HttpResponseMessage Throttled(int? retryAfterSeconds)
     {
         var response = Response(HttpStatusCode.TooManyRequests, "{}");
+        if (retryAfterSeconds is { } seconds)
+        {
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+                TimeSpan.FromSeconds(seconds));
+        }
+        return response;
+    }
+
+    private static HttpResponseMessage Unavailable(int? retryAfterSeconds)
+    {
+        var response = Response(HttpStatusCode.ServiceUnavailable, "{}");
         if (retryAfterSeconds is { } seconds)
         {
             response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
@@ -1048,7 +1072,7 @@ public sealed class ProductionGraphSourceTests
             emptyCreates++;
             return Response(HttpStatusCode.ServiceUnavailable, "{}");
         });
-        await Assert.ThrowsAsync<HttpRequestException>(() => noDraft.CreateDraftAsync(mailbox,
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => noDraft.CreateDraftAsync(mailbox,
             Operation(operationId), StaffCommand(operationId), CancellationToken.None, new RetryAsks().MayRetry));
         Assert.Equal(1, emptyCreates);
 
@@ -1083,7 +1107,7 @@ public sealed class ProductionGraphSourceTests
             return Response(HttpStatusCode.GatewayTimeout, "{}");
         }, progress: missingProgress);
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => missingSender.AttachAsync(mailbox, Guid.NewGuid(),
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => missingSender.AttachAsync(mailbox, Guid.NewGuid(),
             "draft", SmallAttachment(bytes), new MemoryStream(bytes), CancellationToken.None, new RetryAsks().MayRetry));
 
         Assert.Equal(1, absent);
@@ -1161,8 +1185,215 @@ public sealed class ProductionGraphSourceTests
         Assert.True(progress.Completed);
     }
 
+    /// <summary>
+    /// A server error that names a wait is as ambiguous as one that does not,
+    /// and the wait is reported: one over ten seconds stops the step with its
+    /// own fault, one under it is waited out. Both the Graph request and the
+    /// direct upload response carry it.
+    /// </summary>
+    [Theory]
+    [InlineData(60, 1)]
+    [InlineData(2, 2)]
+    public async Task AServerErrorWithRetryAfterIsWeighedAgainstTheLimit(int retryAfterSeconds, int expectedSessionRequests)
+    {
+        var bytes = new byte[4 * 1024 * 1024];
+        var sessions = 0;
+        var sender = SenderOver(_ =>
+        {
+            sessions++;
+            return sessions == 1 ? Unavailable(retryAfterSeconds) : Response(HttpStatusCode.Created,
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    uploadUrl = "https://outlook.office.com/api/v2.0/Users('u')/AttachmentSessions('s')?authtoken=t",
+                    expirationDateTime = DateTimeOffset.UtcNow.AddHours(1)
+                }));
+        }, _ => Response(HttpStatusCode.OK, "{}"));
+        var asks = new RetryAsks();
+
+        var attach = sender.AttachAsync(new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000), Guid.NewGuid(), "draft",
+            SmallAttachment(bytes), new MemoryStream(bytes), CancellationToken.None, asks.MayRetry);
+        if (expectedSessionRequests == 1)
+        {
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => attach);
+        }
+        else
+        {
+            await attach;
+        }
+
+        Assert.Equal(expectedSessionRequests, sessions);
+        Assert.Equal((1, (TimeSpan?)TimeSpan.FromSeconds(retryAfterSeconds)), asks.Asked[0]);
+    }
+
+    [Fact]
+    public async Task AChunkServerErrorWithALongRetryAfterStopsBeforeTheSessionIsRead()
+    {
+        var bytes = new byte[4 * 1024 * 1024];
+        var requests = new List<HttpMethod>();
+        var sender = SenderOver(
+            _ => Response(HttpStatusCode.Created, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                uploadUrl = "https://outlook.office.com/api/v2.0/Users('u')/AttachmentSessions('s')?authtoken=t",
+                expirationDateTime = DateTimeOffset.UtcNow.AddHours(1)
+            })),
+            request =>
+            {
+                requests.Add(request.Method);
+                return Unavailable(60);
+            });
+
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => sender.AttachAsync(
+            new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000), Guid.NewGuid(), "draft", SmallAttachment(bytes),
+            new MemoryStream(bytes), CancellationToken.None, new RetryAsks().MayRetry));
+
+        Assert.Equal(HttpMethod.Put, Assert.Single(requests));
+    }
+
+    /// <summary>A mailbox item with the four markers is a draft only when it says so; otherwise the step stops after its one request.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task ALostDraftReplyNeedsPositiveDraftStatus(bool? isDraft)
+    {
+        var operationId = Guid.NewGuid();
+        var creates = 0;
+        var sender = SenderOver(request =>
+        {
+            if (request.Method != HttpMethod.Post)
+            {
+                return Response(HttpStatusCode.OK,
+                    "{\"value\":[" + DraftJson("sent-copy", operationId, "PAYLOAD-HASH", isDraft) + "]}");
+            }
+            creates++;
+            return Response(HttpStatusCode.ServiceUnavailable, "{}");
+        });
+
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => sender.CreateDraftAsync(
+            new(DraftMailboxId, "mailbox-id", 1, 10_000_000), Operation(operationId),
+            StaffCommand(operationId), CancellationToken.None, new RetryAsks().MayRetry));
+
+        Assert.Equal(1, creates);
+    }
+
+    /// <summary>
+    /// The booked minute can pass while the session is read: the check made
+    /// just before the chunk would be put again says no, so no second PUT is
+    /// made and the original fault is the one reported.
+    /// </summary>
+    [Fact]
+    public async Task AMinuteThatPassesDuringTheOffsetReadStopsTheRepeatedWrite()
+    {
+        var bytes = new byte[4 * 1024 * 1024];
+        var asks = new RetryAsks();
+        var puts = 0;
+        var sender = SenderOver(
+            _ => Response(HttpStatusCode.Created, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                uploadUrl = "https://outlook.office.com/api/v2.0/Users('u')/AttachmentSessions('s')?authtoken=t",
+                expirationDateTime = DateTimeOffset.UtcNow.AddHours(1)
+            })),
+            request =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    asks.MinutePassed = true;
+                    return Response(HttpStatusCode.OK, "{\"nextExpectedRanges\":[\"0-\"]}");
+                }
+                puts++;
+                return Response(HttpStatusCode.ServiceUnavailable, "{}");
+            });
+
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => sender.AttachAsync(
+            new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000), Guid.NewGuid(), "draft", SmallAttachment(bytes),
+            new MemoryStream(bytes), CancellationToken.None, asks.MayRetry));
+
+        Assert.Equal(1, puts);
+    }
+
+    /// <summary>A repeated draft request is checked again once the token is in hand, and a no stops it with the first fault.</summary>
+    [Fact]
+    public async Task AMinuteThatPassesBeforeARepeatedRequestStopsIt()
+    {
+        var operationId = Guid.NewGuid();
+        var asks = new RetryAsks();
+        var posts = 0;
+        var sender = new GraphStaffMailSender(
+            new GraphMailClient(new ObservedCredentialThat(() => asks.MinutePassed = true), Options().BaseUri,
+                new HttpClient(new DelegateHandler(_ =>
+                {
+                    posts++;
+                    return Throttled(null);
+                }))),
+            new HttpClient(new DelegateHandler(_ => throw new InvalidOperationException())),
+            new UploadProgressFake());
+
+        await Assert.ThrowsAsync<StaffMailThrottledException>(() => sender.CreateDraftAsync(
+            new(DraftMailboxId, "mailbox-id", 1, 10_000_000), Operation(operationId),
+            StaffCommand(operationId), CancellationToken.None, asks.MayRetry));
+
+        Assert.Equal(1, posts);
+    }
+
+    /// <summary>A session saved by an earlier run is read even at offset zero: the first chunk may have landed.</summary>
+    [Fact]
+    public async Task ASavedSessionAtZeroIsReadBeforeTheFirstChunk()
+    {
+        var bytes = Enumerable.Range(0, 4 * 1024 * 1024).Select(value => (byte)(value % 251)).ToArray();
+        var attachment = SmallAttachment(bytes);
+        var puts = new List<long>();
+        var progress = new UploadProgressFake
+        {
+            Current = new(new Uri("https://graph.microsoft.com/upload/session"), DateTimeOffset.UtcNow.AddMinutes(10), 0)
+        };
+        var sender = SenderOver(
+            _ => Response(HttpStatusCode.OK, "{\"value\":[]}"),
+            request =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    return Response(HttpStatusCode.OK, "{\"nextExpectedRanges\":[\"3276800-\"]}");
+                }
+                puts.Add(request.Content!.Headers.ContentRange!.From!.Value);
+                return Response(HttpStatusCode.OK, "{}");
+            }, progress);
+
+        await sender.AttachAsync(new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000), Guid.NewGuid(), "draft",
+            attachment, new MemoryStream(bytes), CancellationToken.None);
+
+        Assert.Equal(3_276_800, Assert.Single(puts));
+        Assert.True(progress.Completed);
+    }
+
+    /// <summary>A proof that cannot be made, or that finds other content, leaves the write's own fault: no repeat, no refusal wording.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedOrMismatchedProofKeepsTheOriginalFault(bool mismatch)
+    {
+        var bytes = new byte[] { 4, 3, 2, 1 };
+        var posts = 0;
+        var sender = SenderOver(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                return Response(HttpStatusCode.ServiceUnavailable, "{}");
+            }
+            return mismatch
+                ? Response(HttpStatusCode.OK, ReconciliationBody(request, [9, 9, 9, 9]))
+                : Response(HttpStatusCode.NotFound, "{}");
+        });
+
+        var fault = await Assert.ThrowsAnyAsync<HttpRequestException>(() => sender.AttachAsync(
+            new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000), Guid.NewGuid(), "draft", SmallAttachment(bytes),
+            new MemoryStream(bytes), CancellationToken.None, new RetryAsks().MayRetry));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, fault.StatusCode);
+        Assert.Equal(1, posts);
+    }
+
     private static string DraftJson(
-        string id, Guid operationId, string payloadHash, bool? isDraft = null) =>
+        string id, Guid operationId, string payloadHash, bool? isDraft = true) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {
             id,
@@ -2802,7 +3033,7 @@ public sealed class ProductionGraphSourceTests
         using var http = new HttpClient(handler);
         var mover = new GraphRetainedMessageMover(new GraphMailClient(new FixedCredential(), Options().BaseUri, http));
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(
+        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(
             () => mover.ResolveDeletedItemsFolderIdAsync("mailbox-id", CancellationToken.None));
 
         Assert.Equal(HttpStatusCode.BadRequest, error.StatusCode);
@@ -2825,7 +3056,7 @@ public sealed class ProductionGraphSourceTests
             new HttpClient(new DelegateHandler(_ => throw new InvalidOperationException())),
             new UploadProgressFake());
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(() =>
             sender.CreateDraftAsync(
                 new(Guid.NewGuid(), "mailbox-id", 1, 10_000_000),
                 Operation(Guid.NewGuid()) with { PayloadHash = "PAYLOAD-HASH" },
@@ -2961,6 +3192,19 @@ public sealed class ProductionGraphSourceTests
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             new("token", DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    /// <summary>A credential that tells the test each time a token is asked for.</summary>
+    private sealed class ObservedCredentialThat(Action onToken) : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            onToken();
+            return new("token", DateTimeOffset.UtcNow.AddHours(1));
+        }
 
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             ValueTask.FromResult(GetToken(requestContext, cancellationToken));

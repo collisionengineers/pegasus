@@ -580,11 +580,14 @@ public sealed class StaffMailSend(
     private StaffMailMayRetry MayRetry(StaffMailSendCommand command) =>
         async (attemptsMade, retryAfter, cancellationToken) =>
         {
-            if (StaffMailPreparationRetry.DelayAfter(attemptsMade, retryAfter) is not { } delay)
+            if (attemptsMade > 0)
             {
-                return false;
+                if (StaffMailPreparationRetry.DelayAfter(attemptsMade, retryAfter) is not { } delay)
+                {
+                    return false;
+                }
+                await Task.Delay(delay, timeProvider, cancellationToken);
             }
-            await Task.Delay(delay, timeProvider, cancellationToken);
             await RequireCurrentSenderAndMailboxAsync(command, cancellationToken);
             if (command.CheckSchedule is { } check)
             {
