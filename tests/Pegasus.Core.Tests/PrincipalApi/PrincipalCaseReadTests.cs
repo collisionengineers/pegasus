@@ -82,6 +82,64 @@ public sealed class PrincipalCaseReadTests
         Assert.Contains("\"settlement\":6714.90", json, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void MapReportFormatsZeroMoneyWithTwoDecimalsAndPreservesNoSalvageCategory()
+    {
+        var snapshot = new FrozenPrincipalReportSnapshotValues(
+            GenerationId,
+            OurReference: "PCH26099-p",
+            Outcome: ((int)AssessmentReportOutcome.TotalLoss).ToString(CultureInfo.InvariantCulture),
+            PanelLabour: "0",
+            PaintLabour: "0",
+            Materials: "0",
+            Parts: "100",
+            Specialist: "0",
+            Net: "100",
+            Vat: "20",
+            Gross: "120",
+            EngineerValue: "6301",
+            SalvageCategory: AssessmentReportContract.NoSalvageCategory,
+            SalvageValue: "0");
+
+        var report = PrincipalCaseReadPolicy.MapReport(
+            CaseType.Inspection,
+            CaseWorkKind.Primary,
+            SentAt,
+            snapshot);
+
+        Assert.NotNull(report.TotalLoss);
+        Assert.Equal("N/A", report.TotalLoss.SalvageCategory);
+        Assert.Equal(6301.00m, report.TotalLoss.Settlement);
+
+        var json = JsonSerializer.Serialize(report, PrincipalInstructionJson.Options);
+        Assert.Contains("\"labour\":0.00", json, StringComparison.Ordinal);
+        Assert.Contains("\"paint\":0.00", json, StringComparison.Ordinal);
+        Assert.Contains("\"additionalCosts\":0.00", json, StringComparison.Ordinal);
+        Assert.Contains("\"preAccidentValue\":6301.00", json, StringComparison.Ordinal);
+        Assert.Contains("\"salvageCategory\":\"N/A\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"salvageValue\":0.00", json, StringComparison.Ordinal);
+        Assert.Contains("\"settlement\":6301.00", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReportSendPolicyLatestBreaksSentTimeTiesByDotNetGuidOrder()
+    {
+        var workId = Guid.NewGuid();
+        var lowerId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higherId = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        var earlier = (WorkId: workId, SentAtUtc: SentAt.AddMinutes(-5), SendId: Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"));
+        var tieLow = (WorkId: workId, SentAtUtc: SentAt, SendId: lowerId);
+        var tieHigh = (WorkId: workId, SentAtUtc: SentAt, SendId: higherId);
+
+        var latest = Assert.Single(ReportSendPolicy.Latest(
+            [tieHigh, earlier, tieLow],
+            row => row.WorkId,
+            row => row.SentAtUtc,
+            row => row.SendId));
+
+        Assert.Equal(higherId, latest.SendId);
+    }
+
     [Theory]
     [InlineData(AssessmentReportOutcome.Repairable, "repairable")]
     [InlineData(AssessmentReportOutcome.CashInLieu, "cash-in-lieu")]

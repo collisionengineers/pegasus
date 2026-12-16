@@ -171,16 +171,24 @@ public static class PrincipalCaseReadPolicy
             $"Closure outcome '{outcome}' is not eligible for Principal API Case reads.")
     };
 
-    public static string ReportKindWireName(CaseType caseType, CaseWorkKind workKind) => (caseType, workKind) switch
+    public static string ReportKindWireName(CaseType caseType, CaseWorkKind workKind)
     {
-        (CaseType.Inspection, CaseWorkKind.Primary) => "inspection",
-        (CaseType.InspectionAndAudit, CaseWorkKind.Primary) => "inspection",
-        (CaseType.InspectionAndAudit, CaseWorkKind.Audit) => "audit",
-        (CaseType.Audit, CaseWorkKind.Primary) => "audit",
-        (CaseType.Audit, CaseWorkKind.Audit) => "second-audit",
-        _ => throw new InvalidDataException(
-            $"Unsupported Principal API report work combination ({caseType}, {workKind}).")
-    };
+        if (caseType == CaseType.Triage
+            || (caseType == CaseType.Inspection && workKind == CaseWorkKind.Audit)
+            || !Enum.IsDefined(caseType)
+            || !Enum.IsDefined(workKind))
+        {
+            throw new InvalidDataException(
+                $"Unsupported Principal API report work combination ({caseType}, {workKind}).");
+        }
+
+        if (CaseWorkPolicy.IsSecondAuditReport(caseType, workKind))
+        {
+            return "second-audit";
+        }
+
+        return CaseWorkPolicy.IsAuditReport(caseType, workKind) ? "audit" : "inspection";
+    }
 
     public static string OutcomeWireName(AssessmentReportOutcome outcome) => outcome switch
     {

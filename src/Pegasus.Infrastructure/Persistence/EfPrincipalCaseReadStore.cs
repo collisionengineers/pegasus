@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -238,14 +239,10 @@ internal sealed class EfPrincipalCaseReadStore(
                 item => item.LatestUndoneAtUtc!.Value,
                 cancellationToken);
 
-        // One report per work that has a counted send: latest by (SentAtUtc, SendId),
-        // ordered primary work first on each Case.
-        var latestSendsByCase = sends
-            .GroupBy(send => send.WorkId)
-            .Select(group => group
-                .OrderBy(send => send.SentAtUtc)
-                .ThenBy(send => send.SendId)
-                .Last())
+        // One report per work that has a counted send: latest by ReportSendPolicy's
+        // (SentAtUtc, SendId) order in C#, ordered primary work first on each Case.
+        var latestSendsByCase = ReportSendPolicy
+            .Latest(sends, send => send.WorkId, send => send.SentAtUtc, send => send.SendId)
             .GroupBy(send => send.CaseId)
             .ToDictionary(
                 group => group.Key,

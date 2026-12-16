@@ -40,6 +40,29 @@ public static class ReportSendPolicy
     }
 
     /// <summary>
+    /// Each report's latest send, using the same <c>(sentAtUtc, sendId)</c>
+    /// ordering as <see cref="Classify"/> in .NET rather than SQL Server's
+    /// <c>uniqueidentifier</c> byte order.
+    /// </summary>
+    public static IEnumerable<TSend> Latest<TSend>(
+        IEnumerable<TSend> sends,
+        Func<TSend, Guid> report,
+        Func<TSend, DateTimeOffset> sentAtUtc,
+        Func<TSend, Guid> sendId)
+    {
+        ArgumentNullException.ThrowIfNull(sends);
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(sentAtUtc);
+        ArgumentNullException.ThrowIfNull(sendId);
+        return sends
+            .GroupBy(report)
+            .Select(group => group
+                .OrderBy(sentAtUtc)
+                .ThenBy(sendId)
+                .Last());
+    }
+
+    /// <summary>
     /// When the turnaround to a report's send starts: the instruction's
     /// receipt, or for the Audit of an Inspection + Audit Case, Create audit,
     /// when its work began. Null when the Case has no receipt.

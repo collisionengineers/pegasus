@@ -319,12 +319,14 @@ with two decimal places.
   invalid or mismatched cursor returns 400 on `cursor`. `nextCursor` is
   `null` on the last page.
 - `since` is a filter over recorded activity, not a guaranteed checkpoint.
-  An integrator polling incrementally should ask from a day before its last
-  poll and replace what it holds for each Case returned. A Case that should
-  be removed from local state (such as one closed as created in error) is
-  found only by a complete unfiltered read, so reconcile membership only
-  after an unfiltered read finishes and keep the previous inventory if a
-  read fails part-way.
+  Edits to `claimNumber` or `vehicleRegistration` without a later send do
+  not move `lastActivityAtUtc`. An integrator polling incrementally should
+  ask from a day before its last poll and replace what it holds for each
+  Case returned. A Case that should be removed from local state (such as
+  one closed as created in error) or whose primary facts changed without
+  recorded activity is reconciled by a complete unfiltered read, so
+  reconcile membership only after an unfiltered read finishes and keep the
+  previous inventory if a read fails part-way.
 
 ## Returning reports to a Principal
 
