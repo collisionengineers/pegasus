@@ -291,8 +291,21 @@ When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
 with the Lookup tag until a mileage is entered. When it gives no estimate
 because the newest usable MOT reading is more than 18 months old, the empty
-box reads "No recent MOT" the same way. Every other
-reason the history gives no estimate leaves the box reading "Not recorded".
+box reads "No recent MOT" the same way. When the MOT readings disagree (the
+latest reading rose faster than any vehicle can be driven, or a later reading
+dropped below an earlier one that nothing after it confirms) and the lookup
+gave a range, the empty box reads "MOT readings disagree: between {low} and
+{high} miles", or "MOT readings disagree: up to {high} miles" when the lower
+bound is 0, with the Lookup tag, as in "MOT readings disagree: between 50,550
+and 263,115 miles". Figures carry thousands separators and a range with a
+missing bound reads "Not recorded". The three lines show inside the read-mode
+box only and the box is blank while it is edited. With no mileage on the Case
+they take precedence in that order: "No MOT history", "No recent MOT", then
+the range. The lookup fills no figure, the Case stays Not ready until a
+mileage is typed, and a mileage already on the Case is never replaced. Every
+other reason the history gives no estimate (a range before the first reading or
+between two odometers, an abstention, a withheld estimate, a range stored with
+no reason) leaves the box reading "Not recorded".
 
 ### The MOT estimate
 
@@ -341,8 +354,8 @@ lifetime rate, or when its own range is wider than 100,000 miles. The rule is
 forward unchanged remains eligible inside the 18-month limit even when its
 range is wider: "A reading carried forward unchanged still fills while it is
 under 18 months old." The observation stores the package's no-fill reason.
-Existing Case mileage is not rewritten when this method changes. Pegasus shows
-no new mileage range or discrepancy wording.
+Existing Case mileage is not rewritten when this method changes. The empty
+Mileage box states a range only for the two disagreement reasons above.
 
 **Setting an estimate aside.** A save that replaces or clears a mileage the
 estimate filled records the set-aside estimate, the figure entered (none

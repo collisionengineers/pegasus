@@ -9,6 +9,12 @@ public sealed record VehicleMileageCalculation(
     int MethodVersion,
     int SupportingObservationCount);
 
+/// <summary>
+/// The bounds the MOT readings leave open when they disagree: a miles figure for
+/// each end, absent only if the stored estimate lacks it.
+/// </summary>
+public sealed record VehicleMileageDisagreement(long? Low, long? High);
+
 /// <summary>Pegasus-specific vehicle lookup display policy.</summary>
 public static class VehicleMileagePolicy
 {
@@ -43,6 +49,28 @@ public static class VehicleMileagePolicy
             EstimateNoFillReason: CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit
         }
         && IsFor(observation, registration);
+
+    /// <summary>
+    /// The lookup answered for the Case's current registration and its MOT
+    /// readings disagree, so it filled no figure and gave a range instead
+    /// (operator, 16 December 2026): a latest reading that rose too fast, or a
+    /// later reading that dropped. Any other range, abstention or withheld
+    /// estimate is not this, and neither is a range stored with no reason.
+    /// </summary>
+    public static VehicleMileageDisagreement? MotReadingsDisagree(VehicleLookupObservation? observation, string? registration) =>
+        observation is
+        {
+            Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
+            Estimate:
+            {
+                Kind: CollisionEngineers.MotMileage.MotMileageEstimateKind.QualifiedRange,
+                RangeReason: CollisionEngineers.MotMileage.MotMileageRangeReason.LatestRise
+                    or CollisionEngineers.MotMileage.MotMileageRangeReason.UnconfirmedDrop
+            } estimate
+        }
+        && IsFor(observation, registration)
+            ? new VehicleMileageDisagreement(estimate.Low, estimate.High)
+            : null;
 
     private static bool IsFor(VehicleLookupObservation observation, string? registration) =>
         registration is not null
