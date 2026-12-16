@@ -157,7 +157,8 @@ once its answer is written into the doc that owns it.
     sent is waited for up to an hour from the message's time when a
     reader's PC holds it, and never less than five minutes from when Pegasus
     kept the message, and a file that comes after its burst settled goes
-    as a submission of its own.
+    as a submission of its own; the Intake log reasons for a set identified
+    by its plates and for a linked Case.
   - Work from a message: a file is filed to the Case once, as an image only
     when JPEG or PNG and otherwise as an Other document, shown as uploaded
     by the member of staff; one chase and one query are kept on a message's
