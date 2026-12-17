@@ -45,6 +45,89 @@ public sealed class UnidentifiedRecordWebTests
     }
 
     [Fact]
+    public async Task CasesListSourceMatchesTheOriginChannelOnOpenAndClosedUnidentifiedItems()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence: 0.5));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, itemId, _) = await SeedOpenItemAsync(
+            factory,
+            UnidentifiedReasonCode.NoUsableIdentification,
+            channel: IntakeSourceChannel.Mailbox,
+            evidence: [new(
+                IntakeEvidenceSource.Subject,
+                IntakeEvidenceStrength.Strong,
+                IntakeEvidenceFinding.Information,
+                "subject",
+                "Claim photographs")]);
+
+        var details = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        var openList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={itemId:D}");
+        Assert.Contains("E-mail", details, StringComparison.Ordinal);
+        Assert.Contains("data-cases-detail=\"Unidentified\"", openList, StringComparison.Ordinal);
+        Assert.True(Regex.IsMatch(openList, "<dt>Source</dt><dd[^>]*>E-mail</dd>"));
+        Assert.True(Regex.IsMatch(openList, "<dt>Subject</dt><dd[^>]*>Claim photographs</dd>"));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetAsync(itemId, CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ResolveAsync(
+                new(
+                    itemId,
+                    item!.Version,
+                    ActionActor.Automation("test-worker"),
+                    $"unidentified-close-source:{Guid.NewGuid():N}",
+                    "Closed for source display test.",
+                    UnidentifiedResolutionTargetKind.Closed,
+                    CloseUnidentified.ClosedTargetId,
+                    null,
+                    IntakeWebApplicationFactory.FixedUtcNow),
+                CancellationToken.None);
+        }
+
+        var closedList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=closed&selected={itemId:D}");
+        Assert.True(Regex.IsMatch(closedList, "<dt>Source</dt><dd[^>]*>E-mail</dd>"));
+
+        var (uploadItemId, _) = await UploadUnidentifiedImageAsync(factory, client);
+        var uploadDetails = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{uploadItemId:D}");
+        var uploadList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={uploadItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadDetails, StringComparison.Ordinal);
+        Assert.True(Regex.IsMatch(uploadList, "<dt>Source</dt><dd[^>]*>Manual upload</dd>"));
+        Assert.True(Regex.IsMatch(uploadList, "<dt>File</dt><dd[^>]*>vehicle\\.png</dd>"));
+
+        var groupId = Guid.NewGuid();
+        var groupItemId = await SeedGroupItemAsync(factory, groupId, IntakeSourceChannel.WhatsApp);
+        var groupDetails = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{groupItemId:D}");
+        var groupList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={groupItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>WhatsApp</dd>", groupDetails, StringComparison.Ordinal);
+        Assert.True(Regex.IsMatch(groupList, "<dt>Source</dt><dd[^>]*>WhatsApp</dd>"));
+
+        var uploadGroupItemId = await SeedGroupItemAsync(
+            factory,
+            Guid.NewGuid(),
+            IntakeSourceChannel.ManualUpload);
+        var uploadGroupDetails = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Unidentified/{uploadGroupItemId:D}");
+        var uploadGroupList = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Cases?tab=unassigned&show=unidentified&selected={uploadGroupItemId:D}");
+        Assert.Contains("<dt>Source</dt><dd>Manual upload</dd>", uploadGroupDetails, StringComparison.Ordinal);
+        Assert.True(Regex.IsMatch(uploadGroupList, "<dt>Source</dt><dd[^>]*>Manual upload</dd>"));
+    }
+
+    [Fact]
     public async Task CloseWithReasonListsTheItemUnderClosedAndReopenBringsItBack()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -1074,7 +1157,8 @@ public sealed class UnidentifiedRecordWebTests
         IReadOnlyList<IntakeAssetRecord>? assets = null,
         Guid? sourceMessageId = null,
         IReadOnlyList<IntakeEvidence>? evidence = null,
-        InstructionDraft? draft = null)
+        InstructionDraft? draft = null,
+        IntakeSourceChannel channel = IntakeSourceChannel.ManualUpload)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -1087,7 +1171,7 @@ public sealed class UnidentifiedRecordWebTests
                 IntakeAssetKind.Source, IntakeAssetDisposition.Source, 2048, sourceHash,
                 "test-source-key", null, null, null, null)
         ];
-        var identity = new IntakeSourceIdentity(IntakeSourceChannel.ManualUpload, Guid.NewGuid().ToString("N"));
+        var identity = new IntakeSourceIdentity(channel, Guid.NewGuid().ToString("N"));
         if (sourceMessageId is { } messageId)
         {
             await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
@@ -1249,6 +1333,35 @@ public sealed class UnidentifiedRecordWebTests
                 claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, receivedAt, CancellationToken.None);
             return (receipt.Id, source, photo);
         }
+    }
+
+    private static async Task<Guid> SeedGroupItemAsync(
+        IntakeWebApplicationFactory factory,
+        Guid groupId,
+        IntakeSourceChannel channel)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receivedAt = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetOrCreateAsync(
+            groupId,
+            channel,
+            Guid.NewGuid().ToString("N"),
+            1,
+            "test-actor",
+            receivedAt,
+            null,
+            cancellationToken: CancellationToken.None);
+        var registered = await services.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(
+            new(
+                UnidentifiedOrigin.SubmissionGroup(groupId),
+                UnidentifiedReasonCode.NoUsableIdentification,
+                "No readable registration was found.",
+                ActionActor.SystemWorker("test-worker"),
+                $"unidentified-group-page-test:{Guid.NewGuid():N}",
+                receivedAt),
+            CancellationToken.None);
+        return registered.Item.Id;
     }
 
     /// <summary>

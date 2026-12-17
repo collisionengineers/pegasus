@@ -812,32 +812,50 @@ public sealed class EfUnidentifiedStore(
         public IntakeReceiptEntity? Receipt { get; init; }
 
         public IntakeMailRouteDecisionEntity? Route { get; init; }
+
+        public IntakeSubmissionGroupEntity? SubmissionGroup { get; init; }
     }
 
     /// <summary>
-    /// Each item with its origin receipt and that receipt's mail route.
+    /// Each item with its origin receipt or submission group and any receipt mail route.
     /// No foreign key is modelled between an Unidentified item and its origin
     /// receipt (the origin can be a receipt or, for the grouped-VRM-conflict
     /// case, a submission group), so these are plain left joins rather than
-    /// navigation properties. The route shares the receipt's key.
+    /// navigation properties. Origin-kind predicates prevent matching an id
+    /// against the wrong origin table. The route shares the receipt's key.
     /// </summary>
     private static IQueryable<UnidentifiedQueueJoin> JoinOrigins(
         PegasusDbContext context,
-        IQueryable<UnidentifiedItemEntity> items) =>
-        from item in items
-        join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking()
-            on item.OriginId equals receipt.Id into receiptGroup
-        from receipt in receiptGroup.DefaultIfEmpty()
-        join route in context.Set<IntakeMailRouteDecisionEntity>().AsNoTracking()
-            on item.OriginId equals route.IntakeReceiptId into routeGroup
-        from route in routeGroup.DefaultIfEmpty()
-        select new UnidentifiedQueueJoin { Item = item, Receipt = receipt, Route = route };
+        IQueryable<UnidentifiedItemEntity> items)
+    {
+        var receiptKind = UnidentifiedOriginKind.Receipt.ToString();
+        var groupKind = UnidentifiedOriginKind.SubmissionGroup.ToString();
+        return
+            from item in items
+            join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking()
+                on new { item.OriginId, item.OriginKind } equals new { OriginId = receipt.Id, OriginKind = receiptKind } into receiptGroup
+            from receipt in receiptGroup.DefaultIfEmpty()
+            join route in context.Set<IntakeMailRouteDecisionEntity>().AsNoTracking()
+                on new { ReceiptId = item.OriginId, item.OriginKind } equals new { ReceiptId = route.IntakeReceiptId, OriginKind = receiptKind } into routeGroup
+            from route in routeGroup.DefaultIfEmpty()
+            join submissionGroup in context.IntakeSubmissionGroups.AsNoTracking()
+                on new { item.OriginId, item.OriginKind } equals new { OriginId = submissionGroup.Id, OriginKind = groupKind } into submissionGroupGroup
+            from submissionGroup in submissionGroupGroup.DefaultIfEmpty()
+            select new UnidentifiedQueueJoin
+            {
+                Item = item,
+                Receipt = receipt,
+                Route = route,
+                SubmissionGroup = submissionGroup
+            };
+    }
 
     /// <summary>
     /// The queue rows, already ordered and bounded, read as the few columns
     /// <see cref="MapQueueRow"/> uses and never the whole receipt with its
     /// JSON columns. The e-mail subject lives in the evidence JSON, so that
-    /// column is read for an e-mail row only.
+    /// column is read for an e-mail row only. The origin channel comes from
+    /// the joined receipt or submission group in this same statement.
     /// </summary>
     private static async Task<IReadOnlyList<UnidentifiedQueueRow>> ReadQueueRowsAsync(
         PegasusDbContext context,
@@ -855,6 +873,7 @@ public sealed class EfUnidentifiedStore(
                 row.Item.ReasonCode,
                 row.Item.ResolutionReason,
                 row.Receipt == null ? null : row.Receipt.SourceChannel,
+                row.SubmissionGroup == null ? null : row.SubmissionGroup.SourceChannel,
                 row.Receipt == null ? null : row.Receipt.MediaType,
                 row.Receipt == null ? null : row.Receipt.SourceFileName,
                 row.Receipt == null || row.Receipt.SourceChannel != mailbox
@@ -879,6 +898,7 @@ public sealed class EfUnidentifiedStore(
         string ReasonCode,
         string? ResolutionReason,
         string? SourceChannel,
+        string? SubmissionGroupChannel,
         string? MediaType,
         string? SourceFileName,
         string? EvidenceJson,
@@ -900,6 +920,7 @@ public sealed class EfUnidentifiedStore(
         var mediaKind = UnidentifiedMediaKindPolicy.Classify(
             row.SourceChannel is null ? null : EfIntakeReceiptStore.ParseSourceChannel(row.SourceChannel),
             row.MediaType);
+        var sourceChannel = row.SourceChannel ?? row.SubmissionGroupChannel;
 
         string? fileName = null;
         string? emailSubject = null;
@@ -930,7 +951,8 @@ public sealed class EfUnidentifiedStore(
             Enum.Parse<UnidentifiedReasonCode>(row.ReasonCode),
             row.ResolutionReason)
         {
-            OpenedAtUtc = row.OpenedAtUtc
+            OpenedAtUtc = row.OpenedAtUtc,
+            SourceChannel = sourceChannel is null ? null : EfIntakeReceiptStore.ParseSourceChannel(sourceChannel)
         };
     }
 
