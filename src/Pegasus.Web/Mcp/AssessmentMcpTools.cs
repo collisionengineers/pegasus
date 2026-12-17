@@ -208,13 +208,13 @@ internal sealed class AssessmentMcpTools(
 {
     [McpServerTool(
         Name = "pegasus_estimate_import",
-        Title = "Import retained estimate",
+        Title = "Import estimate document as repair spec",
         ReadOnly = false,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Imports one already-retained exact estimate document through Pegasus's canonical named raw-estimate import. The same Case version, parser route and replay rules as the Case UI apply. An automation import lands as a Draft; a staff member puts it in use with Use repair spec.")]
+    [Description("Imports one already-retained estimate document (such as an Audatex PDF) as a repair spec through Pegasus's canonical named raw-estimate import; use pegasus_estimate_save instead when building a repair spec without an estimate document. The same Case version, parser route and replay rules as the Case UI apply. An automation import lands as a Draft; a staff member puts it in use with Use repair spec.")]
     public async Task<EstimateImportToolResult> ImportEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -261,13 +261,13 @@ internal sealed class AssessmentMcpTools(
 
     [McpServerTool(
         Name = "pegasus_estimate_save",
-        Title = "Save estimate",
+        Title = "Save repair spec (estimate)",
         ReadOnly = false,
         Destructive = false,
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Saves an estimate (repair spec) on a case, as the Case's Repair Spec editor does: creates a named estimate, which lands as an AI draft in Draft, or, with estimateId, edits any live estimate in place (the Current one included; its report goes stale). On an edit, send each kept line's lineId (pegasus_estimate_get) so it keeps its source evidence; header values you omit keep their recorded values. Only a staff member puts an estimate in use (Use repair spec). Citing the Estimate AI job the work fulfils (aiJobId) is optional. Needs the expected case version. Rates are per hour in pounds. VAT follows the repairer's VAT status: Registered charges VAT on everything, NotRegistered on parts and materials; an omitted status keeps the recorded choice, or records Registered when none is recorded or the recorded status is Unknown, and an explicit Unknown is refused; vatCategories overrides which categories carry VAT. Line types and evidence labels are listed by pegasus_vocabulary_get.")]
+    [Description("Builds or edits a repair spec (estimate) on a case line by line, as the Case's Repair Spec editor does — use this when asked to add, write or price a repair spec with no estimate document. Creates a named estimate, which lands as an AI draft in Draft, or, with estimateId, edits any live estimate in place (the Current one included; its report goes stale). On an edit, send each kept line's lineId (pegasus_estimate_get) so it keeps its source evidence; header values you omit keep their recorded values. Only a staff member puts an estimate in use (Use repair spec). Citing the Estimate AI job the work fulfils (aiJobId) is optional. Needs the expected case version. Rates are per hour in pounds. VAT follows the repairer's VAT status: Registered charges VAT on everything, NotRegistered on parts and materials; an omitted status keeps the recorded choice, or records Registered when none is recorded or the recorded status is Unknown, and an explicit Unknown is refused; vatCategories overrides which categories carry VAT. Line types and evidence labels are listed by pegasus_vocabulary_get.")]
     public async Task<EstimateSaveToolResult> SaveEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,

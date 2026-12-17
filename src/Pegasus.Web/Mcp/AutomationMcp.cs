@@ -171,12 +171,16 @@ public static class AutomationMcp
         "A download returns the file as content: an image as an image, a PDF as its page text, "
         + "a small text file as text, and anything else as metadata and an authenticated URL for "
         + "the original bytes.";
+    private const string RepairSpec =
+        "To add, write or price a repair spec with no estimate document, build it line by line with "
+        + "pegasus_estimate_save. When there is an estimate document, file it with "
+        + "pegasus_document_add and bring it in with pegasus_estimate_import.";
 
     /// <summary>
-    /// The one server's <c>ServerInstructions</c>: the four approved sentences,
-    /// restating the cross-tool rules of docs/product/automation.md and making none.
+    /// The one server's <c>ServerInstructions</c>, restating the cross-tool rules
+    /// of docs/product/automation.md and making none.
     /// </summary>
-    public const string Instructions = $"{Paging} {OneCommandLease} {ExplicitLease} {NativeContent}";
+    public const string Instructions = $"{Paging} {OneCommandLease} {ExplicitLease} {NativeContent} {RepairSpec}";
 }
 
 /// <summary>
