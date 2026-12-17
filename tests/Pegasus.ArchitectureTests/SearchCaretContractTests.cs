@@ -70,12 +70,16 @@ public sealed class SearchCaretContractTests
         var urgencyFilter = cases.IndexOf("id=\"queue-urgent\"", StringComparison.Ordinal);
         var filterFormEnd = cases.IndexOf("</form>", filterForm, StringComparison.Ordinal);
         Assert.True(filterForm < urgencyFilter && urgencyFilter < filterFormEnd);
+        Assert.Contains("class=\"cases-urgent-toggle", cases, StringComparison.Ordinal);
+        Assert.Contains("aria-pressed=\"@(Model.UrgentOnly ? \"true\" : \"false\")\"", cases, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"@(Model.UrgentOnly ? \"false\" : \"true\")\"", cases, StringComparison.Ordinal);
         Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", cases, StringComparison.Ordinal);
         var table = cases.IndexOf("data-auto-submit-results=\"cases-table\"", StringComparison.Ordinal);
         var marker = cases.IndexOf("@if (row.IsUrgent)", table, StringComparison.Ordinal);
         var pages = cases.IndexOf("data-auto-submit-results=\"cases-pages\"", table, StringComparison.Ordinal);
         Assert.True(table >= 0 && marker > table && pages > marker);
-        Assert.Contains("<span class=\"status status--amber\">Urgent</span>", cases, StringComparison.Ordinal);
+        Assert.Contains("status status--urgent status--plain", cases, StringComparison.Ordinal);
+        Assert.Contains("@IconSprite.Href(\"icon-zap\")", cases, StringComparison.Ordinal);
         Assert.Contains("[\"urgent\"] = Model.UrgentOnly ? \"true\" : null", cases, StringComparison.Ordinal);
         var casesScript = Source("src", "Pegasus.Web", "wwwroot", "js", "cases-index.js");
         Assert.Contains("bindCasesIndex(document);", casesScript, StringComparison.Ordinal);

@@ -12,6 +12,13 @@
 .cases-find input { padding-left: 31px; font-size: 12.5px; }
 .cases-bar select { width: auto; max-width: 170px; min-height: var(--control); padding: 6px 9px; font-size: 12.5px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: #fff; }
 .cases-bar .is-on { border-color: var(--navy); background: var(--navy-bg); color: var(--navy); font-weight: 600; }
+.cases-bar .cases-urgent-toggle { min-height: var(--control); height: var(--control); padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; transition: background-color .13s ease, border-color .13s ease, color .13s ease; }
+.cases-bar .cases-urgent-toggle .icon { width: 14px; height: 14px; color: var(--muted); }
+.cases-bar .cases-urgent-toggle:hover { background: var(--surface-3); }
+.cases-bar .cases-urgent-toggle[aria-pressed="true"],
+.cases-bar .cases-urgent-toggle.is-on { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); background: var(--red); color: #fff; font-weight: 650; }
+.cases-bar .cases-urgent-toggle[aria-pressed="true"] .icon,
+.cases-bar .cases-urgent-toggle.is-on .icon { color: #fff; }
 
 .cases-table { overflow-x: auto; }
 .cases-table .table { table-layout: fixed; }
@@ -34,6 +41,8 @@
 .cases-table tr[data-select-url] { cursor: pointer; }
 .cases-table .table td.cases-ref { font-weight: 620; font-variant-numeric: tabular-nums; }
 .cases-table .cases-ref .table-row-link { white-space: nowrap; }
+.cases-ref-top { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cases-ref .status--urgent { min-height: 20px; padding: 1px 7px; font-size: 10px; }
 .cases-editing { display: block; font-size: 11px; line-height: 1.3; font-weight: 550; color: var(--navy); }
 .cases-table .table td.cases-received { color: var(--muted); }
 .cases-late { color: var(--danger); font-weight: 620; }
@@ -82,7 +91,10 @@
 .cases-queue--cases[data-cases-queue="review"] col.c-update { width: 29%; }
 .cases-queue--cases[data-cases-queue="review"] col.c-cl { width: 16%; }
 .cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 15%; }
-.cases-update-content { display: flex; min-width: 0; align-items: baseline; }
+.cases-update-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding-block: 3px; }
+.cases-scheduled-tag { min-height: 20px; padding: 1px 7px; font-size: 10.5px; font-weight: 700; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cases-scheduled-tag .icon { width: 11px; height: 11px; flex: none; }
+.cases-update-content { display: flex; min-width: 0; max-width: 100%; align-items: baseline; font-size: 11.5px; color: var(--muted); }
 .cases-update-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cases-update-time { flex: none; color: var(--muted); white-space: nowrap; font-size: 11px; }
 .cases-update-time::before { content: " · "; white-space: pre; }

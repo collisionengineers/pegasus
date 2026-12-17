@@ -398,6 +398,13 @@ current office year. Hovering shows the full office date and time. The column
 appears on every Case queue, is not sortable, and is absent from Triage and
 Unassigned Images.
 
+On **With Engineer**, an open scheduled report is shown above the Last Update
+line. A booking waiting to send shows **Scheduled** and its UK local time;
+dispatch shows **Sending**; a booking needing attention shows **Send · Review
+required** or **Send outcome unknown**. The Last Update line remains beneath
+the tag. Expanding the row adds a **Scheduled report** fact linked to Files →
+Correspondence.
+
 ## Urgent Cases
 
 Any signed-in member of staff can mark a Case urgent or clear the mark, as
@@ -406,6 +413,11 @@ The mark stays until staff clear it or the current work's report is sent,
 whichever comes first. Past-work evidence and a garage initial-send acceptance
 do not clear it. A later re-opening does not bring it back; staff can mark a
 Report sent Case urgent again.
+
+Case queues have an **Urgent** toggle beside the filters. Selecting it shows
+urgent Cases and turns the toggle brand red; selecting it again clears the
+filter. Find, Principal, Engineer and sort changes keep the active Urgent
+filter.
 
 ## Report sent
 

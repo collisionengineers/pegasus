@@ -1969,6 +1969,7 @@ public sealed class CaseReportDeliveryTests
         public Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
@@ -2002,6 +2003,7 @@ public sealed class CaseReportDeliveryTests
         public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
     }

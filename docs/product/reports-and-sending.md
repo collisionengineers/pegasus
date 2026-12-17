@@ -50,6 +50,15 @@ names and sending rules.
   outstanding bookings to casework staff, including the owner, due time,
   status and reason; the list has search and paging and is independent of Mine.
   A submitted send stays visible until matching Sent evidence arrives.
+- On the Cases list's **With Engineer** tab, an open scheduled report booking
+  appears as a compact tag above Last Update. It reads **Scheduled** with the
+  UK local booked time, **Sending**, **Send · Review required**, or **Send
+  outcome unknown**, according to the booking state. The expanded row's
+  **Scheduled report** fact links to Files → Correspondence and shows the full
+  UK local timestamp. Sent or cancelled bookings no longer appear in the list.
+  When a Case has more than one open report booking, review or unknown comes
+  before sending, which comes before a pending send; within each status group
+  the earliest due time appears first, with booking id as the stable tie-break.
 - An unknown outcome offers **Check Sent Items**. Until the exact sent email
   is found, it stays **Send outcome unknown** with **The send result is not yet
   known.** and the report remains blocked. A send that stops before it is sent
