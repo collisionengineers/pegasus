@@ -271,8 +271,11 @@ picks the tone. `.status--plain` drops the chip's dot.
 | `.status--blue` | `--blue` on `--blue-bg` | Running, Repairable, an opened photo link |
 | `.status--green` | `--green` on `--green-bg` | Report sent, Sent, Linked, Case created, Saved, Roadworthy, Working |
 | `.status--purple` | `--purple` on `--purple-bg` | Query |
+| `.status--urgent` | white on `--red` (5.60:1 WCAG AA) | Urgent |
 | `.status--red` | `--danger` on `--danger-bg` | Failed, Could not be read, Unavailable, Rejected, Unroadworthy, Overdue |
 | `.status--neutral` | `#57534e` on `#f3f2f0` (fixed values, not tokens) | Closed, Dismissed, Current, unknown |
+
+`.status--urgent` uses brand collision red so **Urgent** stands apart from soft failure chips (`.status--red`) and waiting or incomplete states (`.status--amber`).
 
 ### Typography
 
