@@ -249,7 +249,7 @@ public sealed class AutomationAssessmentIngressTests
             }));
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AutomationMcp.AssessmentScope);
-        var caseId = Guid.NewGuid();
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.InspectionAndAudit);
         var occurrenceId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
         const string hash = "D4A5AA6B20AE98EE062CC5852A1B1A447B3DA98B0D468DD7E3360A5CC3D2A72C";
@@ -258,6 +258,7 @@ public sealed class AutomationAssessmentIngressTests
             80, "pegasus_estimate_import", new
             {
                 caseId,
+                work = "inspection",
                 expectedVersion = 7,
                 editLeaseToken = "lease-token",
                 operationKey = "mcp:estimate-import",
@@ -276,6 +277,7 @@ public sealed class AutomationAssessmentIngressTests
         // An import through the connector waits for Use repair spec.
         Assert.True(request.AwaitsUse);
         Assert.Equal(caseId, request.CaseId);
+        Assert.Equal(CaseWorkSelector.Primary, request.Work);
         Assert.Equal(occurrenceId, request.OccurrenceId);
         Assert.Equal(versionId, request.DocumentVersionId);
         Assert.Equal(hash, request.Sha256);

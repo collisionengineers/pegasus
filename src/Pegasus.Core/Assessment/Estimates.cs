@@ -1386,6 +1386,7 @@ public interface IListCaseEstimatesByCursor
 {
     Task<CursorPage<CaseEstimatePageItem>> ExecuteAsync(
         CaseListCursorQuery query,
+        CaseWorkSelector work,
         CancellationToken cancellationToken);
 }
 
@@ -1515,6 +1516,7 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
 {
     public async Task<CursorPage<CaseEstimatePageItem>> ExecuteAsync(
         CaseListCursorQuery query,
+        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -1524,7 +1526,9 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
         var limit = CursorPaging.NormalizeLimit(query.Limit);
-        var scope = CaseListCursorScope.For("ListCaseEstimates", query.Actor, query.CaseId);
+        var scope = CaseListCursorScope.For(
+            work == CaseWorkSelector.Primary ? "ListPrimaryCaseEstimates" : "ListCaseEstimates",
+            query.Actor, query.CaseId);
 
         int? afterVersion = null;
         Guid? afterId = null;
@@ -1540,7 +1544,7 @@ public sealed class ListCaseEstimatesByCursor(IRepairSpecificationStore store, I
         }
 
         var rows = await store.ListByCursorAsync(
-            query.CaseId, afterVersion, afterId, limit + 1, cancellationToken);
+            query.CaseId, work, afterVersion, afterId, limit + 1, cancellationToken);
 
         return CursorPageBuilder.Build(
             rows,

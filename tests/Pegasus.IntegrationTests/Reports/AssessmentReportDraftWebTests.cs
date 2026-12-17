@@ -1015,7 +1015,7 @@ public sealed partial class AssessmentReportDraftWebTests
 
     private sealed class FakeGetCaseAssessment(CaseAssessmentProjection projection) : IGetCaseAssessment
     {
-        public Task<CaseAssessmentProjection?> ExecuteAsync(Guid caseId, CancellationToken cancellationToken) =>
+        public Task<CaseAssessmentProjection?> ExecuteAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<CaseAssessmentProjection?>(projection);
     }
 

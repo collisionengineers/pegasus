@@ -84,7 +84,7 @@ internal sealed class SendMcpTools(
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same send without sending again.")] string operationKey,
         [Description("The covering message sent with the report, as written (plain text, line breaks kept).")] string coveringMessage,
-        [Description(ReportMcpTools.WorkDescription)] string? work = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         [Description("The confirmed generation to send (pegasus_report_list); omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,
         [Description("The generation version the caller observed; omit to send the generation as it stands now.")] long? expectedGenerationVersion = null,
         [Description("To recipients, plain e-mail addresses; omit both to and cc for the Principal's suggested recipients.")] string[]? to = null,
@@ -110,7 +110,7 @@ internal sealed class SendMcpTools(
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var actor = context.Actor;
-                var (selector, workName) = await ReportMcpTools.ReadWorkAsync(getCaseHeader, caseId, actor, work, cancellationToken);
+                var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(getCaseHeader, caseId, actor, work, cancellationToken);
                 var kinds = ParseAttach(attach);
                 var names = ParseAttachmentNames(attachmentNames);
                 var fileNames = ParseCaseDocumentNames(caseDocumentNames);

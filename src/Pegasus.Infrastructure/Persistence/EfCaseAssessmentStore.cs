@@ -47,16 +47,7 @@ public sealed class EfCaseAssessmentStore(
         }
 
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken);
-        var fields = await context.CaseAssessmentFields.AsNoTracking()
-            .Where(item => item.WorkId == workId)
-            .OrderBy(item => item.FieldPath)
-            .ToArrayAsync(cancellationToken);
-        var lines = await CurrentLinesAsync(context, workId, cancellationToken);
-        var caseDataFields = await context.CaseDataFields.AsNoTracking()
-            .Where(item => item.WorkId == workId)
-            .ToArrayAsync(cancellationToken);
-        var workContext = await WorkContextAsync(context, workId, cancellationToken);
-        return Map(workflow, fields, lines, caseDataFields, workContext.OriginReceivedAtUtc, workContext.HistoryCheckPreviousTotalLoss);
+        return await ReadWorkAsync(context, workflow, workId, cancellationToken);
     }
 
     public Task<CaseAssessmentProjection> SaveAsync(
@@ -77,16 +68,17 @@ public sealed class EfCaseAssessmentStore(
         var requestHash = RequestHash(request);
         var replayed = await CaseOperationReplay.FindAsync(
             context, request.CaseId, request.OperationKey, requestHash, cancellationToken);
-        if (replayed)
-        {
-            return await GetRequiredAsync(context, request.CaseId, cancellationToken);
-        }
-
         var workflow = await context.CaseWorkflows
             .Include(item => item.Case)
             .ThenInclude(item => item.Principal)
             .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
+        if (replayed)
+        {
+            var replayWorkId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
+            return await ReadWorkAsync(context, workflow, replayWorkId, cancellationToken);
+        }
+
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedVersion);
         var now = UtcNow();
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, now);
@@ -98,8 +90,7 @@ public sealed class EfCaseAssessmentStore(
                 "The assessment cannot be saved in its current state.");
         }
 
-        // The save writes the current work, resolved after the guards.
-        var workId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
+        var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
         AssessmentPolicy.RequireOriginalReportScope(
             request.Fields.Keys,
             CaseTypeCodes.Parse(workflow.Case.Type),
@@ -186,8 +177,8 @@ public sealed class EfCaseAssessmentStore(
         var freshness = CaseReportFreshness.ClassifyAssessment(beforeAssessment, afterAssessment);
         if (freshness.IsStale)
         {
-            await EfCaseReportGenerationStore.MarkStaleAsync(
-                context, request.CaseId, freshness.ReasonCode!, now, cancellationToken);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, request.CaseId, workId, freshness.ReasonCode!, now, cancellationToken);
         }
 
         try
@@ -203,28 +194,15 @@ public sealed class EfCaseAssessmentStore(
                 request.ExpectedVersion + 1);
         }
 
-        return await ReadCurrentAsync(context, workflow, cancellationToken);
+        return await ReadWorkAsync(context, workflow, workId, cancellationToken);
     }
 
-    private static async Task<CaseAssessmentProjection> GetRequiredAsync(
-        PegasusDbContext context,
-        Guid caseId,
-        CancellationToken cancellationToken)
-    {
-        var workflow = await context.CaseWorkflows.AsNoTracking()
-            .Include(item => item.Case)
-            .ThenInclude(item => item.Principal)
-            .SingleAsync(item => item.CaseId == caseId, cancellationToken);
-        return await ReadCurrentAsync(context, workflow, cancellationToken);
-    }
-
-    private static async Task<CaseAssessmentProjection> ReadCurrentAsync(
+    private static async Task<CaseAssessmentProjection> ReadWorkAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
+        Guid workId,
         CancellationToken cancellationToken)
     {
-        var caseId = workflow.CaseId;
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
         var fields = await context.CaseAssessmentFields.AsNoTracking()
             .Where(item => item.WorkId == workId)
             .OrderBy(item => item.FieldPath)
@@ -388,10 +366,11 @@ public sealed class EfCaseAssessmentStore(
             .Select(role => role.ToString())
             .ToArray();
         var fields = request.Fields.OrderBy(pair => pair.Key, StringComparer.Ordinal);
+        var command = request.Work == CaseWorkSelector.Primary ? "save_assessment:primary" : "save_assessment";
         var material = request.HistoryCheckPreviousTotalLoss is { } previousTotalLoss
             ? JsonSerializer.Serialize(new
             {
-                Command = "save_assessment",
+                Command = command,
                 request.CaseId,
                 request.ExpectedVersion,
                 ActorKind = request.Actor.Kind.ToString(),
@@ -405,7 +384,7 @@ public sealed class EfCaseAssessmentStore(
             }, JsonOptions)
             : JsonSerializer.Serialize(new
             {
-                Command = "save_assessment",
+                Command = command,
                 request.CaseId,
                 request.ExpectedVersion,
                 ActorKind = request.Actor.Kind.ToString(),

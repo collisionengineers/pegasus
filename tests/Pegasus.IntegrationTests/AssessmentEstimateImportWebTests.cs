@@ -3054,6 +3054,7 @@ public sealed partial class AssessmentEstimateImportWebTests
 
         public Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
             Guid ownerCaseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             CancellationToken cancellationToken)
@@ -3074,6 +3075,7 @@ public sealed partial class AssessmentEstimateImportWebTests
 
         public Task<EstimateImportResult> BindSourceHashReplayAsync(
             Guid ownerCaseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             Guid estimateId,
@@ -3267,7 +3269,7 @@ public sealed partial class AssessmentEstimateImportWebTests
                 new[] { OtherEstimate, WorkingEstimate }.Where(item => item is not null).ToArray()!);
 
         public Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
-            Guid ownerCaseId, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
+            Guid ownerCaseId, CaseWorkSelector work, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<IReadOnlyList<RepairSpecificationVersion>> ExecuteAsync(

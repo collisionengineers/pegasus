@@ -296,12 +296,19 @@ and other Case work.
 - `create_audit` in `pegasus_case_action` is the staff Create audit under
   Core's one rule ([cases](cases.md#create-audit)); the result's
   `auditReference` is the new report's reference and the Case/PO is
-  unchanged. `pegasus_report_list`,
-  `pegasus_report_action`, `pegasus_report_send` and the two report wording
-  tools take `work`: `current` (the default, the Audit once a Case has one),
-  or the first report's own key, `inspection` on an Inspection + Audit Case
-  and `primary` on a standalone Audit Case that has its second Audit. Any
-  other value is refused, naming the Case's own two. `unlink_sent_evidence`
+  unchanged.
+- The estimate, assessment, valuation and report tools (including report
+  wording), `pegasus_case_get`, `pegasus_case_update_details` and
+  `pegasus_image_prepare` take `work`. The default, `current`, selects the
+  created Audit once a Case has one. For the first report use `inspection`
+  on an Inspection + Audit Case or `primary` on a standalone Audit Case
+  with its second Audit. Any other value is refused, naming the Case's
+  own two. An estimate cursor belongs to the work it was issued for.
+  Case details use the selected work's values. The Case version, lease,
+  history and files are shared. Image preparation edits the shared images
+  through the selected work's save, so the selected report can go stale.
+  `pegasus_image_preparation_get` reads the same images for both.
+  `unlink_sent_evidence`
   removes linked evidence on `current`; a `declarationId` from the selected
   work's report list removes that active mark.
 - There is no export tool and no document archive; export is a staff act. A
