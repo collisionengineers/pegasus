@@ -628,7 +628,7 @@ is the answer at once.
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
-| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
+| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. Once the Vehicle images folder is ready, a fold waiting on a [failed Case folder](image-intake.md#pairing-and-merge) stays off the timer until the Case folder is recorded. |
 | A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
 
 ## Regenerated documents

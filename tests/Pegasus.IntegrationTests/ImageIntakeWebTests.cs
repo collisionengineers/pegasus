@@ -1644,7 +1644,8 @@ internal static class ImageIntakeTestData
         Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         HttpClient client,
         string registration,
-        string claimNumber)
+        string claimNumber,
+        bool imagesComplete = true)
     {
         var email = IntakeTestEvidence.CreateEmail(
             $"case-{claimNumber.ToLowerInvariant()}.eml",
@@ -1674,7 +1675,7 @@ internal static class ImageIntakeTestData
                         $"image-intake-test-seed:{receipt.Id:N}",
                         receipt.MailClassificationDecision?.CaseType ?? CaseType.Inspection,
                         receipt.InstructionDraft?.SuggestedPrincipalCode ?? QdosPrincipal.Code,
-                        new(InstructionComplete: true, ImagesComplete: true),
+                        new(InstructionComplete: true, ImagesComplete: imagesComplete),
                         null,
                         receipt.InstructionDraft?.InspectionDate),
                     CancellationToken.None);
@@ -1683,7 +1684,7 @@ internal static class ImageIntakeTestData
         return await PromoteAllocatedCaseAsync(
             factory.Services,
             receiptId,
-            nameof(CaseLifecycleState.Review));
+            imagesComplete ? nameof(CaseLifecycleState.Review) : nameof(CaseLifecycleState.NotReady));
     }
 
     /// <summary>
