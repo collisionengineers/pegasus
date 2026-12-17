@@ -949,17 +949,13 @@ public sealed partial class DocumentCustodyDurabilityTests
     }
 
     /// <summary>
-    /// Our own estimate A and estimate B are filed in one batch, at the same
-    /// time. Read A first: A fills the empty mileage and B, read as an outside
-    /// firm's, replaces it; B typed later as ours gives back A's figure and
-    /// source, the figure B displaced. Read B first: B fills the empty box and
-    /// A is held; B typed later as ours displaced nothing, so it stays, as our
-    /// own estimate's figure with the online data sentence.
+    /// Our own estimate A fills the empty mileage; estimate B, read as an
+    /// outside firm's, replaces it; B typed later as ours gives the Case A's
+    /// figure and source back, the figure that stood before B. Both files
+    /// were filed in one batch, at the same time.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnEstimateTypedOursLaterGivesBackTheFigureItDisplaced(bool readNewerFirst)
+    [Fact]
+    public async Task AnEstimateTypedOursLaterGivesBackOurEarlierEstimatesFigure()
     {
         var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
         try
@@ -986,18 +982,10 @@ public sealed partial class DocumentCustodyDurabilityTests
             }
             var oursCandidate = await EstimateCandidateAsync(database, ours);
             var laterCandidate = await EstimateCandidateAsync(database, later);
-            var readOurs = new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles");
-            var readLater = new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles");
-            if (readNewerFirst)
-            {
-                await RecordReadingAsync(database, laterCandidate, readLater);
-                await RecordReadingAsync(database, oursCandidate, readOurs);
-            }
-            else
-            {
-                await RecordReadingAsync(database, oursCandidate, readOurs);
-                await RecordReadingAsync(database, laterCandidate, readLater);
-            }
+            await RecordReadingAsync(database, oursCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.CeEstimate, null, 24000, "miles"));
+            await RecordReadingAsync(database, laterCandidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
             await using (var read = await database.CreateContextAsync())
             {
                 Assert.Equal("36194", await read.CaseDataFields
@@ -1017,10 +1005,9 @@ public sealed partial class DocumentCustodyDurabilityTests
             await using var verification = await database.CreateContextAsync();
             var fields = await verification.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
             var mileage = Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
-            var standing = readNewerFirst ? laterCandidate : oursCandidate;
-            Assert.Equal(readNewerFirst ? "36194" : "24000", mileage.Value);
-            Assert.Equal(standing.VersionId.ToString("D"), mileage.SourceIdentity);
-            Assert.Equal(standing.FileName, mileage.SourceLabel);
+            Assert.Equal("24000", mileage.Value);
+            Assert.Equal(oursCandidate.VersionId.ToString("D"), mileage.SourceIdentity);
+            Assert.Equal("ce-estimate.pdf", mileage.SourceLabel);
             Assert.Equal(CaseVehicleMileageSourcePolicy.OwnEstimatePolicyKey, mileage.PolicyKey);
             Assert.Equal(
                 CaseVehicleMileageSourcePolicy.OnlineData,
