@@ -267,7 +267,7 @@ internal static class CaseQueryLedger
         AddQueryHistory(
             context, workflow, beforeVersion, QueryResolvedEvent,
             mail.ActorKind, mail.ActorSubjectId, "[]", mail.ViaConnector,
-            $"query-reply:{mail.Id:N}", mail.PayloadHash, null, occurredAtUtc, beforeJson);
+            $"{CaseQueryRules.ObservedReplyOperationKeyPrefix}{mail.Id:N}", mail.PayloadHash, null, occurredAtUtc, beforeJson);
     }
 
     /// <summary>

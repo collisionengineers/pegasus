@@ -232,6 +232,12 @@ public sealed class PollSentEvidence(
     IStaffMailSendStore? staffMailSendStore = null,
     PlaceRepairInvoiceHold? repairInvoiceHold = null) : IDisposable
 {
+    /// <summary>
+    /// The start of the key of every link the poll makes. The after-send tasks
+    /// that link creates carry it too, though they name the report's sender.
+    /// </summary>
+    public const string AutoLinkOperationKeyPrefix = "report-auto-link:";
+
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(30);
     private const string MailboxNotApprovedFailureCode = "sent_mailbox_not_approved";
@@ -1135,7 +1141,7 @@ public sealed class PollSentEvidence(
         Guid caseId,
         Guid evidenceId,
         ApprovedSentItemProvenance provenance) =>
-        $"report-auto-link:{Hash($"{caseId:D}\n{evidenceId:D}\n{provenance.MailboxId}\n{provenance.ImmutableItemIdentity}")}";
+        $"{AutoLinkOperationKeyPrefix}{Hash($"{caseId:D}\n{evidenceId:D}\n{provenance.MailboxId}\n{provenance.ImmutableItemIdentity}")}";
 
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

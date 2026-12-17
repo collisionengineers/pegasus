@@ -80,6 +80,57 @@ public static class ScheduledMailReasons
     public const string OutcomeUnknown = "outcome_unknown";
 }
 
+/// <summary>
+/// One recorded step of a Case's version: the version before and after it,
+/// the kind of actor that took it (null when it cannot be read) and its
+/// operation key.
+/// </summary>
+public sealed record CaseVersionStep(long BeforeVersion, long AfterVersion, ActorKind? Actor, string? OperationKey = null);
+
+/// <summary>
+/// Whether a Case's changes since a booking hold it as "The Case has
+/// changed.". Only a change made by a person holds it so (operator,
+/// 17 December 2026): a member of staff, in Pegasus, from Pegasus Desktop or
+/// through their connector. Anything else, such as a Worker, an automatic
+/// fill recorded as Automation or a Principal API submission, holds a
+/// booking only through the specific checks. So do the steps the Sent poll
+/// writes by itself in a sender's name, the after-send tasks of a link it
+/// makes and a query an observed reply resolves, known by their operation
+/// keys. The specific checks are: the report is no longer ready,
+/// an attachment changed, the recipients or the Principal's rules changed,
+/// or the Case was closed or put on hold. A version step whose actor cannot
+/// be read, or that no recorded step explains, is treated as a person's, so
+/// an unrecorded change still holds.
+/// </summary>
+public static class ScheduledMailChanges
+{
+    private static bool IsPerson(CaseVersionStep step) =>
+        step.Actor is null || (step.Actor == ActorKind.Staff && !IsSentPollWork(step.OperationKey));
+
+    private static bool IsSentPollWork(string? operationKey) =>
+        operationKey is not null
+        && (operationKey.StartsWith(Workflow.PollSentEvidence.AutoLinkOperationKeyPrefix, StringComparison.Ordinal)
+            || operationKey.StartsWith(Lifecycle.CaseQueryRules.ObservedReplyOperationKeyPrefix, StringComparison.Ordinal));
+
+    public static bool HoldsBooking(long bookedVersion, long currentVersion, IEnumerable<CaseVersionStep> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        if (currentVersion == bookedVersion) return false;
+        if (currentVersion < bookedVersion) return true;
+        var since = steps.Where(step => step.AfterVersion > step.BeforeVersion
+            && step.AfterVersion > bookedVersion && step.BeforeVersion < currentVersion).ToList();
+        if (since.Any(IsPerson)) return true;
+        // Every version from the booking to now must be one of those steps.
+        var explained = bookedVersion;
+        foreach (var step in since.OrderBy(step => step.BeforeVersion))
+        {
+            if (step.BeforeVersion > explained) return true;
+            explained = Math.Max(explained, step.AfterVersion);
+        }
+        return explained < currentVersion;
+    }
+}
+
 public static class ScheduledMailRecovery
 {
     public static bool ProvedPreSend(StaffMailAttemptStage? stage, string? draftId, DateTimeOffset? submittedAtUtc) =>

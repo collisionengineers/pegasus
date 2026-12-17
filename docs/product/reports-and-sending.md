@@ -58,7 +58,7 @@ names and sending rules.
   Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
-  checks the Case version, report readiness, mailbox and sender eligibility
+  checks the Case's changes, report readiness, mailbox and sender eligibility
   again. Changes hold the send for review. Rescheduling changes time alone.
   An uncertain provider outcome must never be sent again automatically.
   If a scheduled attempt is interrupted, the recorded send stage determines
@@ -67,6 +67,15 @@ names and sending rules.
 - A booking holds if the Case is closed, on hold or changed, the matched
   suggested recipients or Principal's report sending rules changed, the report
   is no longer ready, or a selected attachment changed or is unavailable.
+  Changed means changed by a person since the booking: a member of staff in
+  Pegasus, Pegasus Desktop or their connector. Anything else holds a booking
+  only through the other reasons, such as a fill that makes the report no
+  longer ready. That includes Pegasus's own background work (reading a filed
+  estimate, a vehicle lookup, an automatic fill) and a Principal API
+  submission. It also includes what the Sent poll does by itself in a
+  sender's name: the after-send tasks of a Sent item it links, and a query
+  marked done when the reply is seen in Sent Items. A change Pegasus cannot
+  attribute counts as a person's.
   All applicable reasons are shown; closed or on hold replaces the general
   Case-changed reason. Addresses that did not match a suggestion stay as typed;
   nothing is replaced automatically. Rejection replies and new rejection
