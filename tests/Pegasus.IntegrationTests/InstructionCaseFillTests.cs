@@ -200,6 +200,54 @@ public sealed class InstructionCaseFillTests
             .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.ClaimNumber)).Value);
     }
 
+    /// <summary>
+    /// An instruction for another vehicle or another Principal fills nothing
+    /// on the Case it was linked to (operator, 17 December 2026: "yes, fill
+    /// nothing if reg or principal is different"); the link stands.
+    /// </summary>
+    [Theory]
+    [InlineData("ZZ99ZZZ", "DFD")]
+    [InlineData("AB12CDE", "QDOS")]
+    public async Task AnInstructionForAnotherVehicleOrPrincipalFillsNothing(string registration, string principalCode)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(
+            database, formFields: [("Mileage", "50000")], registration: registration, principalCode: principalCode);
+        var before = await ReadAsync(database, caseId);
+
+        await FillAsync(database, caseId, receiptId);
+
+        var after = await ReadAsync(database, caseId);
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.Fields, after.Fields);
+        Assert.Equal(before.Events, after.Events);
+        await using var context = await database.CreateContextAsync();
+        Assert.False(await context.WorkMileageCandidates.AsNoTracking().AnyAsync(item => item.WorkId == caseId));
+        Assert.True((await context.Set<IntakeManualAssociationEntity>().AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == receiptId)).IsActive);
+    }
+
+    /// <summary>
+    /// A Case with no registration yet is no difference, and the same plate
+    /// written with a space is the same plate: both fill.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("AB12 CDE")]
+    public async Task ABlankOrSamePlateStillFills(string? registration)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(database, registration: registration);
+
+        await FillAsync(database, caseId, receiptId);
+
+        await using var context = await database.CreateContextAsync();
+        Assert.Equal("RJP/00000", (await context.CaseDataFields.AsNoTracking()
+            .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.ClaimNumber)).Value);
+        Assert.Single(await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
+    }
+
     [Fact]
     public async Task AnInstructionNoLongerLinkedToTheCaseFillsNothing()
     {
@@ -523,18 +571,23 @@ public sealed class InstructionCaseFillTests
     }
 
     /// <summary>
-    /// A Not ready Case holding the claimant's full name and the registration,
-    /// a contact named as the form's Vehicle location, and DFD's form, read by
-    /// its extraction policy, as a later receipt.
+    /// A Not ready DFD Case holding the claimant's full name and the
+    /// registration, a contact named as the form's Vehicle location, and DFD's
+    /// form, read by its extraction policy, as a later receipt.
     /// </summary>
     private static async Task<(Guid CaseId, Guid ReceiptId)> SeedAsync(
         LocalDbTestDatabase database,
         string claimantName = "Alexander Example",
         (string Name, string Value)[]? formFields = null,
-        InstructionReviewField[]? reviewFields = null)
+        InstructionReviewField[]? reviewFields = null,
+        string? registration = "AB12CDE",
+        string principalCode = "DFD")
     {
         await using var context = await database.CreateContextAsync();
-        var seeded = await SeededPrincipals.QdosAsync(context);
+        var seeded = await context.Principals.AsNoTracking()
+            .Where(item => item.Code == principalCode && item.IsActive)
+            .Select(item => new { item.Id, item.SequenceLineageId })
+            .SingleAsync();
         var originId = Guid.NewGuid();
         var caseId = Guid.NewGuid();
         var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
@@ -548,7 +601,7 @@ public sealed class InstructionCaseFillTests
                 SequenceLineageId = seeded.SequenceLineageId,
                 Year = 2031,
                 Sequence = 1,
-                Reference = "QDOS001",
+                Reference = $"{principalCode}001",
                 Type = "inspection",
                 InitialState = "NotReady",
                 CustodyState = "confirmed",
@@ -573,9 +626,12 @@ public sealed class InstructionCaseFillTests
             CompletenessPolicySatisfied = false,
             AcceptedAtUtc = at
         };
-        Fact(CaseDataFieldNames.PrincipalCode, "QDOS");
+        Fact(CaseDataFieldNames.PrincipalCode, principalCode);
         Fact(CaseDataFieldNames.ClaimantName, claimantName);
-        Fact(CaseDataFieldNames.VehicleRegistration, "AB12CDE");
+        if (registration is not null)
+        {
+            Fact(CaseDataFieldNames.VehicleRegistration, registration);
+        }
         context.CaseDataSnapshots.Add(snapshot);
         await context.SaveChangesAsync();
         var receiptId = await AddFormAsync(database, caseId, at.AddMinutes(18), formFields ?? [], reviewFields ?? []);

@@ -1,4 +1,5 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Intake;
@@ -66,6 +67,31 @@ public static class InstructionCaseFill
             .OrderBy(item => item.Index < 0 ? int.MaxValue : item.Index)
             .Select(item => item.Index < 0 ? item.Group : Details[item.Index].Name);
         return HistoryPrefix + string.Join(", ", named);
+    }
+
+    /// <summary>
+    /// An instruction naming another registration or another Principal than
+    /// the Case's fills nothing on it (operator, 17 December 2026: "yes, fill
+    /// nothing if reg or principal is different"). A side
+    /// that is blank is no difference, so a Case with no registration yet
+    /// still fills. Registrations compare by their letters and digits.
+    /// </summary>
+    public static bool IsForAnotherCase(
+        string? instructionRegistration,
+        string? caseRegistration,
+        string? instructionPrincipalCode,
+        string? casePrincipalCode)
+    {
+        var instructionVehicle = WorkMileagePolicy.NormalizeRegistration(instructionRegistration);
+        var caseVehicle = WorkMileagePolicy.NormalizeRegistration(caseRegistration);
+        var instructionPrincipal = EstablishedIntakePrincipal.Normalize(instructionPrincipalCode);
+        var casePrincipal = EstablishedIntakePrincipal.Normalize(casePrincipalCode);
+        return Differs(instructionVehicle, caseVehicle) || Differs(instructionPrincipal, casePrincipal);
+
+        static bool Differs(string? instruction, string? held) =>
+            !string.IsNullOrEmpty(instruction)
+            && !string.IsNullOrEmpty(held)
+            && !string.Equals(instruction, held, StringComparison.Ordinal);
     }
 
     /// <summary>

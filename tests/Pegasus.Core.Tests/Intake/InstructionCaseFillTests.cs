@@ -206,6 +206,51 @@ public sealed class InstructionCaseFillTests
         Assert.Equal(CaseInspectionMode.PhysicalAddress, kept.InspectionMode);
     }
 
+    [Fact]
+    public void AGarageAddressStaffClearedComesBackOnlyIfAFillWroteIt()
+    {
+        // The page showed the address alone; a fill wrote the record and name.
+        var persisted = FilledRepairer;
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerVersion, CaseDataFieldNames.RepairerName
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Equal(FilledGarage, kept.RepairerId);
+        Assert.Equal(2, kept.RepairerVersion);
+        Assert.Equal("Filled Garage", kept.RepairerName);
+        Assert.Null(kept.RepairerAddress);
+    }
+
+    [Fact]
+    public void AnInspectionAddressStaffClearedComesBackOnlyIfAFillWroteIt()
+    {
+        // The page showed the address alone; a fill wrote the mode.
+        var persisted = new CaseEditableData(InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress);
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.InspectionMode };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Null(kept.InspectionAddress);
+        Assert.Equal(CaseInspectionMode.PhysicalAddress, kept.InspectionMode);
+    }
+
+    [Theory]
+    [InlineData("ZZ99ZZZ", "AB12CDE", "DFD", "DFD", true)]
+    [InlineData("AB12CDE", "AB12CDE", "DFD", "QDOS", true)]
+    [InlineData("AB12CDE", null, "DFD", "DFD", false)]
+    [InlineData(null, "AB12CDE", "DFD", "DFD", false)]
+    [InlineData("AB12 CDE", "ab12cde", "DFD", "DFD", false)]
+    [InlineData("AB12CDE", "AB12CDE", null, "DFD", false)]
+    [InlineData("AB12CDE", "AB12CDE", " dfd ", "DFD", false)]
+    public void AnInstructionForAnotherVehicleOrPrincipalIsForAnotherCase(
+        string? instructionRegistration, string? caseRegistration, string? instructionPrincipal, string? casePrincipal, bool another) =>
+        Assert.Equal(
+            another,
+            InstructionCaseFill.IsForAnotherCase(instructionRegistration, caseRegistration, instructionPrincipal, casePrincipal));
+
     [Theory]
     [InlineData("SMC", "Tarren Way South, Moreton, CH46 4TP")]
     [InlineData("Car2Go", "220 Price Street, Birkenhead, Merseyside, CH41 3PS")]

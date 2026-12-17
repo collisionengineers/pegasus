@@ -1144,6 +1144,8 @@ public static class CaseWorkspacePolicy
         }
         // The address was filled with its mode, and the two come back
         // together or not at all: a mode staff chose keeps its own address.
+        // Only what a fill wrote comes back; a detail the page showed before
+        // it and staff cleared stays cleared.
         if (GroupKept(
                 InspectionGroup,
                 Same(kept.InspectionAddress, persisted.InspectionAddress)
@@ -1151,8 +1153,10 @@ public static class CaseWorkspacePolicy
         {
             kept = kept with
             {
-                InspectionAddress = Or(kept.InspectionAddress, persisted.InspectionAddress),
-                InspectionMode = kept.InspectionMode ?? persisted.InspectionMode
+                InspectionAddress = Filled(CaseDataFieldNames.InspectionAddress, kept.InspectionAddress, persisted.InspectionAddress),
+                InspectionMode = kept.InspectionMode is null && filledFieldNames.Contains(CaseDataFieldNames.InspectionMode)
+                    ? persisted.InspectionMode
+                    : kept.InspectionMode
             };
         }
         // A WhatsApp chat's contact filled the party with its version, name
@@ -1177,17 +1181,24 @@ public static class CaseWorkspacePolicy
                 && Same(kept.RepairerName, persisted.RepairerName)
                 && Same(kept.RepairerAddress, persisted.RepairerAddress)))
         {
-            var record = kept.RepairerId is null && persisted.RepairerId is not null;
+            // The record brings its version and name with it.
+            var record = kept.RepairerId is null && filledFieldNames.Contains(CaseDataFieldNames.RepairerId);
             kept = kept with
             {
-                RepairerId = kept.RepairerId ?? persisted.RepairerId,
+                RepairerId = record ? persisted.RepairerId : kept.RepairerId,
                 RepairerVersion = record ? persisted.RepairerVersion : kept.RepairerVersion,
-                RepairerName = Or(kept.RepairerName, persisted.RepairerName),
-                RepairerAddress = Or(kept.RepairerAddress, persisted.RepairerAddress)
+                RepairerName = record && string.IsNullOrWhiteSpace(kept.RepairerName)
+                    ? persisted.RepairerName
+                    : Filled(CaseDataFieldNames.RepairerName, kept.RepairerName, persisted.RepairerName),
+                RepairerAddress = Filled(CaseDataFieldNames.RepairerAddress, kept.RepairerAddress, persisted.RepairerAddress)
             };
         }
 
         return kept;
+
+        // A detail a fill wrote, posted empty, comes back.
+        string? Filled(string fieldName, string? posted, string? persistedValue) =>
+            string.IsNullOrWhiteSpace(posted) && filledFieldNames.Contains(fieldName) ? persistedValue : posted;
 
         // A filled group whose every posted detail is empty or the value it
         // holds: nothing in it was staff's change.
@@ -1200,9 +1211,6 @@ public static class CaseWorkspacePolicy
 
     private static readonly string[] RepairerGroup =
         [CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress];
-
-    private static string? Or(string? posted, string? persisted) =>
-        string.IsNullOrWhiteSpace(posted) ? persisted : posted;
 
     /// <summary>A posted detail that is empty or the value the Case holds.</summary>
     private static bool Same(string? posted, string? persisted) =>

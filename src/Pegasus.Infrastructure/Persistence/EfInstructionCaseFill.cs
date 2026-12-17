@@ -32,6 +32,9 @@ internal sealed class EfInstructionCaseFill(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The stored disposition of an accepted mail route.</summary>
+    private const string AcceptedRoute = "accepted";
+
     public async Task FillAsync(Guid caseId, Guid receiptId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -95,8 +98,24 @@ internal sealed class EfInstructionCaseFill(
             repairer,
             await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(context, receipt, cancellationToken));
 
-        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
         var registrationBefore = CaseDataFieldWriter.Registration(snapshot);
+        // An instruction for another vehicle or another Principal fills
+        // nothing: no detail, no mileage, no version, no History line. The
+        // link and the filed files stand.
+        if (InstructionCaseFill.IsForAnotherCase(
+                receipt.InstructionDraft?.VehicleRegistration
+                    ?? rows.FirstOrDefault(row => row.FieldName == CaseDataFieldNames.VehicleRegistration)?.Value,
+                registrationBefore,
+                EstablishedIntakePrincipal.CodeFor(
+                    receipt.InstructionDraft?.SuggestedPrincipalCode,
+                    receipt.MailRouteDecision is { Disposition: AcceptedRoute } route ? route.PrincipalCode : null,
+                    EfIntakeReceiptStore.DeserializeEvidence(receipt.EvidenceJson)),
+                principalCode))
+        {
+            return;
+        }
+
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
         var filled = new List<string>();
         var filledGroups = new List<string>();
         foreach (var group in rows

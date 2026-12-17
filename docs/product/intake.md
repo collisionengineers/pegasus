@@ -343,6 +343,15 @@ extracted.”
   and the vehicle's details, the Claim Source, the Repairer and the third
   party insurer. The Inspection date, the Principal and the Case type are not
   filled.
+- An instruction whose registration or Principal differs from the Case's
+  fills nothing on it: no detail, no mileage, and no History line. Operator,
+  17 December 2026: “yes, fill nothing if reg or principal is different”. The
+  registration compared is the Case's current one, a confirmed value before
+  an extracted one, by its letters and digits, so "AB12 CDE" is "AB12CDE".
+  The instruction's Principal is the one its receipt established (its draft's,
+  else its accepted mail route's). A side that is blank is no difference, so
+  a Case with no registration yet still fills. The link and the filed files
+  stand.
 - A detail the Case holds is never replaced, whether extracted or typed. A
   cleared detail stays empty where the Case recorded the clearing (staff
   emptying an extracted value); a value staff typed and then cleared, with
