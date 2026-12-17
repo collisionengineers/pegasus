@@ -684,7 +684,7 @@ public sealed class TriageQueuesWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Unidentified", html, StringComparison.Ordinal);
-        Assert.Contains("unreadable-document.pdf", html, StringComparison.Ordinal);
+        Assert.Contains("Manual upload", html, StringComparison.Ordinal);
         Assert.DoesNotContain("intake", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("custody", html, StringComparison.OrdinalIgnoreCase);
 
