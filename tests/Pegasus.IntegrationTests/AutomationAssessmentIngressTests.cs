@@ -40,7 +40,7 @@ public sealed class AutomationAssessmentIngressTests
             services.RemoveAll<IReadLogicalDocumentVersion>();
             services.AddSingleton<IReadLogicalDocumentVersion>(content);
         }));
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, vehicleMileage: 41_200);
         var documentId = Guid.NewGuid(); var versionId = Guid.NewGuid(); var occurrenceId = Guid.NewGuid();
         var currentVersionId = Guid.NewGuid(); var currentOccurrenceId = Guid.NewGuid();
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));

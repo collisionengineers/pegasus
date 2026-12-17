@@ -296,20 +296,24 @@ public sealed class AllocateIntake(
                 : (await standaloneAuditEvidenceQueries.GetForReceiptAsync(receipt.Id, cancellationToken))?.Id)
             : null;
         var actor = ActionActor.SystemWorker(SystemActor);
+        // The evaluation key identifies the request to allocate a definitive
+        // instruction. Keep that request stable when a pending attempt resumes.
+        // The draft's completeness, like the Principal's work type, belongs to
+        // the effective command. Acceptance checks the Case's own fields.
         var asked = new IntakeAllocationCommand(
             receipt.Id,
             receipt.Version,
             caseType,
             principalCode,
             new CaseCompleteness(
-                receipt.InstructionDraft is { } draft && InstructionDraftCompleteness.IsComplete(draft),
-                InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0),
+                InstructionComplete: true,
+                ImagesComplete: InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0),
             StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
             receipt.InstructionDraft?.InspectionDate);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
             asked,
-            WithPrincipalWorkType(asked, actor, receipt),
+            ForNewAttempt(asked, actor, receipt),
             actor,
             $"intake-allocation:{evaluationId:N}",
             "Created automatically from a definitive authorised instruction.",
@@ -422,7 +426,7 @@ public sealed class AllocateIntake(
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
             asked,
-            receipt is null ? asked : WithPrincipalWorkType(asked, request.Actor, receipt),
+            receipt is null ? asked : ForNewAttempt(asked, request.Actor, receipt),
             request.Actor,
             request.OperationKey,
             StaffCreationReason,
@@ -519,6 +523,21 @@ public sealed class AllocateIntake(
         await WritePrincipalNoteAsync(receipt, result, cancellationToken);
         return result;
     }
+
+    /// <summary>
+    /// The operation key describes what was asked. A new attempt records what the
+    /// receipt supplies. A retry keeps the command the attempt already recorded.
+    /// </summary>
+    private static IntakeAllocationCommand ForNewAttempt(
+        IntakeAllocationCommand asked,
+        ActionActor actor,
+        IntakeReceipt receipt) =>
+        WithPrincipalWorkType(asked, actor, receipt) with
+        {
+            Completeness = new CaseCompleteness(
+                receipt.InstructionDraft is { } draft && InstructionDraftCompleteness.IsComplete(draft),
+                asked.Completeness.ImagesComplete)
+        };
 
     /// <summary>
     /// Operator, 7 December 2026: "Automated routes only". A PCH inspection

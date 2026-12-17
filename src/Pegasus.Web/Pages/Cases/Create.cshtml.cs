@@ -399,7 +399,9 @@ public sealed partial class CreateModel(
         var reason = "Case created from reviewed intake.";
         var principalCode = PrincipalCode!;
         var completeness = new CaseCompleteness(
-            InstructionComplete: InstructionDraftCompleteness.IsComplete(postedDraft),
+            // The operation key records staff review. Allocation checks the
+            // corrected draft and acceptance checks the Case's own fields.
+            InstructionComplete: true,
             ImagesComplete: IntakeCaseCreation.ImagesComplete(Receipt));
 
         var allocationStarted = false;

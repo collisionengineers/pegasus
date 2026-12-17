@@ -1358,6 +1358,16 @@ internal static class IntakeTestEvidence
         return output.ToArray();
     }
 
+    /// <summary>Complete the instruction alongside its claimant, claim number and registration.</summary>
+    public static IReadOnlyList<string> QdosReadinessDetails { get; } =
+    [
+        "Vehicle Make: Ford",
+        "Vehicle Model: Focus",
+        "Vehicle Mileage: 41200",
+        "Date of Incident: 01/02/2026",
+        "Inspection Address: 1 Test Street, London"
+    ];
+
     /// <summary>
     /// A documented QDOS definitive instruction represented as an actual PDF
     /// document. Callers place it in their existing intake transport instead

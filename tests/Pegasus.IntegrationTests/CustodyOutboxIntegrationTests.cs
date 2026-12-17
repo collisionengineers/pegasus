@@ -3037,11 +3037,9 @@ public sealed class CustodyOutboxIntegrationTests
         var fixtureId = Guid.NewGuid().ToString("N");
         var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
             claimantName: $"End To End {fixtureId}", claimNumber: $"E2E-{fixtureId}",
-            // With its registration and its mileage: without either the Case
-            // would stay Not ready.
             registration: "AB12CDE",
             notificationTitle: "AUDIT REPORT NOTIFICATION",
-            additionalLines: ["Vehicle Mileage: 41200"]);
+            additionalLines: IntakeTestEvidence.QdosReadinessDetails);
         var report = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
             notificationTitle: "ORIGINAL BODYSHOP REPORT",
             additionalLines: ["Assessment outcome: Repairable"],

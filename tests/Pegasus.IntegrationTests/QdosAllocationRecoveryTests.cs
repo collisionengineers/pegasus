@@ -516,15 +516,8 @@ public sealed class QdosAllocationRecoveryTests
             receipt.Version,
             CaseType.Inspection,
             "PENDING",
-            // The seeded pending attempt must carry the same command the
-            // automatic route builds, or the resumed attempt is a different one
-            // and the operation key conflicts.
-            //
-            // The instruction half is asserted by the route's own precondition
-            // itself. The images half is observed from the receipt, and this
-            // receipt is seeded with no assets, so it is false. It
-            // was a hardcoded true here because it was a hardcoded true in the
-            // production path.
+            // A pending automatic attempt already stored the definitive
+            // instruction flag. Its draft has no make, model or mileage.
             new(true, false),
             null,
             receipt.InstructionDraft?.InspectionDate);
@@ -554,6 +547,14 @@ public sealed class QdosAllocationRecoveryTests
                 .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, evaluationId);
             Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
             Assert.True(result?.IsReplay);
+            var caseId = Assert.IsType<Guid>(result?.State.CaseId);
+            var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+                .SingleAsync(item => item.WorkId == caseId);
+            Assert.False(snapshot.Work.Case.InstructionComplete);
+            Assert.Contains("Vehicle make", CaseInstructionCompleteness.Missing(snapshot));
+            Assert.Equal(nameof(CaseLifecycleState.NotReady),
+                (await context.CaseWorkflows.SingleAsync(item => item.CaseId == caseId)).State);
         }
 
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "IntakeAllocationAttempts"));
@@ -3397,8 +3398,13 @@ internal static class AllocationTestData
         string claimNumber = "ALLOC-1",
         DateOnly? defaultedInspectionDate = null,
         bool includeVehicleAndIncident = false,
-        string? suggestedAddress = null)
+        string? suggestedAddress = null,
+        long? vehicleMileage = null)
     {
+        var mileageText = vehicleMileage?.ToString(CultureInfo.InvariantCulture);
+        InstructionReviewField[] mileage = mileageText is null
+            ? []
+            : [new("Vehicle mileage", mileageText, [new(mileageText, IntakeEvidenceSource.DocumentContent, "instruction")], false, false)];
         InstructionReviewField[] address = suggestedAddress is null
             ? []
             : [new("Inspection address", suggestedAddress, [new(suggestedAddress, IntakeEvidenceSource.DocumentContent, "instruction")], false, false)];
@@ -3460,12 +3466,13 @@ internal static class AllocationTestData
                         false,
                         false),
                     .. details,
+                    .. mileage,
                     .. address,
                     .. defaulted
                 ],
                 new(principalCode, claimantName, claimNumber, "AB12CDE",
                     includeVehicleAndIncident ? "Renault" : null, includeVehicleAndIncident ? "Captur" : null,
-                    null, null, includeVehicleAndIncident ? new DateOnly(2026, 2, 1) : null, suggestedAddress, defaultedInspectionDate),
+                    vehicleMileage, null, includeVehicleAndIncident ? new DateOnly(2026, 2, 1) : null, suggestedAddress, defaultedInspectionDate),
                 [],
                 null,
                 null,
