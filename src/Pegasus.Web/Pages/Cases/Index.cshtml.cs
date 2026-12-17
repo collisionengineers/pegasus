@@ -1245,7 +1245,7 @@ public sealed class IndexModel(
             new Cell(OperatorLabels.OfficeTime(row.ReceivedAtUtc), CellKind.Received),
             new Cell(OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
             new Cell(OperatorLabels.UnidentifiedReason(row.ReasonCode)),
-            new Cell(Handle(row))
+            new Cell(Source(row))
         ],
         row.ReceivedAtUtc,
         $"/Unidentified/{row.Id:D}",
@@ -1253,7 +1253,8 @@ public sealed class IndexModel(
             ("Reference", row.Reference),
             ("Material", OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
             ("Received", OperatorLabels.OfficeTime(row.ReceivedAtUtc)),
-            ("Source", Handle(row))
+            ("Source", Source(row)),
+            .. HandleFacts(row)
         ],
         Notice: OperatorLabels.UnidentifiedReason(row.ReasonCode),
         NoticeTone: "warning");
@@ -1270,7 +1271,7 @@ public sealed class IndexModel(
                 new Cell(OperatorLabels.OfficeTime(row.ReceivedAtUtc), CellKind.Received),
                 new Cell(OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
                 new Cell(outcome),
-                new Cell(Handle(row))
+                new Cell(Source(row))
             ],
             row.ReceivedAtUtc,
             $"/Unidentified/{row.Id:D}",
@@ -1278,7 +1279,8 @@ public sealed class IndexModel(
                 ("Reference", row.Reference),
                 ("Material", OperatorLabels.UnidentifiedMediaKind(row.MediaKind)),
                 ("Received", OperatorLabels.OfficeTime(row.ReceivedAtUtc)),
-                ("Source", Handle(row))
+                ("Source", Source(row)),
+                .. HandleFacts(row)
             ],
             Notice: outcome,
             NoticeTone: "success");
@@ -1303,15 +1305,21 @@ public sealed class IndexModel(
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>
-    /// The operator-meaningful handle for an Unidentified row: the original
-    /// filename for an image or document, or the subject and sender for an
-    /// e-mail (formatted by the one shared rule,
-    /// <see cref="OperatorLabels.EmailHandle"/>, that the Unidentified detail
-    /// page also uses). Never a GUID or internal reference.
+    /// The origin channel in the same operator wording as the Unidentified
+    /// detail page. A missing origin uses that page's existing unavailable
+    /// label.
     /// </summary>
-    private static string Handle(UnidentifiedQueueRow row) => row.MediaKind switch
+    private static string Source(UnidentifiedQueueRow row) => row.SourceChannel is { } channel
+        ? OperatorLabels.SourceChannel(channel)
+        : "Not available";
+
+    private static (string Label, string Value)[] HandleFacts(UnidentifiedQueueRow row) => row.MediaKind switch
     {
-        UnidentifiedMediaKind.Email => OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender),
-        _ => row.FileName ?? "Not available"
+        UnidentifiedMediaKind.Email when !string.IsNullOrWhiteSpace(row.EmailSubject) =>
+            [(OperatorLabels.CaseWorkspace.Source, OperatorLabels.EmailHandle(row.EmailSubject, row.EmailSender))],
+        UnidentifiedMediaKind.Email => [],
+        _ when !string.IsNullOrWhiteSpace(row.FileName) =>
+            [(OperatorLabels.CaseWorkspace.Source, row.FileName)],
+        _ => []
     };
 }

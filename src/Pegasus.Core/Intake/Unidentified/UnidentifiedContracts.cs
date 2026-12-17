@@ -126,6 +126,9 @@ public sealed record UnidentifiedQueueRow(
 {
     /// <summary>When the item last became Open: registered, or reopened after it was resolved.</summary>
     public DateTimeOffset? OpenedAtUtc { get; init; }
+
+    /// <summary>The source channel of the item's receipt or submission group; absent only when its origin is unavailable.</summary>
+    public IntakeSourceChannel? SourceChannel { get; init; }
 }
 
 public sealed record UnidentifiedOrigin(UnidentifiedOriginKind Kind, Guid Id)

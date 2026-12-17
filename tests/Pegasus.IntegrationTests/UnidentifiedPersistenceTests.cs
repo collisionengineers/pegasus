@@ -432,6 +432,7 @@ public sealed class UnidentifiedPersistenceTests
 
         var emailRow = Assert.Single(await store.ListQueueAsync(UnidentifiedMediaKind.Email), row => row.Id == emailItem.Id);
         Assert.Equal(UnidentifiedMediaKind.Email, emailRow.MediaKind);
+        Assert.Equal(IntakeSourceChannel.Mailbox, emailRow.SourceChannel);
         Assert.Equal("Vehicle damage claim", emailRow.EmailSubject);
         Assert.Equal("claimant@example.test", emailRow.EmailSender);
         Assert.Null(emailRow.FileName);
@@ -440,18 +441,54 @@ public sealed class UnidentifiedPersistenceTests
         Assert.Contains(imageRows, row => row.Id == imageItem.Id);
         Assert.DoesNotContain(imageRows, row => row.Id == emailItem.Id || row.Id == documentItem.Id);
         var imageRow = Assert.Single(imageRows, row => row.Id == imageItem.Id);
+        Assert.Equal(IntakeSourceChannel.ManualUpload, imageRow.SourceChannel);
         Assert.Equal("damage-photo.jpg", imageRow.FileName);
 
         var documentRows = await store.ListQueueAsync(null);
         var documentRow = Assert.Single(documentRows, row => row.Id == documentItem.Id);
         Assert.Equal(UnidentifiedMediaKind.Document, documentRow.MediaKind);
+        Assert.Equal(IntakeSourceChannel.ManualUpload, documentRow.SourceChannel);
         Assert.Equal("instruction-letter.pdf", documentRow.FileName);
     }
 
+    [Fact]
+    public async Task ListQueueReadsTheChannelFromAGroupedOrigin()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var groupId = Guid.NewGuid();
+        var channel = IntakeSourceChannel.WhatsApp;
+        await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetOrCreateAsync(
+            groupId,
+            channel,
+            Guid.NewGuid().ToString("N"),
+            1,
+            "test-actor",
+            CreatedAtUtc,
+            null,
+            cancellationToken: CancellationToken.None);
+        var registered = await services.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(
+            new(
+                UnidentifiedOrigin.SubmissionGroup(groupId),
+                UnidentifiedReasonCode.NoUsableIdentification,
+                "No readable registration was found.",
+                ActionActor.SystemWorker("test-worker"),
+                $"unidentified-group-test:{Guid.NewGuid():N}",
+                CreatedAtUtc),
+            CancellationToken.None);
+
+        var row = Assert.Single(await services.GetRequiredService<IUnidentifiedStore>()
+            .ListQueueAsync(null, CancellationToken.None));
+
+        Assert.Equal(registered.Item.Id, row.Id);
+        Assert.Equal(channel, row.SourceChannel);
+    }
+
     /// <summary>
-    /// Each queue read is one statement that reads the few receipt columns a
-    /// row shows: never the receipt's JSON columns, and the e-mail subject
-    /// (which lives in the evidence JSON) only for an e-mail row.
+    /// Each queue read is one statement that reads the few origin columns a
+    /// row shows: never the receipt's unrelated JSON columns, and the e-mail
+    /// subject (which lives in the evidence JSON) only for an e-mail row.
     /// </summary>
     [Fact]
     public async Task TheQueueReadsOneStatementOfJustTheColumnsARowShows()
