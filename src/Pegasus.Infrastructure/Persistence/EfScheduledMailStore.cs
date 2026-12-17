@@ -233,6 +233,34 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
         return result;
     }
 
+    public async Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        if (caseIds.Count == 0) return [];
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var ids = caseIds.Distinct().ToArray();
+        var rows = await OpenRows(db).Where(row => ids.Contains(row.CaseId))
+            .OrderBy(row => row.CaseId).ThenBy(row => row.DueUtc).ThenBy(row => row.Id)
+            .Select(row => new
+            {
+                Row = row,
+                Submitted = db.Set<StaffMailSendOperationEntity>().Any(operation =>
+                    operation.ActorSubjectId == row.ActorSubjectId && operation.MailboxId == row.MailboxId
+                    && operation.OperationKey == row.OperationKey && operation.State == StaffMailState.Submitted)
+            }).ToListAsync(cancellationToken);
+        return rows.Select(entry =>
+        {
+            var item = Read(entry.Row);
+            return item.Mail.Purpose != StaffMailPurpose.CaseReport
+                ? null
+                : item with
+                {
+                    State = entry.Submitted ? ScheduledMailState.Dispatching : item.State,
+                    AwaitingSent = entry.Submitted
+                };
+        }).Where(item => item is not null).Cast<ScheduledMail>().ToArray();
+    }
+
     private static async Task<bool> CanRescheduleAsync(PegasusDbContext db, ScheduledMailEntity row,
         ScheduledMail item, CancellationToken cancellationToken)
     {

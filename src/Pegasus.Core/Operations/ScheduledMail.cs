@@ -40,6 +40,7 @@ public interface IScheduledMailStore
 {
     Task BookAsync(ScheduledMail item, CancellationToken cancellationToken);
     Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
     Task<ScheduledMailWorkPage> ListWorkAsync(string? search, int page, CancellationToken cancellationToken);
     Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken cancellationToken);
     Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken cancellationToken);
@@ -181,7 +182,18 @@ public sealed class ScheduleMail(IScheduledMailStore store, TimeProvider clock)
     public async Task<IReadOnlyList<ScheduledMail>> ListAsync(ActionActor actor, Guid caseId, CancellationToken cancellationToken)
     {
         RequireStaff(actor);
-        var items = await store.ListAsync(caseId, cancellationToken);
+        return PresentOpenBookings(await store.ListAsync(caseId, cancellationToken));
+    }
+
+    public async Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(
+        ActionActor actor, IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        RequireStaff(actor);
+        return PresentOpenBookings(await store.ListOpenReportsAsync(caseIds, cancellationToken));
+    }
+
+    private IReadOnlyList<ScheduledMail> PresentOpenBookings(IReadOnlyList<ScheduledMail> items)
+    {
         var now = clock.GetUtcNow();
         return [.. items.Select(item => item.State == ScheduledMailState.Dispatching && !item.AwaitingSent
             && now - item.DueUtc >= ScheduledMail.Window

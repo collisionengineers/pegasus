@@ -11,6 +11,7 @@ using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Operations;
 using Pegasus.Web.Authentication;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
@@ -21,6 +22,59 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class CasesIndexWebTests
 {
+    [Fact]
+    public async Task WithEngineerShowsTheHighestPriorityOpenReportBookingWithOnePageRead()
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "SCHEDULED-REPORT-LIST-01");
+        var pendingCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "CD34 EFG", "SCHEDULED-REPORT-LIST-02");
+        var dispatchingCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "EF56 GHI", "SCHEDULED-REPORT-LIST-03");
+        var reviewCaseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "JK78 LMN", "SCHEDULED-REPORT-LIST-04");
+        await using (var context = await factory.Database.CreateContextAsync())
+        {
+            var caseIds = new[] { caseId, pendingCaseId, dispatchingCaseId, reviewCaseId };
+            await context.CaseWorkflows.Where(item => caseIds.Contains(item.CaseId))
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
+        }
+        var pending = new DateTimeOffset(2031, 5, 6, 11, 30, 0, TimeSpan.Zero);
+        await SeedOpenScheduledReportAsync(factory, pendingCaseId, ScheduledMailState.Pending, pending);
+        await SeedOpenScheduledReportAsync(factory, dispatchingCaseId, ScheduledMailState.Dispatching, pending);
+        await SeedOpenScheduledReportAsync(factory, reviewCaseId, ScheduledMailState.Review, pending);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Pending, pending);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Dispatching, pending.AddMinutes(-10));
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Review, pending.AddMinutes(-5));
+        var unknown = pending.AddMinutes(-6);
+        await SeedOpenScheduledReportAsync(factory, caseId, ScheduledMailState.Unknown, unknown);
+
+        counter.Reset();
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=with_engineer&selected={caseId:D}");
+
+        Assert.Contains("Send outcome unknown", html, StringComparison.Ordinal);
+        Assert.Contains("Scheduled · 6 May 12:30", html, StringComparison.Ordinal);
+        Assert.Contains("Sending", html, StringComparison.Ordinal);
+        Assert.Contains("Send · Review required", html, StringComparison.Ordinal);
+        Assert.Contains("status status--blue status--plain cases-scheduled-tag", html, StringComparison.Ordinal);
+        Assert.Contains("status status--amber status--plain cases-scheduled-tag", html, StringComparison.Ordinal);
+        Assert.Contains("title=\"06 May 2031 12:24\"", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Scheduled report</dt>", html, StringComparison.Ordinal);
+        Assert.Contains("Send outcome unknown · 06 May 2031 12:24", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/Cases/{caseId:D}?section=files#case-files-correspondence\"", html, StringComparison.Ordinal);
+        Assert.Contains("Last Update", html, StringComparison.Ordinal);
+        Assert.Single(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
+
+        counter.Reset();
+        var otherQueue = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
+        Assert.DoesNotContain("cases-scheduled-tag", otherQueue, StringComparison.Ordinal);
+        Assert.DoesNotContain(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task UnassignedImagesUsesShowButtonsAndPreservesTheSelectedView()
     {
@@ -104,6 +158,7 @@ public sealed class CasesIndexWebTests
             }
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
             Assert.Contains("Last Update", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("cases-update-stack", html, StringComparison.Ordinal);
             AssertLastUpdate(html, caseId, note, at);
             var stageWords = state switch
             {
@@ -1444,6 +1499,57 @@ public sealed class CasesIndexWebTests
         }
         await context.SaveChangesAsync();
         return taskId;
+    }
+
+    private static async Task SeedOpenScheduledReportAsync(
+        IntakeWebApplicationFactory factory, Guid caseId, ScheduledMailState state, DateTimeOffset dueUtc)
+    {
+        var senderId = Guid.NewGuid();
+        var mailboxId = Guid.NewGuid();
+        var operationKey = $"scheduled-list-{Guid.NewGuid():N}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            Id = Guid.Empty,
+            CaseId = caseId,
+            CaseVersion = 1L,
+            DueUtc = dueUtc,
+            Version = 1L,
+            State = ScheduledMailState.Pending,
+            Mail = new
+            {
+                Actor = new { Id = senderId, Role = StaffRole.User },
+                ApprovedMailboxId = mailboxId,
+                ExpectedMailboxGeneration = 1L,
+                Purpose = StaffMailPurpose.CaseReport,
+                ContextId = caseId,
+                ExpectedContextVersion = 1L,
+                ComposeMode = StaffMailComposeMode.New,
+                OriginalMessage = (object?)null,
+                To = Array.Empty<object>(),
+                Cc = Array.Empty<object>(),
+                Subject = "Scheduled report",
+                Body = "",
+                Attachments = Array.Empty<object>(),
+                OperationKey = operationKey
+            },
+            Report = (object?)null,
+            Second = (object?)null,
+            IsInitial = false
+        });
+        await using var context = await factory.Database.CreateContextAsync();
+        context.Add(new ScheduledMailEntity
+        {
+            Id = Guid.NewGuid(),
+            CaseId = caseId,
+            ActorSubjectId = senderId.ToString("D"),
+            MailboxId = mailboxId,
+            OperationKey = operationKey,
+            Payload = payload,
+            DueUtc = dueUtc,
+            Version = 1,
+            State = state
+        });
+        await context.SaveChangesAsync();
     }
 
     /// <summary>A report snapshot source with nothing to read, so no readiness blocker stands in the Next action.</summary>

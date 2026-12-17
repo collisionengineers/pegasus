@@ -137,8 +137,16 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains(openCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("status status--amber\">Urgent", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("status status--urgent status--plain", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("Urgent</span>", urgentFind, StringComparison.Ordinal);
+        const string urgentTogglePattern = "<button\\b(?=[^>]*\\bid=\"queue-urgent\")[^>]*>";
+        Assert.Matches(urgentTogglePattern, urgentFind);
+        var urgentToggle = Regex.Match(urgentFind, urgentTogglePattern).Value;
+        Assert.Contains("id=\"queue-urgent\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("formaction=\"/Cases#queue-urgent\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("value=\"false\"", urgentToggle, StringComparison.Ordinal);
+        Assert.Contains("aria-pressed=\"true\"", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"true\"", urgentFind, StringComparison.Ordinal);
         var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
         Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
         var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");

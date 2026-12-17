@@ -69,6 +69,7 @@ public sealed class WorkCentreWebTests
         public Task BookAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
         public Task<bool> RequestCheckAsync(Guid caseId, Guid id, long version, DateTimeOffset nowUtc, CancellationToken token) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> ListAsync(Guid caseId, CancellationToken token) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ScheduledMail>> ListOpenReportsAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken token) => Task.FromResult<IReadOnlyList<ScheduledMail>>([]);
         public Task<bool> ChangeAsync(Guid caseId, Guid id, long version, DateTimeOffset? dueUtc, CancellationToken token) => throw new NotSupportedException();
         public Task<IReadOnlyList<ScheduledMail>> DueAsync(DateTimeOffset now, ScheduledMailCursor? after, CancellationToken token) => throw new NotSupportedException();
         public Task<bool> ClaimAsync(ScheduledMail item, CancellationToken token) => throw new NotSupportedException();
