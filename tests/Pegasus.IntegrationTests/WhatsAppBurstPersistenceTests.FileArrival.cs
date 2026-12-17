@@ -118,9 +118,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
 
         Assert.Empty(await store.ListSettledAsync(At, 10, CancellationToken.None));
 
-        var candidateQuery = Assert.Single(counter.Reads.Where(read =>
+        var candidateQuery = Assert.Single(counter.Reads, read =>
             read.CommandText.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
-            && read.CommandText.Contains("[PreClaimPlateBlobKey]", StringComparison.Ordinal)));
+            && read.CommandText.Contains("[PreClaimPlateBlobKey]", StringComparison.Ordinal));
         Assert.Equal(0, candidateQuery.Rows);
     }
 
