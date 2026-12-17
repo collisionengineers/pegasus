@@ -99,10 +99,12 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(messages.Count, applied);
         Assert.Collection(
             summaries,
+            // One send with no pause over two minutes: its last files arrive at
+            // the second pass, and all three sets wait 90 seconds from then.
             summary => Assert.Equal(0, summary.Bursts),
-            summary => Assert.Equal(1, summary.Bursts),
-            summary => Assert.Equal(1, summary.Bursts),
-            summary => Assert.Equal(1, summary.Bursts));
+            summary => Assert.Equal(0, summary.Bursts),
+            summary => Assert.Equal(0, summary.Bursts),
+            summary => Assert.Equal(3, summary.Bursts));
         await using var db = await database.CreateContextAsync();
         var claims = await db.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
             .OrderBy(claim => claim.FirstTimestampUtc)

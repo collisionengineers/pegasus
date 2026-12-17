@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
@@ -1964,11 +1965,16 @@ public sealed partial class WhatsAppBurstPersistenceTests
     private static async Task<WhatsAppBurstClaim> PendingClaimAsync(EfWhatsAppBurstStore store, Guid id) =>
         Assert.Single(await store.ListPendingClaimsAsync(100, null, CancellationToken.None), claim => claim.FirstMessageId == id);
 
-    private static EfWhatsAppBurstStore StoreOf(LocalDbTestDatabase database) =>
-        new(Factory(database));
+    private static EfWhatsAppBurstStore StoreOf(
+        LocalDbTestDatabase database, params IInterceptor[] interceptors) =>
+        new(Factory(database, interceptors));
 
-    private static PooledDbContextFactory<PegasusDbContext> Factory(LocalDbTestDatabase database) =>
-        new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+    private static PooledDbContextFactory<PegasusDbContext> Factory(
+        LocalDbTestDatabase database, params IInterceptor[] interceptors) =>
+        new(new DbContextOptionsBuilder<PegasusDbContext>()
+            .UseSqlServer(database.ConnectionString)
+            .AddInterceptors(interceptors)
+            .Options);
 
     private static EfWhatsAppStore WhatsAppStoreOf(
         LocalDbTestDatabase database,

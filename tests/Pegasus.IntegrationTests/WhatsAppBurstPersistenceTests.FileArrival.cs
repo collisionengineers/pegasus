@@ -108,13 +108,11 @@ public sealed partial class WhatsAppBurstPersistenceTests
     public async Task AnOldCachedFileInAQuietChatIsExcludedByTheSqlListing()
     {
         var counter = new SqlStatementCounter();
-        await using var database = await LocalDbTestDatabase.CreateAsync(
-            configureDatabase: options => options.AddInterceptors(counter));
+        await using var database = await LocalDbTestDatabase.CreateAsync();
         var oldAt = At.AddHours(-3);
         await ApplyAtAsync(database, oldAt, Image("quiet-old-cached", oldAt) with { IsMediaLocallyCached = true });
         await EnableChatMediaAsync(database);
-        counter.Reset();
-        var store = StoreOf(database);
+        var store = StoreOf(database, counter);
 
         Assert.Empty(await store.ListSettledAsync(At, 10, CancellationToken.None));
 
