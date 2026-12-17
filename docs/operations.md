@@ -12,7 +12,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `1.26.0`, tag `v1.26.0`, source `ce5662ada59bbb25bec94ec20d60a8a9ae873d10`, which `main` holds |
+| Release | `1.28.0`, tag `v1.28.0`, source `d81db3c5438ec51570892f948ff523a4ba6a8828`, which `main` holds |
 | Migration head | `20261215230000_DocumentVersionSha256Index` |
 | WhatsApp | On since release 1.25.0 (15 December 2026). Readers `cealex_may25` on `CEALEX-MAY25` and `ce_lisa_oct2025` on `CE-LISA-OCT2025` (and `ce_ben`, below), each PC's `PegasusWhatsAppSyncProduction` task, posting since 08:25Z and 08:28Z on 15 December 2026; their tokens are the Key Vault secrets `whatsapp-reader-cealex-may25-token` and `whatsapp-reader-ce-lisa-oct2025-token`. The `pegasus-prod` azd environment holds `PEGASUS_WHATSAPP_READERS` and `PEGASUS_WHATSAPP_OWN_NUMBERS` (two numbers, the test instance's). **Automatic image intake** was unticked at the release (operator, 15 December 2026: *"unticked."*) and ticked by the operator afterwards (*"yes it is ticked"*; read on at 09:05Z, with no chat linked to a contact and none switched on, so nothing filed yet). On 15 and 16 December 2026 the 146 chat links suggested by a phone number match were confirmed in one run through the application's own link decision, under the operator's account (operator: *"I want to enable all the contacts that match by phone number"*, then *"One-off run by the lead"* and *"Approve, start tonight"* for the exact list): 157 links read Confirmed afterwards, and the one chat where two contacts share a number is left for the operator. A third reader, `ce_ben` on the office PC `PGUSER` (ce-ben, on the office network, not on Tailscale), is live since release 1.27.0: its Key Vault secret `whatsapp-reader-ce-ben-token` and the Web identity's grant at that secret exist since 23:51Z on 15 December 2026, the release's provision set its token setting, and its `PegasusWhatsAppSyncProduction` task started at 22:36:36Z on 16 December 2026 (operator: *"ensure ce-ben is getting enabled on this release with readers"*) |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
@@ -156,21 +156,21 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.27.0 - 16 December 2026 (deployment live)
+## Release 1.28.0 - 17 December 2026 (deployment live)
 
-Release 1.27.0 deployed `dev` at the merge of #2805: the full dark Down for maintenance screen with its status copy (#2803) and the Audatex Calculation totals passing within a penny (#2806), with the 1.26.0 record (#2804) and the Worker's Mail.Send grant record (#2805). Normal route with provision, which set the `ce_ben` WhatsApp reader's token setting; no migration; the Web was stopped from 22:26:44Z and served again, smoked, at 22:35:24Z.
+Release 1.28.0 deployed `dev` at the merge of #2856: missing items named one at a time (#2846), a later instruction filling its Case's empty details (#2847), the Scheduled emails panel and the Cases list's scheduled-send tags, scheduled sends no longer held by the early timer (#2823) or an automatic estimate read (#2824), the Principal API's Case reads (#2821), and the rest of #2834, #2845, #2853 and #2854. Normal route; no migration; no provision; the maintenance screen stood from 18:27:02Z to 18:33:27Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `ae9ae6e9998511a2d02bf8a76e9a665799108de8`, promoted from `ce5662ada59bbb25bec94ec20d60a8a9ae873d10` after the smoke; `main` and the annotated tag `v1.27.0` read it back |
-| Packages | manifest `2D5310D7BF6F274619A853E48882DD57BB6FC53E5DBE54C03A26D0D1F6C7C481`; `web.zip` `0044DF44C4C0BC951507AC50E98C5A9C5D885364DF1B1A2A839FD81E6DEB7D71`; `worker.zip` `4248A944DF7FB95BBC340CBA87841063F22E4C270B2DCBFC8212B2ADA1283502`; `classifier.zip` `20B6C364294D35AFF9DCFD51639E3B0952BDF96269221710A7297EF79E5C9D64`; `efbundle` `0612DD5F6602EB986CE1AA338A8F481F7224DE2A94D7FCC7CA9FD992F0ABB95B` |
-| Candidate CI | dev push run 49782741706 green; every pull request in the range green; nothing was waived. The test instance served the candidate |
+| Source | `d81db3c5438ec51570892f948ff523a4ba6a8828`, promoted from `ae9ae6e9998511a2d02bf8a76e9a665799108de8` after the smoke; `main` and the annotated tag `v1.28.0` read it back |
+| Packages | manifest `4AAB261F7ADC8307A078E30275B50222680F3D772EAE9756899CABA96597D6D5`; `web.zip` `0A8058953C2229B225A7B77EB30AEAD690A3B9609E668B7A18C53084D3C6DCB0`; `worker.zip` `250A3095DA3E261D3B1CE4636E64891C1EB842A1DEDF57828160583EEEBC2004`; `classifier.zip` `0E3D77C71C0A8F29BAF836855A90DC8B3C7FD6BF6F6D8C6EC9535647902BE5E0`; `efbundle` `3A6283123E06256CDA0F35D00BD04EA09B992F46B8B89E47EAA2E89416990210` |
+| Candidate CI | dev push run 50074563952 green; every pull request in the range green; nothing was waived. The test instance served the candidate |
 | Migration | none (head `20261215230000_DocumentVersionSha256Index`) |
-| Deployment | on the operator's approval of 16 December 2026 (*"do a 3min countdown"*, answering the approval request for these values); the 3 minute shutdown countdown completed; Web stopped at 22:26:44Z; Web OneDeploy `2a3f7673-59e5-4f9c-ab55-82e0b9a70417` to the stopped site; `azd provision` succeeded in 110 s (needed because the azd environment gained `ce_ben` in `PEGASUS_WHATSAPP_READERS`); Worker `16dc61be-a988-4789-b50e-88084f861610`; classifier `b54bcedb-e9da-4c17-bcde-dbe328fb55a5` |
-| Smoke | passed at 22:35:24Z; the maintenance schedule was cleared at 22:35:25Z |
-| Focused check | `/diagnostics/version` read 1.27.0 at the SHA; the Web resolves 8 Key Vault references (7 before), `WhatsApp__Readers__ce_ben__Token` among them. Alerts: `pegasus-prod-web-http5xx` fired at 22:33Z on 17 start-up 503s between 22:30:42Z and 22:30:59Z; one classifier `ConnectionAbortedException` at 22:34:21Z during its package restart; none since the smoke |
-| Evidence | `artifacts/releases/release-1.27.0-ae9ae6e9` on `cemattypc-1` |
-| Owed | none from the release; the checks of the pull requests it carries stay as rows on #2668 |
+| Deployment | on the operator's approval of 17 December 2026 (*"yes, release 1.28.0 approved"*); the 15 minute shutdown countdown completed; Web OneDeploy `9240f043-02ad-44ac-9ec2-274290fe1695`; Worker `3777bfbb-4674-417f-851c-5a3c8f817a41`; classifier `bad9a410-5511-46c6-92e3-e3d4dfd28162` |
+| Smoke | passed at 18:33:27Z; the maintenance schedule was cleared at 18:33:27Z |
+| Focused check | `/diagnostics/version` read 1.28.0 at the SHA. At 18:34Z: no exception since 18:20Z, every Worker timer running each minute, and 17 start-up 503s on `/health/warm` between 18:28:48Z and 18:29:06Z. The changed pages were not walked in a browser |
+| Evidence | `artifacts/releases/release-1.28.0-d81db3c5` and `artifacts/performance/query-store-before-1.28.0-20261217T1811Z.json` on `cemattypc-1` |
+| Owed | the Query Store after window and the checks of the pull requests it carries, as rows on #2668 |
 
 ## Retained evidence and recovery basis
 
