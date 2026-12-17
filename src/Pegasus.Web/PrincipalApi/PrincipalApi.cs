@@ -18,6 +18,7 @@ public static class PrincipalApi
     public const string SurfacePath = "/api/principal";
     public const string BasePath = SurfacePath + "/v1";
     public const string SubmissionsPath = BasePath + "/submissions";
+    public const string CasesPath = BasePath + "/cases";
     public const string IdempotencyKeyHeader = "Idempotency-Key";
     public const string Realm = "pegasus-principal-api";
     public const int RequestsPerCallerPerMinute = 60;

@@ -628,7 +628,7 @@ is the answer at once.
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
-| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
+| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. Once the Vehicle images folder is ready, a fold waiting on a [failed Case folder](image-intake.md#pairing-and-merge) stays off the timer until the Case folder is recorded. |
 | A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
 
 ## Regenerated documents
@@ -712,11 +712,24 @@ A `.doc` or `.docx` file is previewed as a PDF rendering of its confirmed
 version, made by Box from its own copy. A file is Word by its media type, or
 by its name where it arrived as `application/octet-stream`.
 
-- A Case document's rendering is made at the first Preview, behind the busy
-  state, and kept in the rebuildable cache for 30 days after last use. A
-  request waits up to 3 seconds for a rendering still being made, then
-  answers that it is not ready yet. Background preparation is added only if
-  measured first views exceed the 3-second budget.
+- A Case document's rendering is made in the background when the file is
+  filed, so a first Preview finds it ready, and is kept in the rebuildable
+  cache for 30 days after last use. The Worker's minute sweep makes one
+  rendering per run beside the photograph thumbnails, as the system worker
+  through the viewer's own renderer: Box still making it is tried once more
+  the next run and then left for a day, and a version it could not make one
+  for, or could not keep in the cache, is left to its first view. A rendering
+  the sweep did not make in time is made at the first Preview, behind the busy
+  state ("Loading…", then "Still loading…" after five seconds): a request
+  waits up to 3 seconds for a rendering still being made, then answers that
+  it is not ready yet (`202` with a 2-second `Retry-After` to the viewer,
+  `503` to a plain link). That answer is an expected wait, logged as
+  information and not as an exception; for a Word rendering (`renderer=`),
+  the viewer on Case, Triage and message attachments keeps trying for 30
+  seconds from View (covering both `202` waits and up to two transient `503`
+  retries, while allowing a PDF already arriving to finish) before showing
+  "Preview unavailable", whereas report and ordinary PDF previews keep their
+  unbounded request and two `503` retries.
 - The rendering is never the document: Save as and Download give the Word
   file. A view writes no history.
 - A file not yet in Box, or one Box cannot render (protected, damaged, or a

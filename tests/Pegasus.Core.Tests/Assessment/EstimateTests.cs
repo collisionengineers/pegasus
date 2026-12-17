@@ -1974,6 +1974,7 @@ public sealed class EstimateTests
 
         public Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             CancellationToken cancellationToken)
@@ -1988,6 +1989,7 @@ public sealed class EstimateTests
 
         public Task<EstimateImportResult> BindSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             Guid estimateId,
@@ -2050,7 +2052,7 @@ public sealed class EstimateTests
             Task.FromResult<IReadOnlyList<RepairSpecificationVersion>>(Estimates);
 
         public Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
-            Guid caseId, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
+            Guid caseId, CaseWorkSelector work, int? afterVersion, Guid? afterId, int fetchCount, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
     }
 }

@@ -367,8 +367,9 @@ and it is read-only wherever Case facts are. Sending rules read it
 insurer's name (Hastings is the one recognised) and the source tag of the
 instruction it came from. An insurer not recognised, or none, leaves it empty.
 Staff neither type nor change it, in or out of an edit session, and no tool
-writes it; `pegasus_case_get` reads it ([automation](automation.md)). Nothing
-else uses it: no report prints it and no workflow depends on it.
+writes it; `pegasus_case_get` reads it ([automation](automation.md)). On
+Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
+([cases](cases.md#create-audit)). No report prints it.
 
 ### Original report
 

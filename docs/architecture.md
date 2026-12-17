@@ -606,8 +606,10 @@ built.
 - **Decision.** Upload status pages poll a JSON handler that reads only the
   moving states; the Work Centre refreshes on focus after a two-minute gap.
   **Why.** No full-page reloads or repeated reads.
-- **Decision.** Worker runs are bounded: 12 thumbnails and 60 estimate
-  recognitions per run in 20-second budgets; three due chasers claimed at
+- **Decision.** Worker runs are bounded: 12 thumbnails, one Word document's
+  PDF rendering beside them (a rendering Box is still making is tried once
+  more the next run) and 60 estimate recognitions per run in 20-second
+  budgets; three due chasers claimed at
   once; cursor-paged Triage pairing; batched lookup enqueues; timers without
   the Functions monitor lease; allocation reusing the loaded receipt.
   **Why.** A one-minute timer must finish inside its minute.

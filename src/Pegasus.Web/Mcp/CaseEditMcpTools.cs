@@ -86,6 +86,7 @@ internal sealed record DirectorySearchToolResult(
 /// </summary>
 [McpServerToolType]
 internal sealed class CaseEditMcpTools(
+    IGetCaseHeader getCaseHeader,
     IGetCaseEditBasis getCaseEditBasis,
     IGetCaseAssessment getAssessment,
     ISaveCaseWorkspace saveCaseWorkspace,
@@ -141,6 +142,7 @@ internal sealed class CaseEditMcpTools(
         [Description("Inspection deadline, yyyy-MM-dd.")] string? inspectionDeadline = null,
         [Description("The Sign-off Engineer's staff identifier, from pegasus_vocabulary_get signOffEngineers. Naming the engineer the Case already shows records nothing. The empty identifier 00000000-0000-0000-0000-000000000000 removes the recorded pick, so the default applies again.")] Guid? signOffEngineerId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -150,6 +152,8 @@ internal sealed class CaseEditMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
+                var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var saved = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
@@ -159,13 +163,13 @@ internal sealed class CaseEditMcpTools(
                     async token =>
                     {
                         var current = await getCaseEditBasis.ExecuteAsync(
-                            new(caseId, context.Actor), cancellationToken)
+                            new(caseId, context.Actor, selector), cancellationToken)
                             ?? throw new McpException("The case was not found.");
                         // Only the inspection, vehicle and report parts read the
                         // recorded assessment; an overview-only call never loads it.
                         CaseAssessmentProjection? assessment = null;
                         async Task LoadAssessmentAsync() =>
-                            assessment ??= await getAssessment.ExecuteAsync(caseId, cancellationToken);
+                            assessment ??= await getAssessment.ExecuteAsync(caseId, selector, cancellationToken);
                         string? Recorded(string path) => assessment?.Field(path)?.Value;
                         decimal? Money(string path) => decimal.TryParse(
                             Recorded(path), NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
@@ -318,6 +322,7 @@ internal sealed class CaseEditMcpTools(
                         return await saveCaseWorkspace.ExecuteAsync(
                             new(caseId, expectedVersion, context.Actor, key, reason, token)
                             {
+                                Work = selector,
                                 Overview = overview,
                                 Inspection = inspection,
                                 Vehicle = vehicle,

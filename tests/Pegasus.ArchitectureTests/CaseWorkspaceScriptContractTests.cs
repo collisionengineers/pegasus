@@ -111,6 +111,25 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.DoesNotContain("throw new Error('editing ended')", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// After a takeover the record's class is copied from the server and drops
+    /// <c>is-editing</c>; the kept sections stay in edit geometry on their own
+    /// root, so the typing is shown and can be copied (case-workspace.md,
+    /// Catching up), while the ended session saves nothing.
+    /// </summary>
+    [Fact]
+    public void ALostLeaseKeepsTheKeptSectionsTypingInView()
+    {
+        var swap = FunctionBody(WorkspaceScript(), "function swap(html, command, preferred, options) {", "    ");
+        var copied = swap.IndexOf("(commitRefused ? [] : ['class', 'data-case-version', 'data-case-editing'", StringComparison.Ordinal);
+        var main = swap.IndexOf("main = document.getElementById('case-main');", copied, StringComparison.Ordinal);
+        var kept = swap.IndexOf("if (lostLease && main) { main.classList.add('is-editing'); }", StringComparison.Ordinal);
+        Assert.True(copied >= 0 && main > copied && kept > main,
+            "The kept sections take is-editing after the record's class is copied from the server.");
+        Assert.True(swap.IndexOf("endSaveSession('read', lostLease);", StringComparison.Ordinal) > kept,
+            "The session still ends in read, so nothing saves the kept typing.");
+    }
+
     [Fact]
     public void TheRequestLimitIncludesReadingTheBody()
     {
@@ -675,7 +694,45 @@ public sealed class CaseWorkspaceScriptContractTests
 
         var fetchPreview = FunctionBody(site, "function fetchPreview(url) {", "    ");
         Assert.Contains("headers: { 'X-Pegasus-Document-Preview': '1' }", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var waitLimitMs = 30000;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("searchParams.get('renderer')", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var isWordRendition = isWordRenditionUrl(url);", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("var deadline = isWordRendition ? Date.now() + waitLimitMs : 0;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("if (isWordRendition && remaining <= 0)", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("isWordRendition && typeof AbortController === 'function' ? new AbortController() : null", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("controller.abort()", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("requestInit.signal = controller.signal;", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries);", fetchPreview, StringComparison.Ordinal);
         Assert.Contains("response.status === 503 && retries < 2 && seconds > 0", fetchPreview, StringComparison.Ordinal);
+        Assert.Contains("return retryAfterSeconds(Math.min(seconds, 30) * 1000, retries + 1);", fetchPreview, StringComparison.Ordinal);
+
+        var retryHelper = FunctionBody(fetchPreview, "function retryAfterSeconds(delayMs, nextRetries) {", "        ");
+        var fitCheckIndex = retryHelper.IndexOf("if (delayMs >= remaining)", StringComparison.Ordinal);
+        var remainingTimerIndex = retryHelper.IndexOf("window.setTimeout(resolve, remaining);", StringComparison.Ordinal);
+        var delayTimerIndex = retryHelper.IndexOf("window.setTimeout(resolve, delayMs);", StringComparison.Ordinal);
+        var wakeCheckIndex = retryHelper.IndexOf("if (isWordRendition && Date.now() >= deadline)", StringComparison.Ordinal);
+        var nextAttemptIndex = retryHelper.IndexOf("return attempt(nextRetries);", StringComparison.Ordinal);
+        Assert.True(fitCheckIndex > 0, "retryAfterSeconds must check whether the retry fits before the deadline.");
+        Assert.True(
+            remainingTimerIndex > fitCheckIndex && remainingTimerIndex < delayTimerIndex,
+            "When a retry cannot fit before the deadline, retryAfterSeconds must wait the remaining time before rejecting.");
+        Assert.Contains("return Promise.reject({ refusal: unavailable });", retryHelper[remainingTimerIndex..delayTimerIndex], StringComparison.Ordinal);
+        Assert.DoesNotContain("attempt(", retryHelper[remainingTimerIndex..delayTimerIndex], StringComparison.Ordinal);
+        Assert.True(
+            wakeCheckIndex > delayTimerIndex && nextAttemptIndex > wakeCheckIndex,
+            "A scheduled retry must recheck the deadline on wake before starting the next fetch.");
+
+        var clearAbortIndex = fetchPreview.IndexOf("clearAbortTimer();", StringComparison.Ordinal);
+        var acceptedIndex = fetchPreview.IndexOf("isWordRendition && response.status === 202 && seconds > 0", StringComparison.Ordinal);
+        var transientIndex = fetchPreview.IndexOf("response.status === 503 && retries < 2 && seconds > 0", StringComparison.Ordinal);
+        var pdfValidationIndex = fetchPreview.IndexOf("mediaType(response) !== 'application/pdf'", StringComparison.Ordinal);
+        var blobIndex = fetchPreview.IndexOf("response.blob()", StringComparison.Ordinal);
+        Assert.True(clearAbortIndex > 0, "fetchPreview must clear the header abort timer once headers arrive.");
+        Assert.True(acceptedIndex > clearAbortIndex, "202 handling must follow header timer clearance.");
+        Assert.True(transientIndex > acceptedIndex, "503 retry handling must stay separate from 202.");
+        Assert.True(pdfValidationIndex > transientIndex, "202 and 503 must be handled before PDF validation.");
+        Assert.True(blobIndex > clearAbortIndex, "Header abort timer must be cleared before reading a PDF blob.");
+
         Assert.Contains("fetchPreview: fetchPreview", site, StringComparison.Ordinal);
         Assert.DoesNotContain("X-Pegasus-Document-Preview", workspace, StringComparison.Ordinal);
 

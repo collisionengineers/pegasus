@@ -297,11 +297,16 @@ filed by the Worker's minute step as one submission per burst, channel
   WhatsApp album. A group's image with no author is its own burst. The pass
   reads the list of unfiled pictures by pages of 600 until it ends, so a
   burst is judged on all its pictures: no page edge cuts one and no limit on
-  the pages can stall one. It settles once its last image is 90 seconds old and every
-  image's file has arrived; an unstaged file waits up to an hour from the
-  message's time when a reader's PC has it cached, and never less than five
-  minutes from when Pegasus retained it, before being left out of that burst
-  (if that file arrives later, it is filed as a burst of its own). Only images
+  the pages can stall one. For its wait, a send is one sender's pictures in a
+  chat with no pause over two minutes, with an album kept together; this does
+  not change the filing sets above. Its 90-second quiet wait starts at the later
+  of the send's last message and newest file arrival. An unstaged file holds
+  only its own filing set. A cached file can hold that set until an hour from
+  the later of its message time and the first file arrival in the send; every
+  unstaged file waits at least five minutes from retention. A missing file is
+  left out after its wait, and a later arrival settles as a burst of its own.
+  Without a recorded arrival in its send, the existing message-time wait
+  applies. Only images
   received (not sent by Collision Engineers) of JPEG or PNG type count.
 - When every message in the burst has a standing link made by staff or
   Automation and exactly one Case is common to all of them, the pictures go
@@ -640,7 +645,9 @@ below find exactly one target. Otherwise staff decide.
   the record came from (such as the source PDF) a Case document, each
   with the next document number. Crop, rotation and tags travel with the
   photograph. The fold is system work, holds no staff lease and files
-  nothing twice on replay.
+  nothing twice on replay. If storing the Case folder fails, the fold
+  waits without spending an attempt. Storing the folder on retry wakes
+  the fold as soon as both folders are ready.
 - **Interrupted moves.** If a move loses its reply, Pegasus checks the
   file's location before deciding whether the Case holds it. A
   [missing Case folder](documents.md#missing-case-folder) pauses those

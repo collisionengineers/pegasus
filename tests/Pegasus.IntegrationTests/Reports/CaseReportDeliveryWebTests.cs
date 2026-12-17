@@ -3134,7 +3134,7 @@ public sealed partial class AssessmentReportDraftWebTests
             CancellationToken cancellationToken) =>
             throw new StaffMailOutcomeUnknownException(
                 new StaffMailOperation(
-                    Guid.NewGuid(), StaffMailState.Unknown, StaffMailAttemptStage.CreateDraft, 2,
+                    Guid.NewGuid(), StaffMailState.Unknown, StaffMailAttemptStage.Send, 2,
                     ReportFixtureAtUtc, null, null, "provider_outcome_unknown", Guid.NewGuid(), 1,
                     new string('a', 64), null, null, StaffMailPurpose.CaseReport,
                     request.GenerationId, request.ExpectedGenerationVersion, null),

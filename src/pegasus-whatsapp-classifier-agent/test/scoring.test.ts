@@ -14,6 +14,16 @@ function loadSyntheticFixture(): ReplayFixture {
 describe("scoreReplay", () => {
   it("computes per-action denominators, wrongCaseCount, and keeps proposed/unadjudicated/excluded separate", () => {
     const fixture = loadSyntheticFixture();
+    const w02 = fixture.windows.find((w) => w.windowId === "W-SYN-02");
+    assert.ok(w02);
+    if (w02.adjudication.status !== "staff_adjudicated") {
+      throw new Error("Expected W-SYN-02 to be staff_adjudicated.");
+    }
+    w02.adjudication.expected["40000000-0000-4000-8000-000000000002"] = {
+      action: "link_case",
+      caseId: "10000000-0000-4000-8000-000000000002",
+      caseReference: "SYN26002",
+    };
     const pegasus = new FixtureWhatsAppPegasus(fixture);
     const outcomes = newOutcomes();
 

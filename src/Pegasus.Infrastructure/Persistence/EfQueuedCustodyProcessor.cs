@@ -1193,6 +1193,11 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
+        // The Audit can find an existing Case folder by name before the Case
+        // itself has recorded its identity.
+        IReadOnlyList<Guid> woken = string.IsNullOrWhiteSpace(caseEntity.CustodyRootRemoteId)
+            ? await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken)
+            : [];
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
         caseEntity.AuditCustodyConfirmedAtUtc = now;
@@ -1211,6 +1216,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
         });
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await PublishWokenFoldsAsync(woken, cancellationToken);
     }
 
     /// <summary>
@@ -1661,8 +1667,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
     /// <summary>
     /// Whether a fold has a folder to wait for: the record's, still being
-    /// stored, or, once the record's is stored, the Case's. A folder whose
-    /// create failed is not waited for; the fold keeps its failure path.
+    /// stored, or, once the record's is stored, the Case's. A failed Case
+    /// create can still be retried. The Case stays failed until it succeeds.
     /// The merge transition reads the same answer to create the fold
     /// already waiting.
     /// </summary>
@@ -1674,7 +1680,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
         imageCustodyRootRemoteId is null
             ? string.Equals(imageCustodyState, ImageCustodyStates.Pending, StringComparison.Ordinal)
             : string.IsNullOrWhiteSpace(caseCustodyRootRemoteId)
-                && string.Equals(caseCustodyState, "pending", StringComparison.Ordinal);
+                && caseCustodyState is "pending" or "failed";
 
     /// <summary>
     /// Returns the fold to pending until the folder it waits for lands: due

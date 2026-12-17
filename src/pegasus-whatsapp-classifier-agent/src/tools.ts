@@ -412,9 +412,10 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       const fresh = scopeDetailToBatch(args.windowId, rawFresh);
       registerCases(args.windowId, fresh.candidateCases);
 
-      const messageCheck = checkWindowWriteMessages(fresh, uniqueIds);
+      const messageCheck = checkWindowWriteMessages(fresh, uniqueIds, "link_case");
       if (!messageCheck.ok) {
-        const abstain = messageCheck.code === "cancellation_wording";
+        const abstain = messageCheck.code === "cancellation_wording"
+          || messageCheck.code === "picture_left_to_grouping";
         recordRefusal(args.windowId, uniqueIds, "link_case", messageCheck.code, messageCheck.message, abstain);
         log("link_case refused", { windowId: args.windowId, code: messageCheck.code, messageIds: uniqueIds });
         return text(messageCheck.message, true);
@@ -619,7 +620,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       }
       const fresh = scopeDetailToBatch(args.windowId, rawFresh);
 
-      const messageCheck = checkWindowWriteMessages(fresh, uniqueIds);
+      const messageCheck = checkWindowWriteMessages(fresh, uniqueIds, "mark_no_case");
       if (!messageCheck.ok) {
         const abstain = messageCheck.code === "cancellation_wording";
         recordRefusal(args.windowId, uniqueIds, "mark_no_case", messageCheck.code, messageCheck.message, abstain);

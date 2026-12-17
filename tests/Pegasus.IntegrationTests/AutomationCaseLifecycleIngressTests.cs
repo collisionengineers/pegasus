@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -932,6 +933,129 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(CaseLifecycleState.ReportSent, await StateAsync(factory, caseId));
     }
 
+    private static async Task<Guid> CreatePairedCaseAsync(
+        WebApplicationFactory<Program> mcpFactory, HttpClient client, string token, CaseType caseType)
+    {
+        var caseId = await SeedAcceptedCaseAsync(
+            mcpFactory,
+            caseType: caseType,
+            principalAuditWorkflowCode: caseType == CaseType.Audit
+                ? PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode
+                : null);
+        var engineerId = await SeedEngineerAsync(mcpFactory, "two-report-engineer");
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+        using (var created = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_case_action", new
+        {
+            caseId,
+            expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
+            operationKey = "mcp:two-report-create-audit",
+            action = "create_audit",
+        })))
+        {
+            await ReadStructuredContentAsync(created);
+        }
+
+        return caseId;
+    }
+
+    [Theory]
+    [InlineData(CaseType.InspectionAndAudit, "inspection")]
+    [InlineData(CaseType.Audit, "primary")]
+    public async Task ConnectorEditsTheFirstWorkAndDefaultsToTheCreatedAudit(CaseType caseType, string work)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var caseId = await CreatePairedCaseAsync(mcpFactory, client, token, caseType);
+        var rpcId = 25;
+        async Task<JsonElement> CallAsync(string tool, object args)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId++, tool, args));
+            return await ReadStructuredContentAsync(response);
+        }
+
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var wrongWork = work == "inspection" ? "primary" : "inspection";
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(rpcId++, "pegasus_case_update_details", new
+        {
+            caseId, work = wrongWork, expectedVersion = version, operationKey = "mcp:wrong-work", claimNumber = "Wrong"
+        })))
+        {
+            using var result = await ReadJsonRpcAsync(refused);
+            Assert.Contains($"The work must be current or {work}.", result.RootElement.ToString(), StringComparison.Ordinal);
+        }
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+
+        var first = await CallAsync("pegasus_estimate_save", new
+        {
+            caseId, work, expectedVersion = version, operationKey = "mcp:first-spec",
+            reason = "Price the first report.", name = "First spec",
+            lines = new[] { new { type = "new_part", description = "Bumper", price = 100 } }
+        });
+        var estimateId = first.GetProperty("estimate").GetProperty("estimateId").GetGuid();
+        var audit = await CallAsync("pegasus_estimate_save", new
+        {
+            caseId, expectedVersion = first.GetProperty("caseVersion").GetInt64(), operationKey = "mcp:audit-spec",
+            reason = "Price the Audit.", name = "Audit spec",
+            lines = new[] { new { type = "new_part", description = "Bonnet", price = 200 } }
+        });
+        var firstList = await CallAsync("pegasus_estimate_list", new { caseId, work });
+        var auditList = await CallAsync("pegasus_estimate_list", new { caseId });
+        Assert.Equal(estimateId, Assert.Single(firstList.GetProperty("estimates").EnumerateArray()).GetProperty("estimateId").GetGuid());
+        Assert.Equal("Audit spec", Assert.Single(auditList.GetProperty("estimates").EnumerateArray()).GetProperty("name").GetString());
+        var read = await CallAsync("pegasus_estimate_get", new { caseId, work, estimateId });
+        Assert.Equal("First spec", read.GetProperty("estimate").GetProperty("name").GetString());
+
+        var duplicate = await CallAsync("pegasus_estimate_act", new
+        {
+            caseId, work, estimateId, action = "duplicate", expectedVersion = audit.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:duplicate-first", reason = "Duplicate the first spec."
+        });
+        Assert.NotEqual(estimateId, duplicate.GetProperty("estimate").GetProperty("estimateId").GetGuid());
+
+        var assessment = await CallAsync("pegasus_assessment_update", new
+        {
+            caseId, work, expectedVersion = duplicate.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:first-recovery", reason = "Record recovery on the first report.",
+            fields = new Dictionary<string, string> { [AssessmentVocabulary.CostRecoveryCharge] = "120" }
+        });
+        static string? Recovery(JsonElement result) => result.GetProperty("fields").EnumerateArray()
+            .Where(field => field.GetProperty("path").GetString() == AssessmentVocabulary.CostRecoveryCharge)
+            .Select(field => field.GetProperty("value").GetString()).SingleOrDefault();
+        Assert.Equal("120.00", Recovery(assessment));
+
+        // A partial edit of Inspection must keep the other values on this work.
+        var details = await CallAsync("pegasus_case_update_details", new
+        {
+            caseId, work, expectedVersion = assessment.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:first-details", storageLocation = "First garage"
+        });
+        Assert.Equal("120.00", Recovery(await CallAsync("pegasus_assessment_get", new { caseId, work })));
+        Assert.Null(Recovery(await CallAsync("pegasus_assessment_get", new { caseId })));
+        var firstCase = await CallAsync("pegasus_case_get", new { caseId, work });
+        var auditCase = await CallAsync("pegasus_case_get", new { caseId });
+        Assert.Equal("First garage", firstCase.GetProperty("details").GetProperty("storageLocation").GetString());
+        Assert.False(auditCase.GetProperty("details").TryGetProperty("storageLocation", out var location)
+            && location.GetString() == "First garage");
+
+        var saved = await CallAsync("pegasus_valuation_save", new
+        {
+            caseId, work, expectedVersion = details.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:first-value", reason = "Value the first report.",
+            guideCards = new[] { new { source = "Brego", retailValue = 10000m, tradeValue = 8000m, guideMonth = "2026-02" } }
+        });
+        Assert.Single(saved.GetProperty("valuations").EnumerateArray());
+        var firstValues = await CallAsync("pegasus_valuation_list", new { caseId, work });
+        var auditValues = await CallAsync("pegasus_valuation_list", new { caseId });
+        Assert.Equal(10000m, Assert.Single(firstValues.GetProperty("valuations").EnumerateArray()).GetProperty("retailValue").GetDecimal());
+        Assert.Empty(auditValues.GetProperty("valuations").EnumerateArray());
+    }
+
     /// <summary>
     /// A Case with its Audit has two reports, and the first is named by its Case
     /// type's own key. That name reads the first report's Sent evidence and
@@ -951,30 +1075,12 @@ public sealed class AutomationCaseLifecycleIngressTests
             services.AddScoped<ICaseReportSnapshotSource>(provider => new ReadyWithStoredWording(
                 provider.GetRequiredService<EfAssessmentReportProjectionSource>()));
         }));
-        var caseId = await SeedAcceptedCaseAsync(
-            mcpFactory,
-            caseType: caseType,
-            principalAuditWorkflowCode: caseType == CaseType.Audit
-                ? PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode
-                : null);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
-        var engineerId = await SeedEngineerAsync(mcpFactory, "two-report-engineer");
+        var caseId = await CreatePairedCaseAsync(mcpFactory, client, token, caseType);
         await using var scope = mcpFactory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
-        using (var created = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_case_action", new
-        {
-            caseId,
-            expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
-            operationKey = "mcp:two-report-create-audit",
-            action = "create_audit",
-        })))
-        {
-            await ReadStructuredContentAsync(created);
-        }
 
         var firstEvidence = Guid.NewGuid();
         var auditEvidence = Guid.NewGuid();

@@ -33,8 +33,9 @@ Terms are defined in the [glossary](../../CONTEXT.md).
   Actor with its own history, within the scopes their token holds. See
   [automation](automation.md).
 - **Principals.** A Principal's own system may submit instructions and read
-  their progress through the Principal API, with a credential an
-  Administrator issues. See [Principal API](principal-api.md).
+  their progress, and read its own Cases and their sent report figures,
+  through the Principal API, with a credential an Administrator issues. See
+  [Principal API](principal-api.md).
 - **People sending photos.** Customers and firms' staff send vehicle photos
   from a photo link on their phone. They have no account and see no Case.
   See [photo capture](photo-capture.md).
@@ -194,8 +195,8 @@ garage-procedure automation and a proved database restore.
   send, what Pegasus keeps and for how long, and the WhatsApp settings and
   health rows.
 - [Principal API](principal-api.md): submissions, receipt and processing
-  status, Case/PO lookup, and credential issue, reset, revoke, pause and
-  resume.
+  status, Case/PO lookup, Case and report-figure reads, and credential
+  issue, reset, revoke, pause and resume.
 
 Management reports (per Engineer, per Principal, turnaround, queues,
 outcomes and the case list with presets, exported to CSV or a workbook) are

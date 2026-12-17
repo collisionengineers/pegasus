@@ -291,6 +291,7 @@ public sealed class CaseEstimateDocumentWebTests
 
         public Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             CancellationToken cancellationToken) =>
@@ -298,6 +299,7 @@ public sealed class CaseEstimateDocumentWebTests
 
         public Task<EstimateImportResult> BindSourceHashReplayAsync(
             Guid caseId,
+            CaseWorkSelector work,
             string operationKey,
             string sourceSha256,
             Guid estimateId,
@@ -347,6 +349,7 @@ public sealed class CaseEstimateDocumentWebTests
 
         public Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
             Guid caseId,
+            CaseWorkSelector work,
             int? afterVersion,
             Guid? afterId,
             int fetchCount,

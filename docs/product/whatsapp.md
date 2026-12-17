@@ -343,9 +343,8 @@ is limited by the server to its reads, run record and guarded link and mark
 - **Mixed-vehicle photo burst.** When usable plate reads across a photo burst
   match two or more different Cases, the classifier leaves the entire burst
   undecided for staff rather than linking individual photos whose own plate
-  read matches one Case. When multiple plates appear in a burst but only one
-  plate matches a Case, the burst may be linked to that Case subject to the
-  other guardrails.
+  read matches one Case. The classifier never links a picture; pictures reach
+  a Case through their own set (typed registration or plates) or through staff.
 - **Bare acknowledgement between different Cases.** A bare "Thanks" (carrying
   no vehicle, Case, or job detail) sitting between messages about two different
   Cases is marked `NoCaseNeeded`, since an acknowledgement needs no Case
@@ -390,13 +389,19 @@ chat can confirm an unsure read of a photograph's largest plate. The read
 must match just one distinct confirmed registration among the linked,
 unarchived Cases. This identifies the vehicle without choosing a Case for
 filing or creating a message link.
-A set has no limit on its number of pictures ("a set is anything", operator,
-issue #2756): only the size of one submission (200 MB with its multipart
-overhead) cuts a set, in picture order, into several, each filed under the same
-typed registration or Case ([image-intake](image-intake.md#whatsapp-bursts)).
-A burst's file waits at most an hour from the message's time when a reader's
-PC has it cached, and never less than five minutes from when Pegasus retained it
-(a file that arrives after its burst settled goes as a burst of its own); a
+A set has no limit on its number of pictures: only the size of one submission
+(200 MB with its multipart overhead) cuts a set, in picture order, into
+several, each filed under the same typed registration or Case
+([image-intake](image-intake.md#whatsapp-bursts)).
+A send for the file wait is one sender's pictures in a chat with no pause over
+two minutes, with an album kept together; filing sets stay as described above.
+A cached but unstaged file holds only its own filing set for up to an hour
+from the later of its message time and the first file arrival in its send; every
+unstaged file waits at least five minutes from retention. The send-wide 90-second
+quiet wait starts at the later of the send's last message and newest file arrival.
+Without a recorded arrival in its send, the existing message-time wait applies.
+A missing file is left out after its wait, and a later arrival settles as a burst
+of its own. A
 message sent by Collision Engineers is never filed. Each settled burst's
 ordered messages, submission token and declared Case are claimed durably before
 submission, so a retry after a crash or concurrent passes replay the original

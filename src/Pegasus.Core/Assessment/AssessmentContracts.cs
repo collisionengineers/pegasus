@@ -617,6 +617,8 @@ public sealed record SaveAssessmentRequest(
     IReadOnlyDictionary<string, string?> Fields)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken)
 {
+    public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
+
     /// <summary>
     /// Set by <see cref="Pegasus.Core.Vehicle.RunVehicleHistoryCheck"/> to record
     /// whether the latest Experian check found any write-off on this work.
@@ -635,5 +637,5 @@ public interface ICaseAssessmentStore
 
 public interface IGetCaseAssessment
 {
-    Task<CaseAssessmentProjection?> ExecuteAsync(Guid caseId, CancellationToken cancellationToken);
+    Task<CaseAssessmentProjection?> ExecuteAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken);
 }

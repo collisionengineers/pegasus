@@ -3,17 +3,17 @@ openapi: 3.1.0
 info:
   title: Pegasus Principal API
   version: v1
-  summary: Submit instructions to Collision Engineers and read back their outcomes.
+  summary: Submit instructions to Collision Engineers and read back submissions, Cases and sent report figures.
   description: |
     A server-to-server HTTP API for an instructing organisation (a **Principal**)
-    to submit new instructions, with supporting files, to Collision Engineers and
-    to poll for the allocated Case reference.
+    to submit new instructions with supporting files to Collision Engineers, to
+    poll for the allocated Case reference, and to read back its eligible Cases
+    and their sent report figures.
 
-    This API is **create-only**: it never modifies or adds files to an existing
-    Case, and it offers no Case search. To supply missing details, additional
-    documents, or a late original report after a Case has been created, send them
-    through your normal correspondence channel with Collision Engineers, quoting
-    `caseReference`.
+    Submissions are create-only: the API never modifies or adds files to an
+    existing Case. To supply missing details, additional documents, or a late
+    original report after a Case has been created, send them through your normal
+    correspondence channel with Collision Engineers, quoting `caseReference`.
 
     ## Quick start
 
@@ -200,6 +200,38 @@ info:
     Always treat `caseReference` as an opaque string (do not parse or validate
     its format).
 
+    ## Reading Cases and report figures
+
+    Eligible Cases for your organisation—whether instructed via this API,
+    e-mail or staff—are readable via `GET /api/principal/v1/cases` (list) and
+    `GET /api/principal/v1/cases/{reference}` (single Case) using an Active or
+    Paused credential. Triage Cases and Cases closed as created in error or
+    source e-mail unlinked are excluded from both routes.
+
+    * **Reference matching:** `{reference}` accepts a single path segment of at
+      most 43 characters and matches the Case/PO or its Audit reference
+      ignoring letter case. `caseReference` in the response always carries the
+      stored Case/PO.
+    * **Reports and figures:** `reports` contains zero, one or two entries
+      (primary work first), one per work with a counted sent report. Each entry
+      carries the frozen snapshot figures of that work's latest counted send.
+      Money values are JSON numbers with two decimal places.
+    * **Paging and `since`:** The list orders Cases by `createdAtUtc` then Case
+      id ascending (`limit` default 50, maximum 100) so a Case's two reports are
+      never split across pages. `since` is an inclusive activity filter taking
+      an RFC 3339 instant with an explicit offset (URL-encode `+` as `%2B`) or a
+      `YYYY-MM-DD` calendar date (read as `00:00:00Z`). `cursor` is opaque and
+      scoped to your organisation, the UTC-normalised `since` value and the
+      effective `limit`.
+    * **Polling guidance:** `since` is a filter over recorded activity, not a
+      guaranteed checkpoint. Ask from a day before your last poll and replace
+      what you hold for each Case returned. A Case that should be removed from
+      your inventory is found only by a complete unfiltered read, so reconcile
+      membership only after an unfiltered read finishes and keep your previous
+      inventory if a read fails part-way. A subsequent detail `GET` returns the
+      latest currently eligible state, which may have changed since the list
+      page was read.
+
 servers:
   - url: https://pegasus-prod-web-252ow37gij.azurewebsites.net
     description: Production
@@ -207,6 +239,8 @@ servers:
 tags:
   - name: Submissions
     description: Submit an instruction and read the outcome of your submissions.
+  - name: Cases
+    description: List and read your organisation's eligible Cases and their sent report figures.
 
 security:
   - PrincipalCredential: []
@@ -443,6 +477,212 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/principal/v1/cases:
+    get:
+      tags: [Cases]
+      operationId: listCases
+      summary: List eligible Cases and sent report figures
+      description: |
+        Returns one cursor page of your organisation's eligible Cases, ordered
+        by `createdAtUtc` then Case id ascending, with each work's latest
+        counted sent report figures inline. Both `/api/principal/v1/cases` and
+        `/api/principal/v1/cases/` serve this list. A paused credential may
+        still read.
+      parameters:
+        - $ref: '#/components/parameters/CaseSince'
+        - $ref: '#/components/parameters/CaseLimit'
+        - $ref: '#/components/parameters/CaseCursor'
+      responses:
+        '200':
+          description: A page of eligible Cases (possibly empty) and an optional continuation cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseListPage'
+              examples:
+                casesPage:
+                  summary: Page containing one repairable Case and one total-loss Inspection + Audit Case
+                  value:
+                    items:
+                      - caseReference: EXM26024-p
+                        caseType: inspection
+                        claimNumber: CLM-2026-000123
+                        vehicleRegistration: AB12CDE
+                        createdAtUtc: '2026-12-01T09:00:00+00:00'
+                        lastActivityAtUtc: '2026-12-02T11:15:00+00:00'
+                        closed: null
+                        reports:
+                          - reference: EXM26024-p
+                            kind: inspection
+                            outcome: repairable
+                            sentAtUtc: '2026-12-02T11:10:00+00:00'
+                            repairCosts:
+                              labour: 500.00
+                              paint: 100.00
+                              parts: 350.00
+                              additionalCosts: 50.00
+                              net: 1000.00
+                              vat: 200.00
+                              gross: 1200.00
+                            totalLoss: null
+                      - caseReference: EXM26061-p
+                        caseType: auditreport
+                        claimNumber: CLM-2026-000456
+                        vehicleRegistration: CD34EFG
+                        createdAtUtc: '2026-12-01T10:00:00+00:00'
+                        lastActivityAtUtc: '2026-12-04T16:20:00+00:00'
+                        closed: null
+                        reports:
+                          - reference: EXM26061-p
+                            kind: inspection
+                            outcome: total-loss
+                            sentAtUtc: '2026-12-02T14:00:00+00:00'
+                            repairCosts:
+                              labour: 1200.00
+                              paint: 350.00
+                              parts: 2400.00
+                              additionalCosts: 150.00
+                              net: 4100.00
+                              vat: 820.00
+                              gross: 4920.00
+                            totalLoss:
+                              preAccidentValue: 6301.00
+                              salvageCategory: N
+                              salvageValue: 630.10
+                              settlement: 5670.90
+                          - reference: a.EXM26061-p
+                            kind: audit
+                            outcome: total-loss
+                            sentAtUtc: '2026-12-04T16:15:00+00:00'
+                            repairCosts:
+                              labour: 1200.00
+                              paint: 350.00
+                              parts: 2400.00
+                              additionalCosts: 150.00
+                              net: 4100.00
+                              vat: 820.00
+                              gross: 4920.00
+                            totalLoss:
+                              preAccidentValue: 7461.00
+                              salvageCategory: N
+                              salvageValue: 746.10
+                              settlement: 6714.90
+                    nextCursor: null
+        '400':
+          $ref: '#/components/responses/CaseQueryBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/principal/v1/cases/{reference}:
+    get:
+      tags: [Cases]
+      operationId: getCase
+      summary: Read one eligible Case and its sent report figures
+      description: |
+        Returns one eligible Case belonging to your organisation, matched
+        ignoring letter case against the Case/PO or its Audit reference.
+        The response always carries the stored Case/PO in `caseReference`. A
+        paused credential may still read.
+
+        A reference over 43 characters, an unknown reference, another
+        organisation's Case and an ineligible Case all return the same `404`
+        problem document.
+      parameters:
+        - $ref: '#/components/parameters/CaseReference'
+      responses:
+        '200':
+          description: The eligible Case and its sent report figures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+              examples:
+                repairable:
+                  summary: Repairable Inspection Case
+                  value:
+                    caseReference: EXM26024-p
+                    caseType: inspection
+                    claimNumber: CLM-2026-000123
+                    vehicleRegistration: AB12CDE
+                    createdAtUtc: '2026-12-01T09:00:00+00:00'
+                    lastActivityAtUtc: '2026-12-02T11:15:00+00:00'
+                    closed: null
+                    reports:
+                      - reference: EXM26024-p
+                        kind: inspection
+                        outcome: repairable
+                        sentAtUtc: '2026-12-02T11:10:00+00:00'
+                        repairCosts:
+                          labour: 500.00
+                          paint: 100.00
+                          parts: 350.00
+                          additionalCosts: 50.00
+                          net: 1000.00
+                          vat: 200.00
+                          gross: 1200.00
+                        totalLoss: null
+                totalLoss:
+                  summary: Total-loss Inspection + Audit Case
+                  value:
+                    caseReference: EXM26061-p
+                    caseType: auditreport
+                    claimNumber: CLM-2026-000456
+                    vehicleRegistration: CD34EFG
+                    createdAtUtc: '2026-12-01T10:00:00+00:00'
+                    lastActivityAtUtc: '2026-12-04T16:20:00+00:00'
+                    closed: null
+                    reports:
+                      - reference: EXM26061-p
+                        kind: inspection
+                        outcome: total-loss
+                        sentAtUtc: '2026-12-02T14:00:00+00:00'
+                        repairCosts:
+                          labour: 1200.00
+                          paint: 350.00
+                          parts: 2400.00
+                          additionalCosts: 150.00
+                          net: 4100.00
+                          vat: 820.00
+                          gross: 4920.00
+                        totalLoss:
+                          preAccidentValue: 6301.00
+                          salvageCategory: N
+                          salvageValue: 630.10
+                          settlement: 5670.90
+                      - reference: a.EXM26061-p
+                        kind: audit
+                        outcome: total-loss
+                        sentAtUtc: '2026-12-04T16:15:00+00:00'
+                        repairCosts:
+                          labour: 1200.00
+                          paint: 350.00
+                          parts: 2400.00
+                          additionalCosts: 150.00
+                          net: 4100.00
+                          vat: 820.00
+                          gross: 4920.00
+                        totalLoss:
+                          preAccidentValue: 7461.00
+                          salvageCategory: N
+                          salvageValue: 746.10
+                          settlement: 6714.90
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CaseNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     PrincipalCredential:
@@ -476,6 +716,53 @@ components:
         type: string
         format: uuid
       example: 6f1c2b1e-8f2a-4d0b-9a55-3c8f1d2e4a77
+    CaseReference:
+      name: reference
+      in: path
+      required: true
+      description: |
+        Case/PO or Audit reference (one path segment, at most 43 characters,
+        matched ignoring letter case).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 43
+      example: EXM26061-p
+    CaseSince:
+      name: since
+      in: query
+      required: false
+      description: |
+        Inclusive activity filter: an RFC 3339 instant with an explicit offset
+        (`2026-12-01T09:30:00Z` or `2026-12-01T10:30:00+01:00`, URL-encoding
+        `+` as `%2B`) or a calendar date (`2026-12-01`, read as `00:00:00Z`).
+        Present-but-empty or malformed values return `400` on `since`.
+      schema:
+        type: string
+      example: '2026-12-01T09:30:00Z'
+    CaseLimit:
+      name: limit
+      in: query
+      required: false
+      description: |
+        Maximum number of Cases to return on this page (default 50, maximum
+        100). Empty, non-integer or out-of-range values return `400` on `limit`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+      example: 50
+    CaseCursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque continuation token from a previous page's `nextCursor`. Scoped to
+        your organisation, the UTC-normalised `since` value and the effective
+        `limit`. Invalid, empty or mismatched cursors return `400` on `cursor`.
+      schema:
+        type: string
 
   schemas:
     SubmissionRequest:
@@ -799,6 +1086,151 @@ components:
             format.
           examples: [EXM26024]
 
+    CaseListPage:
+      type: object
+      description: One cursor page of eligible Cases.
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Case'
+        nextCursor:
+          type: [string, 'null']
+          description: Opaque token to pass as `cursor` for the next page, or `null` on the last page.
+
+    Case:
+      type: object
+      description: |
+        An eligible Case belonging to the authenticated Principal, with its
+        current primary claim/vehicle facts and the latest counted sent report
+        figures per work.
+      required:
+        - caseReference
+        - caseType
+        - claimNumber
+        - vehicleRegistration
+        - createdAtUtc
+        - lastActivityAtUtc
+        - closed
+        - reports
+      properties:
+        caseReference:
+          type: string
+          description: Stored Case/PO reference.
+          examples: [EXM26061-p]
+        caseType:
+          type: string
+          enum: [inspection, audit, auditreport]
+          description: Case type in the submission contract's vocabulary.
+        claimNumber:
+          type: [string, 'null']
+          description: Current accepted claim number on the primary work, or `null` when absent or cleared.
+        vehicleRegistration:
+          type: [string, 'null']
+          description: Current accepted vehicle registration on the primary work, or `null` when absent or cleared.
+        createdAtUtc:
+          type: string
+          format: date-time
+          description: UTC timestamp when the Case was created.
+        lastActivityAtUtc:
+          type: string
+          format: date-time
+          description: |
+            Greatest of Case creation, workflow stage entry, the instant Pegasus
+            recorded each counted report send, and the undo time of an undone
+            declared mark.
+        closed:
+          type: [string, 'null']
+          enum: [principal-cancelled, collision-engineers-rejected, null]
+          description: Closure outcome when closed, or `null` while open.
+        reports:
+          type: array
+          maxItems: 2
+          description: Zero, one or two sent reports for this Case, primary work first.
+          items:
+            $ref: '#/components/schemas/CaseReport'
+
+    CaseReport:
+      type: object
+      description: |
+        One work's latest counted sent report, projected strictly from that
+        generation's frozen snapshot.
+      required: [reference, kind, outcome, sentAtUtc, repairCosts, totalLoss]
+      properties:
+        reference:
+          type: string
+          description: Report Our Ref frozen in the snapshot.
+          examples: [a.EXM26061-p]
+        kind:
+          type: string
+          enum: [inspection, audit, second-audit]
+          description: |
+            `inspection` for the primary work of an Inspection or Inspection +
+            Audit Case; `audit` for the primary work of a standalone Audit Case
+            or the Audit work of an Inspection + Audit Case; `second-audit` for
+            the Audit work of a standalone Audit Case.
+        outcome:
+          type: string
+          enum: [total-loss, repairable, cash-in-lieu, contract-repair]
+          description: Report outcome frozen in the snapshot.
+        sentAtUtc:
+          type: string
+          format: date-time
+          description: Sent time of the work's latest counted report send.
+        repairCosts:
+          $ref: '#/components/schemas/CaseReportRepairCosts'
+        totalLoss:
+          oneOf:
+            - $ref: '#/components/schemas/CaseReportTotalLoss'
+            - type: 'null'
+          description: Present when `outcome` is `total-loss`; otherwise `null`.
+
+    CaseReportRepairCosts:
+      type: object
+      description: Printed repair costs from the frozen report snapshot (JSON numbers with two decimal places).
+      required: [labour, paint, parts, additionalCosts, net, vat, gross]
+      properties:
+        labour:
+          type: number
+          description: Panel labour plus paint labour.
+        paint:
+          type: number
+          description: Paint and materials.
+        parts:
+          type: number
+          description: Parts total.
+        additionalCosts:
+          type: number
+          description: Specialist / additional costs.
+        net:
+          type: number
+          description: Net total (`labour + paint + parts + additionalCosts`).
+        vat:
+          type: number
+          description: Printed VAT total.
+        gross:
+          type: number
+          description: Gross total (`net + vat`).
+
+    CaseReportTotalLoss:
+      type: object
+      description: Total-loss valuation and settlement figures from the frozen report snapshot (money values are JSON numbers with two decimal places).
+      required: [preAccidentValue, salvageCategory, salvageValue, settlement]
+      properties:
+        preAccidentValue:
+          type: number
+          description: Engineer's pre-accident value.
+        salvageCategory:
+          type: string
+          description: Recorded salvage category (or `N/A`).
+        salvageValue:
+          type: number
+          description: Salvage value.
+        settlement:
+          type: number
+          description: Equitable settlement (`preAccidentValue - salvageValue`).
+
     Problem:
       type: object
       description: |
@@ -902,6 +1334,48 @@ components:
                 title: The file content does not match its file type.
                 status: 400
                 field: files[0]
+    CaseQueryBadRequest:
+      description: |
+        One of the list query parameters (`since`, `limit` or `cursor`) was
+        empty, malformed, out of range or mismatched with the query scope.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            invalidSince:
+              summary: Invalid since parameter
+              value:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: The since parameter must be an RFC 3339 instant with an offset or a calendar date (YYYY-MM-DD).
+                status: 400
+                field: since
+            invalidLimit:
+              summary: Out-of-range or non-integer limit
+              value:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: The page limit must be between 1 and 100.
+                status: 400
+                field: limit
+            invalidCursor:
+              summary: Invalid or mismatched cursor
+              value:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: The cursor is invalid or no longer applies to this query.
+                status: 400
+                field: cursor
+    CaseNotFound:
+      description: |
+        No eligible Case matching `{reference}` exists for your organisation, or
+        `{reference}` exceeds 43 characters.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+            title: The case was not found.
+            status: 404
     Unauthorized:
       description: |
         The `Authorization` header is missing, malformed, unknown, uses the wrong

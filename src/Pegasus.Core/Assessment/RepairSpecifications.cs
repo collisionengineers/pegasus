@@ -177,6 +177,7 @@ public interface IRepairSpecificationStore
     /// </summary>
     Task<EstimateImportResult?> ProbeSourceHashReplayAsync(
         Guid caseId,
+        CaseWorkSelector work,
         string operationKey,
         string sourceSha256,
         CancellationToken cancellationToken);
@@ -187,6 +188,7 @@ public interface IRepairSpecificationStore
     /// </summary>
     Task<EstimateImportResult> BindSourceHashReplayAsync(
         Guid caseId,
+        CaseWorkSelector work,
         string operationKey,
         string sourceSha256,
         Guid estimateId,
@@ -281,6 +283,7 @@ public interface IRepairSpecificationStore
     /// </summary>
     Task<IReadOnlyList<CaseEstimatePageItem>> ListByCursorAsync(
         Guid caseId,
+        CaseWorkSelector work,
         int? afterVersion,
         Guid? afterId,
         int fetchCount,

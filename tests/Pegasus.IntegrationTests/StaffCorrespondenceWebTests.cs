@@ -3560,4 +3560,12 @@ public sealed class StaffCorrespondenceWebTests
             ActionActor actor, Guid operationId, long expectedVersion, CancellationToken cancellationToken) =>
             throw new NotSupportedException("Not exercised by this test.");
     }
+
+    /// <summary>A stop before the send reads the existing sentence alone: no refusal is named.</summary>
+    [Theory]
+    [InlineData("staff_mail_pre_send_failed")]
+    [InlineData("staff_mail_pre_send_cancelled")]
+    [InlineData("staff_mail_draft_lookup_incomplete")]
+    public void AStopBeforeTheSendReadsNothingWasSent(string failureCode) =>
+        Assert.Equal("Nothing was sent.", OperatorLabels.StaffMail.Failure(failureCode));
 }

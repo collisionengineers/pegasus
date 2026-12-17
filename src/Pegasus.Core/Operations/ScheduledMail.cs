@@ -26,6 +26,14 @@ public sealed record ScheduledMail(
     [JsonIgnore]
     public IReadOnlyList<string> HoldReasons { get; init; } = [];
     public static TimeSpan Window => TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How long before a booked minute a Worker run takes the booking and
+    /// waits for the minute to start. The every-minute timer can fire a few
+    /// milliseconds before the minute; without this the booking would wait
+    /// for the next run, which falls a whole minute after it was due.
+    /// </summary>
+    public static TimeSpan EarlyRun => TimeSpan.FromSeconds(5);
 }
 
 public interface IScheduledMailStore
@@ -167,8 +175,9 @@ public sealed class DispatchScheduledMail(
     public async Task ExecuteAsync(Func<ScheduledMail, CancellationToken, Task> dispatch, CancellationToken cancellationToken)
     {
         ScheduledMailCursor? cursor = null;
-        var cutoff = clock.GetUtcNow();
-        await store.RecoverExpiredAsync(cutoff, cancellationToken);
+        var now = clock.GetUtcNow();
+        await store.RecoverExpiredAsync(now, cancellationToken);
+        var cutoff = now + ScheduledMail.EarlyRun;
         while (true)
         {
             var due = await store.DueAsync(cutoff, cursor, cancellationToken);
@@ -190,7 +199,14 @@ public sealed class DispatchScheduledMail(
 
     public async Task ExecuteItemAsync(ScheduledMail item, CancellationToken cancellationToken)
     {
-        if (item.DueUtc > clock.GetUtcNow() || !await store.ClaimAsync(item, cancellationToken)) return;
+        // A booking is never claimed before its minute: a run that started
+        // early waits for it, and one too early leaves it for the next run.
+        for (var wait = item.DueUtc - clock.GetUtcNow(); wait > TimeSpan.Zero; wait = item.DueUtc - clock.GetUtcNow())
+        {
+            if (wait > ScheduledMail.EarlyRun) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(wait.TotalMilliseconds)), clock, cancellationToken);
+        }
+        if (!await store.ClaimAsync(item, cancellationToken)) return;
         var (state, reason, holds) = await DispatchAsync(item, cancellationToken);
         await store.FinishAsync(item.Id, checked(item.Version + 1), state, reason, holds, cancellationToken);
     }
@@ -202,8 +218,11 @@ public sealed class DispatchScheduledMail(
         IReadOnlyList<string> holds = [];
         async Task CheckAsync(CancellationToken token)
         {
-            expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
+            // The minute is read after the holds lookup, which can take
+            // seconds: a repeated write must not be let out by a clock sampled
+            // before it.
             holds = await store.HoldReasonsAsync(item, token);
+            expired = clock.GetUtcNow() - item.DueUtc >= ScheduledMail.Window;
             if (expired || holds.Count > 0)
                 throw new ReportSendNotReadyException("Scheduled email requires review.");
         }

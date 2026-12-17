@@ -48,6 +48,7 @@ export type GuardrailRefusalCode =
   | "cancellation_wording"
   | "vehicle_bearing_no_case"
   | "vehicle_bearing_post_cutover"
+  | "picture_left_to_grouping"
   | "unknown_case"
   | "archived_case"
   | "ineligible_case_destination"
@@ -106,6 +107,21 @@ export function isIneligibleMessageType(messageType: string | null | undefined):
     return true;
   }
   return IneligibleMessageTypes.has(messageType.trim().toLowerCase());
+}
+
+/** Whether a message is a picture (messageType 'image' or an image/* media type, excluding stickers). */
+export function isPictureMessage(
+  message: Pick<WhatsAppWindowMessage, "messageType" | "mimeType">,
+): boolean {
+  const type = message.messageType.trim().toLowerCase();
+  if (type === "sticker") {
+    return false;
+  }
+  if (type === "image") {
+    return true;
+  }
+  const mime = message.mimeType?.trim().toLowerCase() ?? "";
+  return mime.startsWith("image/");
 }
 
 /** Whether one message is eligible for classifier action based strictly on live Pegasus facts. */
@@ -328,6 +344,7 @@ export function normalizeUniqueMessageIds(messageIds: readonly string[]): string
 export function checkWindowWriteMessages(
   window: WhatsAppWindowDetail,
   requestedIds: readonly string[],
+  action: "link_case" | "mark_no_case" = "link_case",
 ): GuardrailResult {
   const ids = normalizeUniqueMessageIds(requestedIds);
   if (ids.length === 0) {
@@ -390,6 +407,20 @@ export function checkWindowWriteMessages(
       messageIds: ids,
       ...(cancellation.matchedPhrase !== null ? { matchedPhrase: cancellation.matchedPhrase } : {}),
     };
+  }
+
+  if (action === "link_case") {
+    for (const id of ids) {
+      const message = byId.get(id.toLowerCase());
+      if (message && isPictureMessage(message)) {
+        return {
+          ok: false,
+          code: "picture_left_to_grouping",
+          message: `Message ${message.messageId} is a picture and must not be linked with link_case; leave for Pegasus grouping or staff.`,
+          messageIds: [message.messageId],
+        };
+      }
+    }
   }
 
   return { ok: true };

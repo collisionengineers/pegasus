@@ -204,12 +204,11 @@
       "adjudication": {
         "status": "staff_adjudicated",
         "adjudicatedBy": "synthetic-fixture",
-        "note": "Image burst with merged plate read pointing to SYN26002.",
+        "note": "Image burst with merged plate read pointing to SYN26002; pictures are left to grouping or staff.",
         "expected": {
           "40000000-0000-4000-8000-000000000002": {
-            "action": "link_case",
-            "caseId": "10000000-0000-4000-8000-000000000002",
-            "caseReference": "SYN26002"
+            "action": "abstain",
+            "reasonKind": "picture_left_to_grouping"
           }
         }
       }

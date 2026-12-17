@@ -310,6 +310,59 @@ public sealed class CreateAuditTests
         Assert.Throws<ArgumentNullException>(() => AuditPolicy.Message(AuditRefusal.ClaimSourceLimit));
     }
 
+    [Fact]
+    public void ForThirdPartyInsurerReturnsHastingsNeverLimitAndIgnoresOtherValues()
+    {
+        var limit = CaseAuditLimit.ForThirdPartyInsurer(ThirdPartyInsurers.Hastings);
+
+        Assert.Equal(
+            new CaseAuditLimit(ThirdPartyInsurers.Hastings, ClaimSourceAuditReports.Never, TotalLoss: false),
+            limit);
+        Assert.True(limit!.Withholds);
+        Assert.Equal(
+            "Audit not produced — Hastings rule (no audit on any Case).",
+            limit.Notice);
+        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer(null));
+        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer(string.Empty));
+        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer("Advantage Insurance Company LTD"));
+        Assert.Null(CaseAuditLimit.ForThirdPartyInsurer("Hastings Direct"));
+
+        Assert.Equal(
+            AuditRefusal.ClaimSourceLimit,
+            AuditPolicy.Refusal(
+                CaseType.InspectionAndAudit,
+                CaseLifecycleState.ReportPreparation,
+                archived: false,
+                hasAudit: false,
+                hasAssignedEngineer: true,
+                limit));
+        Assert.Equal(
+            AuditRefusal.Held,
+            AuditPolicy.Refusal(
+                CaseType.InspectionAndAudit,
+                CaseLifecycleState.Held,
+                archived: false,
+                hasAudit: false,
+                hasAssignedEngineer: true,
+                limit));
+        Assert.Equal(
+            AuditRefusal.NoAssignedEngineer,
+            AuditPolicy.Refusal(
+                CaseType.InspectionAndAudit,
+                CaseLifecycleState.ReportPreparation,
+                archived: false,
+                hasAudit: false,
+                hasAssignedEngineer: false,
+                limit));
+        Assert.Null(AuditPolicy.Refusal(
+            CaseType.Audit,
+            CaseLifecycleState.ReportPreparation,
+            archived: false,
+            hasAudit: false,
+            hasAssignedEngineer: true,
+            limit));
+    }
+
     [Theory]
     [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, true)]
     [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", "repairable", "total_loss", true)]
