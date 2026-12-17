@@ -304,7 +304,9 @@ public sealed class EfCaseAcceptanceStore(
             await CaseDataSnapshotFactory.EstablishClaimSourceAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
-                context, receipt, principal.Code, instructionText, cancellationToken));
+                context, receipt, principal.Code, instructionText, cancellationToken),
+            await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
+                context, receipt, cancellationToken));
         // The review fields are read only for an item with an instruction
         // draft, as the snapshot reads them.
         InstructionReviewField[] reviewFields = receipt.InstructionDraft is null

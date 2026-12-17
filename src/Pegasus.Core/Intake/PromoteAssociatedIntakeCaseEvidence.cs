@@ -16,14 +16,17 @@ namespace Pegasus.Core.Intake;
 /// recognised among the filed files. A recording that waits for a
 /// Case editor neither fails nor holds back the filing:
 /// <see cref="RetryDeferredOriginalReportRecognition"/> records it once the
-/// lease ends (#1981).
+/// lease ends (#1981). A definitive instruction then fills the Case's empty
+/// details (<see cref="InstructionCaseFill"/>); a failed fill throws to the
+/// receipt's processing retry, and the files stay filed.
 /// </summary>
 public sealed class PromoteAssociatedIntakeCaseEvidence(
     IIntakeArtifactStore artifactStore,
     ICaseArtifactCustody custody,
     IAutomaticCaseEvidencePromotionStore promotionStore,
     RecogniseFiledOriginalReport? recogniseOriginalReport = null,
-    FillCaseFromVehicleCapture? captureFill = null)
+    FillCaseFromVehicleCapture? captureFill = null,
+    IFillCaseFromInstruction? instructionFill = null)
 {
     private static readonly ActionActor SystemWorkerActor =
         ActionActor.SystemWorker("intake-processing");
@@ -60,6 +63,15 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
             if (captureFill is not null)
             {
                 await captureFill.ExecuteAsync(caseId, receipt.Id, cancellationToken);
+            }
+
+            // A later definitive instruction fills the details its Case has
+            // empty, whoever linked it.
+            if (instructionFill is not null
+                && InstructionCaseFill.IsDefinitive(
+                    receipt.Decision, receipt.ExtractionPolicyKey, receipt.InstructionDraft is not null))
+            {
+                await instructionFill.FillAsync(caseId, receipt.Id, cancellationToken);
             }
         }
 

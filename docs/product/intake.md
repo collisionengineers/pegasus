@@ -330,6 +330,42 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   stored receipt time; the others from the time the association was made or
   the e-mail's processing completed.
 
+### Details from a later instruction
+
+A definitive instruction (one its Principal's extraction profile read in
+full) that is linked to a Case that already exists, by Pegasus or by staff,
+fills the details the Case has empty. Operator, 17 December 2026: “case
+lands "not ready" but there are numerous details that could/should have been
+extracted.”
+
+- It fills by the mapping Case creation uses: the claim number, the incident
+  date, the accident circumstances, the inspection address, the claimant's
+  and the vehicle's details, the Claim Source, the Repairer and the third
+  party insurer. The Inspection date, the Principal and the Case type are not
+  filled.
+- A detail the Case holds is never replaced, whether extracted, typed, or
+  emptied by staff. A Claim Source, a Repairer, and an inspection address
+  with its mode fill whole or not at all.
+- The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
+  as a document's reading.
+- It applies while the report has not been sent: `Not ready`, `Held`,
+  `Review` or `Report preparation`, no report-sent evidence, not archived
+  ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
+  for a staff link as well. A Case with an Audit work fills that work.
+- It runs when the instruction's files are filed on the Case. Running it
+  again changes nothing. A failed fill is retried with the receipt's
+  processing; the link and the filed files stand.
+- It is system work: an open edit keeps its lease, and a Save prepared before
+  it keeps what it filled. The Case's History shows one line naming only the
+  details filled on that Case, each once by its Case page name (a Claim
+  Source, a Repairer, an inspection address and a mileage are one detail
+  each): “Details filled from the instruction: Claim reference, Incident
+  date, Inspection address” (operator, 17 December 2026: “approved
+  wording”). Readiness, the instruction's completeness and the Case's match
+  keys are checked again, and a prepared report is marked out of date.
+- A registration it fills is looked up by the automatic lookup, as one staff
+  type is.
+
 **One combination model.** Automatic combination (an Image-initiated Case
 merging into a Case, or a Triage linking to one) needs a Case that has not
 sent its report: `Not ready`, `Held`, `Review` or `Report preparation`, no
