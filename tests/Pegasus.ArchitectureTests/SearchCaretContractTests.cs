@@ -71,9 +71,11 @@ public sealed class SearchCaretContractTests
         var filterFormEnd = cases.IndexOf("</form>", filterForm, StringComparison.Ordinal);
         Assert.True(filterForm < urgencyFilter && urgencyFilter < filterFormEnd);
         Assert.Contains("class=\"cases-urgent-toggle", cases, StringComparison.Ordinal);
+        Assert.Contains("formaction=\"/Cases#queue-urgent\"", cases, StringComparison.Ordinal);
         Assert.Contains("aria-pressed=\"@(Model.UrgentOnly ? \"true\" : \"false\")\"", cases, StringComparison.Ordinal);
         Assert.Contains("name=\"urgent\" value=\"@(Model.UrgentOnly ? \"false\" : \"true\")\"", cases, StringComparison.Ordinal);
-        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", cases, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"urgent\" value=\"true\" />", cases, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"urgent\" value=\"true\" data-auto-submit-native", cases, StringComparison.Ordinal);
         var table = cases.IndexOf("data-auto-submit-results=\"cases-table\"", StringComparison.Ordinal);
         var marker = cases.IndexOf("@if (row.IsUrgent)", table, StringComparison.Ordinal);
         var pages = cases.IndexOf("data-auto-submit-results=\"cases-pages\"", table, StringComparison.Ordinal);

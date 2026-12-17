@@ -72,7 +72,7 @@ public sealed class CasesIndexWebTests
         counter.Reset();
         var otherQueue = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
         Assert.DoesNotContain("cases-scheduled-tag", otherQueue, StringComparison.Ordinal);
-        Assert.Empty(counter.Statements.Where(statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal)));
+        Assert.DoesNotContain(counter.Statements, statement => statement.Contains("[ScheduledMail]", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -158,6 +158,7 @@ public sealed class CasesIndexWebTests
             }
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
             Assert.Contains("Last Update", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("cases-update-stack", html, StringComparison.Ordinal);
             AssertLastUpdate(html, caseId, note, at);
             var stageWords = state switch
             {

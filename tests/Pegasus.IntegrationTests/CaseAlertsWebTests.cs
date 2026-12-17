@@ -135,9 +135,9 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
         Assert.Contains("status status--urgent status--plain", urgentFind, StringComparison.Ordinal);
         Assert.Contains("Urgent</span>", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("id=\"queue-urgent\" name=\"urgent\" value=\"false\"", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("id=\"queue-urgent\" formaction=\"/Cases#queue-urgent\" name=\"urgent\" value=\"false\"", urgentFind, StringComparison.Ordinal);
         Assert.Contains("aria-pressed=\"true\"", urgentFind, StringComparison.Ordinal);
-        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"true\"", urgentFind, StringComparison.Ordinal);
         var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
         Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
         var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");

@@ -143,7 +143,8 @@ else
                     }
                     @* Enter in Find submits the current filter values; the toggle is used only when activated. *@
                     <button type="submit" hidden></button>
-                    <button type="submit" id="queue-urgent" name="urgent" value="@(Model.UrgentOnly ? "false" : "true")"
+                    <button type="submit" id="queue-urgent" formaction="/Cases#queue-urgent"
+                            name="urgent" value="@(Model.UrgentOnly ? "false" : "true")"
                             class="cases-urgent-toggle @(Model.UrgentOnly ? "is-on" : null)"
                             aria-pressed="@(Model.UrgentOnly ? "true" : "false")">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
@@ -151,7 +152,7 @@ else
                     </button>
                     @if (Model.UrgentOnly)
                     {
-                        <input type="hidden" name="urgent" value="true" data-auto-submit-native />
+                        <input type="hidden" name="urgent" value="true" />
                     }
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     <a class="btn" data-auto-submit-results="cases-clear"
@@ -252,18 +253,31 @@ else
                                             break;
                                         case IndexModel.CellKind.LastUpdate:
                                             <td class="cases-update">
-                                                <span class="cases-update-stack">
-                                                    @if (cell.ReportTag is { } reportTag)
-                                                    {
+                                                @if (cell.ReportTag is { } reportTag)
+                                                {
+                                                    <span class="cases-update-stack">
                                                         <span class="status status--@reportTag.Tone status--plain cases-scheduled-tag" title="@OperatorLabels.OfficeTime(reportTag.DueUtc)">
                                                             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href(reportTag.Icon)" /></svg> @reportTag.Text
                                                         </span>
-                                                    }
+                                                        <span class="cases-update-content" title="@cell.Note">
+                                                            <span class="cases-update-text">@cell.Text</span>
+                                                            @if (cell.Detail is not null)
+                                                            {
+                                                                <span class="cases-update-time">@cell.Detail</span>
+                                                            }
+                                                        </span>
+                                                    </span>
+                                                }
+                                                else
+                                                {
                                                     <span class="cases-update-content" title="@cell.Note">
                                                         <span class="cases-update-text">@cell.Text</span>
-                                                        <span class="cases-update-time">@cell.Detail</span>
+                                                        @if (cell.Detail is not null)
+                                                        {
+                                                            <span class="cases-update-time">@cell.Detail</span>
+                                                        }
                                                     </span>
-                                                </span>
+                                                }
                                             </td>
                                             break;
                                         case IndexModel.CellKind.Quiet:
