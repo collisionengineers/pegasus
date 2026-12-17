@@ -394,6 +394,7 @@ public static class DependencyInjection
         services.AddScoped<RecordThirdPartyReportReading>();
         services.AddScoped<RecordedVehicleCaptureReading>();
         services.AddScoped<IFillCaseFromVehicleCapture, EfVehicleCaptureFill>();
+        services.AddScoped<IFillCaseFromInstruction, EfInstructionCaseFill>();
         services.AddScoped<FillCaseFromVehicleCapture>();
         services.AddScoped<AnalyzeRetainedInstruction>();
         services.AddScoped<IAnalyzeRetainedInstruction>(provider =>

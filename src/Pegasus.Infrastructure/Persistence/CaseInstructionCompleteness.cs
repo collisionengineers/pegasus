@@ -7,7 +7,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// The Case's instruction completeness, read from its own accepted data. A
-/// Case created directly is complete only when every required instruction item
+/// Case is complete only when every required instruction item
 /// is answered, so the stored fact is re-checked wherever those items are
 /// written: when the last one lands the blocker clears on its own.
 /// The check only ever clears it; clearing a field afterwards does not block
@@ -16,38 +16,24 @@ namespace Pegasus.Infrastructure.Persistence;
 internal static class CaseInstructionCompleteness
 {
     /// <summary>The required instruction items the snapshot's accepted data does not answer.</summary>
-    internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot) =>
+    /// <param name="principal">The Principal at acceptance. A registration-referenced one-off needs no claim reference.</param>
+    internal static IReadOnlyList<string> Missing(CaseDataSnapshotEntity snapshot, PrincipalEntity? principal = null) =>
         InstructionDraftCompleteness.MissingCaseFieldNames(
             CaseDataFieldWriter.ReadEditable(snapshot),
-            snapshot.Work.Case.Principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
+            (principal ?? snapshot.Work.Case.Principal).ReferenceScheme == PrincipalReferenceSchemes.Registration);
 
     /// <summary>
-    /// The claim facts (claimant name, claim number) the snapshot's accepted
-    /// data does not answer. A Case created without them starts with its
-    /// instruction incomplete, on every route.
+    /// The gate from the Case's accepted data. A new Case and one still Not ready need
+    /// all four vehicle facts. A Case past Not ready has passed the gate.
     /// </summary>
-    /// <param name="principal">The Case's Principal: a registration-referenced one-off is asked no claim number.</param>
-    internal static IReadOnlyList<string> MissingClaimFacts(CaseDataSnapshotEntity snapshot, PrincipalEntity principal) =>
-        InstructionDraftCompleteness.MissingCaseClaimFieldNames(
-            CaseDataFieldWriter.ReadEditable(snapshot),
-            principal.ReferenceScheme == PrincipalReferenceSchemes.Registration);
-
-    /// <summary>The Case's own mileage, as its accepted data answers it.</summary>
-    internal static long? Mileage(CaseDataSnapshotEntity snapshot) =>
-        CaseDataFieldWriter.ReadEditable(snapshot).VehicleMileage;
-
-    /// <summary>
-    /// The vehicle gate of a Case in <paramref name="state"/>,
-    /// or of one being created when it is null, from its accepted data: a
-    /// Case with no registration or no mileage stays Not ready; one past Not
-    /// ready has passed the gate.
-    /// </summary>
+    /// <param name="state">The workflow state, or null at creation.</param>
     /// <param name="garage">The Case's garage facts (<see cref="CaseGarage"/>).</param>
     internal static CaseVehicleGate VehicleGate(
         CaseDataSnapshotEntity snapshot, CaseLifecycleState? state, CaseGarageFacts garage)
     {
         var data = CaseDataFieldWriter.ReadEditable(snapshot);
-        return CaseCompletenessPolicy.VehicleGate(state, data.VehicleRegistration, data.VehicleMileage, garage);
+        return CaseCompletenessPolicy.VehicleGate(
+            state, data.VehicleRegistration, data.VehicleMake, data.VehicleModel, data.VehicleMileage, garage);
     }
 
     /// <summary>The vehicle gate of a Case from its stored workflow state.</summary>
@@ -83,10 +69,36 @@ internal static class CaseInstructionCompleteness
     }
 
     /// <summary>
+    /// A system fill can supply the last missing item on the Case's own work.
+    /// Read the tracked fields, including those added in this transaction.
+    /// An Audit has its own data and a Case past Not ready has passed the gate.
+    /// </summary>
+    internal static async Task RecheckAfterFillAsync(
+        PegasusDbContext db,
+        CaseWorkflowEntity workflow,
+        Guid workId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (workId != workflow.CaseId || workflow.State != nameof(CaseLifecycleState.NotReady))
+        {
+            return;
+        }
+
+        var snapshot = await EfCaseDataStore.SnapshotQuery(db, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        if (snapshot is not null)
+        {
+            CompleteIfPresent(snapshot);
+            await ApplyReadinessAsync(db, workflow, snapshot, nowUtc, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Re-evaluates readiness from the Case's stored facts after a system
     /// write changed one, and records the policy it used: a Not ready or
     /// Review Case with no Engineer moves to Review when nothing required is
-    /// missing, the registration and mileage included, and otherwise stays Not ready
+    /// missing, the four vehicle facts included, and otherwise stays Not ready
     /// with its chase scheduled.
     /// </summary>
     internal static async Task<CaseCompletenessEvaluation> ApplyReadinessAsync(

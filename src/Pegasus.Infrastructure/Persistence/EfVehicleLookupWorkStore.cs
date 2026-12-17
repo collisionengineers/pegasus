@@ -228,13 +228,13 @@ internal sealed class EfVehicleLookupWorkStore(
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         // A looked-up value can answer the last required instruction item, so
         // a Case whose instruction is still incomplete is re-checked once the
-        // fields are filled, and so can the mileage a Not ready Case
-        // waits for. Readiness belongs to the Case's own work
+        // fields are filled, as are the vehicle facts a Not ready
+        // Case waits for. Readiness belongs to the Case's own work
         // and moves only while it has no Audit (decision M). The snapshot is
         // tracked before the fill, so the fields the fill adds join it.
-        var awaitsMileage = workflow.State == nameof(CaseLifecycleState.NotReady);
+        var awaitsVehicle = workflow.State == nameof(CaseLifecycleState.NotReady);
         var readinessSnapshot = workId == workflow.CaseId
-            && (awaitsMileage
+            && (awaitsVehicle
                 || !await context.Cases
                     .Where(item => item.Id == workflow.CaseId)
                     .Select(item => item.InstructionComplete)
@@ -242,7 +242,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 ? await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                     .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
                 : null;
-        var mileageBefore = readinessSnapshot is null ? null : CaseInstructionCompleteness.Mileage(readinessSnapshot);
+        var vehicleBefore = readinessSnapshot is null ? CaseVehicleGate.Open
+            : CaseInstructionCompleteness.VehicleGate(readinessSnapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None);
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
@@ -285,9 +286,10 @@ internal sealed class EfVehicleLookupWorkStore(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null
             && (CaseInstructionCompleteness.CompleteIfPresent(readinessSnapshot)
-                || (awaitsMileage
-                    && mileageBefore is null
-                    && CaseInstructionCompleteness.Mileage(readinessSnapshot) is not null)))
+                || (awaitsVehicle
+                    && !vehicleBefore.IsOpen
+                    && CaseInstructionCompleteness.VehicleGate(
+                        readinessSnapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None).IsOpen)))
         {
             await CaseInstructionCompleteness.ApplyReadinessAsync(
                 context, workflow, readinessSnapshot, recordedAtUtc, cancellationToken);
@@ -901,7 +903,8 @@ internal sealed class EfVehicleLookupWorkStore(
     /// The Case-data fields system work filled since <paramref name="sinceVersion"/>
     /// (<see cref="CaseWorkspacePolicy.KeepSystemCaseDataFills"/>): a lookup's
     /// own facts, named by its observation among <paramref name="fields"/>; the
-    /// fields a capture document, a photo link or a WhatsApp chat's contact named as filled; and the
+    /// fields a capture document, a photo link, a WhatsApp chat's contact or a
+    /// later instruction (<see cref="EfInstructionCaseFill"/>) named as filled; and the
     /// mileage and Inspection date an original report filled when it was
     /// recorded, named by the report's version among <paramref name="fields"/>
     /// (<see cref="OriginalReportPrefillWriter"/>); and the mileage
@@ -926,6 +929,7 @@ internal sealed class EfVehicleLookupWorkStore(
                     || item.EventType == EfVehicleCaptureFill.EventType
                     || item.EventType == EfPhotoCaptureCaseWriter.FilledEventType
                     || item.EventType == EfWhatsAppPartyFillStore.EventType
+                    || item.EventType == Pegasus.Core.Intake.InstructionCaseFill.EventType
                     || item.EventType == EfImageIntakeStore.MergedEventType
                     || item.EventType == EfDocumentCustodyStore.OriginalReportRecordedEventKind
                     || item.EventType == EfDocumentCustodyStore.EstimateReadEventKind)

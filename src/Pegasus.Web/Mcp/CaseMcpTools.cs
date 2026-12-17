@@ -68,8 +68,8 @@ internal sealed record CaseRepairerToolItem(
     string? Address);
 
 internal sealed record CaseHoldsToolItem(
-    [property: Description("The Case requirements still unmet, by the names staff see: for example Instructions, Images or the vehicle mileage. Empty when none is.")] IReadOnlyList<string> MissingRequirements,
-    [property: Description("While Instructions is unmet, the instruction items the Case's data still lacks, by their field labels.")] IReadOnlyList<string> MissingInstructionItems,
+    [property: Description("The unmet Case requirements in asking order, each by the name staff see. Empty when none is.")] IReadOnlyList<string> MissingRequirements,
+    [property: Description("The Case fields still missing before its instruction is complete, each by the name staff see.")] IReadOnlyList<string> MissingInstructionItems,
     [property: Description("The Case's document storage failed, which holds it Not ready until pegasus_document_action retry_custody confirms it.")] bool DocumentStorageFailed,
     [property: Description("An Audit's original report is not on the Case yet.")] bool OriginalReportMissing);
 

@@ -90,14 +90,10 @@ public sealed class EfCaseQueryStore(
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var ids = caseIds.Distinct().ToArray();
-        // The registration and the mileage are the Case's own work's accepted
-        // values, confirmed or fact, as the gate reads them
-        // (CaseInstructionCompleteness.VehicleGate); the report is the
-        // current one CurrentAuditReports names. A value staff emptied is not
-        // recorded, whatever fact stands behind it.
-        // A Garage authorisation and invoice Audit's confirmed External
-        // estimate, the one garage fact the gate reads, rides the same
-        // statement.
+        // Keep the queue and Search on one batched read of the Case's own
+        // accepted fields. A confirmed clear takes precedence over a fact.
+        var requiredFields = InstructionDraftFields.All.Where(field => field.Required)
+            .Select(field => field.CaseDataFieldName).ToArray();
         var estimates = CaseGarage.Confirmed(context, DocumentSemanticRole.ExternalEstimate);
         var rows = await context.Set<CaseEntity>()
             .AsNoTracking()
@@ -110,24 +106,15 @@ public sealed class EfCaseQueryStore(
                 item.CustodyState,
                 item.StandaloneAuditEvidenceId,
                 ExternalEstimateFiled = estimates.Any(estimate => estimate.CaseId == item.Id),
-                RegistrationRecorded = context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleRegistration
-                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                    && !context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleRegistration
-                        && field.ValueKind == CaseDataCodes.Confirmed
-                        && field.Value == CaseDataFieldValues.ClearedValue),
-                MileageRecorded = context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleMileage
-                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
-                    && !context.CaseDataFields.Any(field =>
-                        field.WorkId == item.Id
-                        && field.FieldName == CaseDataFieldNames.VehicleMileage
-                        && field.ValueKind == CaseDataCodes.Confirmed
-                        && field.Value == CaseDataFieldValues.ClearedValue),
+                item.Principal.ReferenceScheme,
+                Recorded = context.CaseDataFields
+                    .Where(field => field.WorkId == item.Id && requiredFields.Contains(field.FieldName)
+                        && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
+                        && field.Value != CaseDataFieldValues.ClearedValue
+                        && !context.CaseDataFields.Any(clear => clear.WorkId == field.WorkId
+                            && clear.FieldName == field.FieldName && clear.ValueKind == CaseDataCodes.Confirmed
+                            && clear.Value == CaseDataFieldValues.ClearedValue))
+                    .Select(field => field.FieldName).ToList(),
                 HasCurrentAuditReport = context.Set<DocumentOccurrenceEntity>().Any(occurrence =>
                     occurrence.CaseId == item.Id
                     && occurrence.SemanticRole == DocumentSemanticRole.AuditReport
@@ -148,8 +135,10 @@ public sealed class EfCaseQueryStore(
                     // Every Case asked about here is Not ready.
                     CaseCompletenessPolicy.VehicleGate(
                         CaseLifecycleState.NotReady,
-                        item.RegistrationRecorded,
-                        item.MileageRecorded,
+                        item.Recorded.Contains(CaseDataFieldNames.VehicleRegistration),
+                        item.Recorded.Contains(CaseDataFieldNames.VehicleMake),
+                        item.Recorded.Contains(CaseDataFieldNames.VehicleModel),
+                        item.Recorded.Contains(CaseDataFieldNames.VehicleMileage),
                         new CaseGarageFacts(
                             GarageAuthorisationPolicy.Applies(caseType, auditWorkflow),
                             Authorised: false,
@@ -160,7 +149,12 @@ public sealed class EfCaseQueryStore(
                         caseType,
                         auditWorkflow,
                         item.StandaloneAuditEvidenceId,
-                        item.HasCurrentAuditReport));
+                        item.HasCurrentAuditReport))
+                {
+                    MissingInstructionItems = InstructionDraftCompleteness.MissingCaseFieldNames(
+                        field => item.Recorded.Contains(field.CaseDataFieldName),
+                        item.ReferenceScheme == PrincipalReferenceSchemes.Registration)
+                };
             });
     }
 

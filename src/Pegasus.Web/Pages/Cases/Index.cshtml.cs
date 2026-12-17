@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.WebUtilities;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
-using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -46,7 +45,6 @@ public sealed class IndexModel(
     ISearchCases searchCases,
     ICaseQueryStore caseQueryStore,
     IGetCaseSectionFrame getCaseSectionFrame,
-    ICaseDocumentQueries caseDocuments,
     INotReadyCaseQueries notReadyCases,
     ICaseReportSnapshotSource reportSnapshotSource,
     ICaseReportGenerationStore reportGenerations,
@@ -105,8 +103,6 @@ public sealed class IndexModel(
         caseQueryStore ?? throw new ArgumentNullException(nameof(caseQueryStore));
     private readonly IGetCaseSectionFrame _getCaseSectionFrame =
         getCaseSectionFrame ?? throw new ArgumentNullException(nameof(getCaseSectionFrame));
-    private readonly ICaseDocumentQueries _caseDocuments =
-        caseDocuments ?? throw new ArgumentNullException(nameof(caseDocuments));
     private readonly INotReadyCaseQueries _notReadyCases =
         notReadyCases ?? throw new ArgumentNullException(nameof(notReadyCases));
     private readonly ICaseReportSnapshotSource _reportSnapshotSource =
@@ -400,8 +396,11 @@ public sealed class IndexModel(
     public IReadOnlyList<CaseEngineerChoice> EngineerOptions { get; private set; } = [];
 
     /// <summary>Whether a filter is narrowing the open Case queue.</summary>
-    public bool HasFilters =>
-        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null || UrgentOnly);
+    public bool HasFilters => OffersClear || (ListsCases(Queue) && UrgentOnly);
+
+    /// <summary>Whether Clear shows: never for Urgent alone, whose own button turns it off.</summary>
+    public bool OffersClear =>
+        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null);
 
     /// <summary>
     /// The open row's quick detail. A Case carries its outstanding requirements;
@@ -916,47 +915,25 @@ public sealed class IndexModel(
         // requirement replaces. In Not ready it is the first outstanding
         // requirement in the aside's order: Original report missing on an
         // Audit without its report, then the completeness facts the
-        // configuration requires, the registration and the mileage among
-        // them, behind a failed document storage, which holds the Case
-        // whatever else it has. Only Not ready reads the configuration. The
-        // Not ready queue has already read what holds each of its Cases; from any other
-        // queue only an Audit kept without standalone evidence reads whether
-        // its report is filed, a Not ready Garage authorisation and invoice
-        // Audit reads its External estimate, which
-        // docs/product/case-workspace.md names on every queue, and the
-        // registration and the mileage are named only on the Not ready queue.
+        // configuration requires, behind a failed document storage. Other
+        // queues read the selected Case's blockers in the same way.
         IReadOnlyList<string> missingRequirements = [];
         string? firstRequirement = null;
         if (CaseNextAction.ReadsTheRequirements(workflow))
         {
             var listed = _notReadyBlockers.GetValueOrDefault(caseId);
-            var configurationRead = _workflowConfiguration.GetCurrentAsync(cancellationToken);
-            var auditReportRead = listed is null
-                && OriginalReportPolicy.ReadsTheDocuments(
-                    summary.CaseType, summary.AuditWorkflow, frame.StandaloneAuditEvidenceId)
-                ? _caseDocuments.HasCurrentAuditReportAsync(caseId, cancellationToken)
-                : Task.FromResult(false);
-            var garageRead = listed is null
-                && workflow.State == CaseLifecycleState.NotReady
-                && Pegasus.Core.Lifecycle.GarageAuthorisationPolicy.Applies(summary.CaseType, summary.AuditWorkflow)
-                ? _notReadyCases.GetBlockersAsync([caseId], cancellationToken)
-                : null;
-            await Task.WhenAll(configurationRead, auditReportRead, garageRead ?? Task.CompletedTask);
-            CaseVehicleGate? garageGate = garageRead?.Result.GetValueOrDefault(caseId) is { } garageBlockers
-                ? garageBlockers.VehicleGate with { RegistrationRecorded = true, MileageRecorded = true }
-                : null;
-            missingRequirements = CaseCompletenessPolicy.Evaluate(
+            var configuration = _notReadyConfiguration ?? await _workflowConfiguration.GetCurrentAsync(cancellationToken);
+            listed ??= (await _notReadyCases.GetBlockersAsync([caseId], cancellationToken)).GetValueOrDefault(caseId);
+            missingRequirements = configuration.MissingRequirements(
                 new(summary.InstructionComplete ?? false, summary.ImagesComplete ?? false),
-                configurationRead.Result,
-                listed?.VehicleGate ?? garageGate ?? CaseVehicleGate.Open).MissingRequirements;
-            var originalReportMissing = listed?.OriginalReportMissing
-                ?? OriginalReportPolicy.IsMissing(
-                    summary.CaseType, summary.AuditWorkflow, frame.StandaloneAuditEvidenceId, auditReportRead.Result);
+                listed?.VehicleGate ?? CaseVehicleGate.Open,
+                listed?.MissingInstructionItems);
+            var originalReportMissing = listed?.OriginalReportMissing == true;
             firstRequirement = frame.CustodyState == CaseCustodyState.Failed
                 ? OperatorLabels.DocumentStorageFailed
                 : originalReportMissing
                     ? OperatorLabels.OriginalReportMissing
-                    : missingRequirements is [var firstMissing, ..] ? OperatorLabels.RequirementIncomplete(firstMissing) : null;
+                    : missingRequirements is [var firstMissing, ..] ? OperatorLabels.RequirementMissing(firstMissing) : null;
         }
         var outstanding = workflow.State == CaseLifecycleState.NotReady
             ? OperatorLabels.CaseRequirements(missingRequirements)
@@ -1146,9 +1123,8 @@ public sealed class IndexModel(
 
     /// <summary>
     /// What holds a Not ready Case, in the words the Case page uses: a failed document storage, then an
-    /// Audit's missing original report, then the requirements the configuration names as missing, the
-    /// registration and the mileage among them, as "Instructions and images" has always joined two. <see
-    /// cref="ReviewPending"/> is left for a Case that lacks none of them.
+    /// Audit's missing original report, then each requirement in asking order.
+    /// <see cref="ReviewPending"/> is left for a Case that lacks none of them.
     /// </summary>
     public static string MissingText(
         CaseSearchItem item,
@@ -1168,7 +1144,7 @@ public sealed class IndexModel(
 
         var missing = configuration.MissingRequirements(
             new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
-            blockers?.VehicleGate ?? CaseVehicleGate.Open);
+            blockers?.VehicleGate ?? CaseVehicleGate.Open, blockers?.MissingInstructionItems);
         return missing.Count switch
         {
             0 => ReviewPending,

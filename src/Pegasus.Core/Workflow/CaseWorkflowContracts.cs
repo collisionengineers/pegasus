@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
@@ -150,48 +151,43 @@ public sealed record CaseWorkflowConfiguration(
     public int PhotoLinkDefaultLifetimeDays { get; init; } =
         Pegasus.Core.PhotoCapture.CaptureLimits.DefaultLifetimeDays;
 
-    /// <summary>
-    /// The Case requirement a Case with no mileage names on its way into
-    /// Review, on every route.
-    /// </summary>
-    public const string VehicleMileageRequirement = "Vehicle mileage";
-
-    /// <summary>
-    /// The Case requirement a Not ready Case with no registration names, and
-    /// which holds it there even when its mileage is recorded.
-    /// </summary>
+    public const string ClaimantNameRequirement = "Claimant name";
+    public const string ClaimReferenceRequirement = "Claim reference";
     public const string VehicleRegistrationRequirement = "Vehicle registration";
-
-    /// <summary>
-    /// The Case requirement a Garage authorisation and invoice Audit names on
-    /// its way into Review until a confirmed External estimate is filed.
-    /// </summary>
+    public const string VehicleMakeRequirement = "Vehicle make";
+    public const string VehicleModelRequirement = "Vehicle model";
+    public const string VehicleMileageRequirement = "Vehicle mileage";
+    public const string IncidentDateRequirement = "Incident date";
+    public const string InspectionAddressRequirement = "Inspection address";
+    /// <summary>A Garage authorisation and invoice Audit needs a confirmed External estimate on entry to Review.</summary>
     public const string ExternalEstimateRequirement = "External estimate";
 
+    /// <summary>Each missing Case item once, in asking order, followed by images and the garage estimate.</summary>
     /// <param name="facts">The Case's stored instruction and image facts.</param>
-    /// <param name="vehicleGate">
-    /// The Case's vehicle gate (<see cref="CaseCompletenessPolicy.VehicleGate"/>).
-    /// It is not configuration: no registration or no mileage keeps a Case
-    /// Not ready whatever the required items are.
-    /// </param>
-    public IReadOnlyList<string> MissingRequirements(CaseCompleteness facts, CaseVehicleGate vehicleGate)
+    /// <param name="vehicleGate">The four vehicle facts required whatever the switches, plus the garage estimate where applicable.</param>
+    /// <param name="missingInstructionItems">Unanswered fields from the Case's accepted data, when available.</param>
+    public IReadOnlyList<string> MissingRequirements(
+        CaseCompleteness facts, CaseVehicleGate vehicleGate, IReadOnlyList<string>? missingInstructionItems = null)
     {
         ArgumentNullException.ThrowIfNull(facts);
         List<string> missing = [];
-        if (RequireInstructions && !facts.InstructionComplete)
+        foreach (var field in InstructionDraftFields.All.Where(field => field.Required))
         {
-            missing.Add("Instructions");
-        }
-        else
-        {
-            // While the instruction is incomplete its row already names the
-            // registration and the mileage among its missing items. They are
-            // named in the order they are asked for.
-            if (!vehicleGate.RegistrationRecorded) missing.Add(VehicleRegistrationRequirement);
-            if (!vehicleGate.MileageRecorded) missing.Add(VehicleMileageRequirement);
+            var vehicleMissing = field.CaseDataFieldName switch
+            {
+                CaseDataFieldNames.VehicleRegistration => !vehicleGate.RegistrationRecorded,
+                CaseDataFieldNames.VehicleMake => !vehicleGate.MakeRecorded,
+                CaseDataFieldNames.VehicleModel => !vehicleGate.ModelRecorded,
+                CaseDataFieldNames.VehicleMileage => !vehicleGate.MileageRecorded,
+                _ => false
+            };
+            if (vehicleMissing || (RequireInstructions && !facts.InstructionComplete
+                && missingInstructionItems?.Contains(field.CaseLabel, StringComparer.Ordinal) == true))
+            {
+                missing.Add(field.CaseLabel);
+            }
         }
         if (RequireImages && !facts.ImagesComplete) missing.Add("Images");
-        // Not configuration: it belongs to the Case's Audit workflow.
         if (!vehicleGate.ExternalEstimateFiled) missing.Add(ExternalEstimateRequirement);
         return missing;
     }

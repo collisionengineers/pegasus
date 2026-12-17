@@ -97,11 +97,21 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
                     && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
                 && context.CaseDataFields.Any(field =>
                     field.WorkId == workflow.CaseId
+                    && field.FieldName == CaseDataFieldNames.VehicleMake
+                    && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
+                && context.CaseDataFields.Any(field =>
+                    field.WorkId == workflow.CaseId
+                    && field.FieldName == CaseDataFieldNames.VehicleModel
+                    && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
+                && context.CaseDataFields.Any(field =>
+                    field.WorkId == workflow.CaseId
                     && field.FieldName == CaseDataFieldNames.VehicleMileage
                     && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact))
                 && !context.CaseDataFields.Any(field =>
                     field.WorkId == workflow.CaseId
                     && (field.FieldName == CaseDataFieldNames.VehicleRegistration
+                        || field.FieldName == CaseDataFieldNames.VehicleMake
+                        || field.FieldName == CaseDataFieldNames.VehicleModel
                         || field.FieldName == CaseDataFieldNames.VehicleMileage)
                     && field.ValueKind == CaseDataCodes.Confirmed
                     && field.Value == CaseDataFieldValues.ClearedValue))

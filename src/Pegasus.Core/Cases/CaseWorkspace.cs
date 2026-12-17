@@ -1125,6 +1125,40 @@ public static class CaseWorkspacePolicy
         {
             kept = kept with { IncidentDate = persisted.IncidentDate };
         }
+        // A later instruction fills these as well.
+        if (Kept(CaseDataFieldNames.ClaimNumber, kept.ClaimNumber))
+        {
+            kept = kept with { ClaimNumber = persisted.ClaimNumber };
+        }
+        if (Kept(CaseDataFieldNames.AccidentCircumstances, kept.AccidentCircumstances))
+        {
+            kept = kept with { AccidentCircumstances = persisted.AccidentCircumstances };
+        }
+        if (Kept(CaseDataFieldNames.ClaimantAddress, kept.ClaimantAddress))
+        {
+            kept = kept with { ClaimantAddress = persisted.ClaimantAddress };
+        }
+        if (Kept(CaseDataFieldNames.VatStatus, kept.VatStatus))
+        {
+            kept = kept with { VatStatus = persisted.VatStatus };
+        }
+        // The address was filled with its mode, and the two come back
+        // together or not at all: a mode staff chose keeps its own address.
+        // Only what a fill wrote comes back; a detail the page showed before
+        // it and staff cleared stays cleared.
+        if (GroupKept(
+                InspectionGroup,
+                Same(kept.InspectionAddress, persisted.InspectionAddress)
+                && Same(kept.InspectionMode, persisted.InspectionMode)))
+        {
+            kept = kept with
+            {
+                InspectionAddress = Filled(CaseDataFieldNames.InspectionAddress, kept.InspectionAddress, persisted.InspectionAddress),
+                InspectionMode = kept.InspectionMode is null && filledFieldNames.Contains(CaseDataFieldNames.InspectionMode)
+                    ? persisted.InspectionMode
+                    : kept.InspectionMode
+            };
+        }
         // A WhatsApp chat's contact filled the party with its version, name
         // and contact details.
         if (Kept(CaseDataFieldNames.ClaimSourceId, kept.ClaimSourceId) && kept.ClaimSourceName is null)
@@ -1138,18 +1172,54 @@ public static class CaseWorkspacePolicy
                 ClaimSourceContactEmailAddress = kept.ClaimSourceContactEmailAddress ?? persisted.ClaimSourceContactEmailAddress
             };
         }
-        if (Kept(CaseDataFieldNames.RepairerId, kept.RepairerId) && kept.RepairerName is null)
+        // The Repairer is one garage: its record, name and address come back
+        // together, and only when the Save left the Repairer as the page
+        // showed it. A garage staff chose or typed keeps none of the filled one.
+        if (GroupKept(
+                RepairerGroup,
+                Same(kept.RepairerId, persisted.RepairerId)
+                && Same(kept.RepairerName, persisted.RepairerName)
+                && Same(kept.RepairerAddress, persisted.RepairerAddress)))
         {
+            // The record brings its version and name with it.
+            var record = kept.RepairerId is null && filledFieldNames.Contains(CaseDataFieldNames.RepairerId);
             kept = kept with
             {
-                RepairerId = persisted.RepairerId,
-                RepairerVersion = persisted.RepairerVersion,
-                RepairerName = persisted.RepairerName
+                RepairerId = record ? persisted.RepairerId : kept.RepairerId,
+                RepairerVersion = record ? persisted.RepairerVersion : kept.RepairerVersion,
+                RepairerName = record && string.IsNullOrWhiteSpace(kept.RepairerName)
+                    ? persisted.RepairerName
+                    : Filled(CaseDataFieldNames.RepairerName, kept.RepairerName, persisted.RepairerName),
+                RepairerAddress = Filled(CaseDataFieldNames.RepairerAddress, kept.RepairerAddress, persisted.RepairerAddress)
             };
         }
 
         return kept;
+
+        // A detail a fill wrote, posted empty, comes back.
+        string? Filled(string fieldName, string? posted, string? persistedValue) =>
+            string.IsNullOrWhiteSpace(posted) && filledFieldNames.Contains(fieldName) ? persistedValue : posted;
+
+        // A filled group whose every posted detail is empty or the value it
+        // holds: nothing in it was staff's change.
+        bool GroupKept(string[] fieldNames, bool unchanged) =>
+            unchanged && fieldNames.Any(filledFieldNames.Contains);
     }
+
+    private static readonly string[] InspectionGroup =
+        [CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode];
+
+    private static readonly string[] RepairerGroup =
+        [CaseDataFieldNames.RepairerId, CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress];
+
+    /// <summary>A posted detail that is empty or the value the Case holds.</summary>
+    private static bool Same(string? posted, string? persisted) =>
+        string.IsNullOrWhiteSpace(posted)
+        || string.Equals(posted.Trim(), persisted?.Trim(), StringComparison.Ordinal);
+
+    private static bool Same<T>(T? posted, T? persisted)
+        where T : struct =>
+        posted is null || EqualityComparer<T?>.Default.Equals(posted, persisted);
 
     /// <summary>
     /// Every assessment path this save writes, normalized once. A path belongs

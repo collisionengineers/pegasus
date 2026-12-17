@@ -119,13 +119,22 @@ public sealed class TriageQueuesWebTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
+        var search = await IntakeWebDriver.GetHtmlAsync(client, $"/Search?case={instructionOnly}");
+        Assert.Contains("Claimant name missing", search, StringComparison.Ordinal);
+        Assert.Contains("Claim reference missing", search, StringComparison.Ordinal);
+        Assert.Contains("Incident date missing", search, StringComparison.Ordinal);
+        Assert.Contains("Inspection address missing", search, StringComparison.Ordinal);
+        Assert.DoesNotContain("Receive the instruction", search, StringComparison.Ordinal);
+
         var instructionOnlyRow = RowOf(html, instructionOnly);
-        Assert.Contains("Instructions", instructionOnlyRow, StringComparison.Ordinal);
+        Assert.Contains("Claimant name and claim reference", instructionOnlyRow, StringComparison.Ordinal);
+        Assert.Contains("incident date and inspection address", instructionOnlyRow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Instructions", instructionOnlyRow, StringComparison.Ordinal);
         Assert.DoesNotContain("Images", instructionOnlyRow, StringComparison.Ordinal);
         var imagesOnlyRow = RowOf(html, imagesOnly);
         Assert.Contains("Images", imagesOnlyRow, StringComparison.Ordinal);
         Assert.DoesNotContain("Instructions", imagesOnlyRow, StringComparison.Ordinal);
-        Assert.Contains("Instructions and images", RowOf(html, bothMissing), StringComparison.Ordinal);
+        Assert.Contains("inspection address and images", RowOf(html, bothMissing), StringComparison.Ordinal);
         var mileageOnlyRow = RowOf(html, mileageOnly);
         Assert.Contains(CaseWorkflowConfiguration.VehicleMileageRequirement, mileageOnlyRow, StringComparison.Ordinal);
         Assert.DoesNotContain(" and images", mileageOnlyRow, StringComparison.Ordinal);
@@ -1617,6 +1626,21 @@ public sealed class TriageQueuesWebTests
             $"INSERT INTO CaseWorkflows (CaseId, State, Version, ConcurrencyToken) VALUES ({caseId}, {nameof(CaseLifecycleState.NotReady)}, {0L}, {Guid.NewGuid()})");
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"INSERT INTO CaseDataSnapshots (WorkId, OriginIntakeReceiptId, OriginSourceChannel, OriginExternalReceiptToken, OriginSourceHash, OriginReceivedAtUtc, SourceReaderKey, SourceReaderVersion, ExtractionPolicyKey, ExtractionPolicyVersion, CompletenessPolicyKey, CompletenessPolicyVersion, CompletenessPolicySatisfied, AcceptedAtUtc) VALUES ({caseId}, {originReceiptId}, {"manual_upload"}, {reference}, {1.ToString("X64", CultureInfo.InvariantCulture)}, {now}, {"not-ready-fixture-reader"}, {"1"}, {"not-ready-fixture"}, {1}, {reference}, {1}, {true}, {now})");
+        foreach (var (field, value) in new[]
+        {
+            (Pegasus.Core.Cases.CaseDataFieldNames.VehicleMake, "Ford"),
+            (Pegasus.Core.Cases.CaseDataFieldNames.VehicleModel, "Focus")
+        })
+        {
+            context.CaseDataFields.Add(new()
+            {
+                WorkId = caseId, FieldName = field, ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text, Value = value, SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = field, SourceLabel = "not ready fixture",
+                PolicyKey = "not-ready-fixture", PolicyVersion = 1
+            });
+        }
+        await context.SaveChangesAsync();
         if (mileageRecorded)
         {
             context.CaseDataFields.Add(new()

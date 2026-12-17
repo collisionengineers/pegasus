@@ -352,11 +352,11 @@ public static class AssessmentPolicy
         if (includeReviewEntryRequirements)
         {
             RequireCaseFact(
-                owned.Make is not null, "Vehicle make", CaseDataFieldNames.VehicleMake,
+                owned.Make is not null, CaseWorkflowConfiguration.VehicleMakeRequirement, CaseDataFieldNames.VehicleMake,
                 "No confirmed make is recorded.",
                 "Record it on the Vehicle section.");
             RequireCaseFact(
-                owned.Model is not null, "Vehicle model", CaseDataFieldNames.VehicleModel,
+                owned.Model is not null, CaseWorkflowConfiguration.VehicleModelRequirement, CaseDataFieldNames.VehicleModel,
                 "No confirmed model is recorded.",
                 "Record it on the Vehicle section.");
             RequireCaseFact(
@@ -371,29 +371,29 @@ public static class AssessmentPolicy
         // all look. The date instructions were received is the Case's received
         // date, which every Case has, so it is never named.
         RequireCaseFact(
-            !string.IsNullOrWhiteSpace(owned.ClaimantName), "Claimant name", CaseDataFieldNames.ClaimantName,
+            !string.IsNullOrWhiteSpace(owned.ClaimantName), CaseWorkflowConfiguration.ClaimantNameRequirement, CaseDataFieldNames.ClaimantName,
             "The report prints the claimant's name and none is recorded.",
             "Record it on the Claim section.");
         // A one-off for a private customer has no claim number to print.
         if (!owned.PrivateCustomer)
         {
             RequireCaseFact(
-                !string.IsNullOrWhiteSpace(owned.ClaimNumber), "Claim reference", CaseDataFieldNames.ClaimNumber,
+                !string.IsNullOrWhiteSpace(owned.ClaimNumber), CaseWorkflowConfiguration.ClaimReferenceRequirement, CaseDataFieldNames.ClaimNumber,
                 "The report prints the claim reference as Your Ref and none is recorded.",
                 "Record it on the Case details section.");
         }
         RequireCaseFact(
-            owned.IncidentDate is not null, "Incident date", CaseDataFieldNames.IncidentDate,
+            owned.IncidentDate is not null, CaseWorkflowConfiguration.IncidentDateRequirement, CaseDataFieldNames.IncidentDate,
             "The report prints the incident date and none is recorded.",
             "Record it on the Case details section.");
         RequireCaseFact(
-            !string.IsNullOrWhiteSpace(owned.Registration), "Vehicle registration", CaseDataFieldNames.VehicleRegistration,
+            !string.IsNullOrWhiteSpace(owned.Registration), CaseWorkflowConfiguration.VehicleRegistrationRequirement, CaseDataFieldNames.VehicleRegistration,
             "The report prints the registration and none is recorded.",
             "Record it on the Vehicle section.");
         // Every Case is an Image Based Assessment; what varies is
         // Inspect at, and the report prints it, so an empty one blocks.
         RequireCaseFact(
-            !string.IsNullOrWhiteSpace(owned.InspectionAddress), "Inspection address", CaseDataFieldNames.InspectionAddress,
+            !string.IsNullOrWhiteSpace(owned.InspectionAddress), CaseWorkflowConfiguration.InspectionAddressRequirement, CaseDataFieldNames.InspectionAddress,
             "No inspection address is recorded for the report to print.",
             "Choose Inspect at on the Inspection details section.");
         RequireCaseFact(

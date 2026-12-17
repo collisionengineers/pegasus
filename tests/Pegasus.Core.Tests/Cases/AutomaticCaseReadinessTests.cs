@@ -15,7 +15,7 @@ public sealed class AutomaticCaseReadinessTests
         var second = first with { MissingRequirements = new List<string> { "Images" } };
         Assert.Equal(first, second);
         Assert.Equal(first.GetHashCode(), second.GetHashCode());
-        Assert.NotEqual(first, second with { MissingRequirements = ["Instructions"] });
+        Assert.NotEqual(first, second with { MissingRequirements = ["Inspection address"] });
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class AutomaticCaseReadinessTests
         var completeness = new CaseCompleteness(true, true);
         var configuration = Configuration with { RequireInstructions = false, RequireImages = false };
 
-        var noMileage = new CaseVehicleGate(RegistrationRecorded: true, MileageRecorded: false);
+        var noMileage = new CaseVehicleGate(true, true, true, false);
         Assert.False(completeness.IsReadyForReview(noMileage));
         var evaluation = CaseCompletenessPolicy.Evaluate(completeness, configuration, noMileage);
         Assert.False(evaluation.SatisfiesPolicy);
@@ -80,10 +80,9 @@ public sealed class AutomaticCaseReadinessTests
     public void NoRegistrationKeepsACaseWithItsMileageOutOfReview()
     {
         // A Case with no registration stays Not ready even when its
-        // mileage is recorded, the one item the automatic route's waiver
-        // does not cover, and the registration is named as what it waits for.
+        // mileage is recorded, and the registration is named as what it waits for.
         var completeness = new CaseCompleteness(true, true);
-        var noRegistration = new CaseVehicleGate(RegistrationRecorded: false, MileageRecorded: true);
+        var noRegistration = new CaseVehicleGate(false, true, true, true);
 
         Assert.False(completeness.IsReadyForReview(noRegistration));
         var evaluation = CaseCompletenessPolicy.Evaluate(completeness, Configuration, noRegistration);
@@ -106,20 +105,32 @@ public sealed class AutomaticCaseReadinessTests
                 CaseWorkflowConfiguration.VehicleMileageRequirement,
                 "Images"
             ],
-            Configuration.MissingRequirements(new CaseCompleteness(true, false), new CaseVehicleGate(false, false)));
+            Configuration.MissingRequirements(new CaseCompleteness(true, false), new CaseVehicleGate(false, true, true, false)));
     }
 
     [Fact]
-    public void AnIncompleteInstructionNamesTheMileageInItsOwnRow()
+    public void MissingItemsAppearOnceInAskingOrderBeforeImagesAndTheGarageEstimate()
     {
-        // The Instructions row lists the missing items, the mileage among
-        // them, so the mileage is not a second row beside it.
-        Assert.Equal(
-            ["Instructions", "Images"],
-            Configuration.MissingRequirements(new CaseCompleteness(false, false), new CaseVehicleGate(false, false)));
-        Assert.Equal(
-            [CaseWorkflowConfiguration.VehicleMileageRequirement, "Images"],
-            Configuration.MissingRequirements(new CaseCompleteness(true, false), new CaseVehicleGate(true, false)));
+        string[] items = ["Claimant name", "Claim reference", "Vehicle registration", "Vehicle make",
+            "Vehicle model", "Vehicle mileage", "Incident date", "Inspection address"];
+        var gate = new CaseVehicleGate(false, false, false, false) { ExternalEstimateFiled = false };
+        var missing = Configuration.MissingRequirements(new(false, false), gate, items);
+        Assert.Equal([.. items, "Images", "External estimate"], missing);
+        Assert.DoesNotContain("Instructions", missing);
+    }
+
+    [Fact]
+    public void VehicleFactsStillHoldWhenBothSwitchesAreOffOrTheInstructionClearedOnce()
+    {
+        var gate = new CaseVehicleGate(true, false, false, true);
+        var relaxed = Configuration with { RequireInstructions = false, RequireImages = false };
+        Assert.Equal(["Vehicle make", "Vehicle model"],
+            relaxed.MissingRequirements(new(false, false), gate, ["Claim reference"]));
+        Assert.Equal(["Vehicle make", "Vehicle model"],
+            Configuration.MissingRequirements(new(true, true), gate));
+        Assert.False(gate.IsOpen);
+        Assert.True(CaseCompletenessPolicy.VehicleGate(
+            CaseLifecycleState.Review, null, null, null, null, CaseGarageFacts.None).IsOpen);
     }
 
     [Theory]
@@ -141,8 +152,8 @@ public sealed class AutomaticCaseReadinessTests
         bool mileageRecorded)
     {
         // A Case already past Not ready has passed the gate: neither fact sends it back.
-        var gate = CaseCompletenessPolicy.VehicleGate(state, registration, mileage, CaseGarageFacts.None);
-        Assert.Equal(new CaseVehicleGate(registrationRecorded, mileageRecorded), gate);
+        var gate = CaseCompletenessPolicy.VehicleGate(state, registration, "Ford", "Focus", mileage, CaseGarageFacts.None);
+        Assert.Equal(new CaseVehicleGate(registrationRecorded, true, true, mileageRecorded), gate);
         Assert.Equal(registrationRecorded && mileageRecorded, gate.IsOpen);
     }
 }

@@ -154,22 +154,23 @@ one-off the customer's name, must be given where a person or caller creates
 the Case: New case, Create case on a received item, a corrected draft, the
 Automation `accept` and a Principal API submission. An instruction read on an
 accepted e-mail route is not held to it: its Case is created and stays
-`Not ready` naming Vehicle registration until staff enter one, even with a
-mileage.
+`Not ready` with “Vehicle registration missing” until staff enter one,
+even with a mileage.
 
-**Claim facts never refuse.** A missing claimant name or claim number refuses
-nothing on any path. The Case starts `Not ready`, its instruction incomplete
-with the field named, held by the instruction gate under the Require
-instructions setting ([cases](cases.md)). Other missing detail or images
-likewise make a `Not ready` Case.
+**Missing items.** A missing claimant name or claim reference does not
+refuse allocation. Each creation route, including automatic acceptance,
+checks [readiness](cases.md#readiness-not-ready-to-review) against the
+Case's accepted fields and names each missing item separately.
 
 **Inspection address.** Create case on a received item asks staff to settle
 the inspection address (accept the suggestion or type one) unless the
 Principal inspects by images. The Automation `accept` is never refused for an
-unsettled address: the Case starts `Not ready` naming Inspection address, and
-the classifier takes Pegasus's own suggestion when there is one and supplies
-none itself. Nobody may type "Image Based Assessment" as an address; that
-mode comes only from an exact extracted instruction.
+unsettled address. It leaves that address blank and the Case starts
+`Not ready` with “Inspection address missing”. The classifier takes Pegasus's
+own suggestion when there is one and supplies none itself. Automatic e-mail
+allocation counts an extracted inspection address. Nobody may type
+"Image Based Assessment" as an address. That mode comes only from an exact
+extracted instruction.
 
 **Case type.** An e-mail instruction's type comes from its Principal's tells
 ([principals](principals.md#work-type)). Every PCH inspection request is
@@ -329,6 +330,59 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   image group's close all judge it there. An image group's runs from its
   stored receipt time; the others from the time the association was made or
   the e-mail's processing completed.
+
+### Details from a later instruction
+
+A definitive instruction (one its Principal's extraction profile read in
+full) that is linked to a Case that already exists, by Pegasus or by staff,
+fills the details the Case has empty. Operator, 17 December 2026: “case
+lands "not ready" but there are numerous details that could/should have been
+extracted.”
+
+- It fills by the mapping Case creation uses: the claim number, the incident
+  date, the accident circumstances, the inspection address, the claimant's
+  and the vehicle's details, the Claim Source, the Repairer and the third
+  party insurer. The Inspection date, the Principal and the Case type are not
+  filled.
+- An instruction whose registration or Principal differs from the Case's
+  fills nothing on it: no detail, no mileage, and no History line. Operator,
+  17 December 2026: “yes, fill nothing if reg or principal is different”. The
+  registration compared is the Case's current one, a confirmed value before
+  an extracted one, by its letters and digits, so "AB12 CDE" is "AB12CDE".
+  The instruction's Principal is the one its receipt established (its draft's,
+  else its accepted mail route's). A side that is blank is no difference, so
+  a Case with no registration yet still fills. The link and the filed files
+  stand.
+- A detail the Case holds is never replaced, whether extracted or typed. A
+  cleared detail stays empty where the Case recorded the clearing (staff
+  emptying an extracted value); a value staff typed and then cleared, with
+  nothing extracted behind it, leaves no record, so that detail fills. A
+  Claim Source, a Repairer, and an inspection address with its mode fill
+  whole or not at all: a Case holding any of a group's details keeps the
+  group.
+- The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
+  as a document's reading. A mileage the ladder leaves empty is not named as
+  filled, and with nothing else filled the Case gains no History line.
+- It applies while the report has not been sent: `Not ready`, `Held`,
+  `Review` or `Report preparation`, no report-sent evidence, not archived
+  ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
+  for a staff link as well. A Case with an Audit work fills that work.
+- It runs when the instruction's files are filed on the Case, while the
+  instruction is still linked to that Case. Running it again changes nothing. A failed fill is retried with the receipt's
+  processing; the link and the filed files stand.
+- It is system work: an open edit keeps its lease, and a Save prepared before
+  it keeps what it filled, except a detail that Save changed. A Repairer, and
+  an inspection address with its mode, are kept whole or not at all: a Save
+  that chose or typed another garage, or set another mode, keeps none of the
+  filled one. The Case's History shows one line naming only the
+  details filled on that Case, each once by its Case page name (a Claim
+  Source, a Repairer, an inspection address and a mileage are one detail
+  each): “Details filled from the instruction: Claim reference, Incident
+  date, Inspection address” (operator, 17 December 2026: “approved
+  wording”). Readiness, the instruction's completeness and the Case's match
+  keys are checked again, and a prepared report is marked out of date.
+- A registration it fills is looked up by the automatic lookup, as one staff
+  type is.
 
 **One combination model.** Automatic combination (an Image-initiated Case
 merging into a Case, or a Triage linking to one) needs a Case that has not

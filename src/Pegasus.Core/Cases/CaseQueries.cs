@@ -1347,14 +1347,16 @@ public interface ICaseDocumentQueries
 /// </summary>
 /// <param name="CustodyFailed">The Case's document storage failed, which holds it Not ready until a retry confirms it.</param>
 /// <param name="VehicleGate">
-/// Whether the Case's accepted data holds a registration and a mileage;
-/// without either it stays Not ready.
+/// The registration, make, model, mileage and any required garage estimate.
 /// </param>
 /// <param name="OriginalReportMissing"><see cref="OriginalReportPolicy.IsMissing"/> for the Case.</param>
 public sealed record NotReadyCaseBlockers(
     bool CustodyFailed,
     CaseVehicleGate VehicleGate,
-    bool OriginalReportMissing);
+    bool OriginalReportMissing)
+{
+    public IReadOnlyList<string> MissingInstructionItems { get; init; } = [];
+}
 
 /// <summary>The Not ready queue's own read: every listed Case's <see cref="NotReadyCaseBlockers"/> in one query.</summary>
 public interface INotReadyCaseQueries

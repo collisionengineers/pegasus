@@ -116,7 +116,9 @@ report's own, a Held Case included; otherwise the first that applies:
 3. Review, or With Engineer with no Engineer: Assign Engineer, opening the
    Actions menu's dialog, with Take beside it while Unassigned; named with
    no control where the menu does not offer it.
-4. Not ready: the first outstanding Case requirement, else the state's
+4. In Not ready the step names only the first outstanding Case requirement,
+   for example “Claim reference missing”. Saving that field advances the
+   step to the next missing item. With none outstanding the state gives its
    own step. Held: the hold, whatever requirement is outstanding: the state
    chip's text with its review date ("Held · review on 24 Sep"), the reason
    the hold was placed with beneath it, and Release Hold, opening the
@@ -154,8 +156,8 @@ report's own, a Held Case included; otherwise the first that applies:
    offers Send report again.
 
 - A requirement or blocker step shows what is missing, its source and why,
-  with one control to where it is cleared. A blocker naming one field
-  outlines it and focuses it while editing.
+  with one control to where it is cleared. A link to a field outlines it
+  and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
 - Once Report sent is recorded, open tasks follow the step, oldest first,
@@ -169,16 +171,21 @@ report's own, a Held Case included; otherwise the first that applies:
 ### Report not ready
 
 - Lists everything outstanding, the step's item included: every outstanding
-  Case requirement, then every report blocker under the section that clears
-  it, each as a link with its source and why. Never a count or percentage.
+  [Case requirement](cases.md#readiness-not-ready-to-review), then the
+  remaining report blockers under the section that clears each. A field
+  missing from both appears once, as a requirement. Each link shows its
+  source and why it is outstanding.
 - Headed "Report not ready" while a blocker remains, else "Outstanding
   requirements".
 - Rows run in page order, section by section, then by where the clearing
   field sits; a blocker no section clears comes last under Accounts (a link
   only for an Administrator).
-- Original report missing and External estimate incomplete link to Files; Vehicle registration and mileage incomplete to
-  Vehicle; other Case requirements to Case details. A missing Overview or
-  report image opens Files on Images; the fee lines open Report on Fee.
+- Claimant name links to Claim. Claim reference and Incident date link to
+  Case details. Registration, make, model and mileage link to Vehicle.
+  Inspection address links to Inspection details. Images missing links to
+  Case details. Original report missing and External estimate missing link
+  to Files. A missing Overview or report image opens Files on Images.
+  The fee lines open Report on Fee.
 
 ## Actions menu
 

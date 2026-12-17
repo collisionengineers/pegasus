@@ -872,6 +872,73 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal(2, await context.Cases.CountAsync(item => item.Principal.Code == "PRIVATE"));
     }
 
+    [Fact]
+    public async Task NextActionAdvancesOneFieldPerSaveThenAsksForImages()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields.Remove("ClaimantName");
+        fields.Remove("ClaimNumber");
+        fields.Remove("DateOfIncident");
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var steps = new (string Name, string Section, string? Field)[]
+        {
+            ("Claimant name", "claim", CaseDataFieldNames.ClaimantName),
+            ("Claim reference", "overview", CaseDataFieldNames.ClaimNumber),
+            ("Incident date", "overview", CaseDataFieldNames.IncidentDate),
+            ("Images", "overview", null)
+        };
+
+        for (var index = 0; index < steps.Length; index++)
+        {
+            var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+            var start = html.IndexOf("data-next-step data-case-requirement", StringComparison.Ordinal);
+            var next = html[start..html.IndexOf("</div>", start, StringComparison.Ordinal)];
+            var cardStart = html.IndexOf("data-report-not-ready", StringComparison.Ordinal);
+            var card = html[cardStart..html.IndexOf("</section>", cardStart, StringComparison.Ordinal)];
+            Assert.Contains($"<strong data-next-label>{steps[index].Name} missing</strong>", next, StringComparison.Ordinal);
+            Assert.Contains($"data-section-jump=\"{steps[index].Section}\"", next, StringComparison.Ordinal);
+            if (steps[index].Field is { } field)
+            {
+                Assert.Contains($"data-section-field=\"{field}\"", next, StringComparison.Ordinal);
+            }
+            foreach (var item in steps.Skip(index))
+            {
+                Assert.Contains($">{item.Name} missing</a>", card, StringComparison.Ordinal);
+                if (item.Field is { } key)
+                {
+                    var marker = $"data-section-field=\"{key}\"";
+                    Assert.Contains(marker, card, StringComparison.Ordinal);
+                    Assert.Equal(card.IndexOf(marker, StringComparison.Ordinal), card.LastIndexOf(marker, StringComparison.Ordinal));
+                }
+            }
+            foreach (var item in steps.Skip(index + 1))
+            {
+                Assert.DoesNotContain(item.Name + " missing", next, StringComparison.Ordinal);
+            }
+            if (index == steps.Length - 1) break;
+
+            var version = await context.CaseWorkflows.AsNoTracking()
+                .Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync();
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, StaffActor, Guid.NewGuid().ToString("N")) { TakeOver = true },
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, $"supply-field-{index}", null, lease.Token)
+                {
+                    Overview = new("Jane Example", null, null, index >= 1 ? "HK-2031-001" : null,
+                        index >= 2 ? new DateOnly(2031, 3, 4) : null, fields["AccidentCircumstances"], null, null, null)
+                }, CancellationToken.None);
+        }
+    }
+
     /// <summary>
     /// A Case created without every required instruction item names the ones
     /// missing, and saving the last one clears the blocker at once (docs/product/cases.md;
@@ -905,8 +972,8 @@ public sealed partial class CaseCreateWebTests
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Date of incident<", html, StringComparison.Ordinal);
+            Assert.Contains("Incident date missing", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("Claim reference missing", html, StringComparison.Ordinal);
             Assert.DoesNotContain("Case completeness is not confirmed", html, StringComparison.Ordinal);
         }
 
@@ -949,7 +1016,7 @@ public sealed partial class CaseCreateWebTests
         {
             var html = await record.Content.ReadAsStringAsync();
             Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Images incomplete", html, StringComparison.Ordinal);
+            Assert.Contains("Images missing", html, StringComparison.Ordinal);
         }
 
         // Opening the Case page in between leaves the earlier lease behind, so
@@ -1050,12 +1117,12 @@ public sealed partial class CaseCreateWebTests
             .SingleAsync());
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
             .SingleAsync(item => item.WorkId == caseId);
-        Assert.Equal("Claim number", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+        Assert.Equal("Claim reference", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
         using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
         {
             var html = await record.Content.ReadAsStringAsync();
-            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-            Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
+            Assert.Contains("Claim reference missing", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
         }
 
         var workflowVersion = await context.CaseWorkflows.AsNoTracking()
@@ -1731,8 +1798,8 @@ public sealed partial class CaseCreateWebTests
             .SingleAsync());
         using var record = await client.GetAsync($"/Cases/{caseId:D}");
         var html = await record.Content.ReadAsStringAsync();
-        Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
-        Assert.Contains("Claimant name", html, StringComparison.Ordinal);
+        Assert.Contains("Claimant name missing", html, StringComparison.Ordinal);
+        Assert.Contains("Claim reference missing", html, StringComparison.Ordinal);
     }
 
     [Fact]

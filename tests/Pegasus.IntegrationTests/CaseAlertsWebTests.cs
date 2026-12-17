@@ -133,6 +133,10 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains(openCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
+        // Urgent alone turns off on its own button, so only another filter brings Clear.
+        const string hiddenClearPattern = "data-auto-submit-results=\"cases-clear\"[^>]*\\shidden";
+        Assert.Matches(hiddenClearPattern, urgentList);
+        Assert.DoesNotMatch(hiddenClearPattern, urgentFind);
         Assert.Contains("status status--urgent status--plain", urgentFind, StringComparison.Ordinal);
         Assert.Contains("Urgent</span>", urgentFind, StringComparison.Ordinal);
         const string urgentTogglePattern = "<button\\b(?=[^>]*\\bid=\"queue-urgent\")[^>]*>";

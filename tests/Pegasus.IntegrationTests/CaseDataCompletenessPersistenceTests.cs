@@ -8,6 +8,7 @@ using Pegasus.Core.PrincipalApi;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.Vehicle;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -79,6 +80,95 @@ public sealed class CaseDataCompletenessPersistenceTests
         var reloaded = await harness.GetRequiredDataAsync();
         Assert.Empty(reloaded.Completeness.Evaluation.MissingRequirements);
         Assert.True(reloaded.Completeness.Evaluation.PolicyVersion > 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAutomaticCaseMovesOnWhenAPhotoLinkOrCaptureSuppliesItsIncidentDate(bool photoLink)
+    {
+        await using var harness = await CaseDataHarness.CreateAsync(
+            automatic: true,
+            beforeAcceptance: async (db, receiptId) =>
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE InstructionDrafts SET DateOfIncident = NULL WHERE IntakeReceiptId = {receiptId}");
+            });
+        var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal(CaseLifecycleState.NotReady, initial.State);
+        Assert.False(initial.Completeness.Values.InstructionComplete);
+        Assert.Equal(["Incident date"], initial.Completeness.Evaluation.MissingRequirements);
+
+        if (photoLink)
+        {
+            var writer = new EfPhotoCaptureCaseWriter(harness.Factory, harness.TimeProvider);
+            await writer.FillEmptyFieldsAsync(harness.CaseId,
+                new Dictionary<string, string>(StringComparer.Ordinal) { [CaseDataFieldNames.IncidentDate] = "2031-04-01" },
+                Guid.NewGuid(), "Photo link", CancellationToken.None);
+        }
+        else
+        {
+            var writer = new EfVehicleCaptureFill(harness.Factory, harness.TimeProvider,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<EfVehicleCaptureFill>.Instance);
+            await writer.FillAsync(harness.CaseId,
+                new(harness.ReceiptId, Guid.NewGuid(), "capture.pdf", "AB12CDE", null, null, null, null, new DateOnly(2031, 4, 1)),
+                CancellationToken.None);
+        }
+
+        var after = await harness.GetRequiredDataAsync();
+        Assert.True(after.Completeness.Values.InstructionComplete);
+        Assert.Equal(CaseLifecycleState.Review, after.State);
+        Assert.Empty(after.Completeness.Evaluation.MissingRequirements);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAutomaticCaseWaitsForItsModelAndMovesOnWhenLookupFillsIt(bool relaxInstructions)
+    {
+        await using var harness = await CaseDataHarness.CreateAsync(
+            automatic: true,
+            beforeAcceptance: async (db, receiptId) =>
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE InstructionDrafts SET VehicleModel = NULL WHERE IntakeReceiptId = {receiptId}");
+            });
+        var initial = await harness.GetRequiredDataAsync();
+        Assert.Equal(CaseLifecycleState.NotReady, initial.State);
+        Assert.False(initial.Completeness.Values.InstructionComplete);
+        Assert.Equal(["Vehicle model"], initial.Completeness.Evaluation.MissingRequirements);
+        if (relaxInstructions)
+        {
+            await using var db = await harness.Factory.CreateDbContextAsync();
+            var configuration = await db.Set<WorkflowConfigurationEntity>().SingleAsync();
+            configuration.RequireInstructions = false;
+            configuration.RequireImages = false;
+            configuration.Version++;
+            await db.SaveChangesAsync();
+            // An existing Case that already cleared its instruction relies
+            // entirely on the vehicle gate when a lookup fills the last gap.
+            await db.Cases.Where(item => item.Id == harness.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.InstructionComplete, true));
+            var relaxed = await harness.GetRequiredDataAsync();
+            Assert.Equal(["Vehicle model"], relaxed.Completeness.Evaluation.MissingRequirements);
+        }
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var request = await context.Set<VehicleLookupRequestEntity>().SingleAsync(item => item.CaseId == harness.CaseId);
+        var now = harness.TimeProvider.GetUtcNow();
+        var store = new EfVehicleLookupWorkStore(harness.Factory);
+        var claim = Assert.IsType<VehicleLookupWorkItem>(await store.ClaimProcessingAsync(
+            request.WorkItemId, now, TimeSpan.FromMinutes(5), CancellationToken.None));
+        var result = new VehicleLookupResult(request.Registration, VehicleLookupOutcome.Current, "offline-replay",
+            "fixture-v1", "model-fill", now, now, now, new("Renault", "Captur", 2020, 1461, "DIESEL"), [], null);
+        await store.RecordOutcomeAsync(request.WorkItemId, claim.LeaseToken!, VehicleLookupProcessedOutcome.Derive(result),
+            VehicleLookupWorkState.Completed, null, now, CancellationToken.None);
+
+        var filled = await harness.GetRequiredDataAsync();
+        Assert.Equal("Captur", filled.Vehicle.Model.Current?.Value);
+        Assert.True(filled.Completeness.Values.InstructionComplete);
+        Assert.Empty(filled.Completeness.Evaluation.MissingRequirements);
+        Assert.Equal(CaseLifecycleState.Review, filled.State);
     }
 
     [Fact]
@@ -911,7 +1001,8 @@ public sealed class CaseDataCompletenessPersistenceTests
             string? correctedAddress = null,
             long? mileage = FixtureMileage,
             bool registered = true,
-            Func<PegasusDbContext, Guid, Task>? beforeAcceptance = null)
+            Func<PegasusDbContext, Guid, Task>? beforeAcceptance = null,
+            bool automatic = false)
         {
             var database = await LocalDbTestDatabase.CreateAsync();
             var factory = new PooledDbContextFactory<PegasusDbContext>(
@@ -919,7 +1010,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                     .UseSqlServer(database.ConnectionString)
                     .Options);
             return await OpenAsync(
-                database, shared: null, factory, addressDecision, correctedAddress, mileage, registered, beforeAcceptance);
+                database, shared: null, factory, addressDecision, correctedAddress, mileage, registered, beforeAcceptance, automatic);
         }
 
         /// <summary>The instruction's mileage in the fixture.</summary>
@@ -948,7 +1039,8 @@ public sealed class CaseDataCompletenessPersistenceTests
             string? correctedAddress,
             long? mileage,
             bool registered,
-            Func<PegasusDbContext, Guid, Task>? beforeAcceptance)
+            Func<PegasusDbContext, Guid, Task>? beforeAcceptance,
+            bool automatic = false)
         {
             var receiptId = Guid.NewGuid();
             try
@@ -981,7 +1073,8 @@ public sealed class CaseDataCompletenessPersistenceTests
                     CancellationToken.None);
 
                 var configuration = new FixedConfiguration();
-                var acceptanceStore = new EfCaseAcceptanceStore(factory, timeProvider);
+                var acceptanceStore = new EfCaseAcceptanceStore(factory, timeProvider,
+                    vehicleLookupAvailability: automatic ? VehicleLookupAvailability.DevelopmentOfflineReplay : null);
                 var accept = new AcceptIntake(
                     acceptanceStore,
                     configuration,
@@ -993,7 +1086,7 @@ public sealed class CaseDataCompletenessPersistenceTests
                     new(
                         receiptId,
                         resolved.ReceiptVersion,
-                        staffActor,
+                        automatic ? ActionActor.SystemWorker("automatic-allocation") : staffActor,
                         "accept-case-data-fixture",
                         CaseType.Inspection,
                         "QDOS",
@@ -1094,6 +1187,14 @@ public sealed class CaseDataCompletenessPersistenceTests
             var principalId = principal.Id;
             var fieldsJson =
                 """{"version":1,"data":[{"name":"Claimant name","suggestedValue":"Jane Example","candidates":[{"value":"Jane Example","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false},{"name":"Claim number","suggestedValue":"QDOS-123","candidates":[{"value":"QDOS-123","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false},{"name":"Vehicle registration","suggestedValue":"AB12 CDE","candidates":[{"value":"AB12 CDE","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false},{"name":"Inspection address","suggestedValue":"1 Test Street, London","candidates":[{"value":"1 Test Street, London","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false},{"name":"Inspection date","suggestedValue":"2031-05-20","candidates":[{"value":"2031-05-20","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false}]}""";
+            foreach (var (label, value) in new[]
+            {
+                ("Vehicle make", "Renault"), ("Vehicle model", "Captur"), ("Date of incident", "2031-04-01")
+            })
+            {
+                fieldsJson = fieldsJson[..^2]
+                    + $$""",{"name":"{{label}}","suggestedValue":"{{value}}","candidates":[{"value":"{{value}}","source":"pdf_content","sourceLabel":"instructions.pdf"}],"isDefaulted":false,"hasConflict":false}]}""";
+            }
             // The draft's mileage carries its review field, as an extracted
             // value must, with the unit it is saved beside (without a
             // mileage the Case is created Not ready).
@@ -1116,7 +1217,7 @@ public sealed class CaseDataCompletenessPersistenceTests
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO IntakeReceipts (Id, SourceFileName, MediaType, SourceLength, SourceHash, SourceChannel, ExternalReceiptToken, ReceivedAtUtc, ProcessedAtUtc, SourceReaderKey, SourceReaderVersion, ExtractionPolicyKey, ExtractionPolicyVersion, Version, Decision, DecisionReason, EvidenceJson, FieldsJson, OcrCandidatesJson) VALUES ({receiptId}, {"qdos.eml"}, {"message/rfc822"}, {100L}, {sourceHash}, {"mailbox"}, {"mailbox-item-immutable-1"}, {StartUtc}, {StartUtc}, {"fixture-reader"}, {"1"}, {"qdos_instruction"}, {1}, {0L}, {"case_created"}, {"Ready fixture"}, {emptyEnvelope}, {fieldsJson}, {emptyEnvelope})");
             await context.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO InstructionDrafts (IntakeReceiptId, SuggestedPrincipalCode, ClaimantName, ClaimNumber, VehicleRegistration, VehicleMileage, InspectionAddress, InspectionDate) VALUES ({receiptId}, {"QDOS"}, {"Jane Example"}, {"QDOS-123"}, {(registered ? "AB12CDE" : null)}, {mileage}, {"1 Test Street, London"}, {new DateOnly(2031, 5, 20)})");
+                $"INSERT INTO InstructionDrafts (IntakeReceiptId, SuggestedPrincipalCode, ClaimantName, ClaimNumber, VehicleRegistration, VehicleMake, VehicleModel, DateOfIncident, VehicleMileage, InspectionAddress, InspectionDate) VALUES ({receiptId}, {"QDOS"}, {"Jane Example"}, {"QDOS-123"}, {(registered ? "AB12CDE" : null)}, {"Renault"}, {"Captur"}, {new DateOnly(2031, 4, 1)}, {mileage}, {"1 Test Street, London"}, {new DateOnly(2031, 5, 20)})");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO IntakeMailRouteDecisions (IntakeReceiptId, Disposition, RouteOwnerCode, RouteKind, PrincipalCode, PredicatesJson, Reason, PolicyKey, PolicyVersion, TransportIdentitiesJson, OriginalIdentitiesJson) VALUES ({receiptId}, {"accepted"}, {"QDOS"}, {"direct_principal"}, {"QDOS"}, {emptyEnvelope}, {"Accepted QDOS route"}, {"qdos_mail_route"}, {2}, {emptyEnvelope}, {emptyEnvelope})");
         }

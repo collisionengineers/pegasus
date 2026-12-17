@@ -150,7 +150,8 @@ internal static class CaseDataSnapshotFactory
         CaseAcceptanceRequest request,
         DateTimeOffset acceptedAtUtc,
         EstablishedClaimSource? claimSource = null,
-        EstablishedRepairer? repairer = null)
+        EstablishedRepairer? repairer = null,
+        string? inspectionContactAddress = null)
     {
         ArgumentNullException.ThrowIfNull(caseEntity);
         ArgumentNullException.ThrowIfNull(receipt);
@@ -189,15 +190,16 @@ internal static class CaseDataSnapshotFactory
         };
 
         AddPrincipalFact(snapshot, receipt, request, acceptedAtUtc);
-        AddInstructionSuggestions(snapshot, receipt);
+        AddInstructionSuggestions(snapshot, receipt, inspectionContactAddress, skipUnclear: false);
         AddPickedMileage(snapshot, receipt, request.Actor.SubjectId, acceptedAtUtc);
         AddInspectionDate(snapshot, receipt, request.CaseType, acceptedAtUtc);
-        AddClaimSource(snapshot, receipt, request, claimSource, acceptedAtUtc);
-        AddRepairer(snapshot, receipt, request, repairer, acceptedAtUtc);
+        AddClaimSource(snapshot, receipt, request.Actor.SubjectId, claimSource, acceptedAtUtc);
+        AddRepairer(snapshot, receipt, request.Actor.SubjectId, repairer, acceptedAtUtc);
         AddResolvedInspection(
             snapshot,
             receipt,
-            request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment);
+            request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment,
+            inspectionContactAddress);
         if (request.PrincipalInspectionMode == CaseInspectionMode.ImageBasedAssessment)
         {
             AddPrincipalInspectionMode(
@@ -210,6 +212,80 @@ internal static class CaseDataSnapshotFactory
         AddAcceptedDeadline(snapshot, receipt, request, acceptedAtUtc);
         return snapshot;
     }
+
+    /// <summary>
+    /// The details a definitive instruction gives a Case, as Case-data rows
+    /// for <paramref name="workId"/>, by the mapping <see cref="Create"/> uses:
+    /// its extracted values, its Claim Source and Repairer, and its third
+    /// party insurer. A value whose source is unclear is left out rather than
+    /// refused, as is anything Case creation alone decides (the Principal,
+    /// the Inspection date, the accepted deadline and a staff pick).
+    /// <see cref="InstructionCaseFill"/> decides which of them a Case that
+    /// already exists takes.
+    /// </summary>
+    internal static List<CaseDataFieldEntity> InstructionFields(
+        Guid workId,
+        IntakeReceiptEntity receipt,
+        string actorSubjectId,
+        DateTimeOffset recordedAtUtc,
+        EstablishedClaimSource? claimSource,
+        EstablishedRepairer? repairer,
+        string? inspectionContactAddress)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        var scratch = new CaseDataSnapshotEntity
+        {
+            WorkId = workId,
+            OriginIntakeReceiptId = receipt.Id,
+            CompletenessPolicyKey = receipt.ExtractionPolicyKey ?? InstructionCaseFill.PolicyKey,
+            CompletenessPolicyVersion = receipt.ExtractionPolicyVersion ?? InstructionCaseFill.PolicyVersion,
+            AcceptedAtUtc = recordedAtUtc
+        };
+        AddInstructionSuggestions(scratch, receipt, inspectionContactAddress, skipUnclear: true);
+        AddClaimSource(scratch, receipt, actorSubjectId, claimSource, recordedAtUtc);
+        AddRepairer(scratch, receipt, actorSubjectId, repairer, recordedAtUtc);
+        return scratch.Fields;
+    }
+
+    /// <summary>
+    /// The address of the contact a DFD form's Vehicle location names
+    /// (<see cref="DfdLocationContactAddress"/>), written as Inspect at writes
+    /// a contact's address; null for any other instruction, or where the
+    /// location names no single active contact with an address.
+    /// </summary>
+    internal static async Task<string?> EstablishInspectionContactAddressAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (!DfdLocationContactAddress.Applies(receipt.ExtractionPolicyKey) || receipt.InstructionDraft is null)
+        {
+            return null;
+        }
+
+        var location = SuggestedInspectionAddress(receipt, EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson));
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return null;
+        }
+
+        var contacts = await context.Organizations.AsNoTracking()
+            .Where(item => item.Active)
+            .Select(item => new { item.Name, item.Address, item.Postcode })
+            .ToListAsync(cancellationToken);
+        return DfdLocationContactAddress.Resolve(
+            location,
+            contacts.Select(contact => (contact.Name,
+                (string?)EfContactDirectoryAdministration.FullAddress(contact.Address, contact.Postcode))));
+    }
+
+    private static string? SuggestedInspectionAddress(
+        IntakeReceiptEntity receipt,
+        IReadOnlyList<InstructionReviewField> fields) =>
+        fields.SingleOrDefault(field => field.ToCaseDataFieldName() == CaseDataFieldNames.InspectionAddress)?.SuggestedValue
+            ?? receipt.InstructionDraft?.InspectionAddress;
 
     internal static string? PrintedRegistrationForMileage(
         IReadOnlyList<InstructionReviewField> fields, string mileageSourceLabel, string? caseRegistrationSourceLabel)
@@ -437,9 +513,13 @@ internal static class CaseDataSnapshotFactory
         }
     }
 
+    /// <param name="inspectionContactAddress">The address the contact the instruction's location names supplies (<see cref="EstablishInspectionContactAddressAsync"/>).</param>
+    /// <param name="skipUnclear">Leave out a value whose source is unclear rather than refuse it, as a fill does.</param>
     private static void AddInstructionSuggestions(
         CaseDataSnapshotEntity snapshot,
-        IntakeReceiptEntity receipt)
+        IntakeReceiptEntity receipt,
+        string? inspectionContactAddress,
+        bool skipUnclear)
     {
         var draft = receipt.InstructionDraft;
         if (draft is null)
@@ -448,43 +528,46 @@ internal static class CaseDataSnapshotFactory
         }
 
         var fields = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantName, CaseDataCodes.Text, draft.ClaimantName);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimNumber, CaseDataCodes.Text, draft.ClaimNumber);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleRegistration, CaseDataCodes.Text, draft.VehicleRegistration);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.ClaimantName, CaseDataCodes.Text, draft.ClaimantName);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.ClaimNumber, CaseDataCodes.Text, draft.ClaimNumber);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.VehicleRegistration, CaseDataCodes.Text, draft.VehicleRegistration);
         var vehicleDescription = fields.SingleOrDefault(
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleDescription);
         AddExtractedValue(
             snapshot,
             receipt,
+            skipUnclear,
             vehicleDescription,
             CaseDataFieldNames.VehicleDescription,
             CaseDataCodes.Text,
             vehicleDescription?.SuggestedValue);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMake, CaseDataCodes.Text, draft.VehicleMake);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleModel, CaseDataCodes.Text, draft.VehicleModel);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.VehicleMake, CaseDataCodes.Text, draft.VehicleMake);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.VehicleModel, CaseDataCodes.Text, draft.VehicleModel);
         AddExtractedValue(
             snapshot,
             receipt,
+            skipUnclear,
             fields,
             CaseDataFieldNames.VehicleMileage,
             CaseDataCodes.Integer,
             draft.VehicleMileage?.ToString(CultureInfo.InvariantCulture));
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.AccidentCircumstances, CaseDataCodes.Text, draft.AccidentCircumstances);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.AccidentCircumstances, CaseDataCodes.Text, draft.AccidentCircumstances);
         AddExtractedValue(
             snapshot,
             receipt,
+            skipUnclear,
             fields,
             CaseDataFieldNames.IncidentDate,
             CaseDataCodes.Date,
             Date(draft.DateOfIncident));
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantContactNumber, CaseDataCodes.Text, draft.ClaimantContactNumber);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantAddress, CaseDataCodes.Text, draft.ClaimantAddress);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.ClaimantContactNumber, CaseDataCodes.Text, draft.ClaimantContactNumber);
+        AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.ClaimantAddress, CaseDataCodes.Text, draft.ClaimantAddress);
         if (ClaimantVatPolicy.TryParseInstruction(draft.VatStatus, out var claimantVat))
         {
             var vatFields = fields.Where(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VatStatus).ToArray();
             var vatField = vatFields.Length == 1 ? vatFields[0] : vatFields.FirstOrDefault(field =>
                 string.Equals(field.SuggestedValue, draft.VatStatus, StringComparison.Ordinal));
-            AddExtractedValue(snapshot, receipt, vatField, CaseDataFieldNames.VatStatus, CaseDataCodes.Text,
+            AddExtractedValue(snapshot, receipt, skipUnclear, vatField, CaseDataFieldNames.VatStatus, CaseDataCodes.Text,
                 claimantVat ? "true" : "false");
         }
         var mileageField = fields.SingleOrDefault(
@@ -493,26 +576,33 @@ internal static class CaseDataSnapshotFactory
         var mileagePicked = mileageField?.PickedCandidate is not null;
         if (!mileagePicked)
         {
-            AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text,
+            AddExtractedValue(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text,
                 NormalizeMileageUnit(draft.VehicleMileageUnit));
         }
 
         var addressField = fields.SingleOrDefault(
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.InspectionAddress);
-        var suggestedInspectionAddress = addressField?.SuggestedValue ?? draft.InspectionAddress;
+        var suggestedInspectionAddress = SuggestedInspectionAddress(receipt, fields);
+        // A DFD location that names one contact takes that contact's address,
+        // still as the form's value; the policy names the contact as its supplier.
+        var contactSupplied = !string.IsNullOrWhiteSpace(inspectionContactAddress)
+            && !string.IsNullOrWhiteSpace(suggestedInspectionAddress);
         AddExtractedValue(
             snapshot,
             receipt,
+            skipUnclear,
             addressField,
             CaseDataFieldNames.InspectionAddress,
             CaseDataCodes.Text,
-            suggestedInspectionAddress);
+            contactSupplied ? inspectionContactAddress : suggestedInspectionAddress,
+            contactSupplied ? (DfdLocationContactAddress.PolicyKey, DfdLocationContactAddress.PolicyVersion) : null);
 
         if (!string.IsNullOrWhiteSpace(suggestedInspectionAddress))
         {
             AddExtractedValue(
                 snapshot,
                 receipt,
+                skipUnclear,
                 addressField,
                 CaseDataFieldNames.InspectionMode,
                 CaseDataCodes.InspectionMode,
@@ -529,9 +619,9 @@ internal static class CaseDataSnapshotFactory
         // route the vehicle description takes above. Unambiguous extracted
         // text becomes the Case's working repairer facts; AddRepairer links
         // it to the Contacts directory Repairer of that name.
-        AddExtractedRepairerFact(snapshot, receipt, fields, CaseDataFieldNames.RepairerName);
-        AddExtractedRepairerFact(snapshot, receipt, fields, CaseDataFieldNames.RepairerAddress);
-        AddThirdPartyInsurer(snapshot, receipt, fields);
+        AddExtractedRepairerFact(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.RepairerName);
+        AddExtractedRepairerFact(snapshot, receipt, skipUnclear, fields, CaseDataFieldNames.RepairerAddress);
+        AddThirdPartyInsurer(snapshot, receipt, skipUnclear, fields);
 
         // A picked reading is read by the report mileage-line rule, so a unit
         // followed by the document's word ("47,000 km estimated") still counts.
@@ -544,6 +634,7 @@ internal static class CaseDataSnapshotFactory
             AddExtractedValue(
                 snapshot,
                 receipt,
+                skipUnclear,
                 mileageField,
                 CaseDataFieldNames.VehicleMileageUnit,
                 CaseDataCodes.Text,
@@ -586,7 +677,7 @@ internal static class CaseDataSnapshotFactory
                 return;
             }
 
-            AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.InspectionDate, CaseDataCodes.Date, Date(draftDate));
+            AddExtractedValue(snapshot, receipt, skipUnclear: false, fields, CaseDataFieldNames.InspectionDate, CaseDataCodes.Date, Date(draftDate));
             return;
         }
 
@@ -630,7 +721,7 @@ internal static class CaseDataSnapshotFactory
     private static void AddClaimSource(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
-        CaseAcceptanceRequest request,
+        string actorSubjectId,
         EstablishedClaimSource? established,
         DateTimeOffset acceptedAtUtc)
     {
@@ -695,7 +786,7 @@ internal static class CaseDataSnapshotFactory
                 fieldName,
                 valueType,
                 value,
-                request.Actor.SubjectId,
+                actorSubjectId,
                 acceptedAtUtc,
                 policyKey,
                 policyVersion,
@@ -725,7 +816,7 @@ internal static class CaseDataSnapshotFactory
     private static void AddRepairer(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
-        CaseAcceptanceRequest request,
+        string actorSubjectId,
         EstablishedRepairer? established,
         DateTimeOffset acceptedAtUtc)
     {
@@ -775,7 +866,7 @@ internal static class CaseDataSnapshotFactory
                 fieldName,
                 valueType,
                 value,
-                request.Actor.SubjectId,
+                actorSubjectId,
                 acceptedAtUtc,
                 policyKey,
                 policyVersion,
@@ -798,30 +889,34 @@ internal static class CaseDataSnapshotFactory
     private static void AddThirdPartyInsurer(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
+        bool skipUnclear,
         IReadOnlyList<InstructionReviewField> fields)
     {
         var field = fields.SingleOrDefault(
             item => item.ToCaseDataFieldName() == CaseDataFieldNames.ThirdPartyInsurer);
         if (field?.SuggestedValue is { } insurer && ThirdPartyInsurers.Recognised.Contains(insurer))
         {
-            AddExtractedValue(snapshot, receipt, field, CaseDataFieldNames.ThirdPartyInsurer, CaseDataCodes.Text, insurer);
+            AddExtractedValue(snapshot, receipt, skipUnclear, field, CaseDataFieldNames.ThirdPartyInsurer, CaseDataCodes.Text, insurer);
         }
     }
 
     private static void AddExtractedRepairerFact(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
+        bool skipUnclear,
         IReadOnlyList<InstructionReviewField> fields,
         string fieldName)
     {
         var field = fields.SingleOrDefault(item => item.ToCaseDataFieldName() == fieldName);
-        AddExtractedValue(snapshot, receipt, field, fieldName, CaseDataCodes.Text, field?.SuggestedValue);
+        AddExtractedValue(snapshot, receipt, skipUnclear, field, fieldName, CaseDataCodes.Text, field?.SuggestedValue);
     }
 
+    /// <param name="inspectionContactAddress">The address of the contact the instruction's location names (<see cref="EstablishInspectionContactAddressAsync"/>): accepting the suggestion accepts it; a corrected or supplied address stays the settler's own.</param>
     private static void AddResolvedInspection(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
-        bool principalIsImageBased)
+        bool principalIsImageBased,
+        string? inspectionContactAddress)
     {
         if (receipt.InstructionDraft is null)
         {
@@ -845,6 +940,10 @@ internal static class CaseDataSnapshotFactory
         }
 
         var actor = resolution.ResolvedBy;
+        var resolvedValue = resolution.State == InspectionAddressResolutionState.Accepted
+            && inspectionContactAddress is not null
+                ? inspectionContactAddress
+                : resolution.ResolvedValue;
         // Where the value came from, in the terms the case record keeps: an
         // accepted suggestion is the extraction the acceptance confirmed, and
         // both a correction and a supplied address are keyed values, as any
@@ -875,7 +974,7 @@ internal static class CaseDataSnapshotFactory
             snapshot,
             CaseDataFieldNames.InspectionAddress,
             CaseDataCodes.Text,
-            resolution.ResolvedValue,
+            resolvedValue,
             actor,
             resolvedAtUtc,
             Ext18InspectionAddressPolicy.PolicyKey,
@@ -888,7 +987,7 @@ internal static class CaseDataSnapshotFactory
             CaseDataFieldNames.InspectionMode,
             CaseDataCodes.InspectionMode,
             string.Equals(
-                resolution.ResolvedValue,
+                resolvedValue,
                 Ext18InspectionAddressPolicy.ImageBasedAssessment,
                 StringComparison.Ordinal)
                 ? "image_based_assessment"
@@ -927,6 +1026,7 @@ internal static class CaseDataSnapshotFactory
     private static void AddExtractedValue(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
+        bool skipUnclear,
         IReadOnlyList<InstructionReviewField> fields,
         string fieldName,
         string valueType,
@@ -945,18 +1045,27 @@ internal static class CaseDataSnapshotFactory
         var field = sources.Length == 1
             ? sources[0]
             : sources.FirstOrDefault(item => string.Equals(item.SuggestedValue, value, StringComparison.Ordinal));
-        AddExtractedValue(snapshot, receipt, field, fieldName, valueType, value);
+        AddExtractedValue(snapshot, receipt, skipUnclear, field, fieldName, valueType, value);
     }
 
+    /// <param name="skipUnclear">Leave the value out where its source is unclear, rather than refuse it.</param>
+    /// <param name="policy">The policy the value is recorded under in place of the extraction policy, where another rule supplied it.</param>
     private static void AddExtractedValue(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt,
+        bool skipUnclear,
         InstructionReviewField? field,
         string fieldName,
         string valueType,
-        string? value)
+        string? value,
+        (string Key, int Version)? policy = null)
     {
         if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        if (skipUnclear && !HasClearSource(receipt, field))
         {
             return;
         }
@@ -1018,10 +1127,26 @@ internal static class CaseDataSnapshotFactory
             SourceKind = SourceKindOf(candidate.Source),
             SourceIdentity = receipt.Id.ToString("D"),
             SourceLabel = $"{candidate.Source}:{candidate.SourceLabel}",
-            PolicyKey = hasExtractionPolicy ? receipt.ExtractionPolicyKey! : snapshot.CompletenessPolicyKey,
-            PolicyVersion = hasExtractionPolicy ? receipt.ExtractionPolicyVersion!.Value : snapshot.CompletenessPolicyVersion
+            PolicyKey = policy?.Key ?? (hasExtractionPolicy ? receipt.ExtractionPolicyKey! : snapshot.CompletenessPolicyKey),
+            PolicyVersion = policy?.Version ?? (hasExtractionPolicy ? receipt.ExtractionPolicyVersion!.Value : snapshot.CompletenessPolicyVersion)
         });
     }
+
+    /// <summary>
+    /// Whether <c>AddExtractedValue</c> can name the value's one source: an extraction policy read it, and its
+    /// review field is unconflicted, with a single candidate, a candidate
+    /// equal to its value, or a pick that still names its value.
+    /// </summary>
+    private static bool HasClearSource(IntakeReceiptEntity receipt, InstructionReviewField? field) =>
+        !string.IsNullOrWhiteSpace(receipt.ExtractionPolicyKey)
+        && receipt.ExtractionPolicyVersion is >= 1
+        && field is { HasConflict: false, Candidates.Count: > 0 }
+        && (field.PickedCandidate is { } picked
+            ? picked >= 0 && picked < field.Candidates.Count
+                && string.Equals(field.Candidates[picked].Value, field.SuggestedValue, StringComparison.OrdinalIgnoreCase)
+            : field.Candidates.Count == 1
+                || field.Candidates.Any(item =>
+                    string.Equals(item.Value, field.SuggestedValue, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The readings a new Case keeps from its intake's Mileage source list

@@ -9,8 +9,10 @@
 @{
     var workflow = Model.Case!.Workflow;
     var staleGeneration = Model.CurrentReportGeneration is { State: CaseReportGenerationState.Stale };
-    var reportBlockers = Model.ReportNotReadyBlockers;
     var requirements = Model.ReportNotReadyRequirements;
+    var reportBlockers = Model.ReportNotReadyBlockers
+        .Where(blocker => blocker.Field is null || !requirements.Any(item => item.Field == blocker.Field))
+        .ToList();
     var next = Model.NextAction(requirements);
     var openTasks = Model.OpenTasks;
     var listedOpenTasks = next?.TakeoverTask is { } activeTakeover
@@ -390,7 +392,7 @@
                         <div class="next-step next-step--item" data-next-step data-case-requirement>
                             <strong data-next-label>@requirement.Title</strong>
                             <small>@RequirementSource(requirement)</small>
-                            <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@SectionLabel(requirement.SectionKey)</a>
+                            <a class="@StepButton" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-field="@requirement.Field">@SectionLabel(requirement.SectionKey)</a>
                         </div>
                     }
                     else if (nextRow.OpensAssignEngineer)
@@ -576,7 +578,7 @@
                             @foreach (var requirement in requirements)
                             {
                                 <li class="blocker" data-case-requirement>
-                                    <a class="blocker-name" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey">@requirement.Title</a>
+                                    <a class="blocker-name" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-section="@requirement.SectionKey" asp-route-view="@Model.ViewRoute" asp-fragment="section-@requirement.SectionKey" data-section-jump="@requirement.SectionKey" data-section-field="@requirement.Field">@requirement.Title</a>
                                     <small>@RequirementSource(requirement)</small>
                                 </li>
                             }

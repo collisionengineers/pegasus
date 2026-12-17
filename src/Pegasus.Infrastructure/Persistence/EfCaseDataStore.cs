@@ -116,16 +116,18 @@ public sealed class EfCaseDataStore(
             AiDraftTargetDays = configuration.AiDraftTargetDays,
             Completeness = data.Completeness with
             {
-                // The accepted registration and mileage, as the stores' gate
-                // reads them.
+                // Confirmed values and facts only, as on a save.
                 Evaluation = CaseCompletenessPolicy.Evaluate(
                     data.Completeness.Values,
                     configuration,
                     CaseCompletenessPolicy.VehicleGate(
                         data.State,
                         (data.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value,
+                        (data.Vehicle.Make.Confirmed ?? data.Vehicle.Make.Fact)?.Value,
+                        (data.Vehicle.Model.Confirmed ?? data.Vehicle.Model.Fact)?.Value,
                         (data.Vehicle.Mileage.Confirmed ?? data.Vehicle.Mileage.Fact)?.Value,
-                        garage))
+                        garage),
+                    data.Completeness.MissingInstructionItems)
             }
         };
 

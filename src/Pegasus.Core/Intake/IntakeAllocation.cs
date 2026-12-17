@@ -252,25 +252,9 @@ public sealed class AllocateIntake(
     private const string StaffCreationReason = "Case created from reviewed received item.";
 
     /// <summary>
-    /// What the automatic route actually knows when it allocates. The
-    /// instruction half is an observation: this runs only for a receipt whose
-    /// decision is already <see cref="IntakeDecision.CaseCreated"/>, a
-    /// definitive authorised instruction. Staff have confirmed neither half,
-    /// and the policy waives that for an automatically definitive intake
-    /// rather than pretending otherwise.
-    ///
-    /// The images half is now observed too, from the receipt's own retained
-    /// assets. It used to be a constant `true`, so every automatic case was
-    /// born claiming complete images whatever arrived — and since the Review
-    /// gate reduces to this one flag, an audit with an instruction, a report
-    /// and no photographs went straight to Review.
+    /// A definitive instruction supplies its draft and the photographs retained on the receipt.
+    /// Acceptance checks completeness against the Case's own accepted fields.
     /// </summary>
-    private static CaseCompleteness AutomaticCompleteness(IntakeReceipt receipt) =>
-        new(InstructionComplete: true,
-            // The one owner of which assets are photographs, so Review and
-            // the case export agree by construction rather than by a second rule.
-            ImagesComplete: InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0);
-
     public async Task<IntakeAllocationResult?> AttemptAutomaticAsync(
         IntakeReceipt receipt,
         Guid evaluationId,
@@ -312,18 +296,24 @@ public sealed class AllocateIntake(
                 : (await standaloneAuditEvidenceQueries.GetForReceiptAsync(receipt.Id, cancellationToken))?.Id)
             : null;
         var actor = ActionActor.SystemWorker(SystemActor);
+        // The evaluation key identifies the request to allocate a definitive
+        // instruction. Keep that request stable when a pending attempt resumes.
+        // The draft's completeness, like the Principal's work type, belongs to
+        // the effective command. Acceptance checks the Case's own fields.
         var asked = new IntakeAllocationCommand(
             receipt.Id,
             receipt.Version,
             caseType,
             principalCode,
-            AutomaticCompleteness(receipt),
+            new CaseCompleteness(
+                InstructionComplete: true,
+                ImagesComplete: InstructionEvidenceImages.Select(receipt.AssetRecords).Count > 0),
             StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
             receipt.InstructionDraft?.InspectionDate);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
             asked,
-            WithPrincipalWorkType(asked, actor, receipt),
+            ForNewAttempt(asked, actor, receipt),
             actor,
             $"intake-allocation:{evaluationId:N}",
             "Created automatically from a definitive authorised instruction.",
@@ -436,7 +426,7 @@ public sealed class AllocateIntake(
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
             asked,
-            receipt is null ? asked : WithPrincipalWorkType(asked, request.Actor, receipt),
+            receipt is null ? asked : ForNewAttempt(asked, request.Actor, receipt),
             request.Actor,
             request.OperationKey,
             StaffCreationReason,
@@ -533,6 +523,21 @@ public sealed class AllocateIntake(
         await WritePrincipalNoteAsync(receipt, result, cancellationToken);
         return result;
     }
+
+    /// <summary>
+    /// The operation key describes what was asked. A new attempt records what the
+    /// receipt supplies. A retry keeps the command the attempt already recorded.
+    /// </summary>
+    private static IntakeAllocationCommand ForNewAttempt(
+        IntakeAllocationCommand asked,
+        ActionActor actor,
+        IntakeReceipt receipt) =>
+        WithPrincipalWorkType(asked, actor, receipt) with
+        {
+            Completeness = new CaseCompleteness(
+                receipt.InstructionDraft is { } draft && InstructionDraftCompleteness.IsComplete(draft),
+                asked.Completeness.ImagesComplete)
+        };
 
     /// <summary>
     /// Operator, 7 December 2026: "Automated routes only". A PCH inspection

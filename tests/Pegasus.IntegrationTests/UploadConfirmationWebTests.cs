@@ -215,7 +215,8 @@ public sealed class UploadConfirmationWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "AB12 GAR", "DECLARED-GARAGE-01");
+            factory, client, "AB12 GAR", "DECLARED-GARAGE-01",
+            additionalLines: IntakeTestEvidence.QdosReadinessDetails);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await using var context = await scope.ServiceProvider
@@ -231,29 +232,8 @@ public sealed class UploadConfirmationWebTests
             // The Case folder exists, so the upload is filed, not left pending.
             workflow.Case.CustodyState = "confirmed";
             workflow.Case.CustodyRootRemoteId = "case-root";
-            // The registration came with the instruction; the mileage is
-            // recorded here, so only the garage's estimate is missing.
-            if (!await context.CaseDataFields.AnyAsync(item =>
-                    item.WorkId == caseId && item.FieldName == Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileage))
-            {
-                var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
-                context.CaseDataFields.Add(new()
-                {
-                    WorkId = caseId, FieldName = Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileage,
-                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = "41200",
-                    SourceKind = "intake_evidence", SourceIdentity = "mileage", SourceLabel = "garage upload fixture",
-                    PolicyKey = "garage-upload-fixture", PolicyVersion = 1,
-                    ConfirmedByActor = "staff", ConfirmedAtUtc = now
-                });
-                context.CaseDataFields.Add(new()
-                {
-                    WorkId = caseId, FieldName = Pegasus.Core.Cases.CaseDataFieldNames.VehicleMileageUnit,
-                    ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Text, Value = "miles",
-                    SourceKind = "intake_evidence", SourceIdentity = "mileage-unit", SourceLabel = "garage upload fixture",
-                    PolicyKey = "garage-upload-fixture", PolicyVersion = 1,
-                    ConfirmedByActor = "staff", ConfirmedAtUtc = now
-                });
-            }
+            // Only the garage's estimate is missing.
+            Assert.True(workflow.Case.InstructionComplete);
             await context.SaveChangesAsync();
         }
 

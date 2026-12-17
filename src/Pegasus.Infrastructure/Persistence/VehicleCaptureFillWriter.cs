@@ -94,15 +94,9 @@ internal sealed partial class EfVehicleCaptureFill(
 
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
-            if (mileageApplied && workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+            if (facts.Count > 0)
             {
-                var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
-                    .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
-                if (snapshot is not null)
-                {
-                    CaseInstructionCompleteness.CompleteIfPresent(snapshot);
-                    await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
-                }
+                await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
             }
             // The work showed no VIN before the fill, whatever blank row it held.
             var filled = new Dictionary<string, string?>(StringComparer.Ordinal);

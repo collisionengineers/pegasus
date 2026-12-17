@@ -1123,6 +1123,18 @@ public sealed class CustodyOutboxIntegrationTests
                     || item.FieldName == CaseDataFieldNames.VehicleMileage)).ToListAsync();
             db.CaseDataFields.RemoveRange(oldFields);
             await db.SaveChangesAsync();
+            foreach (var (field, value) in new[]
+            {
+                (CaseDataFieldNames.VehicleMake, "Ford"), (CaseDataFieldNames.VehicleModel, "Focus")
+            })
+            {
+                db.CaseDataFields.Add(new()
+                {
+                    WorkId = accepted.CaseId, FieldName = field, ValueKind = CaseDataCodes.Fact,
+                    ValueType = CaseDataCodes.Text, Value = value, SourceKind = CaseDataCodes.IntakeEvidence,
+                    SourceIdentity = field, SourceLabel = "custody fixture", PolicyKey = "custody-fixture", PolicyVersion = 1
+                });
+            }
             db.CaseDataFields.AddRange(
                 new CaseDataFieldEntity
                 {
@@ -3025,11 +3037,9 @@ public sealed class CustodyOutboxIntegrationTests
         var fixtureId = Guid.NewGuid().ToString("N");
         var instruction = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
             claimantName: $"End To End {fixtureId}", claimNumber: $"E2E-{fixtureId}",
-            // With its registration and its mileage: without either the Case
-            // would stay Not ready.
             registration: "AB12CDE",
             notificationTitle: "AUDIT REPORT NOTIFICATION",
-            additionalLines: ["Vehicle Mileage: 41200"]);
+            additionalLines: IntakeTestEvidence.QdosReadinessDetails);
         var report = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
             notificationTitle: "ORIGINAL BODYSHOP REPORT",
             additionalLines: ["Assessment outcome: Repairable"],

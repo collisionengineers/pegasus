@@ -157,7 +157,7 @@ public sealed class InstructionDraftCompletenessTests
     [Fact]
     public void ACasesBlankRequiredItemsAreNamedInAskingOrder() =>
         Assert.Equal(
-            ["Vehicle make", "Date of incident", "Inspection address"],
+            ["Vehicle make", "Incident date", "Inspection address"],
             InstructionDraftCompleteness.MissingCaseFieldNames(
                 CompleteCaseData() with { VehicleMake = " ", IncidentDate = null, InspectionAddress = null },
                 privateCustomer: false));
@@ -174,7 +174,7 @@ public sealed class InstructionDraftCompletenessTests
         var data = CompleteCaseData() with { ClaimNumber = null };
 
         Assert.Empty(InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: true));
-        Assert.Equal(["Claim number"], InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: false));
+        Assert.Equal(["Claim reference"], InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: false));
     }
 
     /// <summary>

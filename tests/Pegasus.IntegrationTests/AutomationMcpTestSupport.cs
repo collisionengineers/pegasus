@@ -416,7 +416,8 @@ internal static partial class AutomationMcpTestSupport
         WebApplicationFactory<Program> factory,
         CaseCompleteness? completeness = null,
         CaseType caseType = CaseType.Inspection,
-        string? principalAuditWorkflowCode = null)
+        string? principalAuditWorkflowCode = null,
+        long? vehicleMileage = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -425,7 +426,9 @@ internal static partial class AutomationMcpTestSupport
         var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
             services,
             caseType,
-            QdosPrincipal.Code);
+            QdosPrincipal.Code,
+            includeVehicleAndIncident: true,
+            vehicleMileage: vehicleMileage);
         Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
         await SeedPrincipalAsync(services);
         if (principalAuditWorkflowCode is not null)
@@ -518,6 +521,9 @@ internal static partial class AutomationMcpTestSupport
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
             .CreateDbContextAsync())
         {
+            // A fixture already With Engineer has cleared its instruction once.
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Cases SET InstructionComplete = {true} WHERE Id = {caseId}");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)} WHERE CaseId = {caseId}");
         }

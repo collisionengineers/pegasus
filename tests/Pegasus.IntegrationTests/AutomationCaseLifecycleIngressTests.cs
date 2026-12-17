@@ -1382,8 +1382,10 @@ public sealed class AutomationCaseLifecycleIngressTests
         var token = await RequestTokenAsync(client, AllScopes);
         var engineerId = await SeedEngineerAsync(mcpFactory, "garage-engineer");
 
-        // With its registration and mileage recorded, only the garage's
-        // estimate keeps the Case Not ready.
+        var initial = await GetCaseAsync(client, token, caseId, 90);
+        Assert.Equal(["Vehicle mileage", "External estimate"], MissingRequirements(initial));
+
+        // Recording the mileage leaves only the garage's estimate outstanding.
         using (var details = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_update_details", new
         {
             caseId,

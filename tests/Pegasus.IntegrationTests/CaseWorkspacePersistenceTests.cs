@@ -944,6 +944,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var demoted = await harness.WorkspaceStore.SaveAsync(
             Request(harness, initial.Version, lease.Token, "workspace-readiness-1") with
             {
+                Overview = Overview("Jane Example") with { IncidentDate = null },
                 Completeness = new(false, null)
             },
             CancellationToken.None);
@@ -960,7 +961,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var restored = await harness.WorkspaceStore.SaveAsync(
             Request(harness, demoted.Version, restoreLease.Token, "workspace-readiness-2") with
             {
-                Completeness = new(true, true)
+                Overview = Overview("Jane Example") with { IncidentDate = new DateOnly(2031, 4, 1) }
             },
             CancellationToken.None);
 
@@ -5238,7 +5239,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         var blockers = await ((INotReadyCaseQueries)new EfCaseQueryStore(harness.Factory, harness.TimeProvider))
             .GetBlockersAsync([harness.CaseId], CancellationToken.None);
-        Assert.Equal(new CaseVehicleGate(true, false), blockers[harness.CaseId].VehicleGate);
+        Assert.Equal(new CaseVehicleGate(true, false, false, false), blockers[harness.CaseId].VehicleGate);
         var evidence = await new EfVehicleWorkflowStore(harness.Factory, harness.TimeProvider)
             .GetAsync(harness.CaseId, CancellationToken.None);
         Assert.NotNull(evidence);
@@ -5630,7 +5631,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         null,
         null,
         "QDOS-123",
-        null,
+        new DateOnly(2031, 4, 1),
         null,
         null,
         null,

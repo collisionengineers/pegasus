@@ -260,7 +260,6 @@ public sealed class EfCaseAcceptanceStore(
                 : AuditAssessmentCode.ToCode(standaloneAuditAssessment.Value),
             StandaloneAuditEvidenceId = standaloneAuditEvidence?.Id,
             AcceptedInspectionDeadline = request.AcceptedInspectionDeadline,
-            InstructionComplete = request.Completeness.InstructionComplete,
             ImagesComplete = request.Completeness.ImagesComplete,
             CreatedAtUtc = acceptedAtUtc,
             Version = 0
@@ -304,7 +303,9 @@ public sealed class EfCaseAcceptanceStore(
             await CaseDataSnapshotFactory.EstablishClaimSourceAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
-                context, receipt, principal.Code, instructionText, cancellationToken));
+                context, receipt, principal.Code, instructionText, cancellationToken),
+            await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
+                context, receipt, cancellationToken));
         // The review fields are read only for an item with an instruction
         // draft, as the snapshot reads them.
         InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
@@ -361,24 +362,15 @@ public sealed class EfCaseAcceptanceStore(
                         RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }
         }
-        // A new Case with no mileage is created Not ready on every route, the
-        // automatic one included, and so is one with no registration,
-        // which the automatic route's waiver does not cover: the
-        // accepted data answers it, not the command. A lookup, a staff edit
-        // or the original report's stated mileage that fills the
-        // mileage moves the Case on once it has its registration.
-        // A Case without its claimant name or claim number starts with its
-        // instruction incomplete on every route, the automatic one included,
-        // and the Case names the field as missing. The accepted data
-        // answers it, as it does the vehicle gate.
-        var completeness = CaseInstructionCompleteness.MissingClaimFacts(dataSnapshot, principal).Count > 0
-            ? request.Completeness with { InstructionComplete = false }
-            : request.Completeness;
+        // Every route stands on the accepted fields, including any values
+        // supplied by the Principal's inspection mode or the original report.
+        var missing = CaseInstructionCompleteness.Missing(dataSnapshot, principal);
+        var completeness = request.Completeness with { InstructionComplete = missing.Count == 0 };
         caseEntity.InstructionComplete = completeness.InstructionComplete;
         var completenessEvaluation = CaseCompletenessPolicy.Evaluate(
             completeness,
             workflowConfiguration,
-            CaseInstructionCompleteness.VehicleGate(dataSnapshot, null, CaseGarage.ForNewCase(caseEntity)));
+            CaseInstructionCompleteness.VehicleGate(dataSnapshot, null, CaseGarage.ForNewCase(caseEntity)), missing);
         var initialState = completenessEvaluation.SatisfiesPolicy
             ? CaseInitialState.Review
             : CaseInitialState.NotReady;

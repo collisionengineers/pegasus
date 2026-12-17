@@ -1160,7 +1160,7 @@ public static class CaseWorkspaceLabels
                 && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)
                 ? reason
                 : eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
-                    or "report_sent_declared"
+                    or "report_sent_declared" or Pegasus.Core.Intake.InstructionCaseFill.EventType
                     or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
                     ? reason
                     : Words(OperatorLabels.HistoryEvent(eventType), reason);

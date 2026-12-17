@@ -1709,6 +1709,7 @@ public sealed partial class EfImageIntakeStore(
             context.CaseDataFields.Add(registration);
             fields.Add(registration);
             filled = [registration.FieldName];
+            await CaseInstructionCompleteness.RecheckAfterFillAsync(context, workflow, workId, now, cancellationToken);
             var projected = CaseMatchIndexProjector.Project(workflow.Case, fields, caseMatchPolicies ?? [], now);
             if (projected is not null)
             {

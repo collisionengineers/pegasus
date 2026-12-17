@@ -1453,7 +1453,15 @@ public sealed class ImageIntakePersistenceTests
         }
 
         Field(CaseDataFieldNames.PrincipalCode, "QDOS", false);
-        if (held is not null)
+        if (held is null)
+        {
+            // Registration is the last vehicle fact holding this Case.
+            Field(CaseDataFieldNames.VehicleMake, "Ford", false);
+            Field(CaseDataFieldNames.VehicleModel, "Focus", false);
+            var destination = await context.Cases.SingleAsync(item => item.Id == caseId, token);
+            destination.ImagesComplete = true;
+        }
+        else
         {
             Field(CaseDataFieldNames.VehicleRegistration, held, held.Length == 0);
         }
@@ -1470,6 +1478,8 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(expected, registration.Value);
         if (held is null)
         {
+            Assert.Equal(nameof(CaseLifecycleState.Review), await context.CaseWorkflows.AsNoTracking()
+                .Where(row => row.CaseId == caseId).Select(row => row.State).SingleAsync(token));
             Assert.Equal(detail.Record.Id.ToString("D"), registration.SourceIdentity);
             Assert.Equal(expected, await context.CaseMatchIndex.AsNoTracking().Where(row => row.CaseId == caseId)
                 .Select(row => row.NormalizedVrm).SingleAsync(token));

@@ -193,7 +193,9 @@ Its Repairer is, in order:
 - Two or more matches, or none, fill nothing. A name that is not a contact
   never creates one.
 - The fill is recorded as a choice on the Case, so staff change or clear it.
-  It applies to new Cases only.
+  It applies when a Case is made, and when a later instruction is linked to a
+  Case whose Claim Source or Repairer is empty
+  ([intake](intake.md#details-from-a-later-instruction)).
 - A filled Claim Source carries its contact details and notes. A filled
   Repairer link copies the contact's identity, version and name; the address
   stays the instruction's.
@@ -212,6 +214,24 @@ Its Repairer is, in order:
   when that contact's confirmed WhatsApp chat supplied Vehicle images that
   completed a merge into the Case ([case-workspace](case-workspace.md#inspection-details));
   setting a Claim Source on a Case does not add its address to Inspect at.
+
+### An inspection address from a named contact
+
+DFD's form usually gives only a name as its Vehicle location, such as "SMC"
+or "Car2Go". Where that name's key is that of exactly one active contact,
+of any type, and that contact has an address, the Case's inspection address
+is the contact's address and postcode, written as Inspect at writes a
+contact's address. Operator, 17 December 2026, to taking the contact's
+address when the name matches exactly one contact: “yes”.
+
+- Two matching contacts, none, or a contact with no address keep the form's
+  text.
+- The value is still the form's (tagged Extracted); its record names the
+  contact rule as what supplied the address.
+- On Create case, accepting the form's suggested location accepts the
+  contact's address; a corrected or supplied address stays as staff gave it.
+- It applies when the form makes the Case and when it fills a Case that
+  already exists ([intake](intake.md#details-from-a-later-instruction)).
 
 ### Repairer on a Case
 
