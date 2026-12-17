@@ -75,4 +75,9 @@ public sealed class ScheduledMailChangesTests
     [Fact]
     public void ATaskAPersonAddsHolds() =>
         Assert.True(ScheduledMailChanges.HoldsBooking(7, 8, [new(7, 8, ActorKind.Staff, "mcp:add-task")]));
+
+    [Fact]
+    public void ASentPollStepWhoseActorCannotBeReadHolds() =>
+        Assert.True(ScheduledMailChanges.HoldsBooking(7, 8,
+            [new(7, 8, null, $"{PollSentEvidence.AutoLinkOperationKeyPrefix}{new string('a', 64)}:task:0")]));
 }

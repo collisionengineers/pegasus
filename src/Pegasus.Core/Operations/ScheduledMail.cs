@@ -105,7 +105,7 @@ public sealed record CaseVersionStep(long BeforeVersion, long AfterVersion, Acto
 public static class ScheduledMailChanges
 {
     private static bool IsPerson(CaseVersionStep step) =>
-        (step.Actor is null or ActorKind.Staff) && !IsSentPollWork(step.OperationKey);
+        step.Actor is null || (step.Actor == ActorKind.Staff && !IsSentPollWork(step.OperationKey));
 
     private static bool IsSentPollWork(string? operationKey) =>
         operationKey is not null
