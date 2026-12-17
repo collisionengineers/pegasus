@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Tests.Intake.Dfd;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -256,6 +257,128 @@ public sealed class InstructionCaseFillTests
     }
 
     /// <summary>
+    /// A Case holding a garage's address alone keeps its repairer as it is:
+    /// a form naming another garage does not put that name beside it.
+    /// </summary>
+    [Fact]
+    public async Task ARepairerAddressAloneKeepsTheRepairerGroup()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(
+            database,
+            reviewFields: [ReviewField("Repairer name", "Named Garage")]);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            var snapshot = await seed.CaseDataSnapshots.SingleAsync(item => item.WorkId == caseId);
+            seed.CaseDataFields.Add(new()
+            {
+                WorkId = caseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.RepairerAddress,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = "9 Other Garage Road",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "seed",
+                SourceLabel = "forward.eml",
+                PolicyKey = "classifier",
+                PolicyVersion = 1
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await FillAsync(database, caseId, receiptId);
+
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.DoesNotContain(fields, item => item.FieldName is CaseDataFieldNames.RepairerName or CaseDataFieldNames.RepairerId);
+        Assert.Equal("RJP/00000", Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.ClaimNumber).Value);
+    }
+
+    /// <summary>
+    /// A later form whose mileage cannot agree with the first form's leaves the
+    /// box empty, as the ladder decides; that is no detail filled, so the Case
+    /// gains no History line for it.
+    /// </summary>
+    [Fact]
+    public async Task AMileageTheLadderLeavesEmptyIsNotNamedAsFilled()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, firstId) = await SeedAsync(database, formFields: [("Mileage", "50000")]);
+        await FillAsync(database, caseId, firstId);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var first = Assert.Single(await context.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
+            Assert.Contains("Mileage", first.Reason, StringComparison.Ordinal);
+        }
+        var secondId = await AddFormAsync(
+            database, caseId, new DateTimeOffset(2031, 5, 7, 9, 0, 0, TimeSpan.Zero), [("Mileage", "20000")], []);
+
+        await FillAsync(database, caseId, secondId);
+
+        await using var after = await database.CreateContextAsync();
+        Assert.DoesNotContain(
+            await after.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync(),
+            item => item.FieldName == CaseDataFieldNames.VehicleMileage
+                && item.Value != CaseDataFieldValues.ClearedValue
+                && item.ValueKind is CaseDataCodes.Fact or CaseDataCodes.Confirmed);
+        Assert.Single(await after.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
+    }
+
+    /// <summary>
+    /// Staff open the Case for edit before the form arrives and save Case
+    /// details from the page they read: the boxes it showed empty post empty,
+    /// which is not staff clearing them, so the fill stands; the detail they
+    /// did change lands.
+    /// </summary>
+    [Fact]
+    public async Task ALeasedSavePreparedBeforeTheFillKeepsWhatItFilled()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var staff = ActionActor.Staff(Guid.Parse("33333333-3333-3333-3333-333333333333"), [StaffRole.User]);
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, 0, staff, "instruction-fill-lease"),
+            CancellationToken.None);
+
+        await FillAsync(database, caseId, receiptId);
+
+        await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(
+                caseId,
+                0,
+                staff,
+                "instruction-fill-behind-save",
+                "Saved the page read before the instruction",
+                lease.Token)
+            {
+                Overview = new(
+                    "Alexander Example",
+                    "07700 900123",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null)
+            },
+            CancellationToken.None);
+
+        await using var context = await database.CreateContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false).SingleAsync(item => item.WorkId == caseId);
+        var data = CaseDataFieldWriter.ReadEditable(snapshot);
+        Assert.Equal("RJP/00000", data.ClaimNumber);
+        Assert.Equal(new DateOnly(2026, 12, 13), data.IncidentDate);
+        Assert.Equal("Example circumstances", data.AccidentCircumstances);
+        Assert.Equal(GarageAddress, data.InspectionAddress);
+        Assert.NotNull(data.ClaimantContactNumber);
+    }
+
+    /// <summary>
     /// A Save prepared before the fill, its boxes still empty, keeps what the
     /// fill wrote (an Overview save posts the claim reference and the
     /// circumstances empty).
@@ -347,6 +470,9 @@ public sealed class InstructionCaseFillTests
             receipt.ReceivedAtUtc,
             inspectionContactAddress: inspectionContactAddress);
 
+    private static InstructionReviewField ReviewField(string name, string value) =>
+        new(name, value, [new(value, IntakeEvidenceSource.PdfContent, "form.pdf")], IsDefaulted: false, HasConflict: false);
+
     private static string[] FormDetails(IEnumerable<CaseDataFieldEntity> fields) => fields
         .Where(item => item.ValueKind == CaseDataCodes.Fact && InstructionCaseFill.IsFilled(item.FieldName))
         .Select(item => $"{item.FieldName}|{item.Value}")
@@ -379,23 +505,18 @@ public sealed class InstructionCaseFillTests
     /// </summary>
     private static async Task<(Guid CaseId, Guid ReceiptId)> SeedAsync(
         LocalDbTestDatabase database,
-        string claimantName = "Alexander Example")
+        string claimantName = "Alexander Example",
+        (string Name, string Value)[]? formFields = null,
+        InstructionReviewField[]? reviewFields = null)
     {
-        var read = new DfdInstructionExtractionPolicy().Extract(
-            new(IntakeSourceReadStatus.Readable, DfdLiveFormFixture.Content(("Text16", "13/12/26")), [], [], RequiresOcr: false),
-            new(2026, 12, 14, 16, 33, 0, TimeSpan.Zero),
-            new("DFD", DfdInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
-        var draft = Assert.IsType<InstructionDraft>(read.InstructionDraft);
         await using var context = await database.CreateContextAsync();
         var seeded = await SeededPrincipals.QdosAsync(context);
         var originId = Guid.NewGuid();
-        var receiptId = Guid.NewGuid();
         var caseId = Guid.NewGuid();
         var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
         context.Add(new OrganizationEntity { Id = Guid.NewGuid(), Role = "repairer", Name = "A Garage", Address = "1 Example Road", Postcode = "AB1 2CD", Version = 0 });
         context.AddRange(
             Receipt(originId, at, "forward.eml"),
-            Receipt(receiptId, at.AddMinutes(18), "FW New Instruction.eml"),
             new CaseEntity
             {
                 Id = caseId,
@@ -420,36 +541,6 @@ public sealed class InstructionCaseFillTests
                 Version = 0,
                 ConcurrencyToken = Guid.NewGuid()
             });
-        await context.SaveChangesAsync();
-        context.Add(new IntakeManualAssociationEntity
-        {
-            IntakeReceiptId = receiptId,
-            CaseId = caseId,
-            IsActive = true,
-            Version = 1,
-            LinkedAtUtc = at.AddMinutes(18),
-            ActorKind = "Staff",
-            ActorSubjectId = "staff",
-            ActorRolesJson = "[]",
-            LastOperationKey = $"link:{receiptId:N}"
-        });
-
-        var later = await context.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
-        later.Decision = "case_created";
-        later.ExtractionPolicyKey = read.PolicyKey;
-        later.ExtractionPolicyVersion = read.PolicyVersion;
-        later.FieldsJson = EfIntakeReceiptStore.SerializeFields(read.Fields);
-        later.InstructionDraft = new()
-        {
-            IntakeReceiptId = receiptId,
-            SuggestedPrincipalCode = draft.SuggestedPrincipalCode,
-            ClaimantName = draft.ClaimantName,
-            ClaimNumber = draft.ClaimNumber,
-            VehicleRegistration = draft.VehicleRegistration,
-            AccidentCircumstances = draft.AccidentCircumstances,
-            DateOfIncident = draft.DateOfIncident,
-            InspectionAddress = draft.InspectionAddress
-        };
         var snapshot = new CaseDataSnapshotEntity
         {
             WorkId = caseId,
@@ -463,6 +554,7 @@ public sealed class InstructionCaseFillTests
         Fact(CaseDataFieldNames.VehicleRegistration, "AB12CDE");
         context.CaseDataSnapshots.Add(snapshot);
         await context.SaveChangesAsync();
+        var receiptId = await AddFormAsync(database, caseId, at.AddMinutes(18), formFields ?? [], reviewFields ?? []);
         return (caseId, receiptId);
 
         void Fact(string fieldName, string value) =>
@@ -480,6 +572,61 @@ public sealed class InstructionCaseFillTests
                 PolicyKey = "classifier",
                 PolicyVersion = 1
             });
+    }
+
+    /// <summary>
+    /// DFD's form, read by its extraction policy, as a receipt received at
+    /// <paramref name="receivedAt"/> and linked to the Case.
+    /// </summary>
+    private static async Task<Guid> AddFormAsync(
+        LocalDbTestDatabase database,
+        Guid caseId,
+        DateTimeOffset receivedAt,
+        (string Name, string Value)[] formFields,
+        InstructionReviewField[] reviewFields)
+    {
+        var read = new DfdInstructionExtractionPolicy().Extract(
+            new(IntakeSourceReadStatus.Readable, DfdLiveFormFixture.Content([("Text16", "13/12/26"), .. formFields]), [], [], RequiresOcr: false),
+            new(2026, 12, 14, 16, 33, 0, TimeSpan.Zero),
+            new("DFD", DfdInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+        var draft = Assert.IsType<InstructionDraft>(read.InstructionDraft);
+        var receiptId = Guid.NewGuid();
+        await using var context = await database.CreateContextAsync();
+        var receipt = Receipt(receiptId, receivedAt, "FW New Instruction.eml");
+        receipt.Decision = "case_created";
+        receipt.ExtractionPolicyKey = read.PolicyKey;
+        receipt.ExtractionPolicyVersion = read.PolicyVersion;
+        receipt.FieldsJson = EfIntakeReceiptStore.SerializeFields([.. read.Fields, .. reviewFields]);
+        receipt.InstructionDraft = new()
+        {
+            IntakeReceiptId = receiptId,
+            SuggestedPrincipalCode = draft.SuggestedPrincipalCode,
+            ClaimantName = draft.ClaimantName,
+            ClaimNumber = draft.ClaimNumber,
+            VehicleRegistration = draft.VehicleRegistration,
+            VehicleMake = draft.VehicleMake,
+            VehicleModel = draft.VehicleModel,
+            VehicleMileage = draft.VehicleMileage,
+            AccidentCircumstances = draft.AccidentCircumstances,
+            DateOfIncident = draft.DateOfIncident,
+            InspectionAddress = draft.InspectionAddress
+        };
+        context.Add(receipt);
+        await context.SaveChangesAsync();
+        context.Add(new IntakeManualAssociationEntity
+        {
+            IntakeReceiptId = receiptId,
+            CaseId = caseId,
+            IsActive = true,
+            Version = 1,
+            LinkedAtUtc = receivedAt,
+            ActorKind = "Staff",
+            ActorSubjectId = "staff",
+            ActorRolesJson = "[]",
+            LastOperationKey = $"link:{receiptId:N}"
+        });
+        await context.SaveChangesAsync();
+        return receiptId;
     }
 
     private static IntakeReceiptEntity Receipt(Guid id, DateTimeOffset at, string fileName) => new()

@@ -146,8 +146,16 @@ internal sealed class EfInstructionCaseFill(
             filledGroups.Add(CaseDataFieldNames.VehicleMileage);
         }
 
-        if (filled.Count == 0 && !mileageApplied)
+        if (filled.Count == 0)
         {
+            // Nothing filled. A mileage the ladder left empty is its own
+            // decision, recorded on its ledger: the Case moves on a version
+            // so a page read before it catches up, and gains no History line.
+            if (mileageApplied)
+            {
+                CaseMutationGuard.Advance(workflow);
+            }
+
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return;
@@ -171,9 +179,7 @@ internal sealed class EfInstructionCaseFill(
         }
 
         var mileageCleared = mileageApplied && !mileageFilled;
-        var reason = filledGroups.Count == 0
-            ? InstructionCaseFill.MileageClearedHistory
-            : InstructionCaseFill.History(filledGroups);
+        var reason = InstructionCaseFill.History(filledGroups);
         var resultJson = JsonSerializer.Serialize(
             new { Facts = filled, ReceiptId = receipt.Id, MileageChange = mileageCleared ? "Cleared" : null },
             JsonOptions);

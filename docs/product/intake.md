@@ -343,12 +343,16 @@ extracted.”
   and the vehicle's details, the Claim Source, the Repairer and the third
   party insurer. The Inspection date, the Principal and the Case type are not
   filled.
-- A detail the Case holds is never replaced, whether extracted, typed, or
-  emptied by staff. A Claim Source, a Repairer, and an inspection address
-  with its mode fill whole or not at all.
+- A detail the Case holds is never replaced, whether extracted or typed. A
+  cleared detail stays empty where the Case recorded the clearing (staff
+  emptying an extracted value); a value staff typed and then cleared, with
+  nothing extracted behind it, leaves no record, so that detail fills. A
+  Claim Source, a Repairer, and an inspection address with its mode fill
+  whole or not at all: a Case holding any of a group's details keeps the
+  group.
 - The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
   as a document's reading. A mileage the ladder leaves empty is not named as
-  filled.
+  filled, and with nothing else filled the Case gains no History line.
 - It applies while the report has not been sent: `Not ready`, `Held`,
   `Review` or `Report preparation`, no report-sent evidence, not archived
   ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),

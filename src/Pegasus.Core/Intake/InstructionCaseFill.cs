@@ -10,7 +10,8 @@ namespace Pegasus.Core.Intake;
 /// instruction states and the Case has empty, by the mapping Case creation
 /// uses, while the Case's report has not been sent
 /// (see [intake](../../../docs/product/intake.md)). A detail the Case holds,
-/// extracted, typed or emptied by staff, is never replaced.
+/// extracted or typed, is never replaced, nor one whose clearing the Case
+/// recorded (<see cref="Fills"/>).
 /// </summary>
 public static class InstructionCaseFill
 {
@@ -24,14 +25,6 @@ public static class InstructionCaseFill
     public const string EventType = "instruction_filled";
 
     private const string HistoryPrefix = "Details filled from the instruction: ";
-
-    /// <summary>
-    /// The History line of a fill whose one change was the mileage ladder
-    /// leaving the mileage empty on the instruction's reading (conflicting
-    /// document readings). Draft, waiting for the operator.
-    /// </summary>
-    public const string MileageClearedHistory =
-        "Mileage left empty: the instruction's reading and another document's cannot both be right";
 
     /// <summary>
     /// The details a fill names, each once, by the name the Case page shows it
@@ -92,7 +85,10 @@ public static class InstructionCaseFill
 
     /// <summary>
     /// A detail fills where the Case holds neither an extracted value nor a
-    /// confirmed one; a detail staff emptied is a confirmed empty value.
+    /// confirmed one. A clearing the Case recorded (a confirmed empty value,
+    /// as when staff empty an extracted value) keeps the detail empty; a value
+    /// staff typed and then cleared with nothing behind it leaves no record,
+    /// so that detail is empty and fills.
     /// </summary>
     public static bool Fills(bool hasFact, bool hasConfirmed) => !hasFact && !hasConfirmed;
 
