@@ -835,8 +835,11 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 #section-notes .pagination{border:1px solid var(--line);font-size:11px}
 
 /* ---- v36 sharpening (operator, 9 October 2026) ----------------------------- */
-/* f01 · the section row never clips: no icons below 1500px, tighter links, and it wraps below 980px. */
-@media (max-width:1500px){.case-record .section-link .icon{display:none}.case-record .section-link{padding:0 7px}}
+/* f01 · the section row never clips (v70 E3c): icons stay hidden so all section
+   links fit beside the section-row tools at 1580px; wraps below 980px. */
+.case-record .section-nav{padding:0 6px;gap:1px}
+.case-record .section-link .icon{display:none}
+.case-record .section-link{padding:0 5.5px;font-size:12px}
 @media (max-width:980px){.case-record .section-nav{flex-wrap:wrap;overflow:visible}.case-record .section-link{min-height:36px}}
 /* f02 · the Saving / Saved word: body size, sans, a fixed cell so Done never moves. */
 .case-record .lease-line{font-family:inherit;font-size:12px;min-width:96px;text-align:right}
@@ -848,8 +851,9 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 .figures dd.absent{font-weight:400;color:var(--muted)}
 /* f07 · the folded strip: cards keep their own height; Report not ready spans the strip. */
 @media (max-width:1440px){.case-record .workspace-aside{align-items:start}.case-record .workspace-aside>.report-not-ready{grid-column:1/-1}}
-/* f08 · aside card heads share the section head height. */
-.case-record .workspace-aside>.panel>.panel-head{min-height:51px}
+/* f08 / v70 G3 · aside card heads share one compact 40px rhythm. */
+.case-record .workspace-aside>.panel>.panel-head{min-height:40px;padding:7px 12px}
+.case-record .workspace-aside>.panel>.panel-head h2{font-size:13.5px}
 /* f25 · Get valuation: a small button centred at the card's foot. */
 .valuation-card-foot{display:flex;justify-content:center;margin-top:8px}
 /* f26 · an unconnected card states the approved sentence as one quiet line, not a notice box. */
@@ -954,4 +958,97 @@ body.case-images-window{margin:0;background:var(--surface-2)}
 }
 @media (prefers-reduced-motion:reduce){
   .pin-toggle{transition:none}
+}
+
+/* v70 · Case page cohesion and Scheduled emails (#2827, #2830; operator, 17 December 2026) */
+.case-record.is-urgent .ribbon{box-shadow:inset 3px 0 0 var(--red)}
+.ribbon-eyebrow-meta{color:var(--muted);font-weight:650}
+.ribbon-eyebrow-sep{color:var(--line-strong);margin-inline:3px}
+.case-record .ribbon-chips{gap:5px}
+.case-record .ribbon-chips .status{min-height:23px;padding:2px 8px}
+
+.case-record .section-tools{gap:5px;padding:0 8px 0 6px}
+.section-tool-btn{min-height:28px;padding:3px 7px;font-size:11px;font-weight:600;gap:4px;white-space:nowrap}
+.section-tool-btn .icon{width:13px;height:13px}
+.section-tool-btn--scheduled{border-color:var(--blue);background:var(--blue-bg);color:var(--blue)}
+.section-tool-btn--scheduled:hover{border-color:var(--navy);background:var(--navy-bg);color:var(--navy);text-decoration:none}
+.section-tool-btn--attention{border-color:var(--amber);background:var(--amber-bg);color:var(--amber)}
+.section-tool-btn--attention:hover{border-color:var(--amber);background:var(--amber-bg);color:var(--ink);text-decoration:none}
+
+.menu-group-label{padding:4px 8px 2px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--quiet)}
+.case-record .ribbon-actions .menu-body{min-width:236px}
+
+.aside-subhead{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--quiet);margin:0 0 6px}
+.aside-subsection{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+[data-case-views] .view-row{padding:5px 8px;border-radius:var(--radius);border-left:2px solid transparent;margin-inline:-4px}
+[data-case-views] .view-row.is-current{background:var(--surface-2);border-left-color:var(--navy)}
+[data-case-views] .view-row+.view-row{margin-top:4px}
+.case-record .figures dd{text-align:right}
+
+.next-step--ready{padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--navy);border-radius:var(--radius);background:var(--surface)}
+.next-step[data-next-scheduled-task]{border-left-color:var(--navy)}
+[data-open-tasks]{margin-top:10px;padding:10px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
+[data-open-tasks] h3{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--quiet);margin:0 0 6px}
+[data-open-tasks] .blocker-list{gap:5px}
+[data-open-tasks] .blocker{padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+[data-open-tasks] .blocker>a{display:flex;align-items:flex-start;gap:7px;padding:7px 9px;color:var(--ink);font-size:12.5px;line-height:1.35;text-decoration:none;transition:background-color .13s ease,border-color .13s ease}
+[data-open-tasks] .blocker>a:hover{background:var(--surface-2);text-decoration:none}
+[data-open-tasks] .blocker>a strong{font-size:12.5px;font-weight:550}
+[data-open-tasks] .blocker>a .icon{width:14px;height:14px;color:var(--navy);flex:none;margin-top:2px}
+
+/* Correspondence: Scheduled emails sub-panel (#2827) */
+.sched-panel{border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface);overflow:hidden;margin-bottom:12px}
+.sched-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.sched-panel-head h3{display:flex;align-items:center;gap:6px;margin:0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.sched-panel-head h3 .icon{width:14px;height:14px;color:var(--muted)}
+.sched-item{border-top:1px solid var(--line);background:var(--surface)}
+.sched-item:first-of-type{border-top:0}
+.sched-item--attention{box-shadow:inset 3px 0 0 var(--amber)}
+.sched-row{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:44px;padding:8px 14px;list-style:none;cursor:pointer;background:var(--surface);color:var(--ink);font-size:13px;transition:background-color .13s ease}
+.sched-row::-webkit-details-marker{display:none}
+.sched-row::marker{content:""}
+.sched-row:hover{background:var(--surface-2)}
+.sched-item[open]>.sched-row{background:var(--surface-2);border-bottom:1px solid var(--line)}
+.sched-chevron{width:14px;height:14px;color:var(--muted);transition:transform 140ms ease}
+.sched-item[open]>.sched-row .sched-chevron{transform:rotate(90deg)}
+.sched-due{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.sched-due .icon{width:13px;height:13px;color:var(--muted)}
+.sched-summary-main{display:flex;align-items:baseline;gap:8px;min-width:0}
+.sched-subject{font-weight:650;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sched-recip-preview{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.sched-item[open] .sched-recip-preview{display:none}
+.sched-att-pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.sched-att-pill .icon{width:13px;height:13px}
+.sched-body{padding:12px 16px 14px 38px;display:grid;gap:12px;background:var(--surface)}
+.sched-notice-reasons{display:grid;gap:3px;flex:1 1 auto}
+.sched-notice-reasons p{margin:0}
+.sched-notice-action{margin-left:auto;flex:none;align-self:center}
+.sched-facts{display:grid;grid-template-columns:48px minmax(0,1fr);gap:4px 12px;margin:0;font-size:12.5px}
+.sched-facts dt{font-size:10.5px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--quiet);padding-top:2px}
+.sched-facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.sched-message{max-width:72ch;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.sched-files{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.sched-file-pill{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 9px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);font-size:12px;font-weight:550;color:var(--ink)}
+.sched-file-pill .icon{width:13px;height:13px;color:var(--muted)}
+.sched-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 16px 10px 38px;border-top:1px solid var(--line);background:var(--surface-2)}
+.sched-reschedule{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sched-reschedule label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);white-space:nowrap}
+.sched-reschedule input[type="datetime-local"]{width:min(196px,100%);min-height:32px;height:32px;padding:3px 8px;font-size:12px}
+.sched-foot-note{font-size:12px;color:var(--muted)}
+.sched-foot-end{margin-left:auto;display:flex;align-items:center;gap:8px}
+@media (max-width:900px){
+  .sched-row{grid-template-columns:14px minmax(0,1fr) auto;row-gap:4px;padding:8px 12px}
+  .sched-due{grid-column:2;grid-row:1}
+  .sched-status{grid-column:3;grid-row:1;justify-self:end}
+  .sched-summary-main{grid-column:2/-1;grid-row:2;flex-wrap:wrap;gap:2px 8px}
+  .sched-att-pill{grid-column:2;grid-row:3}
+  .sched-body,.sched-foot{padding-left:14px;padding-right:14px}
+}
+@media (forced-colors:active){
+  .case-record.is-urgent .ribbon{box-shadow:none;border-left:3px solid CanvasText}
+  .sched-item--attention{box-shadow:none;border-left:3px solid CanvasText}
+  .section-tool-btn{border-color:ButtonText}
+}
+@media (prefers-reduced-motion:reduce){
+  .sched-row,.sched-chevron,[data-open-tasks] .blocker>a{transition:none}
 }

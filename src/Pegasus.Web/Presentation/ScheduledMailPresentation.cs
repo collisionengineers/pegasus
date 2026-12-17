@@ -4,6 +4,8 @@ namespace Pegasus.Web.Presentation;
 
 public static class ScheduledMailPresentation
 {
+    public const string SendAt = "Send at";
+
     public static string Status(ScheduledMailState state) => state switch
     {
         ScheduledMailState.Review => "Review required",
@@ -11,6 +13,15 @@ public static class ScheduledMailPresentation
         ScheduledMailState.Dispatching => "Sending",
         _ => "Scheduled"
     };
+
+    public static string StatusTone(ScheduledMailState state) => state switch
+    {
+        ScheduledMailState.Review or ScheduledMailState.Unknown => "amber",
+        _ => "blue"
+    };
+
+    public static bool NeedsAttention(ScheduledMailState state) =>
+        state is ScheduledMailState.Review or ScheduledMailState.Unknown;
 
     public static string? Reason(string reason) => reason switch
     {

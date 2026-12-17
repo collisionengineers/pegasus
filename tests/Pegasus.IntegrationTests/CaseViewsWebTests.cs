@@ -113,11 +113,13 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-case-linked-triage>", StringComparison.Ordinal);
+        var sharedAt = html.IndexOf("<section class=\"panel context-card\" data-case-views-and-linked>", StringComparison.Ordinal);
+        var cardAt = html.IndexOf("<div class=\"aside-subsection\" data-case-linked-triage>", StringComparison.Ordinal);
+        Assert.True(sharedAt >= 0, "Views and Linked cases share one card when both exist.");
         Assert.True(cardAt > html.IndexOf("data-case-views>", StringComparison.Ordinal), "Linked cases must follow Views.");
         Assert.True(cardAt < html.IndexOf("data-figures>", StringComparison.Ordinal), "Linked cases must precede Figures.");
         var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.LinkedCases}</h2>", card, StringComparison.Ordinal);
+        Assert.Contains($"<h3 class=\"aside-subhead\">{Frame.LinkedCases}</h3>", card, StringComparison.Ordinal);
         Assert.Contains($"<a href=\"/Cases/{triageId:D}\">t.QDOS3100041</a>", card, StringComparison.Ordinal);
         Assert.Contains(
             Pegasus.Web.Pages.Cases.TriageCaseView.StateLabel(Pegasus.Core.Triage.TriageState.Completed),
@@ -1875,10 +1877,11 @@ public sealed class CaseViewsWebTests
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
-        var cardAt = html.IndexOf("<section class=\"panel context-card\" data-original-report>", StringComparison.Ordinal);
-        Assert.True(cardAt > html.IndexOf("data-figures>", StringComparison.Ordinal), "Original report must follow Figures.");
+        var figuresAt = html.IndexOf("data-figures>", StringComparison.Ordinal);
+        var cardAt = html.IndexOf("<div class=\"aside-subsection\" data-original-report>", StringComparison.Ordinal);
+        Assert.True(cardAt > figuresAt, "Original report must follow Figures.");
         var card = html[cardAt..html.IndexOf("</section>", cardAt, StringComparison.Ordinal)];
-        Assert.Contains($"<h2>{Frame.OriginalReport}</h2>", card, StringComparison.Ordinal);
+        Assert.Contains($"<h3 class=\"aside-subhead\">{Frame.OriginalReport}</h3>", card, StringComparison.Ordinal);
         var gross = string.Create(CultureInfo.GetCultureInfo("en-GB"), $"£{inspection.Snapshot.Costs.Printed.Gross:N2}");
         Assert.Contains($"<dt>{Frame.RepairCostIncVat}</dt><dd class=\"mono\" data-original-repair-cost>{gross}</dd>", card, StringComparison.Ordinal);
         Assert.Contains($"<dt>{CaseWorkspaceLabels.Settlement.SalvageValue}</dt><dd class=\"mono\" data-original-salvage-value>£1,250.00</dd>", card, StringComparison.Ordinal);

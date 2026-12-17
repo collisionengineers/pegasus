@@ -345,6 +345,9 @@ public sealed record CaseSectionFrame(
     Guid? StandaloneAuditEvidenceId = null)
 {
     public int ScheduledEmailCount { get; init; }
+
+    /// <summary>True when any open scheduled email on the Case is in Review or Unknown state.</summary>
+    public bool ScheduledEmailNeedsAttention { get; init; }
     /// <summary>
     /// The request to edit standing against <see cref="ActiveEditLease"/>,
     /// read with the lease; null when none stands.

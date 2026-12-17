@@ -31,7 +31,7 @@
     var editing = Model.IsEditing;
 }
 <partial name="Cases/Shared/_CaseNotices" model="Model" />
-<article class="record case-record @(editing ? "is-editing" : null)" id="case-record" data-case-record
+<article class="record case-record @(editing ? "is-editing" : null) @(workflow.IsUrgent ? "is-urgent" : null)" id="case-record" data-case-record
          data-case-id="@summary.CaseId" data-case-version="@workflow.Version"
          data-editor-commit="@Model.CommittedEditorCommand"
          data-section-current="@Model.Section"

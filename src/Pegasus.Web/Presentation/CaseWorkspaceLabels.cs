@@ -36,6 +36,9 @@ public static class CaseWorkspaceLabels
         public const string Saving = "Saving…";
         public const string Saved = "Saved";
         public const string Actions = "Actions";
+        public const string ActionsGroupWorkflow = "Workflow";
+        public const string ActionsGroupCommunication = "Communication & files";
+        public const string ActionsGroupControls = "Case controls";
         public const string More = "More";
         public const string CollapseSection = "Collapse section";
         public const string ExpandSection = "Expand section";

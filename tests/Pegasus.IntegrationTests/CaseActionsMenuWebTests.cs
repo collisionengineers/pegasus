@@ -435,6 +435,8 @@ public sealed class CaseActionsMenuWebTests
         Assert.Equal(
             caseType == CaseType.InspectionAndAudit,
             WebUtility.HtmlDecode(html).Contains("data-case-type-chip>Inspection + Audit<", StringComparison.Ordinal));
+        Assert.Contains($"<div class=\"menu-group-label\">{CaseWorkspaceLabels.Frame.ActionsGroupCommunication}</div>", bar, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-repairs-of-value-chip", html, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -979,6 +979,9 @@ public sealed class StaffCorrespondenceWebTests
         var rescheduleId = $"scheduled-mail-reschedule-{scheduledId:N}";
         Assert.Contains("Scheduled emails", files, StringComparison.Ordinal);
         Assert.Contains("Scheduled emails (1)", files, StringComparison.Ordinal);
+        Assert.Contains("data-scheduled-emails", files, StringComparison.Ordinal);
+        Assert.Contains("data-case-scheduled-emails", files, StringComparison.Ordinal);
+        Assert.Contains("section-tool-btn--scheduled", files, StringComparison.Ordinal);
         Assert.Contains("#case-files-correspondence", files, StringComparison.Ordinal);
         Assert.DoesNotContain("UK time", files, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Cancel and compose again.", files, StringComparison.Ordinal);
@@ -1015,6 +1018,8 @@ public sealed class StaffCorrespondenceWebTests
                 .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, ScheduledMailState.Unknown));
         }
         var unknown = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files"));
+        Assert.Contains("section-tool-btn--attention", unknown, StringComparison.Ordinal);
+        Assert.Contains("sched-item--attention", unknown, StringComparison.Ordinal);
         Assert.Contains("The send result is not yet known.", unknown, StringComparison.Ordinal);
         Assert.Contains("Check Sent Items", unknown, StringComparison.Ordinal);
         using var check = await client.PostAsync($"/Cases/{caseId:D}?handler=CheckScheduledSent", new FormUrlEncodedContent(
