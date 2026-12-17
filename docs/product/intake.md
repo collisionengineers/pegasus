@@ -347,13 +347,14 @@ extracted.”
   emptied by staff. A Claim Source, a Repairer, and an inspection address
   with its mode fill whole or not at all.
 - The mileage is offered to the [mileage ladder](vehicle-checks-and-valuations.md)
-  as a document's reading.
+  as a document's reading. A mileage the ladder leaves empty is not named as
+  filled.
 - It applies while the report has not been sent: `Not ready`, `Held`,
   `Review` or `Report preparation`, no report-sent evidence, not archived
   ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
   for a staff link as well. A Case with an Audit work fills that work.
-- It runs when the instruction's files are filed on the Case. Running it
-  again changes nothing. A failed fill is retried with the receipt's
+- It runs when the instruction's files are filed on the Case, while the
+  instruction is still linked to that Case. Running it again changes nothing. A failed fill is retried with the receipt's
   processing; the link and the filed files stand.
 - It is system work: an open edit keeps its lease, and a Save prepared before
   it keeps what it filled. The Case's History shows one line naming only the

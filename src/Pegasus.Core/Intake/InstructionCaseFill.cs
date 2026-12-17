@@ -26,6 +26,14 @@ public static class InstructionCaseFill
     private const string HistoryPrefix = "Details filled from the instruction: ";
 
     /// <summary>
+    /// The History line of a fill whose one change was the mileage ladder
+    /// leaving the mileage empty on the instruction's reading (conflicting
+    /// document readings). Draft, waiting for the operator.
+    /// </summary>
+    public const string MileageClearedHistory =
+        "Mileage left empty: the instruction's reading and another document's cannot both be right";
+
+    /// <summary>
     /// The details a fill names, each once, by the name the Case page shows it
     /// under, in the order the line lists them. A group (<see cref="GroupOf"/>)
     /// and the mileage are one detail each.

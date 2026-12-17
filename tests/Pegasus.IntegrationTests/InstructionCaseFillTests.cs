@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -83,31 +84,8 @@ public sealed class InstructionCaseFillTests
         var receipt = await context.IntakeReceipts.AsNoTracking()
             .Include(item => item.InstructionDraft)
             .SingleAsync(item => item.Id == receiptId);
-        var formFirst = CaseDataSnapshotFactory.Create(
-            new CaseEntity
-            {
-                Id = Guid.NewGuid(),
-                OriginIntakeReceiptId = receiptId,
-                Reference = "DFD001",
-                Type = "inspection",
-                InitialState = "not_ready",
-                CustodyState = "pending"
-            },
-            receipt,
-            new(
-                receiptId,
-                1,
-                ActionActor.SystemWorker("system-worker:intake-processing"),
-                "instruction-fill-order",
-                CaseType.Inspection,
-                "DFD",
-                new(true, false),
-                new(false, "instruction-fill-order", 1),
-                new Pegasus.Core.Workflow.CaseWorkflowConfiguration("instruction-fill-order", 1),
-                CaseInspectionMode.PhysicalAddress),
-            receipt.ReceivedAtUtc,
-            inspectionContactAddress: await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
-                context, receipt, CancellationToken.None));
+        var formFirst = CreateFromForm(receipt, await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
+            context, receipt, CancellationToken.None));
         var formSecond = await context.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
 
         Assert.Equal(FormDetails(formFirst.Fields), FormDetails(formSecond));
@@ -220,6 +198,155 @@ public sealed class InstructionCaseFillTests
             .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.ClaimNumber)).Value);
     }
 
+    [Fact]
+    public async Task AnInstructionNoLongerLinkedToTheCaseFillsNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(database);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            var link = await seed.Set<IntakeManualAssociationEntity>().SingleAsync(item => item.IntakeReceiptId == receiptId);
+            link.IsActive = false;
+            link.Version = 2;
+            link.UnlinkedAtUtc = new DateTimeOffset(2031, 5, 6, 11, 0, 0, TimeSpan.Zero);
+            await seed.SaveChangesAsync();
+        }
+        var before = await ReadAsync(database, caseId);
+
+        await FillAsync(database, caseId, receiptId);
+
+        var after = await ReadAsync(database, caseId);
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.Fields, after.Fields);
+        Assert.Equal(before.Events, after.Events);
+    }
+
+    [Fact]
+    public async Task ACaseHoldingAnyDetailOfAGroupKeepsTheWholeGroup()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(database);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            var snapshot = await seed.CaseDataSnapshots.SingleAsync(item => item.WorkId == caseId);
+            seed.CaseDataFields.Add(new()
+            {
+                WorkId = caseId,
+                Snapshot = snapshot,
+                FieldName = CaseDataFieldNames.InspectionMode,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.InspectionMode,
+                Value = "image_based_assessment",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "seed",
+                SourceLabel = "forward.eml",
+                PolicyKey = "classifier",
+                PolicyVersion = 1
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await FillAsync(database, caseId, receiptId);
+
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.AsNoTracking().Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.DoesNotContain(fields, item => item.FieldName == CaseDataFieldNames.InspectionAddress);
+        Assert.Equal("image_based_assessment", Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.InspectionMode).Value);
+        Assert.Equal("RJP/00000", Assert.Single(fields, item => item.FieldName == CaseDataFieldNames.ClaimNumber).Value);
+    }
+
+    /// <summary>
+    /// A Save prepared before the fill, its boxes still empty, keeps what the
+    /// fill wrote (an Overview save posts the claim reference and the
+    /// circumstances empty).
+    /// </summary>
+    [Fact]
+    public async Task ASavePreparedBeforeTheFillKeepsWhatItFilled()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (caseId, receiptId) = await SeedAsync(database);
+        await FillAsync(database, caseId, receiptId);
+
+        await using var context = await database.CreateContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false).SingleAsync(item => item.WorkId == caseId);
+        var (filled, _, _) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
+            context, caseId, sinceVersion: 0, snapshot.Fields, CancellationToken.None);
+        var persisted = CaseDataFieldWriter.ReadEditable(snapshot);
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(
+            new CaseEditableData(ClaimantName: "Alexander Example", VehicleRegistration: "AB12CDE"),
+            persisted,
+            filled);
+
+        Assert.Equal("RJP/00000", kept.ClaimNumber);
+        Assert.Equal("Example circumstances", kept.AccidentCircumstances);
+        Assert.Equal(new DateOnly(2026, 12, 13), kept.IncidentDate);
+        Assert.Equal(GarageAddress, kept.InspectionAddress);
+        Assert.Equal(persisted.InspectionMode, kept.InspectionMode);
+    }
+
+    /// <summary>
+    /// Accepting the form's suggested location on Create case accepts the
+    /// contact's address it names; the Case is not given the bare name.
+    /// </summary>
+    [Fact]
+    public async Task AcceptingTheSuggestedLocationKeepsTheContactsAddress()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var (_, receiptId) = await SeedAsync(database);
+        await using var scope = database.CreateAsyncScope();
+        var addresses = new InspectionAddressResolutionStore(
+            scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), TimeProvider.System);
+        var current = Assert.IsType<InspectionAddressResolutionSnapshot>(await addresses.GetAsync(receiptId, CancellationToken.None));
+        await addresses.ResolveAsync(
+            new(
+                receiptId,
+                current.ReceiptVersion,
+                current.Evaluation.Suggestion!.Fingerprint,
+                InspectionAddressStaffDecision.AcceptSuggestion,
+                null,
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                Guid.NewGuid(),
+                "accept-location"),
+            CancellationToken.None);
+
+        await using var context = await database.CreateContextAsync();
+        var receipt = await context.IntakeReceipts.AsNoTracking()
+            .Include(item => item.InstructionDraft)
+            .SingleAsync(item => item.Id == receiptId);
+        var created = CreateFromForm(receipt, await CaseDataSnapshotFactory.EstablishInspectionContactAddressAsync(
+            context, receipt, CancellationToken.None));
+
+        var confirmed = Assert.Single(created.Fields, item =>
+            item.FieldName == CaseDataFieldNames.InspectionAddress && item.ValueKind == CaseDataCodes.Confirmed);
+        Assert.Equal(GarageAddress, confirmed.Value);
+    }
+
+    private static CaseDataSnapshotEntity CreateFromForm(IntakeReceiptEntity receipt, string? inspectionContactAddress) =>
+        CaseDataSnapshotFactory.Create(
+            new CaseEntity
+            {
+                Id = Guid.NewGuid(),
+                OriginIntakeReceiptId = receipt.Id,
+                Reference = "DFD001",
+                Type = "inspection",
+                InitialState = "not_ready",
+                CustodyState = "pending"
+            },
+            receipt,
+            new(
+                receipt.Id,
+                1,
+                ActionActor.SystemWorker("system-worker:intake-processing"),
+                "instruction-fill-order",
+                CaseType.Inspection,
+                "DFD",
+                new(true, false),
+                new(false, "instruction-fill-order", 1),
+                new Pegasus.Core.Workflow.CaseWorkflowConfiguration("instruction-fill-order", 1),
+                CaseInspectionMode.PhysicalAddress),
+            receipt.ReceivedAtUtc,
+            inspectionContactAddress: inspectionContactAddress);
+
     private static string[] FormDetails(IEnumerable<CaseDataFieldEntity> fields) => fields
         .Where(item => item.ValueKind == CaseDataCodes.Fact && InstructionCaseFill.IsFilled(item.FieldName))
         .Select(item => $"{item.FieldName}|{item.Value}")
@@ -294,6 +421,18 @@ public sealed class InstructionCaseFillTests
                 ConcurrencyToken = Guid.NewGuid()
             });
         await context.SaveChangesAsync();
+        context.Add(new IntakeManualAssociationEntity
+        {
+            IntakeReceiptId = receiptId,
+            CaseId = caseId,
+            IsActive = true,
+            Version = 1,
+            LinkedAtUtc = at.AddMinutes(18),
+            ActorKind = "Staff",
+            ActorSubjectId = "staff",
+            ActorRolesJson = "[]",
+            LastOperationKey = $"link:{receiptId:N}"
+        });
 
         var later = await context.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
         later.Decision = "case_created";

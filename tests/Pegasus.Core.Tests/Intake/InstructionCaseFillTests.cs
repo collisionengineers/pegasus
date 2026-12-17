@@ -92,6 +92,36 @@ public sealed class InstructionCaseFillTests
             InstructionCaseFill.History(filled));
     }
 
+    [Fact]
+    public void ASavePreparedBeforeTheFillKeepsTheInstructionsDetails()
+    {
+        var persisted = new CaseEditableData(
+            ClaimNumber: "RJP/00000", AccidentCircumstances: "Example circumstances", ClaimantAddress: "1 Home Road",
+            VatStatus: false, InspectionAddress: "1 Example Road, AB1 2CD", InspectionMode: CaseInspectionMode.PhysicalAddress,
+            RepairerName: "Named Garage", RepairerAddress: "2 Garage Road");
+        var filled = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CaseDataFieldNames.ClaimNumber, CaseDataFieldNames.AccidentCircumstances, CaseDataFieldNames.ClaimantAddress,
+            CaseDataFieldNames.VatStatus, CaseDataFieldNames.InspectionAddress, CaseDataFieldNames.InspectionMode,
+            CaseDataFieldNames.RepairerName, CaseDataFieldNames.RepairerAddress
+        };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(), persisted, filled);
+
+        Assert.Equal(persisted, kept);
+    }
+
+    [Fact]
+    public void AValueStaffTypedOverAnInstructionFillIsTheirs()
+    {
+        var persisted = new CaseEditableData(ClaimNumber: "RJP/00000");
+        var filled = new HashSet<string>(StringComparer.Ordinal) { CaseDataFieldNames.ClaimNumber };
+
+        var kept = CaseWorkspacePolicy.KeepSystemCaseDataFills(new CaseEditableData(ClaimNumber: "TYPED/1"), persisted, filled);
+
+        Assert.Equal("TYPED/1", kept.ClaimNumber);
+    }
+
     [Theory]
     [InlineData("SMC", "Tarren Way South, Moreton, CH46 4TP")]
     [InlineData("Car2Go", "220 Price Street, Birkenhead, Merseyside, CH41 3PS")]

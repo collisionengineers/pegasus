@@ -1125,6 +1125,32 @@ public static class CaseWorkspacePolicy
         {
             kept = kept with { IncidentDate = persisted.IncidentDate };
         }
+        // A later instruction fills these as well.
+        if (Kept(CaseDataFieldNames.ClaimNumber, kept.ClaimNumber))
+        {
+            kept = kept with { ClaimNumber = persisted.ClaimNumber };
+        }
+        if (Kept(CaseDataFieldNames.AccidentCircumstances, kept.AccidentCircumstances))
+        {
+            kept = kept with { AccidentCircumstances = persisted.AccidentCircumstances };
+        }
+        if (Kept(CaseDataFieldNames.ClaimantAddress, kept.ClaimantAddress))
+        {
+            kept = kept with { ClaimantAddress = persisted.ClaimantAddress };
+        }
+        if (Kept(CaseDataFieldNames.VatStatus, kept.VatStatus))
+        {
+            kept = kept with { VatStatus = persisted.VatStatus };
+        }
+        // The address was filled with its mode.
+        if (Kept(CaseDataFieldNames.InspectionAddress, kept.InspectionAddress))
+        {
+            kept = kept with
+            {
+                InspectionAddress = persisted.InspectionAddress,
+                InspectionMode = kept.InspectionMode ?? persisted.InspectionMode
+            };
+        }
         // A WhatsApp chat's contact filled the party with its version, name
         // and contact details.
         if (Kept(CaseDataFieldNames.ClaimSourceId, kept.ClaimSourceId) && kept.ClaimSourceName is null)
@@ -1146,6 +1172,15 @@ public static class CaseWorkspacePolicy
                 RepairerVersion = persisted.RepairerVersion,
                 RepairerName = persisted.RepairerName
             };
+        }
+        // An instruction's repairer it names but the directory does not hold.
+        if (Kept(CaseDataFieldNames.RepairerName, kept.RepairerName) && kept.RepairerId is null)
+        {
+            kept = kept with { RepairerName = persisted.RepairerName };
+        }
+        if (Kept(CaseDataFieldNames.RepairerAddress, kept.RepairerAddress))
+        {
+            kept = kept with { RepairerAddress = persisted.RepairerAddress };
         }
 
         return kept;
