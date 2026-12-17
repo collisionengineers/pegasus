@@ -161,13 +161,19 @@ public sealed class InstructionCaseFillTests
             switch (scenario)
             {
                 case "archived":
+                    // Archiving records who archived the Case and why with the time.
                     workflow.ArchivedAtUtc = new DateTimeOffset(2031, 5, 6, 11, 0, 0, TimeSpan.Zero);
+                    workflow.ArchivedByKind = "Staff";
+                    workflow.ArchivedBySubjectId = "33333333-3333-3333-3333-333333333333";
+                    workflow.ArchivedByRolesJson = "[\"User\"]";
+                    workflow.ArchiveReason = "Archived for the instruction fill test.";
                     break;
                 case "report-sent":
-                    workflow.State = "ReportSent";
+                    workflow.State = nameof(CaseLifecycleState.ReportSent);
                     break;
                 default:
-                    workflow.State = "PrincipalCancelled";
+                    workflow.State = nameof(CaseLifecycleState.PrincipalCancelled);
+                    workflow.ClosureOutcome = nameof(CaseClosureOutcome.PrincipalCancelled);
                     break;
             }
 
@@ -177,27 +183,44 @@ public sealed class InstructionCaseFillTests
 
         await FillAsync(database, caseId, receiptId);
 
-        Assert.Equal(before.Fields, (await ReadAsync(database, caseId)).Fields);
+        var after = await ReadAsync(database, caseId);
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(before.Fields, after.Fields);
+        Assert.Equal(before.Events, after.Events);
     }
 
     [Fact]
     public async Task AStaffLinksFilingFillsTheCase()
     {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var (caseId, receiptId) = await SeedAsync(database);
-        await using var scope = database.CreateAsyncScope();
-        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, default);
+        // The filer needs the document services, which a local artifact root composes.
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var (caseId, receiptId) = await SeedAsync(database);
+            await using var scope = database.CreateAsyncScope();
+            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, default);
 
-        // Linked by staff, the receipt is filed on the Case through the filer.
-        await scope.ServiceProvider.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>().ExecuteAsync(
-            Assert.IsType<IntakeReceipt>(receipt) with
+            // Linked by staff, the receipt is filed on the Case through the filer.
+            await scope.ServiceProvider.GetRequiredService<PromoteAssociatedIntakeCaseEvidence>().ExecuteAsync(
+                Assert.IsType<IntakeReceipt>(receipt) with
+                {
+                    Assets = [], ManualAssociationVersion = 1, ManualLinkedCaseId = caseId
+                });
+
+            await using var context = await database.CreateContextAsync();
+            Assert.Equal("RJP/00000", (await context.CaseDataFields.AsNoTracking()
+                .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.ClaimNumber)).Value);
+            Assert.Single(await context.CaseWorkflowEvents.AsNoTracking()
+                .Where(item => item.CaseId == caseId && item.EventType == InstructionCaseFill.EventType).ToListAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(root))
             {
-                Assets = [], ManualAssociationVersion = 1, ManualLinkedCaseId = caseId
-            });
-
-        await using var context = await database.CreateContextAsync();
-        Assert.Equal("RJP/00000", (await context.CaseDataFields.AsNoTracking()
-            .SingleAsync(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.ClaimNumber)).Value);
+                Directory.Delete(root, recursive: true);
+            }
+        }
     }
 
     /// <summary>
