@@ -1031,9 +1031,9 @@ public sealed class CaseViewsWebTests
         {
             Assert.Contains($"data-open-task=\"{task.Id:D}\"", list, StringComparison.Ordinal);
             Assert.Contains(task.Description, list, StringComparison.Ordinal);
-            // The row is the link: its description opens the dialog (v41 K3).
+            // The row is the link: its check-square icon and description open the dialog (v41 K3, v70 G3).
             Assert.Matches(
-                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>\\s*</li>",
+                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*>\\s*<svg class=\"icon\" aria-hidden=\"true\"><use href=\"[^\"]*#icon-square-check\" /></svg>\\s*<strong>{Regex.Escape(task.Description)}</strong>\\s*</a>\\s*</li>",
                 list);
         }
         // Each opens the Tasks dialog, with ?dialog=tasks drawing it open without script.

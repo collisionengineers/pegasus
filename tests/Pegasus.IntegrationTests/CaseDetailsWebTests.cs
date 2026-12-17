@@ -455,10 +455,9 @@ public sealed class CaseDetailsWebTests
         // Claimant, Principal, Engineer, the state chip and the record's two
         // controls. Back to Cases and the presence strip are gone (v25
         // decisions 1 and C).
-        Assert.Contains(
-            "<div class=\"ribbon-label\">Case workspace</div>",
-            html,
-            StringComparison.Ordinal);
+        Assert.Matches(
+            "<div class=\"ribbon-label\">\\s*Case workspace\\s*</div>",
+            html);
         Assert.DoesNotContain("Case workspace · ", html, StringComparison.Ordinal);
         var registrationStart = html.IndexOf("<div class=\"ribbon-item ribbon-registration\">", StringComparison.Ordinal);
         Assert.True(registrationStart >= 0, "The ribbon has a Registration cell.");
