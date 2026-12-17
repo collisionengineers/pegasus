@@ -1788,7 +1788,7 @@ public sealed class CaseReportDeliveryTests
     }
 
     [Theory]
-    [InlineData(-1000, true, null)]
+    [InlineData(-5001, true, null)]
     [InlineData(0, true, ScheduledMailState.Accepted)]
     [InlineData(59000, true, ScheduledMailState.Accepted)]
     [InlineData(59999, true, ScheduledMailState.Accepted)]
