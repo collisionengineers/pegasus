@@ -1193,6 +1193,11 @@ internal sealed partial class EfQueuedCustodyProcessor(
 
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
+        // The Audit can find an existing Case folder by name before the Case
+        // itself has recorded its identity.
+        IReadOnlyList<Guid> woken = string.IsNullOrWhiteSpace(caseEntity.CustodyRootRemoteId)
+            ? await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken)
+            : [];
         caseEntity.CustodyRootRemoteId = root.RemoteId;
         caseEntity.AuditCustodyRemoteId = auditFolderRemoteId;
         caseEntity.AuditCustodyConfirmedAtUtc = now;
@@ -1211,6 +1216,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
         });
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await PublishWokenFoldsAsync(woken, cancellationToken);
     }
 
     /// <summary>

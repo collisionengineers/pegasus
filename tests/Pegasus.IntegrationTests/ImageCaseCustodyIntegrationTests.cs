@@ -1194,6 +1194,17 @@ public sealed class ImageCaseCustodyIntegrationTests
             // kept arriving until the fold had exhausted all six attempts.
             var outage = ProcessorWith(services, new FailingCustody(() => new IOException("Box unavailable.")));
             await Assert.ThrowsAsync<IOException>(() => outage.ExecuteAsync(caseCustodyWorkId, default));
+            // Make this the only due item at the sweep's cutoff. The timer
+            // must not send it every minute until someone retries the Case.
+            var cutoff = DateTimeOffset.UnixEpoch;
+            await using (var context = await contextFactory.CreateDbContextAsync())
+            {
+                await context.ExternalWorkItems.Where(item => item.Id == mergeWorkId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DueAtUtc, cutoff));
+            }
+            Assert.Null(await services.GetRequiredService<IExternalWorkStore>()
+                .ClaimDispatchAsync(cutoff, TimeSpan.FromMinutes(1), default));
+
             for (var i = 0; i < ImageCustodyRetryPolicy.MaximumAttempts; i++)
             {
                 await processor.ExecuteAsync(mergeWorkId, default);
