@@ -2082,7 +2082,7 @@ try {
     });
 
     await scenario('Cause C: a takeover found by the heartbeat after giving up needs one read and ends editing', async () => {
-        await open('editing=1&heartbeat=1');
+        await open('editing=1&heartbeat=1&styles=1');
         await evaluate("window.separateAck = true; window.failPageReads = 1; edit('landed')");
         await saveIdle();
         await evaluate("editing = false; holding.page = true; beatNow()");
@@ -2241,7 +2241,7 @@ try {
     });
 
     await scenario('Cause C: a takeover before the next send ends editing and drops waiting actions', async () => {
-        await open('editing=1');
+        await open('editing=1&styles=1');
         await evaluate("window.separateAck = true; window.failPageReads = 1; edit('landed');");
         await saveIdle();
         await evaluate("editing = false; holding.page = true; edit('keep for copying'); press('[data-case-done]'); release('page');");
